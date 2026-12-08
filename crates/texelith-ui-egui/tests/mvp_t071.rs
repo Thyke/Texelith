@@ -196,6 +196,7 @@ fn reach_export_control(
         let rect = field(layout).expect("export control exists");
         let clip = layout
             .export_options_area
+            .or(layout.export_settings_area)
             .or(layout.inspector)
             .unwrap_or_else(|| layout.export.unwrap())
             .expand(0.5);
@@ -235,30 +236,48 @@ fn reach_export_control(
 
 #[test]
 fn export_and_center_stay_inside_the_window_at_all_required_scales() {
-    for physical in [[960.0, 600.0], [1280.0, 720.0]] {
+    for physical in [[960.0, 600.0], [1280.0, 720.0], [1600.0, 1000.0]] {
         for scale in [1.0, 1.25, 1.5, 2.0] {
             let mut controls = material(InputInterpretation::SrgbPhoto);
             let ctx = egui::Context::default();
             ctx.set_pixels_per_point(scale);
             let size = [physical[0] / scale, physical[1] / scale];
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+            let visible = |rect: egui::Rect| {
+                assert!(
+                    rect.is_positive() && bounds.expand(0.5 / scale).contains_rect(rect),
+                    "{physical:?}@{scale}: {rect:?} outside {bounds:?}"
+                );
+            };
             for _ in 0..3 {
                 frame(&mut controls, &ctx, size, vec![]);
             }
             assert!(controls.workspace_layout().save_png.is_none());
-            if controls.workspace_layout().inspector.is_none() {
-                let button = controls.workspace_layout().export_material.unwrap();
-                click(&mut controls, &ctx, size, button);
+            let layout = controls.workspace_layout();
+            if layout.inspector.is_some() {
+                visible(layout.export_material.unwrap());
+            }
+            let collapsed = layout.inspector.is_none();
+            if let Some(settings) = layout.export_settings {
+                visible(settings);
+                assert!(layout.export_options.is_none());
+                click(&mut controls, &ctx, size, settings);
                 for _ in 0..3 {
                     frame(&mut controls, &ctx, size, vec![]);
                 }
             }
+            if collapsed {
+                let primary =
+                    reach_export_control(&mut controls, &ctx, size, |l| l.export_material);
+                visible(primary);
+            }
             let options = reach_export_control(&mut controls, &ctx, size, |l| l.export_options);
+            visible(options);
             click(&mut controls, &ctx, size, options);
             for _ in 0..30 {
                 frame(&mut controls, &ctx, size, vec![]);
             }
             let save = reach_export_control(&mut controls, &ctx, size, |l| l.save_png);
-            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
             let layout = controls.workspace_layout();
             let export = layout.export.unwrap();
             let center = layout.center.unwrap();

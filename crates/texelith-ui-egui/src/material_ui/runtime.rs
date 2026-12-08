@@ -131,6 +131,7 @@ pub(crate) struct MaterialIntegration {
     next: u64,
     seen: u64,
     seen_gesture: Option<GestureId>,
+    seen_stroke: Option<texelith_core::StrokeId>,
     seen_output: Option<OutputRef>,
     active: Option<(u64, u64, MapKind)>,
     ready: bool,
@@ -183,6 +184,7 @@ impl MaterialIntegration {
             next: 0,
             seen: 0,
             seen_gesture: None,
+            seen_stroke: None,
             seen_output: None,
             active: None,
             ready: false,
@@ -299,7 +301,9 @@ impl MaterialIntegration {
                                             // Finish samples of the same held gesture. Requiring
                                             // the newest generation starves a continuously moving slider.
                                             || (self.seen_gesture.is_some()
-                                                && self.seen_gesture == c.session().history().active_gesture))
+                                                && self.seen_gesture == c.session().history().active_gesture)
+                                            || (self.seen_stroke.is_some()
+                                                && self.seen_stroke == c.session().history().active_stroke))
                                 })
                                 && self.latest_import.is_none()
                                 && !c.project_busy()
@@ -516,7 +520,9 @@ impl MaterialIntegration {
                 self.active = Some((self.next, c.session().snapshot().unwrap().generation, map));
                 self.saving = saving;
                 self.seen = c.render_revision;
-                self.seen_gesture = c.session().history().active_gesture;
+                let history = c.session().history();
+                self.seen_gesture = history.active_gesture;
+                self.seen_stroke = history.active_stroke;
                 self.seen_output =
                     Some(c.session().snapshot().unwrap().graph.selected_output_ref());
                 self.seen_heatmap = self.heatmap;

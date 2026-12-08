@@ -505,6 +505,16 @@ impl Controls {
                 }
             });
         });
+        self.apply_parameter_responses(ui, address, value, &responses);
+    }
+
+    pub(crate) fn apply_parameter_responses(
+        &mut self,
+        ui: &egui::Ui,
+        address: ParameterAddress,
+        value: ParameterValue,
+        responses: &[egui::Response],
+    ) {
         self.inspectors
             .parameter_rects
             .push((address, responses.iter().map(|r| r.rect).collect()));

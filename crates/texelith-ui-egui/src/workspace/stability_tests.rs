@@ -365,13 +365,28 @@ fn review_controls_fit_at_native_150_percent_without_horizontal_scrolling() {
             let inspector = before.inspector.unwrap().shrink(1.);
             for rect in [
                 before.export_material.unwrap(),
-                before.destination.unwrap(),
-                before.export_options.unwrap(),
+                before.export_settings.or(before.export_options).unwrap(),
             ] {
                 assert!(
                     inspector.contains_rect(rect),
                     "{size:?}, tr={turkish}: {rect:?} outside {inspector:?}"
                 );
+            }
+            let compact = size[1] < 700.;
+            assert_eq!(before.destination.is_none(), compact);
+            if compact {
+                assert!(before.export_options.is_none());
+                let settings = before.export_settings.unwrap().center();
+                for pressed in [true, false] {
+                    frame(&mut c, &ctx, size, pointer(settings, pressed));
+                }
+                frame(&mut c, &ctx, size, vec![]);
+                assert!(
+                    c.workspace_layout().destination.is_some(),
+                    "settings opened"
+                );
+            } else {
+                assert!(inspector.contains_rect(before.destination.unwrap()));
             }
             c.inspectors.advanced = true;
             c.workspace.export_options_open = true;
@@ -405,7 +420,8 @@ fn review_controls_fit_at_native_150_percent_without_horizontal_scrolling() {
             );
             frame(&mut c, &ctx, size, vec![]);
             assert!(
-                inspector.contains_rect(c.workspace_layout().open_export_folder.unwrap()),
+                egui::Rect::from_min_size(egui::Pos2::ZERO, size.into())
+                    .contains_rect(c.workspace_layout().open_export_folder.unwrap()),
                 "completion folder link remains visible even with advanced options open"
             );
             let pos = before.heatmap.unwrap().center();

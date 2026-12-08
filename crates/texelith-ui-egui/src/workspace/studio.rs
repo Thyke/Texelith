@@ -70,8 +70,8 @@ pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool) -
     sized_button(ui, icon, label, false, active, 22.)
 }
 
-pub(crate) fn tool_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
-    sized_button(ui, icon, label, false, false, 44.)
+pub(crate) fn tool_button(ui: &mut Ui, icon: Icon, label: &str, active: bool) -> Response {
+    sized_button(ui, icon, label, false, active, 44.)
 }
 
 fn sized_button(
@@ -93,10 +93,15 @@ fn sized_button(
     let (rect, response) = ui.allocate_exact_size(vec2(width, size), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let visuals = ui.style().interact_selectable(&response, active);
+    let selected_tool = active && size >= 44.;
     ui.painter().rect(
         rect,
         6,
-        visuals.bg_fill,
+        if selected_tool {
+            AMBER
+        } else {
+            visuals.bg_fill
+        },
         visuals.bg_stroke,
         egui::StrokeKind::Inside,
     );
@@ -108,7 +113,9 @@ fn sized_button(
     let origin = rect.min + Vec2::splat((size - 16. * scale) / 2.);
     let stroke = Stroke::new(
         1.5,
-        if active {
+        if selected_tool {
+            Color32::BLACK
+        } else if active {
             AMBER
         } else {
             visuals.fg_stroke.color
@@ -460,7 +467,7 @@ mod tests {
                         layout.header_content,
                         layout.export,
                         layout.export_material,
-                        layout.export_options,
+                        layout.export_settings.or(layout.export_options),
                         layout.viewport_toolbar,
                         layout.view_bar,
                         layout.tool_rail,

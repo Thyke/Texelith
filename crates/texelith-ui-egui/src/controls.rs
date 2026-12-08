@@ -199,6 +199,10 @@ impl Controls {
                     | CommandRequest::SelectOutput { .. }
                     | CommandRequest::SelectMap { .. }
                     | CommandRequest::ConfigureMaterial { .. }
+                    | CommandRequest::AddPaintLayer {}
+                    | CommandRequest::RemoveLayer { .. }
+                    | CommandRequest::MoveLayer { .. }
+                    | CommandRequest::BeginPaintStroke { .. }
                     | CommandRequest::BeginStroke { .. }
                     | CommandRequest::AppendStroke { .. }
                     | CommandRequest::CommitStroke { .. }
@@ -238,7 +242,9 @@ impl Controls {
                             .render_revision
                             .checked_add(1)
                             .expect("render revision exhausted");
-                        self.render_quality = if self.session.history().active_gesture.is_some() {
+                        self.render_quality = if self.session.history().active_gesture.is_some()
+                            || self.session.history().active_stroke.is_some()
+                        {
                             texelith_gpu::Quality::Proxy
                         } else {
                             texelith_gpu::Quality::Full

@@ -1,0 +1,250 @@
+use super::{layers, studio};
+use crate::{command_adapter::UiAction, controls::Controls, inspectors::PaintPhase};
+use texelith_core::*;
+
+fn material() -> Controls {
+    let mut c = Controls::new_material();
+    c.open_image("paint-fixture.png".into());
+    let Effect::LoadImage { token, .. } = c.take_effects().remove(0) else {
+        panic!("import")
+    };
+    c.complete_import(
+        token,
+        SourceDescriptor {
+            content_hash: [3; 32],
+            extent: Extent {
+                width: 231,
+                height: 137,
+            },
+            interpretation: InputInterpretation::SrgbPhoto,
+        },
+    )
+    .unwrap();
+    c
+}
+
+fn add(c: &mut Controls) -> NodeId {
+    c.add_paint_layer();
+    assert!(c.message.is_empty(), "{}", c.message);
+    assert!(c.inspectors.painting);
+    c.session.view_state().selected_layer.unwrap()
+}
+
+fn frame(c: &mut Controls, ctx: &egui::Context, size: egui::Vec2, events: Vec<egui::Event>) {
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            focused: true,
+            events,
+            ..Default::default()
+        },
+        |ui| c.show(ui),
+    );
+    output.textures_delta.clear();
+}
+
+#[test]
+fn brush_paints_selected_channels_live_and_commits_once() {
+    let mut c = material();
+    let node = add(&mut c);
+    assert_eq!(layer_stack(&c.session.snapshot().unwrap().graph), [node]);
+    let before = c.session.history().undo_entries;
+    let revision = c.render_revision;
+    c.inspectors.paint.roughness = 0.72;
+    c.paint_at([0.2, 0.3], PaintPhase::Begin);
+    assert!(c.render_revision > revision);
+    c.paint_at([0.5, 0.3], PaintPhase::Append);
+    let during = c.session.snapshot().unwrap();
+    let layer = layers::layer(&during.graph, node).unwrap();
+    assert_eq!(layer.strokes.len(), 1);
+    assert!(layer.strokes[0].stroke.points.len() > 1);
+    assert_eq!(
+        layer.strokes[0].paint,
+        PaintValues {
+            color: Some([0x5a, 0x7d, 0x2a].map(egui::ecolor::linear_f32_from_gamma_u8)),
+            roughness: Some(0.72),
+            metallic: None,
+            height: None,
+        }
+    );
+    c.paint_at([0.5, 0.3], PaintPhase::End);
+    assert_eq!(c.session.history().undo_entries, before + 1);
+    c.paint_at([0.7, 0.8], PaintPhase::Begin);
+    c.paint_at([0.8, 0.8], PaintPhase::Append);
+    c.action(UiAction::Escape);
+    c.paint_at([0.8, 0.8], PaintPhase::End);
+    assert_eq!(c.session.history().undo_entries, before + 1);
+    let after = c.session.snapshot().unwrap();
+    assert_eq!(
+        layers::layer(&after.graph, node).unwrap().strokes,
+        layer.strokes
+    );
+    c.action(UiAction::UndoShortcut);
+    assert!(
+        layers::layer(&c.session.snapshot().unwrap().graph, node)
+            .unwrap()
+            .strokes
+            .is_empty()
+    );
+    c.action(UiAction::RedoShortcut);
+    assert_eq!(
+        layers::layer(&c.session.snapshot().unwrap().graph, node)
+            .unwrap()
+            .strokes,
+        layer.strokes
+    );
+}
+
+#[test]
+fn empty_selection_of_channels_and_locked_maps_report_errors() {
+    let mut c = material();
+    add(&mut c);
+    let revision = c.render_revision;
+    let before = c.session.history();
+    c.inspectors.paint.color_on = false;
+    c.inspectors.paint.roughness_on = false;
+    c.paint_at([0.1, 0.2], PaintPhase::Begin);
+    assert_eq!(c.message, super::labels::text("choose-paint-channel"));
+    assert_eq!(c.render_revision, revision);
+    assert_eq!(c.session.history(), before);
+    c.inspectors.paint.roughness_on = true;
+    c.action(UiAction::Request(CommandRequest::SetLocked {
+        map: MapKind::Roughness,
+        locked: true,
+    }));
+    c.paint_at([0.1, 0.2], PaintPhase::Begin);
+    assert!(c.message.contains("locked"), "{}", c.message);
+    assert!(c.session.history().active_stroke.is_none());
+}
+
+#[test]
+fn base_selection_preserves_mask_painting() {
+    let mut c = material();
+    c.action(UiAction::Request(CommandRequest::ConfigureMaterial {
+        seamless: false,
+        painted_mask: true,
+    }));
+    let node = add(&mut c);
+    c.action(UiAction::Request(CommandRequest::SelectLayer {
+        node: None,
+    }));
+    let before = c.session.history().undo_entries;
+    c.paint_at([0.2, 0.2], PaintPhase::Begin);
+    c.paint_at([0.4, 0.2], PaintPhase::Append);
+    c.paint_at([0.4, 0.2], PaintPhase::End);
+    assert_eq!(c.session.history().undo_entries, before + 1);
+    assert!(
+        layers::layer(&c.session.snapshot().unwrap().graph, node)
+            .unwrap()
+            .strokes
+            .is_empty()
+    );
+}
+
+#[test]
+fn opacity_drag_visibility_order_and_delete_use_document_history() {
+    let mut c = material();
+    let bottom = add(&mut c);
+    let top = add(&mut c);
+    let ctx = egui::Context::default();
+    studio::theme(&ctx);
+    let size = egui::vec2(1920., 1080.);
+    for _ in 0..4 {
+        frame(&mut c, &ctx, size, vec![]);
+    }
+    let rect = c.inspector_parameter_rects(ParameterAddress {
+        node: top,
+        parameter: ParameterId::LayerOpacity,
+    })[0];
+    let start = egui::pos2(rect.right() - 2., rect.center().y);
+    let end = rect.center();
+    let pointer = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let before = c.session.history().undo_entries;
+    frame(
+        &mut c,
+        &ctx,
+        size,
+        vec![egui::Event::PointerMoved(start), pointer(start, true)],
+    );
+    frame(&mut c, &ctx, size, vec![egui::Event::PointerMoved(end)]);
+    frame(&mut c, &ctx, size, vec![pointer(end, false)]);
+    assert_eq!(c.session.history().undo_entries, before + 1);
+    let graph = c.session.snapshot().unwrap().graph;
+    assert!(layers::layer(&graph, top).unwrap().opacity < 0.9);
+    c.action(UiAction::Change {
+        address: ParameterAddress {
+            node: top,
+            parameter: ParameterId::LayerVisible,
+        },
+        value: ParameterValue::Bool(false),
+    });
+    assert!(
+        !layers::layer(&c.session.snapshot().unwrap().graph, top)
+            .unwrap()
+            .visible
+    );
+    for (index, order) in [(0, [top, bottom]), (1, [bottom, top])] {
+        c.action(UiAction::Request(CommandRequest::MoveLayer {
+            node: top,
+            index,
+        }));
+        assert_eq!(layer_stack(&c.session.snapshot().unwrap().graph), order);
+    }
+    c.action(UiAction::Request(CommandRequest::RemoveLayer { node: top }));
+    assert_eq!(layer_stack(&c.session.snapshot().unwrap().graph), [bottom]);
+    c.action(UiAction::UndoShortcut);
+    let restored = c.session.snapshot().unwrap();
+    assert_eq!(layer_stack(&restored.graph), [bottom, top]);
+    assert!(!layers::layer(&restored.graph, top).unwrap().visible);
+}
+
+#[test]
+fn brush_diameter_round_trips_for_square_and_npot_sources() {
+    for extent in [
+        Extent {
+            width: 2048,
+            height: 2048,
+        },
+        Extent {
+            width: 117,
+            height: 311,
+        },
+    ] {
+        for size in [1., 48., 131.] {
+            let radius = layers::radius_uv(size, extent);
+            assert!((radius - size / 2. / extent.width.max(extent.height) as f32).abs() < 1e-6);
+            assert!((layers::diameter_px(radius, extent) - size).abs() < 1e-4);
+        }
+    }
+}
+
+#[test]
+fn export_stays_visible_and_leaves_room_for_layers_at_both_densities() {
+    for (pixels, scale, full) in [
+        (egui::vec2(1280., 720.), 1.5, false),
+        (egui::vec2(1920., 1080.), 1., true),
+    ] {
+        let mut c = material();
+        add(&mut c);
+        c.workspace.inspector_open = Some(true);
+        let ctx = egui::Context::default();
+        studio::theme(&ctx);
+        ctx.set_pixels_per_point(scale);
+        for _ in 0..5 {
+            frame(&mut c, &ctx, pixels / scale, vec![]);
+        }
+        let layout = c.workspace_layout();
+        let export = layout.export_material.unwrap();
+        let area = layout.layer_list_area.unwrap();
+        assert!(area.is_positive() && area.bottom() <= export.top());
+        assert!(layout.inspector.unwrap().contains_rect(export) && export.is_positive());
+        assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, pixels / scale).contains_rect(export));
+        assert_eq!(layout.destination.is_some(), full);
+        assert_eq!(!layout.export_channels.is_empty(), full);
+    }
+}

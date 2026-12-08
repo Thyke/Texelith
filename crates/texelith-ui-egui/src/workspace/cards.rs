@@ -1,7 +1,29 @@
 use super::*;
 use crate::workspace::{self, Card, labels::text as label};
 
+// Keep the measured 350-point Export section when the inspector can also show 260 points of content.
+const EXPORT_SECTION_HEIGHT: f32 = 350.;
+const FULL_EXPORT_MIN_HEIGHT: f32 = EXPORT_SECTION_HEIGHT + 260.;
+
 impl Controls {
+    fn export_popup(
+        &mut self,
+        button: &egui::Response,
+        export: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        self.workspace.layout.export_settings = Some(button.rect);
+        egui::Popup::menu(button)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_width(300.);
+                let scroll = egui::ScrollArea::vertical()
+                    .max_height(380.)
+                    .show(ui, |ui| export(self, ui));
+                self.workspace.layout.export = Some(scroll.inner_rect);
+                self.workspace.layout.export_settings_area = Some(scroll.inner_rect);
+            });
+    }
+
     pub(super) fn workspace_panels(
         &mut self,
         root: &mut egui::Ui,
@@ -42,6 +64,8 @@ impl Controls {
                     }
                     ui.label(if self.export_busy() {
                         crate::input_locale::labels::text("export-busy")
+                    } else if let Some(status) = self.paint_status() {
+                        status
                     } else if busy {
                         label("processing")
                     } else {
@@ -79,17 +103,37 @@ impl Controls {
                     (Icon::Eraser, "tool-eraser"),
                     (Icon::Decal, "tool-decal"),
                 ] {
-                    ui.add_enabled_ui(false, |ui| {
+                    let brush = matches!(icon, Icon::Brush);
+                    let can_paint = brush
+                        && (self.inspectors.painting
+                            || self.session.view_state().selected_layer.is_some()
+                            || self.session.snapshot().is_some_and(|s| {
+                                s.graph
+                                    .material_outputs()
+                                    .is_some_and(|maps| maps.contains_key(&MapKind::Mask))
+                            }));
+                    ui.add_enabled_ui(can_paint, |ui| {
                         let response = egui::Frame::new().inner_margin(6.).show(ui, |ui| {
                             ui.set_min_size(egui::vec2(54., 65.));
                             ui.vertical_centered(|ui| {
-                                studio::tool_button(ui, icon, &label(key));
+                                if studio::tool_button(
+                                    ui,
+                                    icon,
+                                    &label(key),
+                                    brush && self.inspectors.painting,
+                                )
+                                .clicked()
+                                {
+                                    self.set_brush_enabled(!self.inspectors.painting);
+                                }
                                 ui.small(label(key));
                             });
                         });
-                        response
-                            .response
-                            .on_disabled_hover_text(label("faz2-tooltip"));
+                        if !brush {
+                            response
+                                .response
+                                .on_disabled_hover_text(label("faz2-tooltip"));
+                        }
                     });
                     ui.separator();
                 }
@@ -138,17 +182,8 @@ impl Controls {
                     let button =
                         studio::small_button(ui, Icon::Export, &label("export-action"), false);
                     self.workspace.layout.export_material = Some(button.rect);
-                    self.workspace.layout.export_options = Some(button.rect);
                     self.workspace.layout.export = Some(button.rect);
-                    egui::Popup::menu(&button)
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                        .show(|ui| {
-                            ui.set_width(300.);
-                            let scroll = egui::ScrollArea::vertical()
-                                .max_height(380.)
-                                .show(ui, |ui| export(self, ui));
-                            self.workspace.layout.export = Some(scroll.inner_rect);
-                        });
+                    self.export_popup(&button, export);
                     return;
                 }
                 ui.horizontal(|ui| {
@@ -163,88 +198,50 @@ impl Controls {
                     }
                 });
                 ui.separator();
+                if ui.available_height() < FULL_EXPORT_MIN_HEIGHT {
+                    egui::Panel::bottom("studio-compact-export")
+                        .exact_size(42.)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let settings = studio::small_button(
+                                    ui,
+                                    Icon::Settings,
+                                    &label("export-settings"),
+                                    false,
+                                );
+                                self.export_popup(&settings, export);
+                                self.primary_export_button(ui);
+                                self.workspace.layout.export =
+                                    self.workspace.layout.export_material;
+                            });
+                        });
+                } else {
+                    egui::Panel::bottom("studio-pinned-export")
+                        .exact_size(EXPORT_SECTION_HEIGHT)
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            let section = egui::Frame::group(ui.style()).show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                egui::CollapsingHeader::new(label("export-action"))
+                                    .default_open(true)
+                                    .show_unindented(ui, |ui| export(self, ui));
+                            });
+                            self.workspace.layout.export =
+                                Some(section.response.rect.intersect(ui.clip_rect()));
+                        });
+                }
                 if self.workspace.paint_tab {
                     ui.add_enabled(false, egui::Label::new(label("paint-placeholder")));
                     return;
                 }
-                // Reserve the export action before laying out the scrolling inspector.
-                // Expanding properties must never push the primary action off screen.
-                egui::Panel::bottom("studio-pinned-export")
-                    .exact_size(350.)
-                    .resizable(false)
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| {
-                        let section = egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            egui::CollapsingHeader::new(label("export-action"))
-                                .default_open(true)
-                                .show_unindented(ui, |ui| export(self, ui));
-                        });
-                        self.workspace.layout.export =
-                            Some(section.response.rect.intersect(ui.clip_rect()));
-                    });
-                egui::ScrollArea::vertical()
+                let scroll = egui::ScrollArea::vertical()
                     .id_salt("layer-panel-scroll")
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.add_enabled_ui(false, |ui| {
-                                egui::ComboBox::from_id_salt("add-layer")
-                                    .width(90.)
-                                    .selected_text(format!("+ {}", label("add-layer")))
-                                    .show_ui(ui, |_| {})
-                                    .response
-                            })
-                            .inner
-                            .on_disabled_hover_text(label("faz2-tooltip"));
-                            for (icon, key) in [
-                                (Icon::Duplicate, "duplicate-layer"),
-                                (Icon::Folder, "folder-layer"),
-                                (Icon::Delete, "delete-layer"),
-                                (Icon::More, "more-layer"),
-                            ] {
-                                ui.add_enabled_ui(false, |ui| {
-                                    studio::small_button(ui, icon, &label(key), false)
-                                })
-                                .inner
-                                .on_disabled_hover_text(label("faz2-tooltip"));
-                            }
-                        });
-                        egui::Frame::group(ui.style())
-                            .stroke(egui::Stroke::new(1., studio::AMBER))
-                            .fill(ui.visuals().selection.bg_fill.gamma_multiply(0.35))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    if let Some(snapshot) = self.session.snapshot() {
-                                        let map =
-                                            snapshot.graph.selected_output_ref().port.map_kind();
-                                        let state = self
-                                            .session
-                                            .view_state()
-                                            .maps
-                                            .get(&map)
-                                            .copied()
-                                            .unwrap_or_default();
-                                        if studio::small_button(
-                                            ui,
-                                            Icon::Eye,
-                                            &label("visible"),
-                                            state.visible,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.action(UiAction::Request(
-                                                CommandRequest::SetVisible {
-                                                    map,
-                                                    visible: !state.visible,
-                                                },
-                                            ));
-                                        }
-                                    }
-                                    ui.label(label("base-layer"));
-                                    ui.add_enabled(false, egui::Button::new("100%"));
-                                });
-                            });
+                        if self.show_layers(ui) {
+                            return;
+                        }
                         ui.add_space(6.);
                         let map = self
                             .session
@@ -262,6 +259,8 @@ impl Controls {
                                 .show_unindented(ui, |ui| inspector(self, ui));
                         });
                     });
+                self.workspace.layout.layer_list_area =
+                    Some(scroll.inner_rect.intersect(ui.clip_rect()));
             });
         });
         if inspector_open {

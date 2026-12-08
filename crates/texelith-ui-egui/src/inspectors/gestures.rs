@@ -40,7 +40,8 @@ impl Controls {
             self.inspectors.last_uv = None;
             return;
         }
-        if !self.inspectors.painting || self.selected_locked() {
+        let selected = self.session.view_state().selected_layer;
+        if !self.inspectors.painting || (selected.is_none() && self.selected_locked()) {
             return;
         }
         let sample = BrushSample { uv, pressure: 1.0 };
@@ -48,40 +49,55 @@ impl Controls {
             self.message = e.to_string();
             return;
         }
-        let Some(snapshot) = self.session.snapshot() else {
-            return;
-        };
-        let Some(mask) = snapshot
-            .graph
-            .material_outputs()
-            .and_then(|m| m.get(&MapKind::Mask))
-        else {
-            return;
-        };
         match phase {
             PaintPhase::Begin => {
-                let existing = snapshot
-                    .graph
-                    .material_node(mask.node)
-                    .and_then(|n| match &n.params {
-                        MaterialNodeParams::PaintMask { strokes, .. } => {
-                            strokes.iter().map(|s| s.id.0).max()
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or(0);
-                self.inspectors.next_stroke = self
-                    .inspectors
-                    .next_stroke
-                    .max(existing)
-                    .checked_add(1)
-                    .expect("stroke IDs exhausted");
-                self.action(UiAction::Request(CommandRequest::BeginStroke {
-                    node: mask.node,
-                    stroke_id: StrokeId(self.inspectors.next_stroke),
-                    brush: self.inspectors.brush,
-                    sample,
-                }));
+                let Some(snapshot) = self.session.snapshot() else {
+                    return;
+                };
+                let brush = self.inspectors.brush;
+                let request = if let Some(node) = selected {
+                    let Some(layer) = crate::workspace::layers::layer(&snapshot.graph, node) else {
+                        return;
+                    };
+                    let paint = self.inspectors.paint.values();
+                    if paint == texelith_core::PaintValues::default() {
+                        self.message = crate::workspace::labels::text("choose-paint-channel");
+                        return;
+                    }
+                    let existing = layer.strokes.iter().map(|s| s.stroke.id.0).max();
+                    CommandRequest::BeginPaintStroke {
+                        node,
+                        stroke_id: self.next_stroke_id(existing),
+                        brush,
+                        paint,
+                        sample,
+                    }
+                } else {
+                    let Some(mask) = snapshot
+                        .graph
+                        .material_outputs()
+                        .and_then(|m| m.get(&MapKind::Mask))
+                    else {
+                        return;
+                    };
+                    let existing =
+                        snapshot
+                            .graph
+                            .material_node(mask.node)
+                            .and_then(|n| match &n.params {
+                                MaterialNodeParams::PaintMask { strokes, .. } => {
+                                    strokes.iter().map(|s| s.id.0).max()
+                                }
+                                _ => None,
+                            });
+                    CommandRequest::BeginStroke {
+                        node: mask.node,
+                        stroke_id: self.next_stroke_id(existing),
+                        brush,
+                        sample,
+                    }
+                };
+                self.action(UiAction::Request(request));
             }
             PaintPhase::Append => {
                 if self.inspectors.last_uv == Some(uv) {
@@ -106,6 +122,16 @@ impl Controls {
         }
         self.inspectors.last_uv = Some(uv);
     }
+    fn next_stroke_id(&mut self, existing: Option<u64>) -> StrokeId {
+        self.inspectors.next_stroke = self
+            .inspectors
+            .next_stroke
+            .max(existing.unwrap_or(0))
+            .checked_add(1)
+            .expect("stroke IDs exhausted");
+        StrokeId(self.inspectors.next_stroke)
+    }
+
     pub fn request_color_pick(
         &mut self,
         address: ParameterAddress,
