@@ -69,6 +69,7 @@ impl Worker {
         let (send, receive) = bounded(1);
         let (events, recv) = bounded(1);
         let (stop, stopped) = bounded(1);
+        let trace_import = std::env::var_os("TEXELITH_IMPORT_TIMINGS").is_some();
         let thread = std::thread::Builder::new()
             .name("texelith-material-presentation".into())
             .spawn(move || {
@@ -80,12 +81,15 @@ impl Worker {
                     let event = match work {
                         Work::Load { token, path, kind, convention } => {
                             let _cpu = crate::batch_jobs::memory::reserve();
-                            Event::Loaded {
-                                token,
-                                result: presenter::decode(&path, kind, convention),
+                            let start = trace_import.then(Instant::now);
+                            let result = presenter::decode(&path, kind, convention);
+                            if let Some(start) = start {
+                                eprintln!("import decode_ms={:.3}", start.elapsed().as_secs_f64() * 1000.);
                             }
+                            Event::Loaded { token, result }
                         },
                         Work::Present { bundle, map, heatmap, save } => {
+                            let start = trace_import.then(Instant::now);
                             let id = bundle.request_id;
                             let captured = bundle.generation;
                             let quality = bundle.quality;
@@ -95,6 +99,9 @@ impl Worker {
                             } else {
                                 presenter::present(device.clone(), queue.clone(), bundle, map, heatmap, save.as_deref(), Some(&generation))
                             };
+                            if let Some(start) = start {
+                                eprintln!("import presenter request={id} present_ms={:.3}", start.elapsed().as_secs_f64() * 1000.);
+                            }
                             Event::Presented { id, generation: captured, quality, extent, map, result }
                         }
                     };

@@ -51,6 +51,8 @@ pub fn run(config: &Config) -> Result<(), String> {
     let mut camera_perf = serde_json::Value::Null;
     let mut first_2d_publication_ms = None;
     let mut first_lit_publication_ms = None;
+    let fixture = dir.join("viewport-fixture.png");
+    let mut fixture_ready = false;
     let result: Result<(), String> = (|| {
         let size = config.size;
         let pixels: Vec<_> = (0..size * size)
@@ -73,10 +75,10 @@ pub fn run(config: &Config) -> Result<(), String> {
             &pixels,
         )
         .map_err(|e| e.to_string())?;
-        let fixture = dir.join("viewport-fixture.png");
         texelith_io::publish_png(&fixture, &png).map_err(|e| e.to_string())?;
+        fixture_ready = true;
         let open_started = Instant::now();
-        c.open_image(fixture);
+        c.open_image(fixture.clone());
         wait(&mut runtime, &mut c, &device, |r| r.publications > 0)?;
         first_2d_publication_ms = Some(open_started.elapsed().as_secs_f64() * 1000.);
         let first_switch = Instant::now();
@@ -110,10 +112,10 @@ pub fn run(config: &Config) -> Result<(), String> {
                     && info.name.contains("RTX 5070 Ti")
                 {
                     require(
-                        elapsed < Duration::from_millis(1500),
-                        "First lit viewport publication exceeded 1500 ms on RTX 5070 Ti DX12",
+                        elapsed < Duration::from_secs(1),
+                        "First lit viewport publication reached 1000 ms on RTX 5070 Ti DX12",
                     )?;
-                    checks.push("2048-photo-first-lit-publication-under-1500-ms".into());
+                    checks.push("2048-photo-first-lit-publication-under-1000-ms".into());
                 }
             }
             let bytes = readback(&device, &queue, &frame)?;
@@ -354,7 +356,33 @@ pub fn run(config: &Config) -> Result<(), String> {
         Ok(())
     })();
     let d = gpu.diagnostics();
-    let passed = result.is_ok() && d.validation_errors == 0 && d.peak_bytes <= 1024 * 1024 * 1024;
+    gpu.close();
+    gpu.join().map_err(|e| e.to_string())?;
+    drop(runtime);
+    drop(gpu);
+
+    // Give Split its own initial import on the same device after the 2D-first case.
+    let split = if fixture_ready {
+        split_import(fixture, config.size, &device, &queue)
+    } else {
+        Err("Split import fixture unavailable".into())
+    };
+    let (peak_bytes, validation_errors) =
+        split
+            .as_ref()
+            .map_or((d.peak_bytes, d.validation_errors), |(_, split)| {
+                (
+                    d.peak_bytes.max(split.peak_bytes),
+                    d.validation_errors + split.validation_errors,
+                )
+            });
+    if split.is_ok() {
+        checks.push("split-import-full-map-and-lit-publication".into());
+    }
+    let passed = result.is_ok()
+        && split.is_ok()
+        && validation_errors == 0
+        && peak_bytes <= 1024 * 1024 * 1024;
     let value = serde_json::json!({
         "task": "T-069",
         "scenario": "viewport",
@@ -362,21 +390,82 @@ pub fn run(config: &Config) -> Result<(), String> {
         "adapter": info.name,
         "backend": format!("{:?}", info.backend),
         "checks": checks,
-        "peak_bytes": d.peak_bytes,
-        "validation_errors": d.validation_errors,
-        "error": result.as_ref().err(),
+        "peak_bytes": peak_bytes,
+        "validation_errors": validation_errors,
+        "error": result.as_ref().err().or_else(|| split.as_ref().err()),
         "camera_perf": camera_perf,
         "first_2d_publication_ms": first_2d_publication_ms,
         "first_lit_publication_ms": first_lit_publication_ms,
+        "split_import": {
+            "passed": split.is_ok(),
+            "first_full_publication_ms": split.as_ref().ok().map(|(ms, _)| *ms),
+            "error": split.as_ref().err(),
+        },
         "native_input": "deferred to orchestrator"
     });
     std::fs::write(report, serde_json::to_vec_pretty(&value).unwrap())
         .map_err(|e| e.to_string())?;
-    gpu.close();
-    gpu.join().map_err(|e| e.to_string())?;
     result?;
+    split?;
     require(passed, "Viewport validation or budget failed")
 }
+
+fn split_import(
+    fixture: std::path::PathBuf,
+    size: u32,
+    device: &Arc<wgpu::Device>,
+    queue: &Arc<wgpu::Queue>,
+) -> Result<(f64, WorkerDiagnostics), String> {
+    let gpu = Arc::new(
+        GpuWorker::spawn_for_viewport(device.clone(), queue.clone(), Default::default())
+            .map_err(|e| e.to_string())?,
+    );
+    let result = (|| {
+        let mut runtime = crate::material_ui::MaterialIntegration::new(
+            gpu.clone(),
+            device.clone(),
+            queue.clone(),
+        )?;
+        let mut c = Controls::new_material();
+        dispatch(
+            &mut c,
+            CommandRequest::SetMode {
+                mode: ViewMode::ThreeD,
+            },
+        );
+        let started = Instant::now();
+        c.open_image(fixture);
+        let (map, lit) = frame(&mut runtime, &mut c, device)?;
+        let elapsed = started.elapsed().as_secs_f64() * 1000.;
+        let lit = lit.ok_or("Split import published without a lit pane")?;
+        let generation = c
+            .session()
+            .snapshot()
+            .ok_or("Split source missing")?
+            .generation;
+        let extent = Extent {
+            width: size,
+            height: size,
+        };
+        for pane in [map, lit] {
+            require(
+                pane.generation == generation
+                    && runtime.viewport.cached_materials().any(|material| {
+                        material.job_id == pane.job_id
+                            && material.generation == generation
+                            && material.quality == Quality::Full
+                            && material.extent == extent
+                    }),
+                "Split import did not publish a pane backed by the current full material",
+            )?;
+        }
+        Ok::<_, String>(elapsed)
+    })();
+    gpu.close();
+    gpu.join().map_err(|e| e.to_string())?;
+    Ok((result?, gpu.diagnostics()))
+}
+
 fn dispatch(c: &mut Controls, r: CommandRequest) {
     c.action(UiAction::Request(r));
 }
