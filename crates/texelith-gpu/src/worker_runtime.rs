@@ -373,18 +373,28 @@ pub(super) fn run(
     shared: Arc<Mutex<Mailboxes>>,
     pool: Arc<Mutex<ResourcePool>>,
     wake: Receiver<()>,
+    warm_viewport: bool,
 ) {
     let scopes = error_scopes(&device);
-    let initialized = drive_future(&device, GpuExecutor::new(device.clone(), queue.clone()));
-    let executor = match finish_scopes(&device, &shared, scopes, initialized.map_err(Failure::Gpu))
-    {
-        Ok(executor) => executor,
-        Err(error) => {
-            shared.lock().unwrap().scheduler.close();
-            report_failure(&shared, error);
-            return;
-        }
-    };
+    let initialized =
+        drive_future(&device, GpuExecutor::new(device.clone(), queue.clone())).map(|executor| {
+            if !warm_viewport {
+                return (executor, None, None);
+            }
+            let viewport = crate::viewport_shared::ViewportRenderer::new(&device);
+            viewport.warm_ibl(&device);
+            let ibl_kernel = crate::ibl::IblKernel::new(&device);
+            (executor, Some(viewport), Some(ibl_kernel))
+        });
+    let (executor, viewport, ibl_kernel) =
+        match finish_scopes(&device, &shared, scopes, initialized.map_err(Failure::Gpu)) {
+            Ok(initialized) => initialized,
+            Err(error) => {
+                shared.lock().unwrap().scheduler.close();
+                report_failure(&shared, error);
+                return;
+            }
+        };
     let mut runtime = Runtime {
         export: None,
         export_kernel: crate::ExportPackingKernel::default(),
@@ -401,7 +411,7 @@ pub(super) fn run(
         viewport_bytes: 0,
         readback_reservation: None,
         nodes: NodeStates::default(),
-        viewport: None,
+        viewport,
         preview_mips: Default::default(),
         // FAZ1_GPU_RUNTIME_INIT: T-069
         compare_proxy: None,
@@ -410,7 +420,7 @@ pub(super) fn run(
         pbr_meshes: None,
         // FAZ1_GPU_RUNTIME_INIT: T-067 begin
         ibl: None,
-        ibl_kernel: None,
+        ibl_kernel,
         // FAZ1_GPU_RUNTIME_INIT: T-067 end
         fence: 0,
     };

@@ -97,7 +97,7 @@ pub struct ViewportBindings<'a> {
 
 pub struct ViewportRenderer {
     render: wgpu::RenderPipeline,
-    pbr: wgpu::RenderPipeline,
+    pbr: std::sync::OnceLock<wgpu::RenderPipeline>,
     pbr_display: wgpu::ComputePipeline,
     display: wgpu::ComputePipeline,
     scene_layout: wgpu::BindGroupLayout,
@@ -133,7 +133,7 @@ fn texture_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGrou
 }
 
 impl ViewportRenderer {
-    /// Lazily created on the existing worker/device. No texture allocation.
+    /// Create the shared viewport pipelines. No texture allocation.
     pub fn new(device: &wgpu::Device) -> Self {
         use wgpu::ShaderStages as S;
         let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -202,7 +202,6 @@ impl ViewportRenderer {
             multiview_mask: None,
             cache: None,
         });
-        let pbr = crate::pbr::pipeline(device, &scene_layout, &material_layout, &object_layout);
         let display_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("viewport display ABI"),
             entries: &[
@@ -242,7 +241,7 @@ impl ViewportRenderer {
         let ibl = std::sync::OnceLock::new();
         Self {
             render,
-            pbr,
+            pbr: std::sync::OnceLock::new(),
             pbr_display,
             display,
             scene_layout,
@@ -327,10 +326,21 @@ impl ViewportRenderer {
         index_count: u32,
     ) -> PreparedPreview {
         let mut prepared = self.prepare(device, bindings);
-        prepared.render_pipeline = self.pbr.clone();
+        prepared.render_pipeline = self.direct_pipeline(device).clone();
         prepared.display_pipeline = self.pbr_display.clone();
         prepared.mesh = Some((vertices.clone(), indices.clone(), index_count));
         prepared
+    }
+
+    pub(crate) fn direct_pipeline(&self, device: &wgpu::Device) -> &wgpu::RenderPipeline {
+        self.pbr.get_or_init(|| {
+            crate::pbr::pipeline(
+                device,
+                &self.scene_layout,
+                &self.material_layout,
+                &self.object_layout,
+            )
+        })
     }
 }
 

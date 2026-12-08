@@ -39,14 +39,18 @@ pub fn run(config: &Config) -> Result<(), String> {
     let device = Arc::new(device);
     let queue = Arc::new(queue);
     let gpu = Arc::new(
-        GpuWorker::spawn(device.clone(), queue.clone(), Default::default())
+        GpuWorker::spawn_for_viewport(device.clone(), queue.clone(), Default::default())
             .map_err(|e| e.to_string())?,
     );
     let mut runtime =
         crate::material_ui::MaterialIntegration::new(gpu.clone(), device.clone(), queue.clone())?;
     let mut c = Controls::new_material();
+    // Start the import in 2D so the subsequent mode command is the first lit request.
+    c.preview.split_view = false;
     let mut checks = Vec::new();
     let mut camera_perf = serde_json::Value::Null;
+    let mut first_2d_publication_ms = None;
+    let mut first_lit_publication_ms = None;
     let result: Result<(), String> = (|| {
         let size = config.size;
         let pixels: Vec<_> = (0..size * size)
@@ -71,8 +75,11 @@ pub fn run(config: &Config) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
         let fixture = dir.join("viewport-fixture.png");
         texelith_io::publish_png(&fixture, &png).map_err(|e| e.to_string())?;
+        let open_started = Instant::now();
         c.open_image(fixture);
         wait(&mut runtime, &mut c, &device, |r| r.publications > 0)?;
+        first_2d_publication_ms = Some(open_started.elapsed().as_secs_f64() * 1000.);
+        let first_switch = Instant::now();
         dispatch(
             &mut c,
             CommandRequest::SetMode {
@@ -95,6 +102,20 @@ pub fn run(config: &Config) -> Result<(), String> {
                 },
             );
             let frame = frame(&mut runtime, &mut c, &device)?.0;
+            if mesh == PreviewMesh::PreviewBall {
+                let elapsed = first_switch.elapsed();
+                first_lit_publication_ms = Some(elapsed.as_secs_f64() * 1000.);
+                if size == 2048
+                    && info.backend == wgpu::Backend::Dx12
+                    && info.name.contains("RTX 5070 Ti")
+                {
+                    require(
+                        elapsed < Duration::from_millis(1500),
+                        "First lit viewport publication exceeded 1500 ms on RTX 5070 Ti DX12",
+                    )?;
+                    checks.push("2048-photo-first-lit-publication-under-1500-ms".into());
+                }
+            }
             let bytes = readback(&device, &queue, &frame)?;
             require(
                 bytes.as_chunks::<4>().0.iter().any(|p| p != &bytes[..4]),
@@ -334,7 +355,21 @@ pub fn run(config: &Config) -> Result<(), String> {
     })();
     let d = gpu.diagnostics();
     let passed = result.is_ok() && d.validation_errors == 0 && d.peak_bytes <= 1024 * 1024 * 1024;
-    let value = serde_json::json!({"task":"T-069","scenario":"viewport","passed":passed,"adapter":info.name,"backend":format!("{:?}",info.backend),"checks":checks,"peak_bytes":d.peak_bytes,"validation_errors":d.validation_errors,"error":result.as_ref().err(),"camera_perf":camera_perf,"native_input":"deferred to orchestrator"});
+    let value = serde_json::json!({
+        "task": "T-069",
+        "scenario": "viewport",
+        "passed": passed,
+        "adapter": info.name,
+        "backend": format!("{:?}", info.backend),
+        "checks": checks,
+        "peak_bytes": d.peak_bytes,
+        "validation_errors": d.validation_errors,
+        "error": result.as_ref().err(),
+        "camera_perf": camera_perf,
+        "first_2d_publication_ms": first_2d_publication_ms,
+        "first_lit_publication_ms": first_lit_publication_ms,
+        "native_input": "deferred to orchestrator"
+    });
     std::fs::write(report, serde_json::to_vec_pretty(&value).unwrap())
         .map_err(|e| e.to_string())?;
     gpu.close();
