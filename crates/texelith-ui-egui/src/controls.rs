@@ -543,7 +543,8 @@ impl Controls {
                                 };
                                 let mut value = node.params.parameter(parameter).unwrap();
                                 let d = parameter.descriptor();
-                                let r = ui.add(
+                                let r = crate::theme::slider(
+                                    ui,
                                     egui::Slider::new(&mut value, d.min..=d.max)
                                         .text(crate::input_locale::labels::legacy(label)),
                                 );

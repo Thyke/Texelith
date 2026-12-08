@@ -343,7 +343,7 @@ impl Controls {
                         responses.push(if max.abs() > 10000.0 || min.abs() > 10000.0 {
                             ui.add(egui::DragValue::new(v).speed(0.01).range(*min..=*max))
                         } else {
-                            ui.add(egui::Slider::new(v, *min..=*max))
+                            crate::theme::slider(ui, egui::Slider::new(v, *min..=*max))
                         });
                     }
                     (ParameterValue::UInt(v), ParameterSchema::UInt { min, max, .. }) => {

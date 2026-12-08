@@ -15,6 +15,7 @@ Texelith's original code and documentation are offered under the repository MIT 
 | `docs/design/T-154-compare.png` | Design comparison image; source and rights not established. | Exclude pending provenance review. |
 | `docs/evidence/**` images, JSON, logs and other artifacts | Historical test captures and reports; underlying inputs and possible private data vary and were not individually verified. | Exclude by default; only individually reviewed, small artifacts may be allowed. |
 | `scripts/policy-fixtures/*` | Project policy test data; project MIT license, subject to provenance review. | Include after review. |
+| Inter 4.1 Regular and SemiBold | [Official Inter v4.1 release](https://github.com/rsms/inter/releases/tag/v4.1), OFL-1.1, The Inter Project Authors. | Embedded for all studio UI text. Ship both static TTFs and `OFL.txt` from `crates/texelith-ui-egui/assets/fonts/`. |
 | egui default fonts and icon font in `epaint_default_fonts` | Third-party assets embedded through dependency features; Noto Emoji (OFL-1.1), Ubuntu Light (Ubuntu font license), Hack (MIT / Bitstream Vera), and egui icon font (MIT). See notices for texts and attribution. | Include only with complete applicable notices; retain all font copyright notices. |
 | Meshes, HDRIs and textures | No standalone tracked mesh or HDRI was identified outside excluded evidence; runtime-generated primitives and user-supplied inputs are not repository assets. | Do not bundle external inputs without a separate rights review. |
 

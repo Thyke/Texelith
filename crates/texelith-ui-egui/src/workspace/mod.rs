@@ -70,6 +70,7 @@ impl Controls {
 pub fn neutral_preview(map: texelith_core::MapKind) -> egui::Color32 {
     use texelith_core::MapKind;
     match map {
+        // Material data: neutral tangent-space normal.
         MapKind::Normal => egui::Color32::from_rgb(128, 128, 255),
         MapKind::Ao => egui::Color32::WHITE,
         MapKind::Albedo | MapKind::Height | MapKind::Roughness => egui::Color32::from_gray(128),
@@ -132,6 +133,7 @@ pub fn exercise() -> Result<usize, String> {
         }
         checks += 3;
     }
+    // Material data: synthetic thumbnail fixture.
     let image = egui::ColorImage::filled([256, 128], egui::Color32::from_rgb(20, 40, 80));
     for map in MAPS {
         c.cache_map_thumbnail(map, c.session().snapshot().unwrap().generation, &image);

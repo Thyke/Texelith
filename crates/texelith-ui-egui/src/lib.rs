@@ -26,6 +26,7 @@ mod platform;
 pub mod project_batch;
 pub mod routing;
 pub mod startup;
+mod theme;
 pub mod workspace;
 
 pub use app::run;

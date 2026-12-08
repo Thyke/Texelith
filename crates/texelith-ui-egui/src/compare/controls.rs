@@ -1,6 +1,7 @@
 use super::*;
 use crate::compare::labels::text;
 use crate::compare::{assets::Load, orbit};
+use crate::theme;
 use texelith_core::{PreviewMesh, ViewMode};
 
 impl Controls {
@@ -13,18 +14,18 @@ impl Controls {
         .into_iter()
         .enumerate()
         {
-            let response = ui.add_enabled(
-                self.session.snapshot().is_some(),
-                egui::Button::new(if split {
-                    crate::workspace::labels::text("split")
-                } else {
-                    label.into()
+            let selected = self.session.view_state().mode == mode
+                && (mode == ViewMode::TwoD || self.preview.split_view == split);
+            let title = if split {
+                crate::workspace::labels::text("split")
+            } else {
+                label.into()
+            };
+            let response = ui
+                .add_enabled_ui(self.session.snapshot().is_some(), |ui| {
+                    theme::segment(ui, selected, title)
                 })
-                .selected(
-                    self.session.view_state().mode == mode
-                        && (mode == ViewMode::TwoD || self.preview.split_view == split),
-                ),
-            );
+                .inner;
             self.workspace.layout.mode_buttons[index] = Some(response.rect);
             if response.clicked() {
                 self.preview.split_view = split;
@@ -46,7 +47,7 @@ impl Controls {
                     .id_salt("view-bar-scroll")
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.;
+                            ui.spacing_mut().item_spacing.x = theme::XS;
                             if studio::button(
                                 ui,
                                 Icon::Pan,
@@ -158,18 +159,20 @@ impl Controls {
                                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                                 .show(|ui| {
                                     let mut light = self.session.view_state().light.clone();
-                                    let mut changed = ui
-                                        .add(
-                                            egui::Slider::new(&mut light.intensity, 0.0..=10.)
-                                                .text(text("light")),
-                                        )
-                                        .changed();
+                                    let mut changed = theme::slider(
+                                        ui,
+                                        egui::Slider::new(&mut light.intensity, 0.0..=10.)
+                                            .text(text("light")),
+                                    )
+                                    .changed();
                                     for (axis, value) in
                                         ["X", "Y", "Z"].into_iter().zip(light.direction.iter_mut())
                                     {
-                                        changed |= ui
-                                            .add(egui::Slider::new(value, -1.0..=1.).text(axis))
-                                            .changed();
+                                        changed |= theme::slider(
+                                            ui,
+                                            egui::Slider::new(value, -1.0..=1.).text(axis),
+                                        )
+                                        .changed();
                                     }
                                     if changed {
                                         self.action(UiAction::Request(CommandRequest::SetLight {
@@ -187,10 +190,11 @@ impl Controls {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let compact = ui.clip_rect().width() < 900.;
-                    ui.spacing_mut().item_spacing.x = if compact { 3. } else { 6. };
-                    ui.spacing_mut().button_padding.x = if compact { 4. } else { 7. };
+                    ui.spacing_mut().item_spacing.x = if compact { theme::XS } else { theme::SM };
+                    ui.spacing_mut().button_padding.x = if compact { theme::XS } else { theme::SM };
                     if compact {
-                        ui.style_mut().override_font_id = Some(egui::FontId::proportional(11.));
+                        ui.style_mut().override_font_id =
+                            Some(egui::FontId::proportional(theme::SMALL));
                     }
                     self.viewport_header(ui);
                     ui.separator();
@@ -199,7 +203,9 @@ impl Controls {
                     }
                     let mut tiles = self.session.view_state().tiles;
                     for (count, title) in [(1, "1x"), (2, "2x2"), (3, "3x3")] {
-                        ui.selectable_value(&mut tiles.count, count, title);
+                        if theme::segment(ui, tiles.count == count, title).clicked() {
+                            tiles.count = count;
+                        }
                     }
                     if tiles != self.session.view_state().tiles {
                         self.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
@@ -261,7 +267,7 @@ impl Controls {
                         info.center(),
                         egui::Align2::CENTER_CENTER,
                         "i",
-                        egui::FontId::proportional(12.),
+                        egui::FontId::proportional(theme::BODY),
                         ui.visuals().text_color(),
                     );
                     self.workspace.layout.heatmap_info = Some(info);
@@ -324,10 +330,7 @@ impl Controls {
                     }
                 });
                 let mut fraction = self.session.view_state().split_fraction;
-                if ui
-                    .add(egui::Slider::new(&mut fraction, 0.0..=1.0))
-                    .changed()
-                {
+                if theme::slider(ui, egui::Slider::new(&mut fraction, 0.0..=1.0)).changed() {
                     self.action(UiAction::Request(CommandRequest::SetSplit { fraction }));
                 }
             });
@@ -379,9 +382,8 @@ impl Controls {
                 let mut pom = view.pom;
                 let changed = ui.checkbox(&mut pom.enabled, "POM").changed();
                 ui.label(text("depth"));
-                let scale = ui
-                    .add(egui::Slider::new(&mut pom.scale, 0.0..=0.2))
-                    .changed();
+                let scale =
+                    theme::slider(ui, egui::Slider::new(&mut pom.scale, 0.0..=0.2)).changed();
                 if changed || scale {
                     self.action(UiAction::Request(CommandRequest::SetPom { pom }));
                 }
@@ -391,9 +393,11 @@ impl Controls {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().slider_width = 100.;
                 ui.label(text("exposure"));
-                if ui
-                    .add(egui::Slider::new(&mut self.preview.exposure, -5.0..=5.0))
-                    .changed()
+                if theme::slider(
+                    ui,
+                    egui::Slider::new(&mut self.preview.exposure, -5.0..=5.0),
+                )
+                .changed()
                 {
                     self.preview.revision += 1;
                 }
@@ -481,18 +485,19 @@ impl Controls {
                         ),
                     ] {
                         ui.label(text(key));
-                        ui.add(egui::Slider::new(value, range));
+                        theme::slider(ui, egui::Slider::new(value, range));
                         ui.end_row();
                     }
                     ui.label(text("light"));
-                    light_changed |= ui
-                        .add(egui::Slider::new(&mut light.intensity, 0.0..=10.0))
-                        .changed();
+                    light_changed |=
+                        theme::slider(ui, egui::Slider::new(&mut light.intensity, 0.0..=10.0))
+                            .changed();
                     ui.end_row();
                     // Direction is the vector towards the light, in world space.
                     for (axis, value) in ["X", "Y", "Z"].into_iter().zip(&mut light.direction) {
                         ui.label(format!("{} {axis}", text("light-direction")));
-                        light_changed |= ui.add(egui::Slider::new(value, -1.0..=1.0)).changed();
+                        light_changed |=
+                            theme::slider(ui, egui::Slider::new(value, -1.0..=1.0)).changed();
                         ui.end_row();
                     }
                 });

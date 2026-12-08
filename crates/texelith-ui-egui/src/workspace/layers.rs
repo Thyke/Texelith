@@ -3,6 +3,7 @@ use crate::command_adapter::UiAction;
 use crate::controls::Controls;
 use crate::inspectors::{PaintSettings, PaintTool, rows};
 use crate::material_ui;
+use crate::theme;
 use fluent_bundle::FluentArgs;
 use labels::text as label;
 use studio::Icon;
@@ -170,7 +171,7 @@ impl Controls {
             .unwrap_or_default();
         let selected = self.session.view_state().selected_layer;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.;
+            ui.spacing_mut().item_spacing.x = theme::XS;
             ui.add_enabled_ui(snapshot.is_some(), |ui| {
                 egui::ComboBox::from_id_salt("add-layer")
                     .width(90.)
@@ -291,15 +292,15 @@ impl Controls {
         if let Some(request) = blend_picker(ui, Some((node, data.blend))).inner {
             self.action(UiAction::Request(request));
         }
-        ui.add_space(6.);
+        ui.add_space(theme::SM);
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            egui::CollapsingHeader::new(label("tool-brush"))
+            theme::panel_header(ui, label("tool-brush"))
                 .default_open(true)
                 .show_unindented(ui, |ui| self.layer_brush(ui, data.extent));
         });
         if !self.message.is_empty() {
-            ui.colored_label(egui::Color32::LIGHT_RED, &self.message);
+            ui.colored_label(ui.visuals().error_fg_color, &self.message);
         }
         true
     }
@@ -313,10 +314,9 @@ impl Controls {
         opacity: f32,
     ) {
         let selected = self.session.view_state().selected_layer == node;
-        let mut frame = egui::Frame::group(ui.style()).inner_margin(3.);
+        let mut frame = egui::Frame::group(ui.style()).inner_margin(theme::XS);
         if selected {
-            frame.stroke = egui::Stroke::new(1., studio::AMBER);
-            frame.fill = ui.visuals().selection.bg_fill.gamma_multiply(0.35);
+            frame.fill = theme::HOVER;
         }
         let row = frame.show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -358,6 +358,14 @@ impl Controls {
             })
             .inner
         });
+        if selected {
+            let rect = row.response.rect.shrink(1.);
+            ui.painter().vline(
+                rect.left() + 1.,
+                rect.y_range().shrink(2.),
+                egui::Stroke::new(2., theme::ACCENT),
+            );
+        }
         let mut select_rect = row.response.rect;
         select_rect.min.x = row.inner;
         let response = ui.interact(
@@ -367,6 +375,14 @@ impl Controls {
         );
         response
             .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                row.response.rect,
+                theme::RADIUS,
+                egui::Stroke::new(1., theme::TEXT),
+                egui::StrokeKind::Inside,
+            );
+        }
         if response.clicked() && !selected {
             self.action(UiAction::Request(CommandRequest::SelectLayer { node }));
         }
@@ -378,8 +394,14 @@ impl Controls {
             let settings = &mut self.inspectors.clone;
             ui.horizontal(|ui| {
                 ui.label(label("clone-mode"));
-                ui.selectable_value(&mut settings.mode, CloneMode::Clone, label("mode-clone"));
-                ui.selectable_value(&mut settings.mode, CloneMode::Heal, label("mode-heal"));
+                for (mode, key) in [
+                    (CloneMode::Clone, "mode-clone"),
+                    (CloneMode::Heal, "mode-heal"),
+                ] {
+                    if theme::segment(ui, settings.mode == mode, label(key)).clicked() {
+                        settings.mode = mode;
+                    }
+                }
             });
             if ui
                 .checkbox(&mut settings.aligned, label("clone-aligned"))
@@ -420,7 +442,7 @@ impl Controls {
         if matches!(tool, Some(PaintTool::Eraser | PaintTool::Clone)) {
             return;
         }
-        ui.separator();
+        theme::separator(ui);
         ui.label(label("paint-channels"));
         let paint = &mut self.inspectors.paint;
         ui.horizontal(|ui| {

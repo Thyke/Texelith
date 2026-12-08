@@ -2,7 +2,7 @@
 //! Geometry uses stack arrays; no font, image decoding or per-frame icon allocation.
 use egui::{Color32, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
-pub const AMBER: Color32 = Color32::from_rgb(245, 165, 36);
+use crate::theme as tokens;
 
 pub(crate) fn logo(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(26., 30.), Sense::hover());
@@ -18,7 +18,7 @@ pub(crate) fn logo(ui: &mut Ui) {
     .map(|p| center + Vec2::from(p));
     ui.painter().add(egui::Shape::convex_polygon(
         points.to_vec(),
-        AMBER,
+        tokens::TEXT,
         Stroke::NONE,
     ));
     for point in [points[0], points[2], points[4]] {
@@ -63,15 +63,22 @@ pub(crate) fn button(
     show_label: bool,
     active: bool,
 ) -> Response {
-    sized_button(ui, icon, label, show_label, active, 30.)
+    sized_button(ui, icon, label, show_label, active, ButtonSize::Normal)
 }
 
 pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool) -> Response {
-    sized_button(ui, icon, label, false, active, 22.)
+    sized_button(ui, icon, label, false, active, ButtonSize::Small)
 }
 
 pub(crate) fn tool_button(ui: &mut Ui, icon: Icon, label: &str, active: bool) -> Response {
-    sized_button(ui, icon, label, false, active, 44.)
+    sized_button(ui, icon, label, false, active, ButtonSize::Tool)
+}
+
+#[derive(Clone, Copy)]
+enum ButtonSize {
+    Small,
+    Normal,
+    Tool,
 }
 
 fn sized_button(
@@ -80,62 +87,111 @@ fn sized_button(
     label: &str,
     show_label: bool,
     active: bool,
-    size: f32,
+    kind: ButtonSize,
 ) -> Response {
+    let size = match kind {
+        ButtonSize::Small => 22.,
+        ButtonSize::Normal => 30.,
+        ButtonSize::Tool => 44.,
+    };
     let galley = show_label.then(|| {
         ui.painter().layout_no_wrap(
             label.to_owned(),
-            egui::FontId::proportional(13.0),
+            if active {
+                tokens::semibold(ui, tokens::BODY)
+            } else {
+                egui::FontId::proportional(tokens::BODY)
+            },
             ui.visuals().text_color(),
         )
     });
-    let width = size + galley.as_ref().map_or(0.0, |g| g.size().x + 4.0);
+    let width = size + galley.as_ref().map_or(0.0, |g| g.size().x + tokens::XS);
     let (rect, response) = ui.allocate_exact_size(vec2(width, size), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
-    let visuals = ui.style().interact_selectable(&response, active);
-    let selected_tool = active && size >= 44.;
+    let visuals = ui.style().interact(&response);
+    let rail = matches!(kind, ButtonSize::Tool);
+    let selected_tool = active && rail;
+    let fill = if selected_tool {
+        tokens::ACCENT
+    } else if active {
+        tokens::HOVER
+    } else if response.hovered() || response.has_focus() {
+        visuals.bg_fill
+    } else {
+        tokens::PANEL
+    };
     ui.painter().rect(
         rect,
-        6,
-        if selected_tool {
-            AMBER
-        } else {
-            visuals.bg_fill
-        },
+        tokens::RADIUS,
+        fill,
         visuals.bg_stroke,
         egui::StrokeKind::Inside,
     );
     if response.has_focus() {
-        ui.painter()
-            .rect_stroke(rect, 6, Stroke::new(1.5, AMBER), egui::StrokeKind::Inside);
-    }
-    let scale = if size >= 44. { 1.5 } else { 1. };
-    let origin = rect.min + Vec2::splat((size - 16. * scale) / 2.);
-    let stroke = Stroke::new(
-        1.5,
-        if selected_tool {
-            Color32::BLACK
-        } else if active {
-            AMBER
-        } else {
-            visuals.fg_stroke.color
-        },
-    );
-    let line = |a: [f32; 2], b: [f32; 2]| {
-        ui.painter().line_segment(
-            [
-                origin + Vec2::from(a) * scale,
-                origin + Vec2::from(b) * scale,
-            ],
-            stroke,
+        ui.painter().rect_stroke(
+            rect,
+            tokens::RADIUS,
+            Stroke::new(1.5, tokens::TEXT),
+            egui::StrokeKind::Inside,
         );
+    }
+    let color = if selected_tool {
+        tokens::ON_ACCENT
+    } else if !active && matches!(icon, Icon::Eye) {
+        tokens::SECONDARY
+    } else {
+        visuals.fg_stroke.color
+    };
+    let icon_size = if rail {
+        tokens::TOOL_ICON
+    } else {
+        tokens::ICON
+    };
+    let center = rect.min + Vec2::splat(size / 2.);
+    paint_icon(ui, icon, center, icon_size, color);
+    if matches!(icon, Icon::Eye) && !active {
+        let half = tokens::ICON / 2.;
+        ui.painter().line_segment(
+            [center + vec2(-half, half), center + vec2(half, -half)],
+            Stroke::new(tokens::ICON_STROKE, color),
+        );
+    }
+    if let Some(galley) = galley {
+        ui.painter().galley(
+            pos2(rect.left() + size, rect.center().y - galley.size().y / 2.),
+            galley,
+            color,
+        );
+    }
+    response
+        .on_hover_text(label)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub(crate) fn paint_icon(ui: &Ui, icon: Icon, center: egui::Pos2, size: f32, color: Color32) {
+    let scale = size / tokens::ICON;
+    let origin = center - Vec2::splat(size / 2.);
+    let point = |xy: [f32; 2]| origin + Vec2::from(xy) * scale;
+    let stroke = Stroke::new(tokens::ICON_STROKE, color);
+    let line = |a, b| {
+        let ends = [point(a), point(b)];
+        ui.painter().line_segment(ends, stroke);
+        for end in ends {
+            ui.painter().circle_filled(end, stroke.width / 2., color);
+        }
+    };
+    let curve = |points: [[f32; 2]; 4]| {
+        ui.painter()
+            .add(egui::epaint::CubicBezierShape::from_points_stroke(
+                points.map(point),
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
     };
     let box_at = |a: [f32; 2], b: [f32; 2]| {
         ui.painter().rect_stroke(
-            egui::Rect::from_min_max(
-                origin + Vec2::from(a) * scale,
-                origin + Vec2::from(b) * scale,
-            ),
+            egui::Rect::from_min_max(point(a), point(b)),
             2,
             stroke,
             egui::StrokeKind::Inside,
@@ -148,7 +204,7 @@ fn sized_button(
             line([6., 8.], [10., 12.]);
             line([10., 12.], [14., 7.]);
             ui.painter()
-                .circle_filled(origin + vec2(5., 5.), 1.5, stroke.color);
+                .circle_filled(point([5., 5.]), 1.5 * scale, stroke.color);
         }
         Icon::Folder => {
             box_at([0., 4.], [16., 15.]);
@@ -172,7 +228,7 @@ fn sized_button(
         }
         Icon::ZoomIn | Icon::ZoomOut | Icon::Search => {
             ui.painter()
-                .circle_stroke(origin + vec2(6., 6.), 5., stroke);
+                .circle_stroke(point([6., 6.]), 5. * scale, stroke);
             line([10., 10.], [16., 16.]);
             if !matches!(icon, Icon::Search) {
                 line([3., 6.], [9., 6.]);
@@ -183,28 +239,26 @@ fn sized_button(
         }
         Icon::Settings | Icon::Orbit => {
             ui.painter()
-                .circle_stroke(origin + vec2(8., 8.), 6., stroke);
+                .circle_stroke(point([8., 8.]), 6. * scale, stroke);
             if matches!(icon, Icon::Settings) {
                 ui.painter()
-                    .circle_stroke(origin + vec2(8., 8.), 2., stroke);
+                    .circle_stroke(point([8., 8.]), 2. * scale, stroke);
             } else {
                 line([2., 2.], [2., 7.]);
                 line([2., 2.], [7., 2.]);
             }
         }
         Icon::Eye => {
-            line([0., 8.], [5., 3.]);
-            line([5., 3.], [11., 3.]);
-            line([11., 3.], [16., 8.]);
-            line([16., 8.], [11., 13.]);
-            line([11., 13.], [5., 13.]);
-            line([5., 13.], [0., 8.]);
+            for y in [0., 16.] {
+                curve([[0., 8.], [5., y], [11., y], [16., 8.]]);
+            }
             ui.painter()
-                .circle_stroke(origin + vec2(8., 8.), 2.5, stroke);
+                .circle_stroke(point([8., 8.]), 2.5 * scale, stroke);
         }
         Icon::Lock => {
             box_at([2., 7.], [14., 16.]);
-            box_at([5., 0.], [11., 10.]);
+            curve([[4., 7.], [4., -1.], [12., -1.], [12., 7.]]);
+            line([8., 10.], [8., 12.]);
         }
         Icon::Pan => {
             for (a, b) in [
@@ -249,16 +303,15 @@ fn sized_button(
             line([6., 10.], [14., 1.]);
             line([8., 12.], [16., 3.]);
             line([14., 1.], [16., 3.]);
-            line([6., 10.], [2., 12.]);
-            line([2., 12.], [0., 16.]);
-            line([0., 16.], [6., 15.]);
-            line([6., 15.], [8., 12.]);
+            line([6., 10.], [8., 12.]);
+            curve([[6., 10.], [2., 9.], [3., 14.], [0., 15.]]);
+            curve([[0., 15.], [3., 16.], [7., 16.], [8., 12.]]);
         }
         Icon::Clone => {
             box_at([1., 12.], [15., 16.]);
-            box_at([5., 1.], [11., 8.]);
-            line([6., 8.], [4., 12.]);
-            line([10., 8.], [12., 12.]);
+            curve([[6., 7.], [1., -1.], [15., -1.], [10., 7.]]);
+            curve([[6., 7.], [7., 8.], [6., 10.], [5., 12.]]);
+            curve([[10., 7.], [9., 8.], [10., 10.], [11., 12.]]);
         }
         Icon::Eraser => {
             for (a, b) in [
@@ -273,7 +326,7 @@ fn sized_button(
         }
         Icon::Light => {
             ui.painter()
-                .circle_stroke(origin + vec2(8., 8.), 4., stroke);
+                .circle_stroke(point([8., 8.]), 4. * scale, stroke);
             for (a, b) in [
                 ([8., 0.], [8., 2.]),
                 ([8., 14.], [8., 16.]),
@@ -301,52 +354,14 @@ fn sized_button(
         Icon::More => {
             for y in [2., 8., 14.] {
                 ui.painter()
-                    .circle_filled(origin + vec2(8., y), 1.2, stroke.color);
+                    .circle_filled(point([8., y]), 1.2 * scale, stroke.color);
             }
         }
     }
-    if let Some(galley) = galley {
-        ui.painter().galley(
-            pos2(rect.left() + 28., rect.center().y - galley.size().y / 2.),
-            galley,
-            visuals.fg_stroke.color,
-        );
-    }
-    response
-        .on_hover_text(label)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub(crate) fn theme(ctx: &egui::Context) {
-    ctx.set_theme(egui::Theme::Dark);
-    ctx.style_mut_of(egui::Theme::Dark, |style| {
-        style.spacing.item_spacing = vec2(8., 8.);
-        style.spacing.button_padding = vec2(10., 6.);
-        style.spacing.interact_size.y = 28.;
-        style.visuals = egui::Visuals::dark();
-        style.visuals.panel_fill = Color32::from_rgb(31, 32, 33);
-        style.visuals.window_fill = Color32::from_rgb(36, 37, 38);
-        style.visuals.extreme_bg_color = Color32::from_rgb(22, 23, 24);
-        style.visuals.faint_bg_color = Color32::from_rgb(42, 43, 44);
-        style.visuals.selection.bg_fill = Color32::from_rgb(87, 64, 27);
-        style.visuals.selection.stroke = Stroke::new(1., AMBER);
-        style.visuals.weak_text_color = Some(Color32::from_gray(184));
-        for widget in [
-            &mut style.visuals.widgets.inactive,
-            &mut style.visuals.widgets.hovered,
-            &mut style.visuals.widgets.active,
-            &mut style.visuals.widgets.noninteractive,
-            &mut style.visuals.widgets.open,
-        ] {
-            widget.corner_radius = 6.into();
-            widget.fg_stroke.color = Color32::from_gray(237);
-        }
-        style.visuals.widgets.hovered.fg_stroke.color = Color32::from_gray(245);
-        style.visuals.widgets.active.fg_stroke.color = Color32::WHITE;
-        // Keep pressed controls dark enough for near-white text. Amber remains
-        // the selection stroke and the explicitly dark-text Export action.
-        style.visuals.widgets.active.bg_fill = Color32::from_rgb(87, 64, 27);
-    });
+    tokens::apply(ctx);
 }
 
 #[cfg(test)]

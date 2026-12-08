@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme;
 
 impl Controls {
     pub(crate) fn project_batch_header(&mut self, root: &mut egui::Ui) {
@@ -6,11 +7,11 @@ impl Controls {
         use crate::workspace::{labels::text as label, studio};
         egui::Panel::top("project-batch-header").show(root, |ui| {
             let header = ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 18.;
+                ui.spacing_mut().item_spacing.x = theme::LG;
                 studio::logo(ui);
-                ui.label(egui::RichText::new("Texelith").size(24.).strong());
+                ui.label(egui::RichText::new("Texelith").font(theme::semibold(ui, theme::TITLE)));
                 if ui.available_width() > 700. {
-                    ui.separator();
+                    theme::separator(ui);
                     ui.label(label("studio-subtitle"));
                 }
                 egui::MenuBar::new().ui(ui, |ui| {
@@ -38,7 +39,7 @@ impl Controls {
                                 ui.close();
                             }
                         }
-                        ui.separator();
+                        theme::separator(ui);
                         if ui
                             .add_enabled(
                                 self.session.snapshot().is_some() && !self.export_busy(),
@@ -185,7 +186,7 @@ impl Controls {
                                             ""
                                         }
                                     ))
-                                    .strong(),
+                                    .font(theme::semibold(ui, theme::BODY)),
                                 );
                                 if ui
                                     .add_enabled(
@@ -203,11 +204,6 @@ impl Controls {
                             });
                         });
                     self.workspace.layout.document_tab = Some(tab.response.rect);
-                    ui.painter().hline(
-                        tab.response.rect.x_range(),
-                        tab.response.rect.bottom(),
-                        egui::Stroke::new(2., studio::AMBER),
-                    );
                     if ui
                         .button("+")
                         .on_hover_text(crate::input_locale::labels::text("native-open-image"))

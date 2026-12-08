@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme;
 use crate::{export_jobs::*, input_locale::labels::text};
 use texelith_core::{BuiltinExportPresets, ChannelSource, ExportPresetTable, SizePolicy};
 
@@ -148,7 +149,7 @@ impl Controls {
         let previous_preset = self.export_options.preset.clone();
         egui::Grid::new("export-fields")
             .num_columns(2)
-            .spacing([8., 6.])
+            .spacing([theme::SM, theme::XS])
             .show(ui, |ui| {
                 ui.label(label("engine-preset"));
                 egui::ComboBox::from_id_salt("export-preset")
@@ -226,13 +227,13 @@ impl Controls {
             }
             self.workspace.export_maps = None;
         }
-        ui.add_space(2.);
+        ui.add_space(theme::XS);
         ui.label(label("maps-to-export"));
         let mut maps = self.selected_export_maps();
         let mut changed = false;
         egui::Grid::new("export-map-selection")
             .num_columns(3)
-            .spacing([8., 3.])
+            .spacing([theme::SM, theme::XS])
             .show(ui, |ui| {
                 for (i, map) in crate::material_ui::MAPS.into_iter().enumerate() {
                     let mut checked = maps.contains(&map);
@@ -260,7 +261,7 @@ impl Controls {
         if changed {
             self.workspace.export_maps = Some(maps);
         }
-        ui.add_space(4.);
+        ui.add_space(theme::XS);
         self.primary_export_button(ui);
         let mut options_open =
             self.workspace.export_options_open || self.focus == Some(CommandId::SavePng);
@@ -328,7 +329,7 @@ impl Controls {
             }
         }
         if !self.export_feedback.is_empty() {
-            ui.colored_label(egui::Color32::LIGHT_RED, &self.export_feedback)
+            ui.colored_label(ui.visuals().error_fg_color, &self.export_feedback)
                 .on_hover_text(&self.native_files.export_detail);
         }
         self.show_packing_editor(ui.ctx());
@@ -337,42 +338,10 @@ impl Controls {
     pub(crate) fn primary_export_button(&mut self, ui: &mut egui::Ui) {
         use crate::workspace::labels::text as label;
         let has_material = self.session.snapshot().is_some();
-        let export = ui.add_enabled(
-            has_material && !self.export_busy,
-            egui::Button::new((
-                egui::Atom::grow(),
-                egui::RichText::new(label("export-action"))
-                    .size(20.)
-                    .strong()
-                    .color(egui::Color32::BLACK),
-                egui::Atom::grow(),
-            ))
-            .fill(crate::workspace::studio::AMBER)
-            .min_size(egui::vec2(ui.available_width(), 42.)),
-        );
-        if has_material && !self.export_busy {
-            let title_width = ui
-                .painter()
-                .layout_no_wrap(
-                    label("export-action"),
-                    egui::FontId::proportional(20.),
-                    egui::Color32::BLACK,
-                )
-                .size()
-                .x;
-            let p = export.rect.center() - egui::vec2(title_width * 0.5 + 20., 0.);
-            let stroke = egui::Stroke::new(1.6, egui::Color32::BLACK);
-            for (a, b) in [
-                (egui::vec2(0., 7.), egui::vec2(0., -8.)),
-                (egui::vec2(0., -8.), egui::vec2(-5., -3.)),
-                (egui::vec2(0., -8.), egui::vec2(5., -3.)),
-                (egui::vec2(-8., 3.), egui::vec2(-8., 10.)),
-                (egui::vec2(-8., 10.), egui::vec2(8., 10.)),
-                (egui::vec2(8., 10.), egui::vec2(8., 3.)),
-            ] {
-                ui.painter().line_segment([p + a, p + b], stroke);
-            }
-        }
+        let enabled = has_material && !self.export_busy;
+        let title = label("export-action");
+        let export =
+            theme::primary_button(ui, title, enabled, crate::workspace::studio::Icon::Export);
         self.workspace.layout.export_material = Some(export.rect);
         if export.clicked() {
             self.confirm_material_export();
@@ -479,7 +448,7 @@ impl Controls {
                     });
                 }
                 Err(error) => {
-                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                    ui.colored_label(ui.visuals().error_fg_color, error);
                 }
             }
         }

@@ -1,8 +1,9 @@
 //! Fixed label, elastic slider and fixed numeric field shared by inspector sections.
+use crate::theme;
 use std::ops::RangeInclusive;
 
 fn numeric(ui: &mut egui::Ui, value: egui::DragValue<'_>) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(56., 24.), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(56., theme::XL), egui::Sense::hover());
     // add_sized is only a size hint to DragValue's button. Isolate its allocation
     // and clip long numbers in both button and text-edit mode instead of growing the row.
     let mut child = ui.new_child(
@@ -11,7 +12,7 @@ fn numeric(ui: &mut egui::Ui, value: egui::DragValue<'_>) -> egui::Response {
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     child.shrink_clip_rect(rect);
-    child.spacing_mut().button_padding.x = 4.;
+    child.spacing_mut().button_padding.x = theme::XS;
     let mut response = child.add(value.min_size(rect.size()).clip_text(true));
     response.rect = rect;
     response.interact_rect = response.interact_rect.intersect(rect);
@@ -20,14 +21,13 @@ fn numeric(ui: &mut egui::Ui, value: egui::DragValue<'_>) -> egui::Response {
 
 fn row(ui: &mut egui::Ui, label: &str, content: impl FnOnce(&mut egui::Ui, f32)) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.;
+        ui.spacing_mut().item_spacing.x = theme::XS;
         let width = ui.available_width();
         let label_width = (width * 0.32).min(96.);
-        ui.add_sized([label_width, 24.], egui::Label::new(label).truncate())
+        ui.add_sized([label_width, theme::XL], egui::Label::new(label).truncate())
             .on_hover_text(label);
-        ui.visuals_mut().selection.bg_fill = crate::workspace::studio::AMBER;
-        ui.visuals_mut().slider_trailing_fill = true;
-        content(ui, (width - label_width - 56. - 12.).max(20.));
+
+        content(ui, (width - label_width - 56. - 2. * theme::XS).max(20.));
     });
 }
 
@@ -63,18 +63,16 @@ pub(crate) fn float_range(
 /// Paint channel values share the inspector editor with a toggle in its label column.
 pub(crate) fn channel_float(ui: &mut egui::Ui, label: &str, enabled: &mut bool, value: &mut f32) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.;
+        ui.spacing_mut().item_spacing.x = theme::XS;
         let width = ui.available_width();
         let label_width = (width * 0.38).min(112.);
         let name = egui::RichText::new(label);
         let name = if *enabled { name } else { name.weak() };
-        ui.add_sized([label_width, 24.], egui::Checkbox::new(enabled, name));
+        ui.add_sized([label_width, theme::XL], egui::Checkbox::new(enabled, name));
         ui.add_enabled_ui(*enabled, |ui| {
-            ui.visuals_mut().selection.bg_fill = crate::workspace::studio::AMBER;
-            ui.visuals_mut().slider_trailing_fill = true;
             float_fields(
                 ui,
-                (width - label_width - 68.).max(20.),
+                (width - label_width - 56. - 2. * theme::XS).max(20.),
                 value,
                 0.0..=1.0,
                 0.0..=1.0,
@@ -93,14 +91,13 @@ fn float_fields(
     responses: &mut Vec<egui::Response>,
 ) {
     ui.spacing_mut().slider_width = width;
-    responses.push(
-        ui.add(
-            egui::Slider::new(value, slider_range.clone())
-                .show_value(false)
-                .clamping(egui::SliderClamping::Never)
-                .logarithmic(*range.start() >= 0. && *slider_range.end() > 100.),
-        ),
-    );
+    responses.push(theme::slider(
+        ui,
+        egui::Slider::new(value, slider_range.clone())
+            .show_value(false)
+            .clamping(egui::SliderClamping::Never)
+            .logarithmic(*range.start() >= 0. && *slider_range.end() > 100.),
+    ));
     responses.push(numeric(
         ui,
         egui::DragValue::new(value)
@@ -130,13 +127,12 @@ pub(crate) fn uint_with_slider(
 ) {
     row(ui, label, |ui, width| {
         ui.spacing_mut().slider_width = width;
-        responses.push(
-            ui.add(
-                egui::Slider::new(value, range.clone())
-                    .show_value(false)
-                    .logarithmic(logarithmic),
-            ),
-        );
+        responses.push(theme::slider(
+            ui,
+            egui::Slider::new(value, range.clone())
+                .show_value(false)
+                .logarithmic(logarithmic),
+        ));
         responses.push(numeric(
             ui,
             egui::DragValue::new(value).range(range).fixed_decimals(0),
@@ -161,7 +157,8 @@ pub(crate) fn normal_strength(
             0.55 + (displayed - 1.) * 0.45 / 4.
         };
         ui.spacing_mut().slider_width = width;
-        let slider = ui.add(
+        let slider = theme::slider(
+            ui,
             egui::Slider::new(&mut position, 0.0..=1.0)
                 .show_value(false)
                 .clamping(egui::SliderClamping::Never),

@@ -340,12 +340,12 @@ impl Controls {
             painter.add(egui::epaint::EllipseShape::stroke(
                 pos,
                 radii,
-                egui::Stroke::new(1.5, egui::Color32::WHITE),
+                egui::Stroke::new(1.5, crate::theme::TEXT),
             ));
             painter.add(egui::epaint::EllipseShape::stroke(
                 pos,
                 radii * self.inspectors.brush.hardness,
-                egui::Stroke::new(1.0, egui::Color32::BLACK),
+                egui::Stroke::new(1.0, crate::theme::BACKGROUND),
             ));
             if pressed && response.hovered() {
                 self.paint_at(uv, PaintPhase::Begin);
@@ -359,7 +359,7 @@ impl Controls {
         if cloning && let Some([u, v]) = self.inspectors.clone.marker(uv) {
             let center = rect.min + egui::vec2(u, v) * rect.size();
             let painter = ui.painter().with_clip_rect(rect);
-            for (width, color) in [(3., egui::Color32::BLACK), (1., egui::Color32::WHITE)] {
+            for (width, color) in [(3., crate::theme::BACKGROUND), (1., crate::theme::TEXT)] {
                 for arm in [egui::vec2(5., 0.), egui::vec2(0., 5.)] {
                     painter.line_segment(
                         [center - arm, center + arm],
