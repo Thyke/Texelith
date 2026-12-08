@@ -1,5 +1,10 @@
 //! Native Layer Studio matrix. Run once empty and once with --input.
-use crate::{command_adapter::UiAction, controls::Controls, material_ui::snapshots::Captures};
+use crate::{
+    command_adapter::UiAction,
+    controls::Controls,
+    inspectors::{PaintPhase, PaintSettings},
+    material_ui::snapshots::Captures,
+};
 use std::time::{Duration, Instant};
 use texelith_core::*;
 
@@ -167,6 +172,9 @@ impl Driver {
                 }
                 if paint {
                     c.add_paint_layer();
+                    if config.readme_snapshots {
+                        paint_moss(c);
+                    }
                 } else if state >= 11 && !review {
                     c.action(UiAction::Request(CommandRequest::ConfigureMaterial {
                         seamless: matches!(state, 12 | 14),
@@ -183,7 +191,9 @@ impl Driver {
                     }));
                 }
                 c.action(UiAction::Request(CommandRequest::SelectMap {
-                    map: if review {
+                    map: if review && paint {
+                        MapKind::Albedo
+                    } else if review {
                         MapKind::Normal
                     } else if state >= 11 {
                         MapKind::Albedo
@@ -223,4 +233,26 @@ impl Driver {
         }
         false
     }
+}
+
+fn paint_moss(c: &mut Controls) {
+    c.inspectors.paint = PaintSettings {
+        color: [0x5a, 0x7d, 0x2a].map(egui::ecolor::linear_f32_from_gamma_u8),
+        hex: "#5a7d2a".into(),
+        color_on: true,
+        ..Default::default()
+    };
+    c.set_brush(Brush {
+        radius: 0.085,
+        hardness: 0.25,
+        opacity: 0.72,
+        mode: MaskMode::Replace,
+    })
+    .expect("gallery brush settings are valid");
+
+    c.paint_at([0.32, 0.34], PaintPhase::Begin);
+    for uv in [[0.39, 0.30], [0.46, 0.29], [0.53, 0.31], [0.59, 0.36]] {
+        c.paint_at(uv, PaintPhase::Append);
+    }
+    c.paint_at([0.59, 0.36], PaintPhase::End);
 }

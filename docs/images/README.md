@@ -1,6 +1,6 @@
 # README gallery
 
-The gallery uses Texelith's own `--ui-snapshot --readme-snapshots` mode at **1920×1080, scale 1.0**. Full screenshots retain every captured pixel; composite labels are drawn at native size. Texture and viewport crops are reduced for the composites; captured UI text is never resized. PNG encoding is lossless RGB: no palette quantization or resized UI text.
+The gallery uses Texelith's own `--ui-snapshot --readme-snapshots` mode at **1920×1080, scale 1.0**. The hero screenshot and captured interface panels retain their native resolution. The composites resize texture and viewport crops and draw their Segoe UI labels at output size. All files use lossless RGB PNG encoding.
 
 ## Sources
 
@@ -21,12 +21,16 @@ On Windows, with the repository Rust toolchain and Python with Pillow available,
 powershell -ExecutionPolicy Bypass -File scripts/readme-images.ps1
 ```
 
-The script builds the app, runs four sequential self-capturing sessions and assembles the five gallery images. No foreground screenshot tool is required. Raw captures and GPU validation reports stay under git-ignored `target-evidence/T-168/`. To assemble again from those captures:
+The script builds the app, runs four sequential self-capturing sessions, checks their validation reports and assembles the six gallery images. Raw captures and reports stay under git-ignored `target-evidence/readme-gallery/`. You can assemble again from those captures with `-SkipCapture`.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/readme-images.ps1 -SkipCapture
 ```
 
-All four materials use the same Preview ball, camera, exposure and procedural sky. The rusty metal selects neutral gray with metallic color `[0.4, 0.4, 0.4]`, radius `0.12` and threshold `0.45`, subtracting the empty painted mask, and normal strength `0.3`; other material controls use their defaults. The seam comparison shows unobscured wood albedo tiled 3×3 before and after the default offset blend, with small diagnostic heatmap insets. Both views come from the app: `tiled-before` / `tiled-after` capture albedo, and `seams-before` / `seams-after` capture the heatmap. No color or brightness adjustment is applied. Export uses the Unreal preset and the neutral example path `C:\Textures\Texelith`.
+- `hero.png` uses the full brick `workspace-generate` capture in Split view. `export.png` crops the workspace tabs, 3D pane and Export panel from the brick `workspace-export` capture at native scale. The panel shows the Unreal preset and the example path `C:\Textures\Texelith`.
+- `maps.png` crops the center of the rock wall's seven individual 2D map captures, clear of the floating controls.
+- `materials.png` crops the Preview ball and surrounding sky from each `3d` capture. The camera, exposure and procedural sky match across inputs. Rusty metal uses metallic color `[0.4, 0.4, 0.4]`, radius `0.12` and threshold `0.45`, subtracts the empty painted mask, and uses normal strength `0.3`.
+- `seamless.png` crops the wood albedo tiled 3×3 from `tiled-before` and `tiled-after` and the centered heatmap from `seams-before` and `seams-after`. The before and after captures use matching crop bounds around the joins, with the default offset blend enabled for the after captures.
+- `paint.png` uses the brick `workspace-paint` capture. The driver adds a layer and uses the Brush tool to apply one soft moss-green Color stroke at fixed UVs. The composite keeps the captured title bar, tool options and layer controls at native size and crops the 2D albedo and 3D preview.
 
 The assembly script checks every source capture is 1920×1080 and rejects any PNG over 900,000 bytes or a gallery total over 5,000,000 bytes. It does not fetch textures, create exports or publish files.

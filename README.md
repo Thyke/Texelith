@@ -15,14 +15,20 @@
   <a href="ROADMAP.md">Roadmap</a>
 </p>
 
-![Texelith at native 1920×1080: red brick normal map beside a lit 3D Preview ball, with map controls and Unreal export](docs/images/hero.png)
+![Texelith Generate mode in Split view, with the red brick normal map, a lit 3D preview, and floating viewport controls](docs/images/hero.png)
+
+*Generate mode puts the map and lit material side by side, with workspace tabs in the title bar and map controls in the viewport.*
 
 ## Why Texelith
 
 - **One photo, seven maps.** Generate albedo, height, normal, ambient occlusion, roughness, metallic and edge maps.
 - **See every adjustment.** Inspect maps in 2D and the material in 3D, with a split view and procedural sky or HDRI lighting.
 - **Check the repeat.** Make textures seamless, preview tiling and inspect edge mismatch with a seam heatmap.
-- **Go straight to your engine.** Export with Unreal, Unity and Godot presets; save projects or process images in batches.
+- **Paint in layers.** Brush in color, roughness, metallic and height, erase strokes, and combine layers with blend modes.
+- **Retouch across maps.** Clone material detail from a sampled source or use Heal to blend it into the destination.
+- **Go straight to your engine.** Export with Unreal, Unity and Godot presets, save projects or process images in batches.
+
+**Workflow** · Generate and tune maps, use Tile to check the repeat, retouch in Paint, and assemble your texture set in Export.
 
 ## From source to surface
 
@@ -36,7 +42,11 @@
 
 ![Wood albedo tiled 3×3 before and after Make Seamless, with small seam heatmap insets](docs/images/seamless.png)
 
-*Compare the actual albedo: visible vertical joins blend away with Make Seamless. Small heatmap insets show edge mismatch; offset blending changes the pattern.*
+*Make Seamless blends the visible vertical joins. The heatmap insets show edge mismatch, and offset blending changes the pattern.*
+
+![Paint mode with a moss-green brush stroke on red brick in the 2D albedo and 3D previews, alongside the layer controls](docs/images/paint.png)
+
+*A soft Color stroke on its own paint layer appears in the albedo and on the lit material.*
 
 ![Unreal export preset with neutral output folder, material name, map selection and Export button](docs/images/export.png)
 
@@ -45,11 +55,22 @@
 ## Quick start
 
 1. Download the latest Windows build from [Releases](https://github.com/Thyke/Texelith/releases), unzip it and run `Texelith.exe`.
-2. Open a texture photo, select a map and adjust its controls while inspecting the 2D or 3D preview.
-3. Use **Make Seamless**, check a **3×3** repeat and enable **Seam heatmap** to inspect the edges.
-4. Choose an export preset, folder and material name, select your maps and click **Export**.
+2. Open a texture photo. In **Generate**, pick a map and switch between **2D**, **3D** and **Split** to inspect your changes.
+3. In **Tile**, use **Make Seamless**, check a **3×3** repeat and enable **Seam heatmap** to inspect the edges.
+4. In **Paint**, add a layer, choose the channels to paint and brush on the 2D map. With Clone/Heal selected, use **Alt+click** to sample a source.
+5. In **Export**, choose a preset, folder, material name and maps, then click **Export** in the title bar.
+
+- **Ctrl+K** opens the command palette.
+- **B**, **E** and **S** select Brush, Eraser and Clone/Heal.
+- **`[`** and **`]`** decrease and increase brush size. Hold **Shift** to adjust hardness. These shortcuts use the physical key positions, including on non-US layouts.
+- **Tab** hides or restores the UI.
 
 Requires Windows 10 or later and a GPU with DirectX 12 or Vulkan support. Linux and macOS builds are experimental.
+
+## Pre-release notes
+
+- The Windows build is unsigned. If SmartScreen appears, choose **More info → Run anyway**.
+- This release opens older projects. Projects saved with paint layers require this release or newer.
 
 ## Build from source
 
@@ -63,7 +84,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development and verification commands
 
 ## What's next
 
-Phase 2 plans layer stacks, painting, clone/heal tools and decals. See the [roadmap](ROADMAP.md) for completed work and future ideas.
+The remaining Phase 2 plans include decals, painting directly in 3D, normal editing and AI layers. See the [roadmap](ROADMAP.md) for completed work and future ideas.
 
 ## AI-assisted development
 
