@@ -33,6 +33,7 @@ mod readme_tests {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
+    pub studio_resize_smoke: bool,
     pub readme_snapshots: bool,
     pub studio_snapshots: bool,
     pub studio_snapshot_size: Option<[u32; 2]>,
@@ -73,6 +74,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            studio_resize_smoke: false,
             readme_snapshots: false,
             studio_snapshots: false,
             studio_snapshot_size: None,
@@ -208,6 +210,7 @@ impl Config {
                         Some(args.next().ok_or("missing --ui-snapshot directory")?.into())
                 }
                 "--studio-snapshots" => config.studio_snapshots = true,
+                "--studio-resize-smoke" => config.studio_resize_smoke = true,
                 "--readme-snapshots" => {
                     config.readme_snapshots = true;
                     config.studio_snapshots = true;
@@ -260,6 +263,9 @@ impl Config {
             config.backend = backend;
         }
         config.backends()?;
+        if config.studio_resize_smoke && !config.readme_snapshots {
+            return Err("--studio-resize-smoke requires --readme-snapshots".into());
+        }
         if config.readme_snapshots
             && (config.input.is_none()
                 || config.ui_snapshot.is_none()
