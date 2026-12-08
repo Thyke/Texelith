@@ -1,34 +1,98 @@
 use super::*;
 use crate::inspectors::{PaintPhase, PaintTool, PickRequest, source_uv};
-use texelith_core::{Brush, BrushSample, MaterialNodeParams, PaintValues, StrokeId};
+use crate::workspace::{labels, layers};
+use texelith_core::{Brush, BrushSample, MaterialNodeParams, PaintValues, StrokeId, WorkspaceMode};
 impl Controls {
     pub fn set_brush_enabled(&mut self, enabled: bool) {
         self.set_paint_tool(enabled.then_some(PaintTool::Brush));
     }
     pub(crate) fn active_paint_tool(&self) -> Option<PaintTool> {
-        self.inspectors.paint_tool.filter(|tool| {
-            *tool == PaintTool::Brush || self.session.view_state().selected_layer.is_some()
-        })
+        self.inspectors
+            .paint_tool
+            .filter(|tool| self.paint_tool_enabled(*tool))
     }
     pub(crate) fn paint_tool_enabled(&self, tool: PaintTool) -> bool {
+        if self.session.view_state().workspace != WorkspaceMode::Paint {
+            return false;
+        }
         let has_layer = self.session.view_state().selected_layer.is_some();
         match tool {
             PaintTool::Eraser | PaintTool::Clone => has_layer,
-            PaintTool::Brush => {
-                self.active_paint_tool() == Some(PaintTool::Brush)
-                    || has_layer
-                    || self.session.snapshot().is_some_and(|s| {
-                        s.graph
-                            .material_outputs()
-                            .is_some_and(|maps| maps.contains_key(&MapKind::Mask))
-                    })
+            // Entering Paint already requires an open document.
+            PaintTool::Brush => true,
+        }
+    }
+
+    pub(crate) fn select_paint_tool_shortcut(&mut self, tool: PaintTool) {
+        if self.session.view_state().selected_layer.is_none() {
+            let hint = match tool {
+                PaintTool::Eraser => Some("eraser-needs-paint-layer"),
+                PaintTool::Clone => Some("clone-needs-paint-layer"),
+                PaintTool::Brush => None,
+            };
+            if let Some(hint) = hint {
+                self.message = labels::text(hint);
+                return;
+            }
+        }
+        let history = self.session.history();
+        if self.session.snapshot().is_none()
+            || history.active_gesture.is_some()
+            || history.active_stroke.is_some()
+        {
+            return;
+        }
+        if self.session.view_state().workspace != WorkspaceMode::Paint {
+            self.action(UiAction::Request(CommandRequest::SetWorkspace {
+                mode: WorkspaceMode::Paint,
+            }));
+        }
+        self.set_paint_tool(Some(tool));
+        if self.active_paint_tool() == Some(tool) {
+            self.message.clear();
+        }
+    }
+
+    pub(crate) fn adjust_brush(&mut self, increase: bool, hardness: bool) {
+        if self.active_paint_tool().is_none() {
+            return;
+        }
+        if hardness {
+            let step = if increase { 0.1 } else { -0.1 };
+            let current = &mut self.inspectors.brush.hardness;
+            *current = (*current + step).clamp(0.0, 1.0);
+        } else if let Some(extent) = self.brush_extent() {
+            let radius = &mut self.inspectors.brush.radius;
+            let size = layers::diameter_px(*radius, extent);
+            let step = (size as f32 * 0.1).round().max(1.) as u32;
+            let adjusted = if increase {
+                size.saturating_add(step)
+            } else {
+                size.saturating_sub(step)
+            }
+            .clamp(1, layers::max_diameter_px(extent));
+            if adjusted != size {
+                *radius = layers::radius_uv(adjusted, extent);
             }
         }
     }
+
+    pub(crate) fn brush_extent(&self) -> Option<texelith_core::Extent> {
+        let snapshot = self.session.snapshot()?;
+        self.session
+            .view_state()
+            .selected_layer
+            .and_then(|id| layers::layer(&snapshot.graph, id))
+            .map(|layer| layer.extent)
+            .or_else(|| {
+                snapshot
+                    .graph
+                    .material_output_extent(snapshot.graph.selected_output_ref())
+                    .ok()
+            })
+    }
     pub(crate) fn set_paint_tool(&mut self, tool: Option<PaintTool>) {
-        if matches!(tool, Some(PaintTool::Eraser | PaintTool::Clone))
-            && self.session.view_state().selected_layer.is_none()
-        {
+        if tool.is_some_and(|tool| !self.paint_tool_enabled(tool)) {
             return;
         }
         if tool != self.inspectors.paint_tool
@@ -340,12 +404,12 @@ impl Controls {
             painter.add(egui::epaint::EllipseShape::stroke(
                 pos,
                 radii,
-                egui::Stroke::new(1.5, egui::Color32::WHITE),
+                egui::Stroke::new(1.5, crate::theme::TEXT),
             ));
             painter.add(egui::epaint::EllipseShape::stroke(
                 pos,
                 radii * self.inspectors.brush.hardness,
-                egui::Stroke::new(1.0, egui::Color32::BLACK),
+                egui::Stroke::new(1.0, crate::theme::BACKGROUND),
             ));
             if pressed && response.hovered() {
                 self.paint_at(uv, PaintPhase::Begin);
@@ -359,7 +423,7 @@ impl Controls {
         if cloning && let Some([u, v]) = self.inspectors.clone.marker(uv) {
             let center = rect.min + egui::vec2(u, v) * rect.size();
             let painter = ui.painter().with_clip_rect(rect);
-            for (width, color) in [(3., egui::Color32::BLACK), (1., egui::Color32::WHITE)] {
+            for (width, color) in [(3., crate::theme::BACKGROUND), (1., crate::theme::TEXT)] {
                 for arm in [egui::vec2(5., 0.), egui::vec2(0., 5.)] {
                     painter.line_segment(
                         [center - arm, center + arm],
@@ -413,7 +477,7 @@ impl Controls {
     }
 }
 impl Controls {
-    pub(super) fn paint_tools(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn paint_tools(&mut self, ui: &mut egui::Ui) {
         let Some(snapshot) = self.session.snapshot() else {
             return;
         };
@@ -458,32 +522,6 @@ impl Controls {
                         .changed()
                     {
                         self.set_brush_enabled(enabled);
-                    }
-                    let mut responses = Vec::new();
-                    for (key, value, range) in [
-                        (
-                            "brush-radius",
-                            &mut self.inspectors.brush.radius,
-                            0.001..=1.0,
-                        ),
-                        (
-                            "brush-hardness",
-                            &mut self.inspectors.brush.hardness,
-                            0.0..=1.0,
-                        ),
-                        (
-                            "brush-opacity",
-                            &mut self.inspectors.brush.opacity,
-                            0.0..=1.0,
-                        ),
-                    ] {
-                        crate::inspectors::rows::float(
-                            ui,
-                            &crate::inspectors::labels::text(key),
-                            value,
-                            range,
-                            &mut responses,
-                        );
                     }
                     for (mode, key) in [
                         (texelith_core::MaskMode::Replace, "replace"),

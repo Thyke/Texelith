@@ -119,6 +119,11 @@ pub fn exercise() -> Result<Vec<String>, String> {
     }
     for panel in ["maps", "inspector", "export", "center"] {
         let mut c = fixture()?;
+        if panel == "export" {
+            c.action(UiAction::Request(CommandRequest::SetWorkspace {
+                mode: WorkspaceMode::Export,
+            }));
+        }
         let ctx = egui::Context::default();
         for _ in 0..3 {
             frame(&mut c, &ctx, vec![], &[], false);

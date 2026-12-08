@@ -23,7 +23,7 @@ impl Driver {
         let requested_size = config.studio_snapshot_size;
         let map_states = 4 + crate::material_ui::MAPS.len();
         let states = if material {
-            map_states + if config.readme_snapshots { 4 } else { 1 }
+            map_states + if config.readme_snapshots { 8 } else { 1 }
         } else {
             1
         };
@@ -37,7 +37,10 @@ impl Driver {
         let [width, height] =
             requested_size.unwrap_or([[1600, 1000], [1280, 800], [960, 600]][self.stage / states]);
         let state = self.stage % states;
-        let paint = material && !config.readme_snapshots && state == map_states;
+        let review = config.readme_snapshots && state >= map_states + 4;
+        let paint = material
+            && ((!config.readme_snapshots && state == map_states)
+                || (review && state == map_states + 6));
         // Fixed-size review captures specify physical pixels, including at 150% DPI.
         let scale = if requested_size.is_some() {
             ctx.pixels_per_point()
@@ -51,6 +54,10 @@ impl Driver {
             // Resize only between settled states, before requesting new GPU work.
             // Reissuing InnerSize for every map also reconfigured unchanged surfaces.
             if !material || settled {
+                eprintln!(
+                    "Snapshot resize before state {state}: {:?} -> {desired_size:?}",
+                    ctx.content_rect().size()
+                );
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(desired_size));
             }
             return false;
@@ -60,6 +67,12 @@ impl Driver {
             if material {
                 match state {
                     0..=3 => ["2d", "3d", "split", "export-options"][state],
+                    _ if review => [
+                        "workspace-generate",
+                        "workspace-tile",
+                        "workspace-paint",
+                        "workspace-export",
+                    ][state - map_states - 4],
                     _ if paint => "paint-layer",
                     11 => "seams-before",
                     12 => "seams-after",
@@ -72,6 +85,7 @@ impl Driver {
             }
         );
         if self.started.is_none() {
+            eprintln!("Starting snapshot {name}");
             if config.readme_snapshots && self.stage == 0 {
                 c.export_options.destination = r"C:\Textures\Texelith".into();
                 c.export_options.material_name = match config
@@ -127,14 +141,33 @@ impl Driver {
                 }
             }
             c.close_palette();
-            c.preview.split_view = paint || matches!(state, 2 | 3);
+            c.preview.split_view = review || paint || matches!(state, 2 | 3);
             c.preview.revision += 1;
-            c.workspace.export_options_open = state == 3;
             c.workspace.inspector_open = paint.then_some(true);
             if material {
+                let mode = if review {
+                    [
+                        WorkspaceMode::Generate,
+                        WorkspaceMode::Tile,
+                        WorkspaceMode::Paint,
+                        WorkspaceMode::Export,
+                    ][state - map_states - 4]
+                } else if paint {
+                    WorkspaceMode::Paint
+                } else if state == 3 {
+                    WorkspaceMode::Export
+                } else {
+                    WorkspaceMode::Generate
+                };
+                c.action(UiAction::Request(CommandRequest::SetWorkspace { mode }));
+                if review && state == map_states + 4 {
+                    c.action(UiAction::Request(CommandRequest::SetTiles {
+                        tiles: Tiles::default(),
+                    }));
+                }
                 if paint {
                     c.add_paint_layer();
-                } else if state >= 11 {
+                } else if state >= 11 && !review {
                     c.action(UiAction::Request(CommandRequest::ConfigureMaterial {
                         seamless: matches!(state, 12 | 14),
                         painted_mask: false,
@@ -150,7 +183,9 @@ impl Driver {
                     }));
                 }
                 c.action(UiAction::Request(CommandRequest::SelectMap {
-                    map: if state >= 11 {
+                    map: if review {
+                        MapKind::Normal
+                    } else if state >= 11 {
                         MapKind::Albedo
                     } else if state < 4 {
                         texelith_core::MapKind::Normal
@@ -159,7 +194,7 @@ impl Driver {
                     },
                 }));
                 c.action(UiAction::Request(CommandRequest::SetMode {
-                    mode: if paint || matches!(state, 1..=3) {
+                    mode: if review || paint || matches!(state, 1..=3) {
                         ViewMode::ThreeD
                     } else {
                         ViewMode::TwoD

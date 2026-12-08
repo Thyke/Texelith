@@ -2,19 +2,53 @@
 use std::collections::BTreeMap;
 use texelith_core::{EvaluationSnapshot, MapKind, MaterialNodeParams};
 
+#[cfg(test)]
+#[path = "ergonomics_tests.rs"]
+mod ergonomics_tests;
+
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
-    pub header_content: Option<egui::Rect>,
+    pub title_bar: Option<egui::Rect>,
+    pub logo_menu: Option<egui::Rect>,
+    pub document_name: Option<egui::Rect>,
+    pub workspace_tabs: [Option<egui::Rect>; 4],
+    pub command_field: Option<egui::Rect>,
+    pub title_bar_export: Option<egui::Rect>,
+    /// Minimize, maximize/restore, and close, in visual order.
+    pub window_buttons: [Option<egui::Rect>; 3],
+    /// Title-bar toggle or floating restore button, whichever is visible.
+    pub hide_ui: Option<egui::Rect>,
     pub viewport_toolbar: Option<egui::Rect>,
     pub view_bar: Option<egui::Rect>,
     pub heatmap: Option<egui::Rect>,
-    pub heatmap_info: Option<egui::Rect>,
+    pub tool_options: Option<egui::Rect>,
+    pub tool_tiles: Option<[egui::Rect; 3]>,
+    pub tool_heatmap: Option<egui::Rect>,
+    pub brush_sliders: [Option<egui::Rect>; 3],
+    #[cfg(test)]
+    pub(crate) brush_presets: Option<egui::Rect>,
+    pub clone_modes: [Option<egui::Rect>; 2],
+    pub aligned: Option<egui::Rect>,
+    pub channel_toggles: BTreeMap<MapKind, egui::Rect>,
+    pub channel_values: BTreeMap<MapKind, egui::Rect>,
+    pub tiling_pill: Option<egui::Rect>,
+    pub tile_counts: Option<[egui::Rect; 3]>,
+    pub seams_pill: Option<egui::Rect>,
+    pub seamless: [Option<egui::Rect>; 3],
+    pub environment_pill: Option<egui::Rect>,
+    pub viewport_buttons: BTreeMap<&'static str, egui::Rect>,
     pub compare: Option<egui::Rect>,
     pub tool_rail: Option<egui::Rect>,
     pub mode_buttons: [Option<egui::Rect>; 3],
     pub maps: Option<egui::Rect>,
     pub inspector: Option<egui::Rect>,
+    pub map_properties: Option<egui::Rect>,
+    pub tile_tools: Option<egui::Rect>,
     pub layer_list_area: Option<egui::Rect>,
+    #[cfg(test)]
+    pub(crate) layer_rows: BTreeMap<Option<texelith_core::NodeId>, egui::Rect>,
+    #[cfg(test)]
+    pub(crate) layer_grips: BTreeMap<texelith_core::NodeId, egui::Rect>,
     pub export: Option<egui::Rect>,
     pub center: Option<egui::Rect>,
     pub cards: BTreeMap<MapKind, Card>,
@@ -22,13 +56,11 @@ pub struct Layout {
     pub inspector_toggle: Option<egui::Rect>,
     pub save_png: Option<egui::Rect>,
     pub destination: Option<egui::Rect>,
+    pub png_destination: Option<egui::Rect>,
+    pub naming_template: Option<egui::Rect>,
     pub export_material: Option<egui::Rect>,
-    pub export_settings: Option<egui::Rect>,
-    pub export_settings_area: Option<egui::Rect>,
-    pub export_options: Option<egui::Rect>,
     pub export_options_area: Option<egui::Rect>,
     pub open_export_folder: Option<egui::Rect>,
-    pub document_tab: Option<egui::Rect>,
     pub export_channels: BTreeMap<MapKind, egui::Rect>,
 }
 
@@ -37,7 +69,6 @@ pub struct Card {
     pub select: egui::Rect,
     pub visibility: egui::Rect,
     pub lock: egui::Rect,
-    pub thumbnail: egui::Rect,
     pub badge: &'static str,
 }
 
@@ -50,15 +81,16 @@ pub(crate) struct Thumbnail {
 #[derive(Default)]
 pub(crate) struct Workspace {
     pub layout: Layout,
+    pub interface_hidden: bool,
+    pub last_title_press: Option<(f64, egui::Pos2)>,
     pub maps_open: Option<bool>,
     pub inspector_open: Option<bool>,
+    pub inspector_toggle_id: Option<egui::Id>,
     pub thumbnails: BTreeMap<MapKind, Thumbnail>,
     pub status: String,
     pub busy: bool,
     pub gpu: String,
     pub debug_layers: bool,
-    pub export_options_open: bool,
-    pub paint_tab: bool,
     pub close_document: bool,
     pub about: bool,
     pub view_settings: bool,
@@ -127,13 +159,11 @@ pub fn center_slot<R>(
 
 pub fn source_badge(snapshot: &EvaluationSnapshot, map: MapKind) -> &'static str {
     let manual = snapshot.graph.material_nodes().iter().any(|node| {
-        matches!(
-            (map, &node.params),
-            (MapKind::Albedo, MaterialNodeParams::ColorSource(_))
-                | (MapKind::Height, MaterialNodeParams::HeightSource(_))
-                | (MapKind::Normal, MaterialNodeParams::NormalSource { .. })
-                | (MapKind::Mask, MaterialNodeParams::PaintMask { .. })
-        )
+        // Imported maps and the paint mask are input-free. Legacy source
+        // nodes have no manual material-map badge.
+        node.inputs.is_empty()
+            && node.primary_output().map_kind() == map
+            && !matches!(node.params, MaterialNodeParams::LegacySource(_))
     });
     if manual { "Manual" } else { "Procedural" }
 }

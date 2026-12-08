@@ -1,99 +1,11 @@
 use super::*;
 use crate::inspectors::PaintTool;
+use crate::theme;
 use crate::workspace::{self, Card, labels::text as label};
 
-// Keep the measured 350-point Export section when the inspector can also show 260 points of content.
-const EXPORT_SECTION_HEIGHT: f32 = 350.;
-const FULL_EXPORT_MIN_HEIGHT: f32 = EXPORT_SECTION_HEIGHT + 260.;
-
 impl Controls {
-    fn export_popup(
-        &mut self,
-        button: &egui::Response,
-        export: impl FnOnce(&mut Self, &mut egui::Ui),
-    ) {
-        self.workspace.layout.export_settings = Some(button.rect);
-        egui::Popup::menu(button)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                ui.set_width(300.);
-                let scroll = egui::ScrollArea::vertical()
-                    .max_height(380.)
-                    .show(ui, |ui| export(self, ui));
-                self.workspace.layout.export = Some(scroll.inner_rect);
-                self.workspace.layout.export_settings_area = Some(scroll.inner_rect);
-            });
-    }
-
-    pub(super) fn workspace_panels(
-        &mut self,
-        root: &mut egui::Ui,
-        inspector: impl FnOnce(&mut Self, &mut egui::Ui),
-        export: impl FnOnce(&mut Self, &mut egui::Ui),
-    ) {
+    fn show_tool_rail(&mut self, root: &mut egui::Ui) {
         use crate::workspace::studio::{self, Icon};
-        egui::Panel::bottom("studio-status")
-            .exact_size(30.)
-            .show(root, |ui| {
-                ui.horizontal(|ui| {
-                    let busy = self.export_busy() || self.workspace.busy;
-                    if busy {
-                        ui.spinner();
-                    } else {
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(18., 18.), egui::Sense::hover());
-                        ui.painter().circle_filled(
-                            rect.center(),
-                            8.,
-                            egui::Color32::from_rgb(131, 190, 42),
-                        );
-                        let stroke = egui::Stroke::new(1.6, egui::Color32::from_gray(28));
-                        ui.painter().line_segment(
-                            [
-                                rect.center() + egui::vec2(-4., 0.),
-                                rect.center() + egui::vec2(-1., 3.),
-                            ],
-                            stroke,
-                        );
-                        ui.painter().line_segment(
-                            [
-                                rect.center() + egui::vec2(-1., 3.),
-                                rect.center() + egui::vec2(5., -4.),
-                            ],
-                            stroke,
-                        );
-                    }
-                    ui.label(if self.export_busy() {
-                        crate::input_locale::labels::text("export-busy")
-                    } else if let Some(status) = self.paint_status() {
-                        status
-                    } else if busy {
-                        label("processing")
-                    } else {
-                        label("ready")
-                    })
-                    .on_hover_text(format!(
-                        "{}\n{}",
-                        self.workspace.status, self.native_files.export_detail
-                    ));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label("sRGB / Linear (Auto)")
-                            .on_hover_text(&self.workspace.gpu);
-                        ui.separator();
-                        ui.label("PBR (8 / 16-bit)")
-                            .on_hover_text(&self.workspace.gpu);
-                        if let Some(snapshot) = self.session.snapshot()
-                            && let Ok(extent) = snapshot
-                                .graph
-                                .material_output_extent(snapshot.graph.selected_output_ref())
-                        {
-                            ui.separator();
-                            ui.label(format!("{} \u{d7} {}", extent.width, extent.height))
-                                .on_hover_text(&self.workspace.gpu);
-                        }
-                    });
-                });
-            });
         let rail = egui::Panel::left("studio-tool-rail")
             .exact_size(80.)
             .resizable(false)
@@ -113,20 +25,29 @@ impl Controls {
                     let active = self.active_paint_tool();
                     let enabled = tool.is_some_and(|tool| self.paint_tool_enabled(tool));
                     ui.add_enabled_ui(enabled, |ui| {
-                        egui::Frame::new().inner_margin(6.).show(ui, |ui| {
+                        egui::Frame::new().inner_margin(theme::XS).show(ui, |ui| {
                             ui.set_min_size(egui::vec2(54., 65.));
                             ui.vertical_centered(|ui| {
+                                let tooltip = label(match tool {
+                                    Some(PaintTool::Brush) => "tool-brush-shortcut",
+                                    Some(PaintTool::Clone) => "tool-clone-shortcut",
+                                    Some(PaintTool::Eraser) => "tool-eraser-shortcut",
+                                    None => key,
+                                });
                                 let response = studio::tool_button(
                                     ui,
                                     icon,
-                                    &label(key),
+                                    &tooltip,
                                     tool.is_some() && tool == active,
                                 );
+                                let missing_layer = |key| format!("{tooltip}\n{}", label(key));
                                 let response = match tool {
-                                    Some(PaintTool::Clone) => response
-                                        .on_disabled_hover_text(label("clone-needs-paint-layer")),
-                                    Some(PaintTool::Eraser) => response
-                                        .on_disabled_hover_text(label("eraser-needs-paint-layer")),
+                                    Some(PaintTool::Clone) => response.on_disabled_hover_text(
+                                        missing_layer("clone-needs-paint-layer"),
+                                    ),
+                                    Some(PaintTool::Eraser) => response.on_disabled_hover_text(
+                                        missing_layer("eraser-needs-paint-layer"),
+                                    ),
                                     None => response.on_disabled_hover_text(label("faz2-tooltip")),
                                     Some(PaintTool::Brush) => response,
                                 };
@@ -139,17 +60,94 @@ impl Controls {
                             });
                         });
                     });
-                    ui.separator();
+                    theme::separator(ui);
                 }
             });
         self.workspace.layout.tool_rail = Some(rail.response.rect);
+    }
+
+    pub(super) fn workspace_panels(
+        &mut self,
+        root: &mut egui::Ui,
+        inspector: impl FnOnce(&mut Self, &mut egui::Ui),
+        export: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        use crate::workspace::studio::{self, Icon};
+        self.tool_options_bar(root);
+        egui::Panel::bottom("studio-status")
+            .exact_size(30.)
+            .show(root, |ui| {
+                ui.horizontal(|ui| {
+                    let busy = self.export_busy() || self.workspace.busy;
+                    let failed = !self.export_feedback.is_empty();
+                    let command_failed = !self.export_busy() && !self.message.is_empty();
+                    if busy {
+                        ui.spinner();
+                    } else {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(18., 18.), egui::Sense::hover());
+                        let color = if failed {
+                            ui.visuals().error_fg_color
+                        } else {
+                            theme::SUCCESS
+                        };
+                        ui.painter().circle_filled(rect.center(), theme::XS, color);
+                    }
+                    let status = if failed {
+                        self.export_feedback.clone()
+                    } else if self.export_busy() {
+                        crate::input_locale::labels::text("export-busy")
+                    } else if command_failed {
+                        self.message.clone()
+                    } else if let Some(status) = self.paint_status() {
+                        status
+                    } else if busy {
+                        label("processing")
+                    } else {
+                        label("ready")
+                    };
+                    let status = if failed || command_failed {
+                        egui::RichText::new(status).color(ui.visuals().error_fg_color)
+                    } else {
+                        egui::RichText::new(status)
+                    };
+                    ui.add(egui::Label::new(status).truncate())
+                        .on_hover_text(format!(
+                            "{}\n{}",
+                            self.workspace.status, self.native_files.export_detail
+                        ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label("sRGB / Linear (Auto)")
+                            .on_hover_text(&self.workspace.gpu);
+                        theme::separator(ui);
+                        ui.label("PBR (8 / 16-bit)")
+                            .on_hover_text(&self.workspace.gpu);
+                        if let Some(snapshot) = self.session.snapshot()
+                            && let Ok(extent) = snapshot
+                                .graph
+                                .material_output_extent(snapshot.graph.selected_output_ref())
+                        {
+                            theme::separator(ui);
+                            ui.label(format!("{} \u{d7} {}", extent.width, extent.height))
+                                .on_hover_text(&self.workspace.gpu);
+                        }
+                    });
+                });
+            });
         let width = root.ctx().content_rect().width();
+        // egui resolves clicks against the last presented widgets before this pass.
+        // Apply the toggle before reserving the panel and laying out the viewport.
+        if self
+            .workspace
+            .inspector_toggle_id
+            .and_then(|id| root.ctx().read_response(id))
+            .is_some_and(|button| button.clicked())
+        {
+            self.workspace.inspector_open = Some(!self.workspace.inspector_is_open(width));
+        }
         let inspector_open = self.workspace.inspector_is_open(width);
-        let panel_width = if inspector_open {
-            (width * 0.26).clamp(280., 400.)
-        } else {
-            42.
-        };
+        let expanded_width = (width * 0.26).clamp(280., 400.);
+        let panel_width = if inspector_open { expanded_width } else { 42. };
         if self.workspace.last_width != Some(width) {
             let id = root.scope_id().with("material_inspector");
             root.ctx().data_mut(|data| {
@@ -158,7 +156,7 @@ impl Controls {
                     egui::containers::panel::PanelState {
                         outer_rect: egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
-                            egui::vec2((width * 0.26).clamp(280., 400.), 1.),
+                            egui::vec2(expanded_width, 1.),
                         ),
                     },
                 )
@@ -176,129 +174,25 @@ impl Controls {
         .resizable(inspector_open)
         .show(root, |ui| {
             workspace::bounded_panel_contents(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 4.;
-                if !inspector_open {
-                    let toggle = studio::small_button(ui, Icon::Batch, &label("layers"), false);
-                    self.workspace.layout.inspector_toggle = Some(toggle.rect);
-                    if toggle.clicked() {
-                        self.workspace.inspector_open = Some(true);
-                    }
-                    let button =
-                        studio::small_button(ui, Icon::Export, &label("export-action"), false);
-                    self.workspace.layout.export_material = Some(button.rect);
-                    self.workspace.layout.export = Some(button.rect);
-                    self.export_popup(&button, export);
-                    return;
-                }
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.workspace.paint_tab, false, label("layer-tab"));
-                    ui.selectable_value(&mut self.workspace.paint_tab, true, label("paint-tab"));
-                    {
-                        let toggle = ui.small_button("\u{bb}").on_hover_text(label("inspector"));
-                        self.workspace.layout.inspector_toggle = Some(toggle.rect);
-                        if toggle.clicked() {
-                            self.workspace.inspector_open = Some(false);
-                        }
-                    }
-                });
-                ui.separator();
-                if ui.available_height() < FULL_EXPORT_MIN_HEIGHT {
-                    egui::Panel::bottom("studio-compact-export")
-                        .exact_size(42.)
-                        .frame(egui::Frame::NONE)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let settings = studio::small_button(
-                                    ui,
-                                    Icon::Settings,
-                                    &label("export-settings"),
-                                    false,
-                                );
-                                self.export_popup(&settings, export);
-                                self.primary_export_button(ui);
-                                self.workspace.layout.export =
-                                    self.workspace.layout.export_material;
-                            });
-                        });
+                ui.spacing_mut().item_spacing.y = theme::XS;
+                let toggle = if inspector_open {
+                    ui.small_button("\u{bb}").on_hover_text(label("inspector"))
                 } else {
-                    egui::Panel::bottom("studio-pinned-export")
-                        .exact_size(EXPORT_SECTION_HEIGHT)
-                        .resizable(false)
-                        .frame(egui::Frame::NONE)
-                        .show(ui, |ui| {
-                            let section = egui::Frame::group(ui.style()).show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                egui::CollapsingHeader::new(label("export-action"))
-                                    .default_open(true)
-                                    .show_unindented(ui, |ui| export(self, ui));
-                            });
-                            self.workspace.layout.export =
-                                Some(section.response.rect.intersect(ui.clip_rect()));
-                        });
+                    studio::small_button(ui, Icon::Batch, &label("inspector"), false)
+                };
+                self.workspace.inspector_toggle_id = Some(toggle.id);
+                self.workspace.layout.inspector_toggle = Some(toggle.rect);
+                if inspector_open {
+                    theme::separator(ui);
+                    self.show_mode_panel(ui, inspector, export);
                 }
-                if self.workspace.paint_tab {
-                    ui.add_enabled(false, egui::Label::new(label("paint-placeholder")));
-                    return;
-                }
-                let scroll = egui::ScrollArea::vertical()
-                    .id_salt("layer-panel-scroll")
-                    .show(ui, |ui| {
-                        if self.show_layers(ui) {
-                            return;
-                        }
-                        ui.add_space(6.);
-                        let map = self
-                            .session
-                            .snapshot()
-                            .map(|s| {
-                                text(material_ui::map_label(
-                                    s.graph.selected_output_ref().port.map_kind(),
-                                ))
-                            })
-                            .unwrap_or_default();
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            egui::CollapsingHeader::new(format!("{} {}", map, label("properties")))
-                                .default_open(true)
-                                .show_unindented(ui, |ui| inspector(self, ui));
-                        });
-                    });
-                self.workspace.layout.layer_list_area =
-                    Some(scroll.inner_rect.intersect(ui.clip_rect()));
             });
         });
         if inspector_open {
             self.workspace.layout.inspector = Some(panel.response.rect);
         }
-        if self.workspace.maps_open.unwrap_or(true) {
-            let strip = egui::Panel::top("map-channel-strip")
-                .exact_size(58.)
-                .show(root, |ui| {
-                    egui::ScrollArea::horizontal()
-                        .id_salt("map-channel-scroll")
-                        .show(ui, |ui| {
-                            ui.horizontal_top(|ui| {
-                                ui.spacing_mut().item_spacing.x = 3.;
-                                ui.style_mut().override_font_id =
-                                    Some(egui::FontId::proportional(if width < 1200. {
-                                        11.
-                                    } else {
-                                        13.
-                                    }));
-                                let toggle =
-                                    ui.add(egui::Button::new(label("map-channel")).frame(false));
-                                self.workspace.layout.maps_toggle = Some(toggle.rect);
-                                if toggle.clicked() {
-                                    self.workspace.maps_open = Some(false);
-                                }
-                                let snapshot = self.session.snapshot();
-                                for map in MAPS {
-                                    self.map_card(ui, snapshot.as_ref(), map);
-                                }
-                            });
-                        });
-                });
-            self.workspace.layout.maps = Some(strip.response.rect);
+        if self.session.view_state().workspace == texelith_core::WorkspaceMode::Paint {
+            self.show_tool_rail(root);
         }
     }
 
@@ -312,7 +206,7 @@ impl Controls {
             ui.label(label("destination"));
             let response =
                 ui.add(egui::TextEdit::singleline(&mut self.destination).desired_width(200.0));
-            self.workspace.layout.destination = Some(response.rect);
+            self.workspace.layout.png_destination = Some(response.rect);
             if ui
                 .button(crate::input_locale::labels::text("native-browse"))
                 .clicked()
@@ -321,6 +215,7 @@ impl Controls {
             }
             if self.focus == Some(CommandId::SavePng) {
                 response.request_focus();
+                response.scroll_to_me(None);
                 self.focus = None;
             }
             let selected = self
@@ -339,11 +234,23 @@ impl Controls {
         });
     }
 
+    pub(crate) fn map_choices(&mut self, ui: &mut egui::Ui, dropdown: bool) {
+        let snapshot = self.session.snapshot();
+        for map in MAPS {
+            if dropdown {
+                ui.horizontal(|ui| self.map_card(ui, snapshot.as_ref(), map, true));
+            } else {
+                self.map_card(ui, snapshot.as_ref(), map, false);
+            }
+        }
+    }
+
     fn map_card(
         &mut self,
         ui: &mut egui::Ui,
         snapshot: Option<&texelith_core::EvaluationSnapshot>,
         map: MapKind,
+        dropdown: bool,
     ) {
         let enabled = snapshot.is_some_and(|s| material_ui::supported(s, map));
         let selected =
@@ -356,56 +263,33 @@ impl Controls {
             .copied()
             .unwrap_or_default();
         let badge = snapshot.map_or("Procedural", |s| workspace::source_badge(s, map));
-        let mut frame = egui::Frame::group(ui.style()).inner_margin(3.);
-        if selected {
-            frame.fill = ui.visuals().selection.bg_fill.gamma_multiply(0.35);
-            frame.stroke = ui.visuals().selection.stroke;
-        }
-        let mut thumb = egui::Rect::NOTHING;
-        let chip = frame.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                thumb = ui
-                    .allocate_exact_size(egui::vec2(32., 32.), egui::Sense::hover())
-                    .0;
-                if let Some(preview) = self.workspace.thumbnails.get_mut(&map) {
-                    let texture = preview.texture.get_or_insert_with(|| {
-                        ui.ctx().load_texture(
-                            format!("map-card-{map:?}"),
-                            preview.image.clone(),
-                            egui::TextureOptions::LINEAR,
-                        )
-                    });
-                    ui.painter().image(
-                        texture.id(),
-                        thumb,
-                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                        egui::Color32::WHITE,
-                    );
-                } else {
-                    ui.painter()
-                        .rect_filled(thumb, 3., crate::workspace::neutral_preview(map));
-                }
-                ui.add(
-                    egui::Label::new(text(material_ui::map_label(map)))
-                        .wrap_mode(egui::TextWrapMode::Extend)
-                        .selectable(false),
-                );
-            });
-        });
-        let response = ui.interact(
-            chip.response.rect,
-            ui.scope_id().with(("map-chip", map)),
-            egui::Sense::click(),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, enabled, material_ui::map_label(map))
+        let name = match map {
+            MapKind::Roughness => label("map-rough"),
+            MapKind::Metallic => label("map-metal"),
+            _ => text(material_ui::map_label(map)),
+        };
+        let response = ui
+            .add_enabled_ui(enabled, |ui| theme::segment(ui, selected, name))
+            .inner;
+        response.clone().on_hover_ui(|ui| {
+            ui.label(text(material_ui::map_label(map)));
+            if let Some(preview) = self.workspace.thumbnails.get_mut(&map) {
+                let texture = preview.texture.get_or_insert_with(|| {
+                    ui.ctx().load_texture(
+                        format!("map-card-{map:?}"),
+                        preview.image.clone(),
+                        egui::TextureOptions::LINEAR,
+                    )
+                });
+                ui.image((texture.id(), texture.size_vec2()));
+            }
         });
         if response.clicked() && enabled {
             self.action(UiAction::Request(CommandRequest::SelectMap { map }));
         }
         let mut visibility = egui::Rect::NOTHING;
         let mut lock = egui::Rect::NOTHING;
-        response.context_menu(|ui| {
+        let options = |ui: &mut egui::Ui| {
             ui.add_enabled_ui(enabled, |ui| {
                 let mut visible = state.visible;
                 let r = ui
@@ -432,12 +316,21 @@ impl Controls {
             } else {
                 "procedural"
             }));
-        });
+        };
+        if dropdown {
+            ui.menu_button("…", options)
+                .response
+                .on_hover_text(label("properties"));
+            if response.clicked() {
+                ui.close();
+            }
+        } else {
+            response.context_menu(options);
+        }
         self.workspace.layout.cards.insert(
             map,
             Card {
-                select: chip.response.rect,
-                thumbnail: thumb,
+                select: response.rect,
                 visibility,
                 lock,
                 badge,
@@ -450,20 +343,19 @@ impl Controls {
         ui: &mut egui::Ui,
         snapshot: &texelith_core::EvaluationSnapshot,
     ) {
-        ui.separator();
+        theme::separator(ui);
         let mut tiles = self.session.view_state().tiles;
-        egui::ComboBox::from_id_salt("tile-count")
-            .selected_text(format!("{} x {} tiles", tiles.count, tiles.count))
-            .show_ui(ui, |ui| {
-                for count in [1, 2, 3] {
-                    if ui
-                        .selectable_value(&mut tiles.count, count, format!("{count} x {count}"))
-                        .changed()
-                    {
-                        self.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
-                    }
+        ui.horizontal(|ui| {
+            ui.label(label("tiling"));
+            for count in [1, 2, 3] {
+                if ui
+                    .selectable_value(&mut tiles.count, count, format!("{count} x {count}"))
+                    .changed()
+                {
+                    self.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
                 }
-            });
+            }
+        });
         let mut heatmap = self.heatmap;
         if ui.checkbox(&mut heatmap, text("Seam heatmap")).changed() {
             self.action(UiAction::Request(CommandRequest::InspectSeams {

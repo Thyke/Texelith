@@ -5,6 +5,7 @@ pub mod labels;
 pub mod smoke;
 pub(crate) mod snapshots;
 
+use crate::inspectors::PaintTool;
 use std::path::PathBuf;
 use texelith_core::CommandRequest;
 
@@ -14,10 +15,23 @@ pub enum InputAction {
     Palette,
     OpenProject,
     SaveProject { save_as: bool },
+    SelectPaintTool(PaintTool),
+    AdjustBrush { increase: bool, hardness: bool },
+    ToggleInterface,
 }
 
 pub fn shortcut(
     key: egui::Key,
+    modifiers: egui::Modifiers,
+    editing: bool,
+    palette: bool,
+) -> Option<InputAction> {
+    shortcut_with_physical_key(key, None, modifiers, editing, palette)
+}
+
+pub(crate) fn shortcut_with_physical_key(
+    key: egui::Key,
+    physical_key: Option<egui::Key>,
     modifiers: egui::Modifiers,
     editing: bool,
     palette: bool,
@@ -45,8 +59,25 @@ pub fn shortcut(
             _ => None,
         };
     }
-    if editing || palette || modifiers.shift {
+    if editing || palette {
         return None;
+    }
+    let bracket = physical_key.unwrap_or(key);
+    if matches!(bracket, Key::OpenBracket | Key::CloseBracket) {
+        return Some(InputAction::AdjustBrush {
+            increase: bracket == Key::CloseBracket,
+            hardness: modifiers.shift,
+        });
+    }
+    if modifiers.shift {
+        return None;
+    }
+    match key {
+        Key::B => return Some(InputAction::SelectPaintTool(PaintTool::Brush)),
+        Key::E => return Some(InputAction::SelectPaintTool(PaintTool::Eraser)),
+        Key::S => return Some(InputAction::SelectPaintTool(PaintTool::Clone)),
+        Key::Tab => return Some(InputAction::ToggleInterface),
+        _ => {}
     }
     [
         Key::Num1,

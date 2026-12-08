@@ -19,6 +19,15 @@ pub struct Vertex {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkspaceMode {
+    #[default]
+    Generate,
+    Tile,
+    Paint,
+    Export,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
     #[default]
     TwoD,
@@ -118,6 +127,8 @@ pub struct CaptureIdentity {
 pub struct ViewState {
     #[serde(skip)]
     pub selected_layer: Option<crate::NodeId>,
+    #[serde(default)]
+    pub workspace: WorkspaceMode,
     pub mode: ViewMode,
     pub mesh: PreviewMesh,
     pub light: Light,
@@ -133,6 +144,7 @@ impl Default for ViewState {
     fn default() -> Self {
         Self {
             selected_layer: None,
+            workspace: WorkspaceMode::default(),
             mode: ViewMode::default(),
             mesh: PreviewMesh::default(),
             light: Light::default(),

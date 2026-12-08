@@ -1,0 +1,358 @@
+use super::*;
+use crate::workspace::{
+    labels::text as label,
+    studio::{self, Icon},
+};
+use egui::{Align2, AtomExt as _, Pos2, Rect, Ui};
+
+fn icon_atom(icon: Icon) -> egui::Atom<'static> {
+    egui::Atom::paint(egui::Vec2::splat(theme::ICON), move |ui, args| {
+        studio::paint_icon(ui, icon, args.rect.center(), theme::ICON, theme::TEXT);
+    })
+}
+
+// Each area owns just one pill. The canvas remains the hovered/dragged widget
+// between them, while windows and popups keep their normal input priority.
+fn pill(ui: &Ui, id: &str, pos: Pos2, pivot: Align2, content: impl FnOnce(&mut Ui)) -> Rect {
+    let area = egui::Area::new(ui.scope_id().with(id))
+        .order(ui.layer_id().order)
+        .fixed_pos(pos)
+        .pivot(pivot)
+        .movable(false)
+        .constrain(false)
+        .default_size(egui::Vec2::ZERO);
+    ui.ctx().set_sublayer(ui.layer_id(), area.layer());
+    area.show(ui.ctx(), |ui| {
+        if ui.is_sizing_pass() {
+            // A new area is invisible and skips hit testing on its measurement pass.
+            ui.ctx()
+                .request_discard("size viewport pills before presentation");
+        }
+        ui.spacing_mut().item_spacing.x = theme::XS;
+        ui.spacing_mut().button_padding.x = theme::XS;
+        theme::pill_frame().show(ui, |ui| ui.horizontal(content));
+    })
+    .response
+    .rect
+}
+
+impl Controls {
+    pub(crate) fn viewport_controls(&mut self, ui: &mut Ui) {
+        if self.workspace.interface_hidden {
+            self.show_interface_pill(ui);
+            return;
+        }
+        let bounds = ui.available_rect_before_wrap().shrink(theme::XS);
+        let three_d = self.session.view_state().mode == ViewMode::ThreeD;
+        let pane_right = if three_d && self.preview.split_view {
+            bounds.center().x - theme::SM
+        } else {
+            bounds.right()
+        };
+        let tiny = bounds.width() < theme::XL * 14.;
+        let seams = pill(
+            ui,
+            "seams",
+            egui::pos2(pane_right, bounds.top()),
+            Align2::RIGHT_TOP,
+            |ui| {
+                if tiny {
+                    ui.menu_button(icon_atom(Icon::Seamless), |ui| {
+                        ui.horizontal(|ui| self.seam_buttons(ui));
+                    })
+                    .response
+                    .on_hover_text(label("seamless-tiling"));
+                } else {
+                    self.seam_buttons(ui);
+                }
+            },
+        );
+        self.workspace.layout.seams_pill = Some(seams);
+        let mut cursor = bounds.left_top();
+        let next_row = egui::pos2(bounds.left(), seams.bottom() + theme::XS);
+        if seams.left() - cursor.x < if tiny { theme::XL * 2. } else { theme::XL * 5. } {
+            cursor = next_row;
+        }
+        let view = pill(ui, "view", cursor, Align2::LEFT_TOP, |ui| {
+            if tiny {
+                ui.menu_button(icon_atom(Icon::View), |ui| {
+                    ui.horizontal(|ui| self.viewport_header(ui));
+                    ui.horizontal(|ui| {
+                        self.workspace.layout.tile_counts = Some(self.tile_counts(ui));
+                    });
+                })
+                .response
+                .on_hover_text(label("view"));
+            } else {
+                self.viewport_header(ui);
+            }
+        });
+        self.workspace.layout.viewport_toolbar = Some(view);
+        cursor = view.right_top() + egui::vec2(theme::XS, 0.);
+        if !tiny {
+            if cursor.y < seams.bottom() && cursor.x + theme::XL * 6. > seams.left() {
+                cursor = next_row;
+            }
+            let tiles = pill(ui, "tiling", cursor, Align2::LEFT_TOP, |ui| {
+                ui.label(label("tiling"));
+                self.workspace.layout.tile_counts = Some(self.tile_counts(ui));
+            });
+            self.workspace.layout.tiling_pill = Some(tiles);
+            cursor = tiles.right_top() + egui::vec2(theme::XS, 0.);
+        }
+        if self.workspace.maps_open.unwrap_or(true) {
+            let dropdown = bounds.width() < theme::XL * 34.;
+            let map_width = if dropdown {
+                theme::XL * 4.
+            } else {
+                egui::AreaState::load(ui.ctx(), ui.scope_id().with("map-strip"))
+                    .and_then(|state| state.size)
+                    .map_or(theme::XL * 16., |size| size.x + theme::XS)
+            };
+            let row_end = if cursor.y < seams.bottom() {
+                seams.left()
+            } else {
+                bounds.right()
+            };
+            if cursor.x + map_width > row_end {
+                cursor = egui::pos2(
+                    bounds.left(),
+                    cursor.y + view.height().max(seams.height()) + theme::XS,
+                );
+            }
+            let id = if dropdown { "map-menu" } else { "map-strip" };
+            let maps = pill(ui, id, cursor, Align2::LEFT_TOP, |ui| {
+                if dropdown {
+                    let name = self.session.snapshot().map_or_else(
+                        || label("maps"),
+                        |s| {
+                            crate::material_ui::labels::text(crate::material_ui::map_label(
+                                s.graph.selected_output_ref().port.map_kind(),
+                            ))
+                        },
+                    );
+                    let menu = ui.menu_button((name, icon_atom(Icon::Chevron)), |ui| {
+                        self.map_choices(ui, true)
+                    });
+                    self.workspace.layout.maps_toggle = Some(menu.response.rect);
+                } else {
+                    self.map_choices(ui, false);
+                }
+            });
+            self.workspace.layout.maps = Some(maps);
+        }
+        let compact_bottom = bounds.width() < theme::XL * 21.;
+        let zoom = pill(
+            ui,
+            "zoom",
+            bounds.left_bottom(),
+            Align2::LEFT_BOTTOM,
+            |ui| {
+                if compact_bottom {
+                    let trigger = ui.menu_button(format!("{:.0}%", self.preview.zoom), |ui| {
+                        self.zoom_controls(ui, three_d)
+                    });
+                    trigger.response.on_hover_text(label("zoom"));
+                } else {
+                    self.zoom_controls(ui, three_d);
+                }
+            },
+        );
+        self.workspace.layout.view_bar = Some(zoom);
+        let env = pill(
+            ui,
+            "environment",
+            bounds.right_bottom(),
+            Align2::RIGHT_BOTTOM,
+            |ui| {
+                if compact_bottom && three_d {
+                    ui.menu_button(icon_atom(Icon::Light), |ui| {
+                        self.environment_controls(ui, three_d)
+                    })
+                    .response
+                    .on_hover_text(text("environment"));
+                } else {
+                    self.environment_controls(ui, three_d);
+                }
+            },
+        );
+        self.workspace.layout.environment_pill = Some(env);
+    }
+
+    fn seam_buttons(&mut self, ui: &mut Ui) {
+        self.seamless_actions(ui, false);
+        let button = studio::small_button(
+            ui,
+            Icon::Heatmap,
+            &crate::material_ui::labels::text("Seam heatmap"),
+            self.heatmap,
+        )
+        .on_hover_text(label("heatmap-help"));
+        self.workspace.layout.heatmap = Some(button.rect);
+        self.handle_heatmap(&button);
+    }
+
+    fn zoom_controls(&mut self, ui: &mut Ui, three_d: bool) {
+        let mut old_zoom = self.preview.zoom;
+        for (icon, key) in [
+            (Icon::Pan, "pan"),
+            (Icon::Fit, "fit"),
+            (Icon::ZoomIn, "zoom-in"),
+            (Icon::ZoomOut, "zoom-out"),
+        ] {
+            let button = studio::small_button(
+                ui,
+                icon,
+                &label(key),
+                matches!(icon, Icon::Pan) && self.active_paint_tool().is_none(),
+            );
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert(key, button.rect);
+            if button.clicked() {
+                match icon {
+                    Icon::Pan => self.set_brush_enabled(false),
+                    Icon::Fit => {
+                        self.fit_view();
+                        old_zoom = self.preview.zoom;
+                    }
+                    Icon::ZoomIn => self.preview.zoom = (self.preview.zoom * 1.25).min(400.),
+                    Icon::ZoomOut => self.preview.zoom = (self.preview.zoom / 1.25).max(25.),
+                    _ => unreachable!(),
+                }
+            }
+        }
+        let menu = ui.menu_button(
+            (
+                format!("{:.0}%", self.preview.zoom),
+                icon_atom(Icon::Chevron),
+            ),
+            |ui| {
+                for zoom in [25., 50., 75., 100., 150., 200., 400.] {
+                    if ui
+                        .selectable_value(&mut self.preview.zoom, zoom, format!("{zoom:.0}%"))
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                }
+            },
+        );
+        self.workspace
+            .layout
+            .viewport_buttons
+            .insert("zoom", menu.response.rect);
+        if old_zoom != self.preview.zoom && three_d && !self.preview.split_view {
+            let mut camera = self.session.view_state().camera;
+            camera.distance = (camera.distance * old_zoom / self.preview.zoom).clamp(0.3, 20.);
+            self.action(UiAction::Request(CommandRequest::SetCamera { camera }));
+        }
+        if three_d {
+            let menu = ui.menu_button(icon_atom(Icon::Orbit), |ui| {
+                if ui.button(text("reset-camera")).clicked() {
+                    self.reset_viewport_camera();
+                }
+                ui.checkbox(&mut self.preview.turntable, text("turntable"));
+                ui.label(label("move-view"));
+                let mut camera = self.session.view_state().camera;
+                let mut changed = false;
+                for (axis, value) in ["X", "Y", "Z"].into_iter().zip(&mut camera.target) {
+                    changed |= ui
+                        .add(egui::DragValue::new(value).speed(0.01).prefix(axis))
+                        .changed();
+                }
+                if changed {
+                    self.action(UiAction::Request(CommandRequest::SetCamera { camera }));
+                }
+            });
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("orbit", menu.response.rect);
+            menu.response.on_hover_text(text("orbit"));
+        }
+    }
+
+    fn environment_controls(&mut self, ui: &mut Ui, three_d: bool) {
+        if three_d {
+            let name = if self.preview.hdr_path.is_empty() {
+                label("procedural-sky")
+            } else {
+                std::path::Path::new(&self.preview.hdr_path)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            let slot = egui::vec2(
+                theme::ENVIRONMENT_NAME_WIDTH,
+                ui.text_style_height(&egui::TextStyle::Button),
+            );
+            let title = name
+                .as_str()
+                .atom_size(slot)
+                .atom_max_size(slot)
+                .atom_align(Align2::LEFT_CENTER);
+            let menu = ui.menu_button((title, icon_atom(Icon::Chevron)), |ui| {
+                let sky =
+                    ui.selectable_label(self.preview.hdr_path.is_empty(), label("procedural-sky"));
+                self.workspace
+                    .layout
+                    .viewport_buttons
+                    .insert("procedural-sky", sky.rect);
+                if sky.clicked() {
+                    self.preview.pending = Some(Load::Sky);
+                    self.preview.hdr_path.clear();
+                    ui.close();
+                }
+                if ui.button(text("load-hdr")).clicked() {
+                    self.browse_preview_asset(false);
+                    ui.close();
+                }
+            });
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("sky", menu.response.rect);
+            menu.response.on_hover_text(name);
+            let light_controls = |ui: &mut Ui| {
+                let mut light = self.session.view_state().light.clone();
+                let intensity = theme::slider(
+                    ui,
+                    egui::Slider::new(&mut light.intensity, 0.0..=10.).text(text("light")),
+                );
+                self.workspace
+                    .layout
+                    .viewport_buttons
+                    .insert("light-intensity", intensity.rect);
+                let mut changed = intensity.changed();
+                for (axis, value) in ["X", "Y", "Z"].into_iter().zip(&mut light.direction) {
+                    changed |=
+                        theme::slider(ui, egui::Slider::new(value, -1.0..=1.).text(axis)).changed();
+                }
+                if changed {
+                    self.action(UiAction::Request(CommandRequest::SetLight { light }));
+                }
+            };
+            use egui::containers::menu::{MenuButton, MenuConfig, SubMenuButton, is_in_menu};
+            let config =
+                MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            let (light, _) = if is_in_menu(ui) {
+                SubMenuButton::new(icon_atom(Icon::Light))
+                    .config(config)
+                    .ui(ui, light_controls)
+            } else {
+                MenuButton::new(icon_atom(Icon::Light))
+                    .config(config)
+                    .ui(ui, light_controls)
+            };
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("light", light.rect);
+            light.on_hover_text(text("light"));
+        }
+        self.viewport_compare(ui);
+    }
+}

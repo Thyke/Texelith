@@ -24,6 +24,9 @@ fn material() -> Controls {
         },
     )
     .unwrap();
+    c.action(UiAction::Request(CommandRequest::SetWorkspace {
+        mode: WorkspaceMode::Paint,
+    }));
     c
 }
 
@@ -149,6 +152,7 @@ fn brush_paints_selected_channels_live_and_commits_once() {
     assert_eq!(layer_stack(&c.session.snapshot().unwrap().graph), [node]);
     let before = c.session.history().undo_entries;
     let revision = c.render_revision;
+    c.inspectors.paint.roughness_on = true;
     c.inspectors.paint.roughness = 0.72;
     c.paint_at([0.2, 0.3], PaintPhase::Begin);
     assert!(c.render_revision > revision);
@@ -359,6 +363,8 @@ fn eraser_hides_channel_rows_and_keeps_brush_settings() {
             c.set_paint_tool(Some(PaintTool::Eraser));
         }
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            c.workspace.layout = Default::default();
+            c.tool_options_bar(ui);
             assert!(c.show_layers(ui));
         });
         output.textures_delta.clear();
@@ -369,9 +375,12 @@ fn eraser_hides_channel_rows_and_keeps_brush_settings() {
                 .iter()
                 .any(|s| text_position(&s.shape, &label).is_some())
         };
-        assert_eq!(drawn("paint-channels"), !erasing);
+        assert_eq!(
+            c.workspace.layout.channel_toggles.len(),
+            if erasing { 0 } else { 4 }
+        );
         assert_eq!(drawn("paint-color"), !erasing);
-        for key in ["brush-size-px", "brush-hardness", "opacity"] {
+        for key in ["brush-size", "brush-hardness", "opacity"] {
             assert!(drawn(key));
         }
     }
@@ -488,9 +497,9 @@ fn brush_diameter_round_trips_for_square_and_npot_sources() {
 
 #[test]
 fn export_stays_visible_and_leaves_room_for_layers_at_both_densities() {
-    for (pixels, scale, full) in [
-        (egui::vec2(1280., 720.), 1.5, false),
-        (egui::vec2(1920., 1080.), 1., true),
+    for (pixels, scale) in [
+        (egui::vec2(1280., 720.), 1.5),
+        (egui::vec2(1920., 1080.), 1.),
     ] {
         let mut c = material();
         add(&mut c);
@@ -502,12 +511,12 @@ fn export_stays_visible_and_leaves_room_for_layers_at_both_densities() {
             frame(&mut c, &ctx, pixels / scale, vec![]);
         }
         let layout = c.workspace_layout();
-        let export = layout.export_material.unwrap();
+        let export = layout.title_bar_export.unwrap();
         let area = layout.layer_list_area.unwrap();
-        assert!(area.is_positive() && area.bottom() <= export.top());
-        assert!(layout.inspector.unwrap().contains_rect(export) && export.is_positive());
+        assert!(area.is_positive() && area.top() >= export.bottom());
+        assert!(layout.inspector.unwrap().contains_rect(area) && export.is_positive());
         assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, pixels / scale).contains_rect(export));
-        assert_eq!(layout.destination.is_some(), full);
-        assert_eq!(!layout.export_channels.is_empty(), full);
+        assert!(layout.destination.is_none());
+        assert!(layout.export_channels.is_empty());
     }
 }

@@ -49,6 +49,7 @@ command-material-select-map = Materyal haritasını seç
 command-material-set-visible = Harita görünürlüğünü ayarla
 command-material-set-locked = Harita düzenlemelerini kilitle
 command-view-set-mode = Önizleme modunu ayarla
+command-view-set-workspace = Çalışma modunu ayarla
 command-view-set-mesh = Önizleme modelini ayarla
 command-view-set-light = Aydınlatmayı ayarla
 command-view-set-tiles = Döşemeyi ayarla

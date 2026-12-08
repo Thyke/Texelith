@@ -374,6 +374,10 @@ impl Controls {
                 }
                 self.workspace.clear_thumbnails();
                 self.inspectors.cancel_transients();
+                self.inspectors.paint_tool = None;
+                if self.session.view_state().workspace != texelith_core::WorkspaceMode::Generate {
+                    self.workspace.inspector_open = Some(true);
+                }
                 self.adapter.sync(&self.session);
                 self.render_revision += 1;
                 self.packing.draft = None;

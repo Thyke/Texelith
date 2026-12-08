@@ -49,6 +49,7 @@ command-material-select-map = Select material map
 command-material-set-visible = Set map visibility
 command-material-set-locked = Lock map edits
 command-view-set-mode = Set preview mode
+command-view-set-workspace = Set workspace mode
 command-view-set-mesh = Set preview mesh
 command-view-set-light = Set lighting
 command-view-set-tiles = Set tiling

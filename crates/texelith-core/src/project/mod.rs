@@ -1,6 +1,7 @@
 use crate::{
     Camera, CoreError, ExportPlan, Graph, GraphDto, InputInterpretation, Light, MapKind, MapView,
-    MaterialGraphDto, Pom, PreviewMesh, Tiles, ViewMode, ViewState, validate_export_for_graph,
+    MaterialGraphDto, Pom, PreviewMesh, Tiles, ViewMode, ViewState, WorkspaceMode,
+    validate_export_for_graph,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +23,8 @@ pub struct AssetRef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedView {
+    #[serde(default)]
+    pub workspace: WorkspaceMode,
     pub mode: ViewMode,
     pub mesh: PreviewMesh,
     #[serde(deserialize_with = "wire::Light::deserialize")]
@@ -40,6 +43,7 @@ pub struct SavedView {
 impl From<ViewState> for SavedView {
     fn from(v: ViewState) -> Self {
         Self {
+            workspace: v.workspace,
             mode: v.mode,
             mesh: v.mesh,
             light: v.light,
@@ -54,6 +58,7 @@ impl From<ViewState> for SavedView {
 impl From<SavedView> for ViewState {
     fn from(v: SavedView) -> Self {
         Self {
+            workspace: v.workspace,
             mode: v.mode,
             mesh: v.mesh,
             light: v.light,

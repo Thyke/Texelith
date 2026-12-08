@@ -47,7 +47,7 @@ impl Default for PaintSettings {
             metallic: 0.,
             height: 0.5,
             color_on: true,
-            roughness_on: true,
+            roughness_on: false,
             metallic_on: false,
             height_on: false,
         }
@@ -66,7 +66,7 @@ impl PaintSettings {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PaintTool {
+pub enum PaintTool {
     Brush,
     Eraser,
     Clone,

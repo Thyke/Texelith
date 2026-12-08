@@ -11,6 +11,73 @@ use std::{
 use texelith_core::*;
 use texelith_gpu::GpuWorker;
 
+#[cfg(test)]
+#[test]
+fn paint_shortcuts_preserve_platform_and_shifted_bindings() {
+    use super::{InputAction, shortcut};
+    use egui::{Key, Modifiers};
+
+    for modifiers in [Modifiers::CTRL, Modifiers::COMMAND, Modifiers::MAC_CMD] {
+        assert_eq!(
+            shortcut(Key::S, modifiers, false, false),
+            Some(InputAction::SaveProject { save_as: false }),
+        );
+        assert_eq!(
+            shortcut(Key::S, modifiers | Modifiers::SHIFT, false, false),
+            Some(InputAction::SaveProject { save_as: true }),
+        );
+        assert_eq!(shortcut(Key::OpenBracket, modifiers, false, false), None);
+        assert_eq!(shortcut(Key::Tab, modifiers, false, false), None);
+    }
+    for key in [Key::B, Key::E, Key::S, Key::Tab, Key::Num1] {
+        assert_eq!(shortcut(key, Modifiers::SHIFT, false, false), None);
+        assert_eq!(shortcut(key, Modifiers::ALT, false, false), None);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn brush_shortcuts_prefer_physical_positions_and_respect_input_guards() {
+    use super::{InputAction, shortcut_with_physical_key};
+    use egui::{Key, Modifiers};
+
+    let left_bracket = Some(Key::OpenBracket);
+    assert_eq!(
+        shortcut_with_physical_key(Key::S, left_bracket, Modifiers::NONE, false, false),
+        Some(InputAction::AdjustBrush {
+            increase: false,
+            hardness: false,
+        }),
+    );
+    assert_eq!(
+        shortcut_with_physical_key(
+            Key::OpenBracket,
+            Some(Key::Num8),
+            Modifiers::NONE,
+            false,
+            false,
+        ),
+        None,
+    );
+    for modifiers in [
+        Modifiers::CTRL | Modifiers::ALT,
+        Modifiers::CTRL,
+        Modifiers::COMMAND,
+        Modifiers::MAC_CMD,
+    ] {
+        assert_eq!(
+            shortcut_with_physical_key(Key::OpenBracket, left_bracket, modifiers, false, false),
+            None,
+        );
+    }
+    for (editing, palette) in [(true, false), (false, true)] {
+        assert_eq!(
+            shortcut_with_physical_key(Key::S, left_bracket, Modifiers::NONE, editing, palette),
+            None,
+        );
+    }
+}
+
 fn wait(
     runtime: &mut MaterialIntegration,
     c: &mut Controls,

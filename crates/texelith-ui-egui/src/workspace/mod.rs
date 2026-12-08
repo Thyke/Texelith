@@ -4,8 +4,13 @@ pub(crate) mod labels;
 mod layer_tests;
 pub(crate) mod layers;
 mod layout;
+mod modes;
 pub(crate) mod snapshots;
 pub(crate) mod studio;
+mod title_bar;
+#[cfg(test)]
+mod title_bar_tests;
+mod tool_bar;
 pub(crate) use layout::Workspace;
 pub(crate) use layout::bounded_panel_contents;
 pub use layout::{Card, Layout, center_slot, export_slot, inspector_slot, source_badge, thumbnail};
@@ -61,7 +66,10 @@ impl Controls {
         root: &mut egui::Ui,
         content: impl FnOnce(&mut egui::Ui) -> R,
     ) -> R {
-        let response = center_slot(root, content);
+        let response = center_slot(root, |ui| {
+            self.viewport_controls(ui);
+            content(ui)
+        });
         self.workspace.layout.center = Some(response.response.rect);
         response.inner
     }
@@ -70,6 +78,7 @@ impl Controls {
 pub fn neutral_preview(map: texelith_core::MapKind) -> egui::Color32 {
     use texelith_core::MapKind;
     match map {
+        // Material data: neutral tangent-space normal.
         MapKind::Normal => egui::Color32::from_rgb(128, 128, 255),
         MapKind::Ao => egui::Color32::WHITE,
         MapKind::Albedo | MapKind::Height | MapKind::Roughness => egui::Color32::from_gray(128),
@@ -132,6 +141,7 @@ pub fn exercise() -> Result<usize, String> {
         }
         checks += 3;
     }
+    // Material data: synthetic thumbnail fixture.
     let image = egui::ColorImage::filled([256, 128], egui::Color32::from_rgb(20, 40, 80));
     for map in MAPS {
         c.cache_map_thumbnail(map, c.session().snapshot().unwrap().generation, &image);
@@ -166,14 +176,14 @@ pub fn exercise() -> Result<usize, String> {
         }
         let layout = c.workspace_layout();
         let center = layout.center.ok_or("missing viewport slot")?;
-        let export = layout.export.ok_or("missing export slot")?;
+        let export = layout.title_bar_export.ok_or("missing title-bar export")?;
         if center.width() <= 0.0
             || center.height() <= 0.0
             || center.intersects(export)
             || !egui::Rect::from_min_size(egui::Pos2::ZERO, size)
                 .expand(0.5 / scale)
                 .contains_rect(export)
-            || layout.cards.len() != 7
+            || !(layout.cards.len() == MAPS.len() || layout.maps_toggle.is_some())
         {
             return Err(format!("panels do not fit at {size:?} / {scale}"));
         }

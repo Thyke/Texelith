@@ -36,6 +36,7 @@ pub struct Controls {
     export_status: Option<crate::export_jobs::JobStatus>,
     export_busy: bool,
     export_feedback: String,
+    reveal_export_field: Option<export_controls::ExportField>,
     export_native_options: std::collections::VecDeque<crate::export_jobs::ExportOptions>,
     pub(crate) preview: crate::compare::UiState,
     pub(crate) input: crate::input_locale::InputState,
@@ -83,6 +84,7 @@ impl Controls {
             export_status: None,
             export_busy: false,
             export_feedback: String::new(),
+            reveal_export_field: None,
             export_native_options: Default::default(),
             preview: Default::default(),
             input: Default::default(),
@@ -166,6 +168,15 @@ impl Controls {
         &self.session
     }
     pub fn action(&mut self, action: UiAction) {
+        if let UiAction::Request(CommandRequest::SetWorkspace { mode }) = &action
+            && *mode != self.session.view_state().workspace
+            && self.session.snapshot().is_some()
+        {
+            self.action(UiAction::FocusLost);
+            self.set_paint_tool(None);
+            self.inspectors.cancel_transients();
+            self.workspace.inspector_open = Some(true);
+        }
         if matches!(action, UiAction::Escape) {
             if self.session.history().active_gesture.is_none()
                 && self.session.history().active_stroke.is_none()
@@ -437,6 +448,7 @@ impl Controls {
         }
         match id {
             CommandId::SaveExportPreset => {
+                self.workspace.inspector_open = Some(true);
                 if let Err(error) = self.open_packing_editor() {
                     self.packing.feedback = error;
                 }
@@ -452,6 +464,13 @@ impl Controls {
             CommandId::SaveProject => self.project_save_intent(false),
             CommandId::SaveProjectAs => self.project_save_intent(true),
             CommandId::NewFromImage if self.native_files.enabled => self.browse_image(),
+            CommandId::SavePng if self.material_mode => {
+                self.action(UiAction::Request(CommandRequest::SetWorkspace {
+                    mode: texelith_core::WorkspaceMode::Export,
+                }));
+                self.workspace.inspector_open = Some(true);
+                self.focus = Some(id);
+            }
             CommandId::NewFromImage
             | CommandId::SetParameter
             | CommandId::BeginGesture
@@ -543,7 +562,8 @@ impl Controls {
                                 };
                                 let mut value = node.params.parameter(parameter).unwrap();
                                 let d = parameter.descriptor();
-                                let r = ui.add(
+                                let r = crate::theme::slider(
+                                    ui,
                                     egui::Slider::new(&mut value, d.min..=d.max)
                                         .text(crate::input_locale::labels::legacy(label)),
                                 );

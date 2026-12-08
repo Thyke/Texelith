@@ -171,20 +171,32 @@ impl Controls {
         self.packing.draft = None;
         Ok(())
     }
+    pub(crate) fn selected_packing_recipe(&self) -> Option<&ExportPreset> {
+        let id = &self.export_options.preset;
+        self.packing
+            .draft
+            .as_ref()
+            .filter(|p| &p.profile.id == id)
+            .or_else(|| BuiltinExportPresets.find(id, 1))
+            .or_else(|| self.custom_presets().iter().find(|p| &p.profile.id == id))
+    }
+
     pub fn open_packing_editor(&mut self) -> Result<(), String> {
+        if self.session.view_state().workspace != WorkspaceMode::Export
+            && self.session.snapshot().is_some()
+        {
+            self.action(UiAction::Request(CommandRequest::SetWorkspace {
+                mode: WorkspaceMode::Export,
+            }));
+        }
         if self
             .packing
             .draft
             .as_ref()
             .is_none_or(|p| p.profile.id != self.export_options.preset)
         {
-            let mut preset = BuiltinExportPresets
-                .find(&self.export_options.preset, 1)
-                .or_else(|| {
-                    self.custom_presets()
-                        .iter()
-                        .find(|p| p.profile.id == self.export_options.preset)
-                })
+            let mut preset = self
+                .selected_packing_recipe()
                 .ok_or_else(|| text("packing-unknown-preset"))?
                 .clone();
             if !preset.profile.id.starts_with("custom-") {
@@ -336,9 +348,8 @@ impl Controls {
             return Err(text("packing-busy"));
         }
         let mut preset = self
-            .packing
-            .draft
-            .clone()
+            .selected_packing_recipe()
+            .cloned()
             .ok_or_else(|| text("packing-open-first"))?;
         let plan = self.packing_plan()?;
         // Persist the resolved format override as semantic map references, never

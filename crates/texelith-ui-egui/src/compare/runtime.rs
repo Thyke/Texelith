@@ -490,7 +490,7 @@ impl Viewport {
             available = size * (available.x / size.x).min(available.y / size.y);
         }
         if c.preview.split_view && c.session().view_state().mode == ViewMode::ThreeD {
-            available.x = ((available.x - 8.) * 0.5).max(1.);
+            available.x = ((available.x - crate::theme::SM) * 0.5).max(1.);
         }
         let pixels = available * ui.ctx().pixels_per_point();
         c.preview.aspect = pixels.x / pixels.y.max(1.);
@@ -509,7 +509,7 @@ impl Viewport {
         }
         let split = c.preview.split_view && c.session().view_state().mode == ViewMode::ThreeD;
         let total = if split {
-            egui::vec2(available.x * 2. + 8., available.y)
+            egui::vec2(available.x * 2. + crate::theme::SM, available.y)
         } else {
             available
         };
@@ -521,14 +521,13 @@ impl Viewport {
                 egui::Sense::click_and_drag()
             },
         );
-        ui.painter()
-            .rect_filled(rect, 0., egui::Color32::from_gray(26));
+        ui.painter().rect_filled(rect, 0., crate::theme::BACKGROUND);
         if let Some((a, b)) = &self.shown {
             let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
             if split {
                 let left = egui::Rect::from_min_size(rect.min, available);
                 let right = egui::Rect::from_min_size(
-                    rect.min + egui::vec2(available.x + 8., 0.),
+                    rect.min + egui::vec2(available.x + crate::theme::SM, 0.),
                     available,
                 );
                 if let Some(b) = b {
@@ -580,21 +579,21 @@ impl Viewport {
                 );
                 ui.painter().line_segment(
                     [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                    (1., egui::Color32::WHITE),
+                    (1., crate::theme::TEXT),
                 );
                 ui.painter().text(
                     rect.min + egui::vec2(8., 8.),
                     egui::Align2::LEFT_TOP,
                     "A",
-                    egui::FontId::proportional(16.),
-                    egui::Color32::WHITE,
+                    crate::theme::semibold(ui, crate::theme::TITLE),
+                    crate::theme::TEXT,
                 );
                 ui.painter().text(
                     rect.right_top() + egui::vec2(-8., 8.),
                     egui::Align2::RIGHT_TOP,
                     "B",
-                    egui::FontId::proportional(16.),
-                    egui::Color32::WHITE,
+                    crate::theme::semibold(ui, crate::theme::TITLE),
+                    crate::theme::TEXT,
                 );
             } else {
                 let draw_rect = if c.session().view_state().mode == ViewMode::TwoD {
@@ -608,8 +607,10 @@ impl Viewport {
         if c.session().view_state().mode == ViewMode::TwoD {
             c.viewport_gestures(ui, c.map_canvas_rect(rect));
         } else if split {
-            let right =
-                egui::Rect::from_min_size(rect.min + egui::vec2(available.x + 8., 0.), available);
+            let right = egui::Rect::from_min_size(
+                rect.min + egui::vec2(available.x + crate::theme::SM, 0.),
+                available,
+            );
             let response = ui.interact(
                 right,
                 ui.scope_id().with("split-orbit"),

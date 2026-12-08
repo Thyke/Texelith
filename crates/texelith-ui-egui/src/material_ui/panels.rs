@@ -404,7 +404,7 @@ impl Controls {
                     responses.push(if max.abs() > 10000.0 || min.abs() > 10000.0 {
                         ui.add(egui::DragValue::new(v).speed(0.01).range(*min..=*max))
                     } else {
-                        ui.add(egui::Slider::new(v, *min..=*max))
+                        crate::theme::slider(ui, egui::Slider::new(v, *min..=*max))
                     });
                 }
                 (ParameterValue::UInt(v), ParameterSchema::UInt { min, max, .. }) => {
@@ -517,7 +517,8 @@ impl Controls {
                     responses.push(splat);
                     match v {
                         texelith_core::SeamlessMethod::OffsetBlend { overlap: v } => responses
-                            .push(ui.add(
+                            .push(crate::theme::slider(
+                                ui,
                                 egui::Slider::new(v, overlap[0]..=overlap[1]).text(text("Overlap")),
                             )),
                         texelith_core::SeamlessMethod::Splat {
@@ -527,10 +528,12 @@ impl Controls {
                         } => {
                             responses
                                 .push(ui.add(egui::DragValue::new(s).range(seed[0]..=seed[1])));
-                            responses.push(
-                                ui.add(egui::Slider::new(g, grid[0]..=grid[1]).text(text("Grid"))),
-                            );
-                            responses.push(ui.add(
+                            responses.push(crate::theme::slider(
+                                ui,
+                                egui::Slider::new(g, grid[0]..=grid[1]).text(text("Grid")),
+                            ));
+                            responses.push(crate::theme::slider(
+                                ui,
                                 egui::Slider::new(v, overlap[0]..=overlap[1]).text(text("Overlap")),
                             ));
                         }

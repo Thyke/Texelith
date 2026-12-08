@@ -159,9 +159,12 @@ fn text_in(shape: &egui::epaint::Shape, needle: &str) -> bool {
 
 #[test]
 fn failed_export_renders_a_specific_message_beside_export_and_tooltip_detail() {
+    use texelith_core::WorkspaceMode;
     let mut c = material(63, 33);
+    assert_eq!(c.session.view_state().workspace, WorkspaceMode::Generate);
     c.export_options.material_name = "bad:name".into();
     c.confirm_material_export();
+    assert_eq!(c.session.view_state().workspace, WorkspaceMode::Export);
     let ctx = egui::Context::default();
     ctx.all_styles_mut(|style| {
         style.animation_time = 0.;
@@ -192,6 +195,9 @@ fn failed_export_renders_a_specific_message_beside_export_and_tooltip_detail() {
             .any(|s| text_in(&s.shape, "invalid export plan"))
     );
     // Async failures retain the captured destination/output even after form edits.
+    c.action(UiAction::Request(CommandRequest::SetWorkspace {
+        mode: WorkspaceMode::Paint,
+    }));
     c.set_export_status(Some(JobStatus {
         job_id: 151,
         stage: ExportStage::Failed,
@@ -202,8 +208,24 @@ fn failed_export_renders_a_specific_message_beside_export_and_tooltip_detail() {
         error: Some("Normal: Folder is not writable\nDestination: captured-set\nAccess denied (os error 5)".into()),
         cancel_requested: false,
     }), false);
+    assert_eq!(c.session.view_state().workspace, WorkspaceMode::Export);
     assert!(c.native_files.export_detail.contains("captured-set"));
     assert!(c.native_files.export_detail.contains("os error 5"));
+    let summary = "Normal: Folder is not writable";
+    for mode in [
+        WorkspaceMode::Export,
+        WorkspaceMode::Tile,
+        WorkspaceMode::Paint,
+        WorkspaceMode::Generate,
+    ] {
+        c.action(UiAction::Request(CommandRequest::SetWorkspace { mode }));
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| c.show(ui));
+        output.textures_delta.clear();
+        assert!(
+            output.shapes.iter().any(|s| text_in(&s.shape, summary)),
+            "{mode:?}"
+        );
+    }
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| c.show(ui));
     output.textures_delta.clear();
     fn position(shape: &egui::epaint::Shape, needle: &str) -> Option<egui::Pos2> {
@@ -215,11 +237,10 @@ fn failed_export_renders_a_specific_message_beside_export_and_tooltip_detail() {
             _ => None,
         }
     }
-    let ready = crate::workspace::labels::text("ready");
     let status = output
         .shapes
         .iter()
-        .find_map(|s| position(&s.shape, &ready))
+        .find_map(|s| position(&s.shape, summary))
         .unwrap();
     let mut tooltip_seen = false;
     for time in [1., 2., 3.] {

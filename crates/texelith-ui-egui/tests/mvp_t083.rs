@@ -315,22 +315,34 @@ fn pointer_opens_editor_and_changes_inversion_without_mutating_graph() {
         frame(&mut c, vec![]);
     }
     assert!(c.packing_layout().open.is_none());
-    let options = c.workspace_layout().export_options.unwrap();
-    click(&mut c, options);
-    for _ in 0..30 {
+    let tab = c.workspace_layout().workspace_tabs[3].unwrap();
+    click(&mut c, tab);
+    for _ in 0..4 {
         frame(&mut c, vec![]);
     }
-    let open = c.packing_layout().open.unwrap();
-    assert!(
-        c.workspace_layout()
-            .export_options_area
-            .unwrap()
-            .contains_rect(open)
-    );
-    click(&mut c, open);
-    for _ in 0..3 {
-        frame(&mut c, vec![]);
+    let area = c.workspace_layout().export_options_area.unwrap();
+    for _ in 0..16 {
+        if area.contains_rect(c.packing_layout().inverts[0]) {
+            break;
+        }
+        frame(
+            &mut c,
+            vec![
+                egui::Event::PointerMoved(area.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    delta: egui::vec2(0., -80.),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        for _ in 0..5 {
+            frame(&mut c, vec![]);
+        }
     }
+    assert!(area.contains_rect(c.packing_layout().inverts[0]));
     let invert = c.packing_layout().inverts[0];
     let generation = c.session().snapshot().unwrap().generation;
     click(&mut c, invert);
