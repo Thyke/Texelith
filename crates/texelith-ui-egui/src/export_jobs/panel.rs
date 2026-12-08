@@ -262,7 +262,8 @@ impl Controls {
             self.workspace.export_maps = Some(maps);
         }
         ui.add_space(theme::XS);
-        self.primary_export_button(ui);
+        let export = self.primary_export_button(ui, false);
+        self.workspace.layout.export_material = Some(export.rect);
         let mut options_open =
             self.workspace.export_options_open || self.focus == Some(CommandId::SavePng);
         let options = ui
@@ -335,17 +336,26 @@ impl Controls {
         self.show_packing_editor(ui.ctx());
     }
 
-    pub(crate) fn primary_export_button(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn primary_export_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        compact: bool,
+    ) -> egui::Response {
         use crate::workspace::labels::text as label;
         let has_material = self.session.snapshot().is_some();
         let enabled = has_material && !self.export_busy;
         let title = label("export-action");
-        let export =
-            theme::primary_button(ui, title, enabled, crate::workspace::studio::Icon::Export);
-        self.workspace.layout.export_material = Some(export.rect);
+        let export = theme::primary_button(
+            ui,
+            title,
+            enabled,
+            crate::workspace::studio::Icon::Export,
+            compact,
+        );
         if export.clicked() {
             self.confirm_material_export();
         }
+        export
     }
 
     fn selected_export_maps(&self) -> std::collections::BTreeSet<MapKind> {

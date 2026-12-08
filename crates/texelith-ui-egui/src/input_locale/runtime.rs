@@ -184,6 +184,11 @@ impl Controls {
                     self.resolve_dirty(DirtyChoice::Cancel);
                 } else if self.projects.batch_open {
                     self.projects.batch_open = false;
+                } else if self.workspace.interface_hidden
+                    && !self.palette
+                    && !self.input.project_picker
+                {
+                    self.workspace.interface_hidden = false;
                 } else {
                     self.palette = false;
                     self.input.project_picker = false;

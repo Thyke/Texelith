@@ -30,6 +30,10 @@ pub(crate) const TITLE: f32 = 13.;
 pub(crate) const ICON: f32 = 16.;
 pub(crate) const TOOL_ICON: f32 = 20.;
 pub(crate) const ICON_STROKE: f32 = 1.25;
+pub(crate) const TITLE_BAR_HEIGHT: f32 = XL + LG;
+pub(crate) const CHROME_CONTROL_HEIGHT: f32 = XL + XS;
+pub(crate) const CHROME_COMPACT_WIDTH: f32 = XL * 24.;
+pub(crate) const RESIZE_GRIP: f32 = XS;
 const REGULAR: &str = "Inter Regular";
 const SEMIBOLD: &str = "Inter SemiBold";
 
@@ -153,29 +157,31 @@ pub(crate) fn primary_button(
     label: String,
     enabled: bool,
     icon: crate::workspace::studio::Icon,
+    compact: bool,
 ) -> Response {
     let (fill, text) = if enabled {
         (ACCENT, ON_ACCENT)
     } else {
         (RAISED, TEXT)
     };
-    ui.add_enabled(
-        enabled,
+    let label = RichText::new(label).font(semibold(ui, TITLE)).color(text);
+    let button = if compact {
+        Button::new(label).min_size(vec2(XL * 2., CHROME_CONTROL_HEIGHT))
+    } else {
         Button::new((
             egui::Atom::grow(),
             egui::Atom::paint(egui::Vec2::splat(ICON), move |ui, args| {
                 crate::workspace::studio::paint_icon(ui, icon, args.rect.center(), ICON, text)
             }),
-            RichText::new(label).font(semibold(ui, TITLE)).color(text),
+            label,
             egui::Atom::grow(),
         ))
-        .fill(fill)
-        .min_size(vec2(ui.available_width(), 42.)),
-    )
+        .min_size(vec2(ui.available_width(), 42.))
+    };
+    ui.add_enabled(enabled, button.fill(fill))
 }
 
 /// Floating viewport controls use the same panel finish with a larger corner radius.
-#[allow(dead_code)]
 pub(crate) fn pill_frame() -> Frame {
     Frame::new()
         .fill(PANEL)
@@ -260,6 +266,7 @@ mod tests {
         }
         check_files!(
             "workspace/studio.rs",
+            "workspace/title_bar.rs",
             "workspace/mod.rs",
             "workspace/cards.rs",
             "workspace/layers.rs",

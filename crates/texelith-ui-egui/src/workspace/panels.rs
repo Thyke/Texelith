@@ -24,8 +24,14 @@ impl Controls {
         let ctx = root.ctx().clone();
         self.global_input(&ctx);
         self.workspace.layout = crate::workspace::Layout::default();
-        self.project_batch_header(root);
-        self.workspace_panels(root, inspector, export);
+        Self::show_resize_grips(&ctx);
+        if !self.workspace.interface_hidden {
+            self.show_title_bar(root);
+        }
+        if !self.workspace.interface_hidden {
+            self.workspace_panels(root, inspector, export);
+        }
+        self.studio_menu_dialogs(root);
         if self.palette {
             egui::Window::new(crate::input_locale::labels::text("commands"))
                 .collapsible(false)

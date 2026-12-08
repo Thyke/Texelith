@@ -437,6 +437,7 @@ impl Config {
             renderer: eframe::Renderer::Wgpu,
             viewport: egui::ViewportBuilder::default()
                 .with_title("Texelith")
+                .with_decorations(!material_shell)
                 .with_inner_size(if let Some([width, height]) = self.studio_snapshot_size {
                     [width as f32, height as f32]
                 } else if self.studio_snapshots {

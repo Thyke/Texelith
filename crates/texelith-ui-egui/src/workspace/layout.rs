@@ -4,7 +4,15 @@ use texelith_core::{EvaluationSnapshot, MapKind, MaterialNodeParams};
 
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
-    pub header_content: Option<egui::Rect>,
+    pub title_bar: Option<egui::Rect>,
+    pub logo_menu: Option<egui::Rect>,
+    pub document_name: Option<egui::Rect>,
+    pub command_field: Option<egui::Rect>,
+    pub title_bar_export: Option<egui::Rect>,
+    /// Minimize, maximize/restore, and close, in visual order.
+    pub window_buttons: [Option<egui::Rect>; 3],
+    /// Title-bar toggle or floating restore button, whichever is visible.
+    pub hide_ui: Option<egui::Rect>,
     pub viewport_toolbar: Option<egui::Rect>,
     pub view_bar: Option<egui::Rect>,
     pub heatmap: Option<egui::Rect>,
@@ -28,7 +36,6 @@ pub struct Layout {
     pub export_options: Option<egui::Rect>,
     pub export_options_area: Option<egui::Rect>,
     pub open_export_folder: Option<egui::Rect>,
-    pub document_tab: Option<egui::Rect>,
     pub export_channels: BTreeMap<MapKind, egui::Rect>,
 }
 
@@ -50,6 +57,8 @@ pub(crate) struct Thumbnail {
 #[derive(Default)]
 pub(crate) struct Workspace {
     pub layout: Layout,
+    pub interface_hidden: bool,
+    pub last_title_press: Option<(f64, egui::Pos2)>,
     pub maps_open: Option<bool>,
     pub inspector_open: Option<bool>,
     pub thumbnails: BTreeMap<MapKind, Thumbnail>,

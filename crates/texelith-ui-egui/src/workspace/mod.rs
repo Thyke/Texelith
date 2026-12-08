@@ -6,6 +6,9 @@ pub(crate) mod layers;
 mod layout;
 pub(crate) mod snapshots;
 pub(crate) mod studio;
+mod title_bar;
+#[cfg(test)]
+mod title_bar_tests;
 pub(crate) use layout::Workspace;
 pub(crate) use layout::bounded_panel_contents;
 pub use layout::{Card, Layout, center_slot, export_slot, inspector_slot, source_badge, thumbnail};

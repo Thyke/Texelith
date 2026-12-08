@@ -2,217 +2,153 @@ use super::*;
 use crate::theme;
 
 impl Controls {
-    pub(crate) fn project_batch_header(&mut self, root: &mut egui::Ui) {
+    pub(crate) fn studio_menu(&mut self, ui: &mut egui::Ui) {
         use crate::input_locale::InputAction;
-        use crate::workspace::{labels::text as label, studio};
-        egui::Panel::top("project-batch-header").show(root, |ui| {
-            let header = ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = theme::LG;
-                studio::logo(ui);
-                ui.label(egui::RichText::new("Texelith").font(theme::semibold(ui, theme::TITLE)));
-                if ui.available_width() > 700. {
-                    theme::separator(ui);
-                    ui.label(label("studio-subtitle"));
+        use crate::workspace::labels::text as label;
+        ui.menu_button(label("menu-file"), |ui| {
+            if ui
+                .button(crate::input_locale::labels::text("native-open-image"))
+                .clicked()
+            {
+                self.browse_image();
+                ui.close();
+            }
+            if ui.button(text("project-open")).clicked() {
+                self.input_action(InputAction::OpenProject);
+                ui.close();
+            }
+            for (key, save_as) in [("save", false), ("save-as", true)] {
+                if ui
+                    .add_enabled(
+                        self.session.snapshot().is_some(),
+                        egui::Button::new(text(key)),
+                    )
+                    .clicked()
+                {
+                    self.input_action(InputAction::SaveProject { save_as });
+                    ui.close();
                 }
-                egui::MenuBar::new().ui(ui, |ui| {
-                    ui.menu_button(label("menu-file"), |ui| {
-                        if ui
-                            .button(crate::input_locale::labels::text("native-open-image"))
-                            .clicked()
-                        {
-                            self.browse_image();
-                            ui.close();
-                        }
-                        if ui.button(text("project-open")).clicked() {
-                            self.input_action(InputAction::OpenProject);
-                            ui.close();
-                        }
-                        for (key, save_as) in [("save", false), ("save-as", true)] {
-                            if ui
-                                .add_enabled(
-                                    self.session.snapshot().is_some(),
-                                    egui::Button::new(text(key)),
-                                )
-                                .clicked()
-                            {
-                                self.input_action(InputAction::SaveProject { save_as });
-                                ui.close();
-                            }
-                        }
-                        theme::separator(ui);
-                        if ui
-                            .add_enabled(
-                                self.session.snapshot().is_some() && !self.export_busy(),
-                                egui::Button::new(label("export-action")),
-                            )
-                            .clicked()
-                        {
-                            self.confirm_material_export();
-                            ui.close();
-                        }
-                        if ui.button(text("batch-title")).clicked() {
-                            self.projects.batch_open = true;
-                            ui.close();
-                        }
-                    });
-                    ui.menu_button(label("menu-edit"), |ui| {
-                        for (key, id) in [("undo", CommandId::Undo), ("redo", CommandId::Redo)] {
-                            let enabled = self
-                                .session
-                                .availability()
-                                .iter()
-                                .any(|e| e.id == id && e.enabled);
-                            if ui
-                                .add_enabled(enabled, egui::Button::new(label(key)))
-                                .clicked()
-                            {
-                                self.action(UiAction::Invoke {
-                                    id,
-                                    origin: crate::command_adapter::ActionOrigin::Menu,
-                                });
-                                ui.close();
-                            }
-                        }
-                        if ui.button(label("search")).clicked() {
-                            self.open_palette();
-                            ui.close();
-                        }
-                    });
-                    ui.menu_button(label("menu-layer"), |ui| {
-                        for key in ["add-layer", "duplicate-layer", "delete-layer"] {
-                            ui.add_enabled(false, egui::Button::new(label(key)))
-                                .on_disabled_hover_text(label("faz2-tooltip"));
-                        }
-                    });
-                    ui.menu_button(label("menu-texture"), |ui| {
-                        ui.label(crate::input_locale::labels::text("native-open-image"));
-                        egui::ComboBox::from_id_salt("studio-import-kind")
-                            .selected_text(crate::input_locale::labels::import_kind(
-                                self.import_kind,
-                            ))
-                            .show_ui(ui, |ui| {
-                                for kind in [
-                                    crate::material_ui::ImportKind::Photo,
-                                    crate::material_ui::ImportKind::Height,
-                                    crate::material_ui::ImportKind::Normal,
-                                ] {
-                                    ui.selectable_value(
-                                        &mut self.import_kind,
-                                        kind,
-                                        crate::input_locale::labels::import_kind(kind),
-                                    );
-                                }
-                            });
-                        if self.import_kind == crate::material_ui::ImportKind::Normal {
-                            for convention in [
-                                texelith_core::NormalConvention::OpenGl,
-                                texelith_core::NormalConvention::DirectX,
-                            ] {
-                                ui.selectable_value(
-                                    &mut self.normal_convention,
-                                    convention,
-                                    format!("{convention:?}"),
-                                );
-                            }
-                        }
-                        if let Some(snapshot) = self.session.snapshot() {
-                            self.map_options(ui, &snapshot);
-                        }
-                    });
-                    ui.menu_button(label("menu-view"), |ui| {
-                        let mut maps = self.workspace.maps_open.unwrap_or(true);
-                        self.workspace.layout.maps_toggle =
-                            Some(ui.checkbox(&mut maps, label("map-channel")).rect);
-                        self.workspace.maps_open = Some(maps);
-                        let mut inspector = self
-                            .workspace
-                            .inspector_is_open(ui.ctx().content_rect().width());
-                        let response = ui.checkbox(&mut inspector, label("layers"));
-                        self.workspace.layout.inspector_toggle = Some(response.rect);
-                        if response.changed() {
-                            self.workspace.inspector_open = Some(inspector);
-                        }
-                        self.viewport_header(ui);
-                        if ui.button(label("view-settings")).clicked() {
-                            self.workspace.about = false;
-                            self.workspace.view_settings = true;
-                            ui.close();
-                        }
-                    });
-                    ui.menu_button(label("menu-help"), |ui| {
-                        if ui.button(label("about")).clicked() {
-                            self.workspace.about = true;
-                            ui.close();
-                        }
-                        let mut turkish = crate::material_ui::labels::is_turkish();
-                        if ui.checkbox(&mut turkish, "T\u{fc}rk\u{e7}e").changed() {
-                            crate::material_ui::labels::set_turkish(turkish);
-                        }
-                    });
-                });
-                if self.project_busy() {
-                    ui.spinner();
-                }
-            });
-            self.workspace.layout.header_content = Some(header.response.rect);
+            }
+            if ui
+                .add_enabled(
+                    self.session.snapshot().is_some()
+                        && !self.project_busy()
+                        && !self.export_busy()
+                        && !self.workspace.busy,
+                    egui::Button::new(label("close-document")),
+                )
+                .clicked()
+            {
+                self.workspace.close_document = true;
+                ui.close();
+            }
+            theme::separator(ui);
+            if ui
+                .add_enabled(
+                    self.session.snapshot().is_some() && !self.export_busy(),
+                    egui::Button::new(label("export-action")),
+                )
+                .clicked()
+            {
+                self.confirm_material_export();
+                ui.close();
+            }
+            if ui.button(text("batch-title")).clicked() {
+                self.projects.batch_open = true;
+                ui.close();
+            }
         });
-        egui::Panel::top("document-tabs")
-            .exact_size(42.)
-            .show(root, |ui| {
-                ui.horizontal(|ui| {
-                    let name = self
-                        .projects
-                        .path
-                        .as_ref()
-                        .and_then(|p| p.file_name())
-                        .map(|p| p.to_string_lossy().into_owned())
-                        .or_else(|| {
-                            std::path::Path::new(&self.path)
-                                .file_name()
-                                .map(|p| p.to_string_lossy().into_owned())
-                        })
-                        .unwrap_or_else(|| label("untitled"));
-                    let tab = egui::Frame::group(ui.style())
-                        .fill(ui.visuals().faint_bg_color)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{}{}",
-                                        name,
-                                        if self.session.has_unsaved_project() {
-                                            " *"
-                                        } else {
-                                            ""
-                                        }
-                                    ))
-                                    .font(theme::semibold(ui, theme::BODY)),
-                                );
-                                if ui
-                                    .add_enabled(
-                                        self.session.snapshot().is_some()
-                                            && !self.project_busy()
-                                            && !self.export_busy()
-                                            && !self.workspace.busy,
-                                        egui::Button::new("\u{d7}").frame(false),
-                                    )
-                                    .on_hover_text(label("close-document"))
-                                    .clicked()
-                                {
-                                    self.workspace.close_document = true;
-                                }
-                            });
-                        });
-                    self.workspace.layout.document_tab = Some(tab.response.rect);
-                    if ui
-                        .button("+")
-                        .on_hover_text(crate::input_locale::labels::text("native-open-image"))
-                        .clicked()
-                    {
-                        self.browse_image();
-                    }
-                });
-            });
+        ui.menu_button(label("menu-edit"), |ui| {
+            for (key, id) in [("undo", CommandId::Undo), ("redo", CommandId::Redo)] {
+                let enabled = self
+                    .session
+                    .availability()
+                    .iter()
+                    .any(|e| e.id == id && e.enabled);
+                if ui
+                    .add_enabled(enabled, egui::Button::new(label(key)))
+                    .clicked()
+                {
+                    self.action(UiAction::Invoke {
+                        id,
+                        origin: crate::command_adapter::ActionOrigin::Menu,
+                    });
+                    ui.close();
+                }
+            }
+            if ui.button(label("search")).clicked() {
+                self.open_palette();
+                ui.close();
+            }
+        });
+        ui.menu_button(label("menu-layer"), |ui| {
+            for key in ["add-layer", "duplicate-layer", "delete-layer"] {
+                ui.add_enabled(false, egui::Button::new(label(key)))
+                    .on_disabled_hover_text(label("faz2-tooltip"));
+            }
+        });
+        ui.menu_button(label("menu-texture"), |ui| {
+            use crate::material_ui::ImportKind;
+            ui.label(crate::input_locale::labels::text("native-open-image"));
+            // A ComboBox opens a memory-backed popup and replaces the logo menu.
+            for kind in [ImportKind::Photo, ImportKind::Height, ImportKind::Normal] {
+                ui.selectable_value(
+                    &mut self.import_kind,
+                    kind,
+                    crate::input_locale::labels::import_kind(kind),
+                );
+            }
+            if self.import_kind == ImportKind::Normal {
+                for convention in [
+                    texelith_core::NormalConvention::OpenGl,
+                    texelith_core::NormalConvention::DirectX,
+                ] {
+                    ui.selectable_value(
+                        &mut self.normal_convention,
+                        convention,
+                        format!("{convention:?}"),
+                    );
+                }
+            }
+            if let Some(snapshot) = self.session.snapshot() {
+                self.map_options(ui, &snapshot);
+            }
+        });
+        ui.menu_button(label("menu-view"), |ui| {
+            let mut maps = self.workspace.maps_open.unwrap_or(true);
+            self.workspace.layout.maps_toggle =
+                Some(ui.checkbox(&mut maps, label("map-channel")).rect);
+            self.workspace.maps_open = Some(maps);
+            let mut inspector = self
+                .workspace
+                .inspector_is_open(ui.ctx().content_rect().width());
+            let response = ui.checkbox(&mut inspector, label("layers"));
+            self.workspace.layout.inspector_toggle = Some(response.rect);
+            if response.changed() {
+                self.workspace.inspector_open = Some(inspector);
+            }
+            self.viewport_header(ui);
+            if ui.button(label("view-settings")).clicked() {
+                self.workspace.about = false;
+                self.workspace.view_settings = true;
+                ui.close();
+            }
+        });
+        ui.menu_button(label("menu-help"), |ui| {
+            if ui.button(label("about")).clicked() {
+                self.workspace.about = true;
+                ui.close();
+            }
+            let mut turkish = crate::material_ui::labels::is_turkish();
+            if ui.checkbox(&mut turkish, "T\u{fc}rk\u{e7}e").changed() {
+                crate::material_ui::labels::set_turkish(turkish);
+            }
+        });
+    }
+
+    pub(crate) fn studio_menu_dialogs(&mut self, root: &mut egui::Ui) {
+        use crate::input_locale::InputAction;
+        use crate::workspace::labels::text as label;
         if self.workspace.about {
             egui::Window::new(label("about"))
                 .open(&mut self.workspace.about)

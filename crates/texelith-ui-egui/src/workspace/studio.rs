@@ -4,8 +4,7 @@ use egui::{Color32, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
 use crate::theme as tokens;
 
-pub(crate) fn logo(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(26., 30.), Sense::hover());
+pub(crate) fn paint_logo(ui: &Ui, rect: egui::Rect) {
     let center = rect.center();
     let points = [
         [0., -12.],
@@ -15,15 +14,17 @@ pub(crate) fn logo(ui: &mut Ui) {
         [-11., 6.],
         [-11., -6.],
     ]
-    .map(|p| center + Vec2::from(p));
+    .map(|p| center + Vec2::from(p) * (rect.height() / (tokens::XL + tokens::SM)));
     ui.painter().add(egui::Shape::convex_polygon(
         points.to_vec(),
         tokens::TEXT,
         Stroke::NONE,
     ));
     for point in [points[0], points[2], points[4]] {
-        ui.painter()
-            .line_segment([center, point], Stroke::new(2., ui.visuals().panel_fill));
+        ui.painter().line_segment(
+            [center, point],
+            Stroke::new(tokens::ICON_STROKE, tokens::BACKGROUND),
+        );
     }
 }
 
@@ -479,7 +480,7 @@ mod tests {
                     let bounds =
                         egui::Rect::from_min_size(egui::Pos2::ZERO, size.into()).expand(0.5);
                     for rect in [
-                        layout.header_content,
+                        layout.title_bar,
                         layout.export,
                         layout.export_material,
                         layout.export_settings.or(layout.export_options),

@@ -203,9 +203,9 @@ impl Controls {
                                     false,
                                 );
                                 self.export_popup(&settings, export);
-                                self.primary_export_button(ui);
-                                self.workspace.layout.export =
-                                    self.workspace.layout.export_material;
+                                let export = self.primary_export_button(ui, false);
+                                self.workspace.layout.export_material = Some(export.rect);
+                                self.workspace.layout.export = Some(export.rect);
                             });
                         });
                 } else {
@@ -452,18 +452,17 @@ impl Controls {
     ) {
         theme::separator(ui);
         let mut tiles = self.session.view_state().tiles;
-        egui::ComboBox::from_id_salt("tile-count")
-            .selected_text(format!("{} x {} tiles", tiles.count, tiles.count))
-            .show_ui(ui, |ui| {
-                for count in [1, 2, 3] {
-                    if ui
-                        .selectable_value(&mut tiles.count, count, format!("{count} x {count}"))
-                        .changed()
-                    {
-                        self.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
-                    }
+        ui.horizontal(|ui| {
+            ui.label(label("tiling"));
+            for count in [1, 2, 3] {
+                if ui
+                    .selectable_value(&mut tiles.count, count, format!("{count} x {count}"))
+                    .changed()
+                {
+                    self.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
                 }
-            });
+            }
+        });
         let mut heatmap = self.heatmap;
         if ui.checkbox(&mut heatmap, text("Seam heatmap")).changed() {
             self.action(UiAction::Request(CommandRequest::InspectSeams {

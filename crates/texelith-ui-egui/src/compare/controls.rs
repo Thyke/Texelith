@@ -36,6 +36,10 @@ impl Controls {
         }
     }
     pub(crate) fn viewport_controls(&mut self, ui: &mut egui::Ui) {
+        if self.workspace.interface_hidden {
+            self.show_interface_pill(ui);
+            return;
+        }
         use crate::workspace::{
             labels::text as label,
             studio::{self, Icon},
