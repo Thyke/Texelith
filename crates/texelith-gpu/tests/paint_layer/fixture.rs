@@ -1,0 +1,210 @@
+use crate::{gpu::Gpu, mask_reference};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use texelith_core::*;
+use texelith_gpu::*;
+
+pub fn wait<T>(mut poll: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(result) = poll() {
+            return result;
+        }
+        assert!(Instant::now() < deadline, "paint layer worker timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+pub struct Fixture {
+    pub worker: GpuWorker,
+    pub base: Graph,
+    pub extent: Extent,
+}
+
+impl Fixture {
+    pub fn new(gpu: &Gpu, extent: Extent) -> Self {
+        // Constant magenta is exactly representable in linear RGB.
+        Self::with_color(gpu, extent, |_| [255, 0, 255, 255])
+    }
+
+    pub fn with_color(gpu: &Gpu, extent: Extent, pixel: impl Fn(usize) -> [u8; 4]) -> Self {
+        let worker =
+            GpuWorker::spawn(gpu.device.clone(), gpu.queue.clone(), GpuConfig::default()).unwrap();
+        let install = |pixels: TypedSourcePixels| {
+            let descriptor = pixels.descriptor(extent).unwrap();
+            worker
+                .install_typed_source(TypedSourceUpload {
+                    pixels,
+                    descriptor: descriptor.clone(),
+                })
+                .unwrap();
+            assert!(
+                matches!(wait(|| worker.try_event()), WorkerEvent::SourceReady { content_hash } if content_hash == descriptor.content_hash)
+            );
+            descriptor
+        };
+        let count = (extent.width * extent.height) as usize;
+        let color = install(TypedSourcePixels::Rgba8 {
+            pixels: (0..count).flat_map(pixel).collect::<Vec<_>>().into(),
+            interpretation: InputInterpretation::SrgbPhoto,
+        });
+        let height = install(TypedSourcePixels::HeightF32(vec![0.25; count].into()));
+        let base = configure_material(&material_from_source(color).unwrap(), false, false).unwrap();
+        let mut dto = MaterialGraphDto::from(base);
+        let node = dto
+            .graph
+            .iter_mut()
+            .find(|n| matches!(n.params, MaterialNodeParams::HeightFromAlbedo { .. }))
+            .unwrap();
+        node.params = MaterialNodeParams::HeightSource(height);
+        node.inputs.clear();
+        Self {
+            worker,
+            base: Graph::try_from(dto).unwrap(),
+            extent,
+        }
+    }
+
+    pub fn layer(&self, strokes: &[PaintStroke], opacity: f32, visible: bool) -> Graph {
+        let mut session = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: self.base.clone(),
+        });
+        session.dispatch(CommandRequest::AddPaintLayer {}).unwrap();
+        let id = session.view_state().selected_layer.unwrap();
+        let mut dto = MaterialGraphDto::from(session.snapshot().unwrap().graph);
+        dto.graph
+            .iter_mut()
+            .find(|node| node.id == id)
+            .unwrap()
+            .params = MaterialNodeParams::PaintLayer {
+            ordinal: 1,
+            boundary: Boundary::Repeat,
+            extent: self.extent,
+            visible,
+            opacity,
+            stroke_digest: paint_stroke_digest(strokes).unwrap(),
+            strokes: strokes.to_vec(),
+        };
+        Graph::try_from(dto).unwrap()
+    }
+
+    pub fn request(
+        &self,
+        graph: &Graph,
+        kinds: &[MapKind],
+        id: u64,
+        quality: Quality,
+    ) -> MaterialRequest {
+        MaterialRequest {
+            job_id: JobId(202),
+            request_id: id,
+            extent: if quality == Quality::Full {
+                self.extent
+            } else {
+                proxy_extent(self.extent).unwrap()
+            },
+            quality,
+            snapshot: Arc::new(EvaluationSnapshot {
+                generation: id,
+                graph: graph.clone(),
+            }),
+            outputs: kinds
+                .iter()
+                .map(|kind| (*kind, graph.material_outputs().unwrap()[kind]))
+                .collect(),
+        }
+    }
+
+    pub fn evaluate(&self, request: MaterialRequest) -> CompletedMaterial {
+        let id = request.request_id;
+        self.worker.request_material(request).unwrap();
+        let bundle = wait(|| {
+            if let Some(event) = self.worker.try_event() {
+                panic!("material worker: {event:?}");
+            }
+            self.worker.try_latest_material()
+        });
+        assert_eq!(bundle.request_id, id);
+        bundle
+    }
+
+    pub fn clear(&self) {
+        self.worker
+            .invalidate_result_caches()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap();
+    }
+}
+
+pub fn color(id: u64, uv: [f32; 2], rgb: [f32; 3]) -> PaintStroke {
+    PaintStroke {
+        stroke: BrushStroke {
+            id: StrokeId(id),
+            brush: Brush {
+                radius: 0.193,
+                opacity: 0.75,
+                hardness: 1.0,
+                mode: MaskMode::Subtract,
+            },
+            points: vec![BrushSample {
+                uv,
+                pressure: 0.875,
+            }],
+        },
+        paint: PaintValues {
+            color: Some(rgb),
+            ..Default::default()
+        },
+    }
+}
+
+pub fn reference(extent: Extent, strokes: &[PaintStroke], opacity: f32) -> Vec<[f64; 4]> {
+    reference_over(extent, strokes, opacity, |_| [1.0, 0.0, 1.0, 1.0])
+}
+
+pub fn reference_over(
+    extent: Extent,
+    strokes: &[PaintStroke],
+    opacity: f32,
+    base: impl Fn(usize) -> [f64; 4],
+) -> Vec<[f64; 4]> {
+    let mut accumulation = vec![[0.0; 4]; (extent.width * extent.height) as usize];
+    for stroke in strokes {
+        let Some(rgb) = stroke.paint.color else {
+            continue;
+        };
+        let mut brush = stroke.stroke.clone();
+        brush.brush.mode = MaskMode::Replace;
+        let alphas = mask_reference::raster(extent, &[brush], Boundary::Repeat);
+        for (pa, a) in accumulation.iter_mut().zip(alphas) {
+            for c in 0..3 {
+                pa[c] = pa[c] * (1.0 - a) + f64::from(rgb[c]) * a;
+            }
+            pa[3] += (1.0 - pa[3]) * a;
+        }
+    }
+    for (i, pa) in accumulation.iter_mut().enumerate() {
+        let rgb = base(i);
+        for c in 0..3 {
+            pa[c] = rgb[c] * (1.0 - f64::from(opacity) * pa[3]) + f64::from(opacity) * pa[c];
+        }
+        pa[3] = 1.0;
+    }
+    accumulation
+}
+
+pub fn compare(actual: &[[f64; 4]], expected: &[[f64; 4]]) {
+    assert_eq!(actual.len(), expected.len());
+    for (i, (pixel, target)) in actual.iter().zip(expected).enumerate() {
+        for c in 0..4 {
+            assert!(
+                (pixel[c] - target[c]).abs() < 0.001,
+                "pixel {i}, channel {c}: {pixel:?} vs {target:?}"
+            );
+        }
+    }
+}
