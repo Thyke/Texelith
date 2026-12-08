@@ -2,7 +2,7 @@
 
 Changes are recorded using the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-12-08
 
 ### Added
 
