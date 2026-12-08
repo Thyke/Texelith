@@ -330,6 +330,7 @@ struct Runtime {
     viewport_bytes: u64,
     readback_reservation: Option<DisplayLease>,
     nodes: NodeStates,
+    normal_warmup: Option<std::thread::JoinHandle<Result<wgpu::ComputePipeline>>>,
     viewport: Option<crate::viewport_shared::ViewportRenderer>,
     preview_mips: preview_mips::State,
     // FAZ1_GPU_RUNTIME_FIELDS: T-069
@@ -393,6 +394,20 @@ pub(super) fn run(
     };
     // Compilation creates pipeline objects on the shared device. Keep it off
     // the material worker's critical path; all command submission stays here.
+    let normal_warmup = {
+        let device = device.clone();
+        let shared = shared.clone();
+        std::thread::Builder::new()
+            .name("texelith-normal-pipeline".into())
+            .spawn(move || {
+                let scopes = error_scopes(&device);
+                let start = trace_import.then(Instant::now);
+                let pipeline = crate::normal_filters::pipeline(&device);
+                trace_import_stage(start, "normal_pipeline");
+                finish_scopes(&device, &shared, scopes, Ok(pipeline))
+            })
+            .ok()
+    };
     let mut viewport_warmup = if warm_viewport {
         let device = device.clone();
         let shared = shared.clone();
@@ -421,6 +436,7 @@ pub(super) fn run(
         viewport_bytes: 0,
         readback_reservation: None,
         nodes: NodeStates::default(),
+        normal_warmup,
         viewport: None,
         preview_mips: Default::default(),
         // FAZ1_GPU_RUNTIME_INIT: T-069
@@ -521,6 +537,9 @@ pub(super) fn run(
         let _ = runtime.wake.recv_timeout(Duration::from_millis(1));
     }
     if let Some(warmup) = viewport_warmup {
+        let _ = warmup.join();
+    }
+    if let Some(warmup) = runtime.normal_warmup.take() {
         let _ = warmup.join();
     }
     // Submitted work is retired inside evaluate/upload before reaching here.

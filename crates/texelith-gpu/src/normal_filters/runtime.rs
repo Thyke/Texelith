@@ -22,6 +22,14 @@ impl Runtime {
         source: Extent,
         parameters: &NormalParameters,
     ) -> Result<Lease> {
+        if let Some(warmup) = self.normal_warmup.take() {
+            let start = self.trace_import.then(Instant::now);
+            let pipeline = warmup
+                .join()
+                .map_err(|_| GpuError("Normal pipeline compilation panicked".into()))??;
+            trace_import_stage(start, "normal_warmup_wait");
+            let _ = self.executor.normal_pipeline.set(pipeline);
+        }
         // A replacement may fit only after allocate evicts the completed state.
         let output = self
             .allocate(&[texture_desc(extent, wgpu::TextureFormat::Rgba16Float)])?
