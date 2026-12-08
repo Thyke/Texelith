@@ -1,6 +1,7 @@
 use super::*;
 use crate::inspectors::{PaintPhase, PaintTool, PickRequest, source_uv};
-use texelith_core::{Brush, BrushSample, MaterialNodeParams, PaintValues, StrokeId};
+use crate::workspace::{labels, layers};
+use texelith_core::{Brush, BrushSample, MaterialNodeParams, PaintValues, StrokeId, WorkspaceMode};
 impl Controls {
     pub fn set_brush_enabled(&mut self, enabled: bool) {
         self.set_paint_tool(enabled.then_some(PaintTool::Brush));
@@ -11,21 +12,84 @@ impl Controls {
             .filter(|tool| self.paint_tool_enabled(*tool))
     }
     pub(crate) fn paint_tool_enabled(&self, tool: PaintTool) -> bool {
-        if self.session.view_state().workspace != texelith_core::WorkspaceMode::Paint {
+        if self.session.view_state().workspace != WorkspaceMode::Paint {
             return false;
         }
         let has_layer = self.session.view_state().selected_layer.is_some();
         match tool {
             PaintTool::Eraser | PaintTool::Clone => has_layer,
-            PaintTool::Brush => {
-                has_layer
-                    || self.session.snapshot().is_some_and(|s| {
-                        s.graph
-                            .material_outputs()
-                            .is_some_and(|maps| maps.contains_key(&MapKind::Mask))
-                    })
+            // Entering Paint already requires an open document.
+            PaintTool::Brush => true,
+        }
+    }
+
+    pub(crate) fn select_paint_tool_shortcut(&mut self, tool: PaintTool) {
+        if self.session.view_state().selected_layer.is_none() {
+            let hint = match tool {
+                PaintTool::Eraser => Some("eraser-needs-paint-layer"),
+                PaintTool::Clone => Some("clone-needs-paint-layer"),
+                PaintTool::Brush => None,
+            };
+            if let Some(hint) = hint {
+                self.message = labels::text(hint);
+                return;
             }
         }
+        let history = self.session.history();
+        if self.session.snapshot().is_none()
+            || history.active_gesture.is_some()
+            || history.active_stroke.is_some()
+        {
+            return;
+        }
+        if self.session.view_state().workspace != WorkspaceMode::Paint {
+            self.action(UiAction::Request(CommandRequest::SetWorkspace {
+                mode: WorkspaceMode::Paint,
+            }));
+        }
+        self.set_paint_tool(Some(tool));
+        if self.active_paint_tool() == Some(tool) {
+            self.message.clear();
+        }
+    }
+
+    pub(crate) fn adjust_brush(&mut self, increase: bool, hardness: bool) {
+        if self.active_paint_tool().is_none() {
+            return;
+        }
+        if hardness {
+            let step = if increase { 0.1 } else { -0.1 };
+            let current = &mut self.inspectors.brush.hardness;
+            *current = (*current + step).clamp(0.0, 1.0);
+        } else if let Some(extent) = self.brush_extent() {
+            let radius = &mut self.inspectors.brush.radius;
+            let size = layers::diameter_px(*radius, extent);
+            let step = (size as f32 * 0.1).round().max(1.) as u32;
+            let adjusted = if increase {
+                size.saturating_add(step)
+            } else {
+                size.saturating_sub(step)
+            }
+            .clamp(1, layers::max_diameter_px(extent));
+            if adjusted != size {
+                *radius = layers::radius_uv(adjusted, extent);
+            }
+        }
+    }
+
+    pub(crate) fn brush_extent(&self) -> Option<texelith_core::Extent> {
+        let snapshot = self.session.snapshot()?;
+        self.session
+            .view_state()
+            .selected_layer
+            .and_then(|id| layers::layer(&snapshot.graph, id))
+            .map(|layer| layer.extent)
+            .or_else(|| {
+                snapshot
+                    .graph
+                    .material_output_extent(snapshot.graph.selected_output_ref())
+                    .ok()
+            })
     }
     pub(crate) fn set_paint_tool(&mut self, tool: Option<PaintTool>) {
         if tool.is_some_and(|tool| !self.paint_tool_enabled(tool)) {

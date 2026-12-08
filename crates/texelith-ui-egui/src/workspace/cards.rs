@@ -28,17 +28,26 @@ impl Controls {
                         egui::Frame::new().inner_margin(theme::XS).show(ui, |ui| {
                             ui.set_min_size(egui::vec2(54., 65.));
                             ui.vertical_centered(|ui| {
+                                let tooltip = label(match tool {
+                                    Some(PaintTool::Brush) => "tool-brush-shortcut",
+                                    Some(PaintTool::Clone) => "tool-clone-shortcut",
+                                    Some(PaintTool::Eraser) => "tool-eraser-shortcut",
+                                    None => key,
+                                });
                                 let response = studio::tool_button(
                                     ui,
                                     icon,
-                                    &label(key),
+                                    &tooltip,
                                     tool.is_some() && tool == active,
                                 );
+                                let missing_layer = |key| format!("{tooltip}\n{}", label(key));
                                 let response = match tool {
-                                    Some(PaintTool::Clone) => response
-                                        .on_disabled_hover_text(label("clone-needs-paint-layer")),
-                                    Some(PaintTool::Eraser) => response
-                                        .on_disabled_hover_text(label("eraser-needs-paint-layer")),
+                                    Some(PaintTool::Clone) => response.on_disabled_hover_text(
+                                        missing_layer("clone-needs-paint-layer"),
+                                    ),
+                                    Some(PaintTool::Eraser) => response.on_disabled_hover_text(
+                                        missing_layer("eraser-needs-paint-layer"),
+                                    ),
                                     None => response.on_disabled_hover_text(label("faz2-tooltip")),
                                     Some(PaintTool::Brush) => response,
                                 };
@@ -71,6 +80,7 @@ impl Controls {
                 ui.horizontal(|ui| {
                     let busy = self.export_busy() || self.workspace.busy;
                     let failed = !self.export_feedback.is_empty();
+                    let command_failed = !self.export_busy() && !self.message.is_empty();
                     if busy {
                         ui.spinner();
                     } else {
@@ -87,6 +97,8 @@ impl Controls {
                         self.export_feedback.clone()
                     } else if self.export_busy() {
                         crate::input_locale::labels::text("export-busy")
+                    } else if command_failed {
+                        self.message.clone()
                     } else if let Some(status) = self.paint_status() {
                         status
                     } else if busy {
@@ -94,7 +106,7 @@ impl Controls {
                     } else {
                         label("ready")
                     };
-                    let status = if failed {
+                    let status = if failed || command_failed {
                         egui::RichText::new(status).color(ui.visuals().error_fg_color)
                     } else {
                         egui::RichText::new(status)

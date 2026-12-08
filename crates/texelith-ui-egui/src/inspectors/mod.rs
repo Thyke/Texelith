@@ -66,7 +66,7 @@ impl PaintSettings {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PaintTool {
+pub enum PaintTool {
     Brush,
     Eraser,
     Clone,

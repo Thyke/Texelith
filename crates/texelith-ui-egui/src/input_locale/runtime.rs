@@ -1,6 +1,6 @@
 use super::*;
 use crate::input_locale::{
-    DirtyChoice, DropIntent, InputAction, classify_drop, labels::text, shortcut,
+    DirtyChoice, DropIntent, InputAction, classify_drop, labels::text, shortcut_with_physical_key,
 };
 
 impl Controls {
@@ -55,6 +55,13 @@ impl Controls {
             }
             InputAction::OpenProject => self.input.project_picker = true,
             InputAction::SaveProject { save_as } => self.project_save_intent(save_as),
+            InputAction::SelectPaintTool(tool) => self.select_paint_tool_shortcut(tool),
+            InputAction::AdjustBrush { increase, hardness } => {
+                self.adjust_brush(increase, hardness);
+            }
+            InputAction::ToggleInterface => {
+                self.workspace.interface_hidden = !self.workspace.interface_hidden;
+            }
         }
     }
 
@@ -200,23 +207,45 @@ impl Controls {
         for event in events {
             if let egui::Event::Key {
                 key,
+                physical_key,
                 pressed: true,
-                repeat: false,
+                repeat,
                 modifiers,
-                ..
             } = event
                 && self.input.pending.is_none()
                 && !self.input.project_picker
                 && !self.projects.save_picker
                 && self.project_asset_issues().is_empty()
-                && let Some(action) = shortcut(key, modifiers, editing, self.palette)
             {
+                let Some(action) =
+                    shortcut_with_physical_key(key, physical_key, modifiers, editing, self.palette)
+                else {
+                    continue;
+                };
+                if !self.material_mode
+                    && matches!(
+                        action,
+                        InputAction::SelectPaintTool(_)
+                            | InputAction::AdjustBrush { .. }
+                            | InputAction::ToggleInterface
+                    )
+                {
+                    continue;
+                }
+                if action == InputAction::ToggleInterface {
+                    // egui reads Tab for traversal before panel code can consume the key.
+                    // Clear that request only when the shortcut owns Tab in an unfocused UI.
+                    ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                }
+                if repeat && !matches!(action, InputAction::AdjustBrush { .. }) {
+                    continue;
+                }
                 ctx.input_mut(|i| {
                     i.consume_key(modifiers, key);
                 });
                 // The native application uses Ctrl+O for its primary image flow;
                 // embedded/headless hosts retain the existing project action.
-                if key == egui::Key::O && self.native_files.enabled {
+                if action == InputAction::OpenProject && self.native_files.enabled {
                     self.browse_image();
                 } else {
                     self.input_action(action);

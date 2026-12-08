@@ -2,6 +2,10 @@
 use std::collections::BTreeMap;
 use texelith_core::{EvaluationSnapshot, MapKind, MaterialNodeParams};
 
+#[cfg(test)]
+#[path = "ergonomics_tests.rs"]
+mod ergonomics_tests;
+
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
     pub title_bar: Option<egui::Rect>,
@@ -21,6 +25,8 @@ pub struct Layout {
     pub tool_tiles: Option<[egui::Rect; 3]>,
     pub tool_heatmap: Option<egui::Rect>,
     pub brush_sliders: [Option<egui::Rect>; 3],
+    #[cfg(test)]
+    pub(crate) brush_presets: Option<egui::Rect>,
     pub clone_modes: [Option<egui::Rect>; 2],
     pub aligned: Option<egui::Rect>,
     pub channel_toggles: BTreeMap<MapKind, egui::Rect>,
@@ -39,6 +45,10 @@ pub struct Layout {
     pub map_properties: Option<egui::Rect>,
     pub tile_tools: Option<egui::Rect>,
     pub layer_list_area: Option<egui::Rect>,
+    #[cfg(test)]
+    pub(crate) layer_rows: BTreeMap<Option<texelith_core::NodeId>, egui::Rect>,
+    #[cfg(test)]
+    pub(crate) layer_grips: BTreeMap<texelith_core::NodeId, egui::Rect>,
     pub export: Option<egui::Rect>,
     pub center: Option<egui::Rect>,
     pub cards: BTreeMap<MapKind, Card>,
@@ -149,13 +159,11 @@ pub fn center_slot<R>(
 
 pub fn source_badge(snapshot: &EvaluationSnapshot, map: MapKind) -> &'static str {
     let manual = snapshot.graph.material_nodes().iter().any(|node| {
-        matches!(
-            (map, &node.params),
-            (MapKind::Albedo, MaterialNodeParams::ColorSource(_))
-                | (MapKind::Height, MaterialNodeParams::HeightSource(_))
-                | (MapKind::Normal, MaterialNodeParams::NormalSource { .. })
-                | (MapKind::Mask, MaterialNodeParams::PaintMask { .. })
-        )
+        // Imported maps and the paint mask are input-free. Legacy source
+        // nodes have no manual material-map badge.
+        node.inputs.is_empty()
+            && node.primary_output().map_kind() == map
+            && !matches!(node.params, MaterialNodeParams::LegacySource(_))
     });
     if manual { "Manual" } else { "Procedural" }
 }

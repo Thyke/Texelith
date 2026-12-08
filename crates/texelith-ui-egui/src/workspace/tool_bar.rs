@@ -49,33 +49,12 @@ impl Controls {
         let Some(tool) = self.active_paint_tool() else {
             return;
         };
-        let Some(snapshot) = self.session.snapshot() else {
-            return;
-        };
-        let layer = self
-            .session
-            .view_state()
-            .selected_layer
-            .and_then(|id| layers::layer(&snapshot.graph, id));
-        let Some(extent) = layer.as_ref().map(|l| l.extent).or_else(|| {
-            snapshot
-                .graph
-                .material_output_extent(snapshot.graph.selected_output_ref())
-                .ok()
-        }) else {
+        let Some(extent) = self.brush_extent() else {
             return;
         };
 
         if tool == PaintTool::Brush {
-            let (icon, _) =
-                ui.allocate_exact_size(egui::Vec2::splat(theme::XL), egui::Sense::hover());
-            studio::paint_icon(
-                ui,
-                studio::Icon::Brush,
-                icon.center(),
-                theme::ICON,
-                theme::TEXT,
-            );
+            self.brush_presets(ui);
         } else if tool == PaintTool::Clone {
             ui.label(text("clone-mode"));
             let settings = &mut self.inspectors.clone;
@@ -101,7 +80,7 @@ impl Controls {
 
         let brush = &mut self.inspectors.brush;
         let mut size = layers::diameter_px(brush.radius, extent);
-        let max_size = 2 * extent.width.max(extent.height);
+        let max_size = layers::max_diameter_px(extent);
         ui.label(text("brush-size"));
         let response = theme::slider(
             ui,
@@ -128,7 +107,7 @@ impl Controls {
         if tool != PaintTool::Brush {
             return;
         }
-        if layer.is_some() {
+        if self.session.view_state().selected_layer.is_some() {
             theme::separator(ui);
             self.channel_chips(ui);
         }
@@ -143,7 +122,30 @@ impl Controls {
             .size()
             .x;
         ui.add_space((width - ui.min_rect().width() - hint_width - theme::LG).max(theme::SM));
-        ui.label(egui::RichText::new(hint).small().color(theme::SECONDARY));
+        ui.label(egui::RichText::new(hint).small().color(theme::SECONDARY))
+            .on_hover_text(text("brush-shortcut-help"));
+    }
+
+    fn brush_presets(&mut self, ui: &mut egui::Ui) {
+        let presets = studio::small_button(ui, studio::Icon::Brush, &text("brush-presets"), false);
+        #[cfg(test)]
+        {
+            self.workspace.layout.brush_presets = Some(presets.rect);
+        }
+        egui::Popup::menu(&presets).show(|ui| {
+            let current = &mut self.inspectors.brush.hardness;
+            for (key, hardness) in [
+                ("brush-preset-soft", 0.2),
+                ("brush-preset-medium", 0.6),
+                ("brush-preset-hard", 1.0),
+            ] {
+                let mut checked = (*current - hardness).abs() <= 1e-6;
+                if ui.checkbox(&mut checked, text(key)).clicked() {
+                    *current = hardness;
+                    ui.close();
+                }
+            }
+        });
     }
 
     fn channel_chips(&mut self, ui: &mut egui::Ui) {
