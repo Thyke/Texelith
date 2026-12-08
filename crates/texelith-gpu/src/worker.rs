@@ -427,6 +427,25 @@ impl GpuWorker {
         queue: Arc<wgpu::Queue>,
         config: GpuConfig,
     ) -> Result<Self, GpuError> {
+        Self::spawn_worker(device, queue, config, false)
+    }
+
+    /// Start the interactive worker and compile its lit viewport pipelines during initialization.
+    /// The caller can submit work immediately while initialization runs on the worker thread.
+    pub fn spawn_for_viewport(
+        device: Arc<wgpu::Device>,
+        queue: Arc<wgpu::Queue>,
+        config: GpuConfig,
+    ) -> Result<Self, GpuError> {
+        Self::spawn_worker(device, queue, config, true)
+    }
+
+    fn spawn_worker(
+        device: Arc<wgpu::Device>,
+        queue: Arc<wgpu::Queue>,
+        config: GpuConfig,
+        warm_viewport: bool,
+    ) -> Result<Self, GpuError> {
         if config.budget_bytes == 0 || config.max_cache_entries == 0 {
             return Err(GpuError(
                 "nonzero budget and cache capacity required".into(),
@@ -467,7 +486,15 @@ impl GpuWorker {
         let thread = std::thread::Builder::new()
             .name("texelith-gpu".into())
             .spawn(move || {
-                runtime::run(device, queue, config, worker_shared, worker_pool, receive);
+                runtime::run(
+                    device,
+                    queue,
+                    config,
+                    worker_shared,
+                    worker_pool,
+                    receive,
+                    warm_viewport,
+                );
             })
             .map_err(|e| GpuError(e.to_string()))?;
         Ok(Self {

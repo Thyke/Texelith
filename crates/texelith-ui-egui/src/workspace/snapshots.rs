@@ -21,8 +21,9 @@ impl Driver {
     ) -> bool {
         let material = config.input.is_some();
         let requested_size = config.studio_snapshot_size;
+        let map_states = 4 + crate::material_ui::MAPS.len();
         let states = if material {
-            4 + crate::material_ui::MAPS.len() + if config.readme_snapshots { 4 } else { 0 }
+            map_states + if config.readme_snapshots { 4 } else { 1 }
         } else {
             1
         };
@@ -36,6 +37,7 @@ impl Driver {
         let [width, height] =
             requested_size.unwrap_or([[1600, 1000], [1280, 800], [960, 600]][self.stage / states]);
         let state = self.stage % states;
+        let paint = material && !config.readme_snapshots && state == map_states;
         // Fixed-size review captures specify physical pixels, including at 150% DPI.
         let scale = if requested_size.is_some() {
             ctx.pixels_per_point()
@@ -58,6 +60,7 @@ impl Driver {
             if material {
                 match state {
                     0..=3 => ["2d", "3d", "split", "export-options"][state],
+                    _ if paint => "paint-layer",
                     11 => "seams-before",
                     12 => "seams-after",
                     13 => "tiled-before",
@@ -124,12 +127,14 @@ impl Driver {
                 }
             }
             c.close_palette();
-            c.preview.split_view = matches!(state, 2 | 3);
+            c.preview.split_view = paint || matches!(state, 2 | 3);
             c.preview.revision += 1;
             c.workspace.export_options_open = state == 3;
-            c.workspace.inspector_open = None;
+            c.workspace.inspector_open = paint.then_some(true);
             if material {
-                if state >= 11 {
+                if paint {
+                    c.add_paint_layer();
+                } else if state >= 11 {
                     c.action(UiAction::Request(CommandRequest::ConfigureMaterial {
                         seamless: matches!(state, 12 | 14),
                         painted_mask: false,
@@ -154,7 +159,7 @@ impl Driver {
                     },
                 }));
                 c.action(UiAction::Request(CommandRequest::SetMode {
-                    mode: if matches!(state, 1..=3) {
+                    mode: if paint || matches!(state, 1..=3) {
                         ViewMode::ThreeD
                     } else {
                         ViewMode::TwoD
@@ -164,6 +169,10 @@ impl Driver {
             self.started = Some(Instant::now());
         } else if self.requested {
             if captures.lock().unwrap().contains_key(&name) {
+                if paint && let Some(node) = c.session().view_state().selected_layer {
+                    c.action(UiAction::Request(CommandRequest::RemoveLayer { node }));
+                    c.set_brush_enabled(false);
+                }
                 self.stage += 1;
                 self.started = None;
                 self.requested = false;

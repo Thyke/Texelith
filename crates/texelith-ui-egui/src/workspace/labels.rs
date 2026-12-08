@@ -1,4 +1,4 @@
-use fluent_bundle::{FluentBundle, FluentResource};
+use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 
 fn bundle(locale: &str, source: &str) -> FluentBundle<FluentResource> {
     let mut bundle = FluentBundle::new(vec![locale.parse().unwrap()]);
@@ -14,13 +14,17 @@ thread_local! {
 }
 
 pub fn text(key: &str) -> String {
+    format(key, None)
+}
+
+pub fn format(key: &str, args: Option<&FluentArgs<'_>>) -> String {
     let lookup = |bundle: &FluentBundle<FluentResource>| {
         bundle
             .get_message(key)
             .and_then(|m| m.value())
             .map(|pattern| {
                 bundle
-                    .format_pattern(pattern, None, &mut vec![])
+                    .format_pattern(pattern, args, &mut vec![])
                     .to_string()
             })
     };
@@ -34,30 +38,12 @@ pub fn text(key: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn workspace_catalogs_have_complete_translations() {
-        let keys = |source: &str| {
-            source
-                .lines()
-                .filter_map(|line| line.split_once(" = ").map(|p| p.0.to_owned()))
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-        let en = include_str!("en-US.ftl");
-        let tr = include_str!("tr-TR.ftl");
-        assert_eq!(keys(en), keys(tr));
-        for source in [en, tr] {
-            let catalog = bundle("en-US", source);
-            for key in keys(en) {
-                let mut errors = vec![];
-                let value = catalog.format_pattern(
-                    catalog.get_message(&key).unwrap().value().unwrap(),
-                    None,
-                    &mut errors,
-                );
-                assert!(!value.is_empty() && errors.is_empty(), "{key}");
-            }
-        }
+        crate::input_locale::labels::check_coverage(
+            include_str!("en-US.ftl"),
+            include_str!("tr-TR.ftl"),
+        )
+        .unwrap();
     }
 }

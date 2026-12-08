@@ -4,8 +4,8 @@
 use crate::cache::{extent_bytes, float_bytes, u32_bytes};
 use crate::{
     Boundary, CacheKey, CacheRevisions, CoreError, Extent, InputInterpretation, InputPort,
-    MapFormat, MaskMode, MaterialNode, MaterialNodeParams, NormalConvention, NormalFilter,
-    OutputPort, SeamlessBase, SeamlessMethod, SourceDescriptor,
+    LayerBlend, MapFormat, MaskMode, MaterialNode, MaterialNodeParams, NormalConvention,
+    NormalFilter, OutputPort, SeamlessBase, SeamlessMethod, SourceDescriptor,
 };
 
 pub fn material_node_cache_key(
@@ -16,8 +16,22 @@ pub fn material_node_cache_key(
     source_extent: Extent,
     revisions: CacheRevisions,
 ) -> Result<CacheKey, CoreError> {
-    let bytes =
-        canonical_material_node_bytes(node, output, inputs, extent, source_extent, revisions)?;
+    validate_inputs(node, output, inputs, extent, source_extent)?;
+    if let MaterialNodeParams::PaintLayer {
+        visible,
+        opacity,
+        strokes,
+        ..
+    } = &node.params
+        && (!visible
+            || *opacity == 0.0
+            || !strokes
+                .iter()
+                .any(|s| !s.erase && s.paint.channel(output).is_some()))
+    {
+        return Ok(inputs[channel_index(node, output)]);
+    }
+    let bytes = encode(node, output, inputs, extent, source_extent, revisions);
     Ok(CacheKey(*blake3::hash(&bytes).as_bytes()))
 }
 
@@ -32,6 +46,24 @@ pub fn canonical_material_node_bytes(
     source_extent: Extent,
     revisions: CacheRevisions,
 ) -> Result<Vec<u8>, CoreError> {
+    validate_inputs(node, output, inputs, extent, source_extent)?;
+    Ok(encode(
+        node,
+        output,
+        inputs,
+        extent,
+        source_extent,
+        revisions,
+    ))
+}
+
+fn validate_inputs(
+    node: &MaterialNode,
+    output: OutputPort,
+    inputs: &[CacheKey],
+    extent: Extent,
+    source_extent: Extent,
+) -> Result<(), CoreError> {
     node.validate()?;
     extent.validate()?;
     source_extent.validate()?;
@@ -44,6 +76,24 @@ pub fn canonical_material_node_bytes(
             actual: inputs.len(),
         });
     }
+    Ok(())
+}
+
+fn channel_index(node: &MaterialNode, output: OutputPort) -> usize {
+    node.inputs
+        .iter()
+        .position(|e| e.source.port == output)
+        .expect("validated layer channel")
+}
+
+fn encode(
+    node: &MaterialNode,
+    output: OutputPort,
+    inputs: &[CacheKey],
+    extent: Extent,
+    source_extent: Extent,
+    revisions: CacheRevisions,
+) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(256);
     bytes.extend_from_slice(b"texelith.node-cache\0");
     u32_bytes(&mut bytes, 2);
@@ -55,6 +105,46 @@ pub fn canonical_material_node_bytes(
         MapFormat::R32Float => 0,
         MapFormat::Rgba16Float => 1,
     });
+    if let MaterialNodeParams::PaintLayer {
+        boundary: mode,
+        extent: layer_extent,
+        opacity,
+        blend,
+        strokes,
+        ..
+    } = &node.params
+    {
+        boundary(&mut bytes, *mode);
+        extent_bytes(&mut bytes, *layer_extent);
+        float_bytes(&mut bytes, *opacity);
+        let mut geometry = blake3::Hasher::new();
+        for stroke in strokes {
+            if stroke.erase {
+                crate::stroke::hash_geometry(&mut geometry, &stroke.stroke);
+                // This bit pattern cannot be a validated paint value.
+                geometry.update(&u32::MAX.to_le_bytes());
+            } else if let Some(values) = stroke.paint.channel(output) {
+                crate::stroke::hash_geometry(&mut geometry, &stroke.stroke);
+                for value in values {
+                    let bits = if *value == 0.0 { 0 } else { value.to_bits() };
+                    geometry.update(&bits.to_le_bytes());
+                }
+            }
+        }
+        bytes.extend_from_slice(geometry.finalize().as_bytes());
+        bytes.extend_from_slice(&inputs[channel_index(node, output)].0);
+        extent_bytes(&mut bytes, extent);
+        extent_bytes(&mut bytes, source_extent);
+        // Normal retains the original schema-2 bytes.
+        match blend {
+            LayerBlend::Normal => {}
+            LayerBlend::Multiply => bytes.push(1),
+            LayerBlend::Screen => bytes.push(2),
+            LayerBlend::Overlay => bytes.push(3),
+            LayerBlend::Add => bytes.push(4),
+        }
+        return bytes;
+    }
     parameters(&mut bytes, &node.params);
     u32_bytes(&mut bytes, inputs.len() as u32);
     for (edge, key) in node.inputs.iter().zip(inputs) {
@@ -63,13 +153,15 @@ pub fn canonical_material_node_bytes(
             InputPort::Height => 1,
             InputPort::Normal => 2,
             InputPort::Mask => 3,
+            InputPort::Roughness => 4,
+            InputPort::Metallic => 5,
         });
         bytes.push(output_tag(edge.source.port));
         bytes.extend_from_slice(&key.0);
     }
     extent_bytes(&mut bytes, extent);
     extent_bytes(&mut bytes, source_extent);
-    Ok(bytes)
+    bytes
 }
 
 fn node_tag(params: &MaterialNodeParams) -> u8 {
@@ -90,6 +182,7 @@ fn node_tag(params: &MaterialNodeParams) -> u8 {
         MaterialNodeParams::Blur { .. } => 13,
         MaterialNodeParams::Seamless { .. } => 14,
         MaterialNodeParams::NormalizeHeight {} => 15,
+        MaterialNodeParams::PaintLayer { .. } => 16,
     }
 }
 
@@ -192,6 +285,7 @@ fn seamless(bytes: &mut Vec<u8>, value: &SeamlessMethod) {
 
 fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams) {
     match params {
+        MaterialNodeParams::PaintLayer { .. } => unreachable!("layer parameters are per output"),
         MaterialNodeParams::NormalizeHeight {} => {}
         MaterialNodeParams::LegacySource(value)
         | MaterialNodeParams::ColorSource(value)

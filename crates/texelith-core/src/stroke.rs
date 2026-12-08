@@ -8,6 +8,7 @@
 use crate::{CoreError, MaskMode};
 use serde::{Deserialize, Serialize};
 
+pub const MAX_PAINT_LAYER_POINTS: usize = 1_000_000;
 pub const MAX_BRUSH_POINTS: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +38,73 @@ pub struct BrushStroke {
     pub brush: Brush,
     /// Replay in this order; no raster data is retained by core or history.
     pub points: Vec<BrushSample>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaintValues {
+    pub color: Option<[f32; 3]>,
+    pub roughness: Option<f32>,
+    pub metallic: Option<f32>,
+    pub height: Option<f32>,
+}
+
+impl PaintValues {
+    pub(crate) fn channel(&self, port: crate::OutputPort) -> Option<&[f32]> {
+        use crate::OutputPort::*;
+        match port {
+            Albedo => self.color.as_ref().map(|rgb| rgb.as_slice()),
+            Height => self.height.as_ref().map(std::slice::from_ref),
+            Roughness => self.roughness.as_ref().map(std::slice::from_ref),
+            Metallic => self.metallic.as_ref().map(std::slice::from_ref),
+            _ => None,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if *self == Self::default() {
+            return Err(invalid("paint requires at least one channel"));
+        }
+        for port in crate::layers::CHANNELS {
+            if self
+                .channel(port)
+                .is_some_and(|v| !v.iter().copied().all(unit))
+            {
+                return Err(invalid("paint values must be finite and in [0, 1]"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_for_stroke(&self, erase: bool) -> Result<(), CoreError> {
+        if !erase {
+            return self.validate();
+        }
+        if *self != Self::default() {
+            return Err(invalid("erase strokes cannot contain paint values"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaintStroke {
+    pub stroke: BrushStroke,
+    pub paint: PaintValues,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub erase: bool,
+}
+
+impl PaintStroke {
+    pub fn validate(&self) -> Result<(), CoreError> {
+        self.paint.validate_for_stroke(self.erase)?;
+        self.stroke.validate_with_limit(MAX_PAINT_LAYER_POINTS)
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 fn invalid(message: &'static str) -> CoreError {
@@ -84,10 +152,14 @@ impl BrushSample {
 
 impl BrushStroke {
     pub fn validate(&self) -> Result<(), CoreError> {
+        self.validate_with_limit(MAX_BRUSH_POINTS)
+    }
+
+    fn validate_with_limit(&self, limit: usize) -> Result<(), CoreError> {
         self.brush.validate()?;
-        if self.points.is_empty() || self.points.len() > MAX_BRUSH_POINTS {
+        if self.points.is_empty() || self.points.len() > limit {
             return Err(invalid(
-                "stroke requires 1..=100000 points; finish and restart",
+                "stroke point count outside permitted range; finish and restart",
             ));
         }
         for point in &self.points {
@@ -121,22 +193,57 @@ pub fn stroke_digest(strokes: &[BrushStroke]) -> Result<[u8; 32], CoreError> {
         if total > MAX_BRUSH_POINTS {
             return Err(invalid("brush point limit exceeded; finish and restart"));
         }
-        for value in [
-            stroke.brush.radius,
-            stroke.brush.hardness,
-            stroke.brush.opacity,
-        ] {
+        hash_geometry(&mut hash, stroke);
+    }
+    Ok(*hash.finalize().as_bytes())
+}
+
+pub(crate) fn hash_geometry(hash: &mut blake3::Hasher, stroke: &BrushStroke) {
+    for value in [
+        stroke.brush.radius,
+        stroke.brush.hardness,
+        stroke.brush.opacity,
+    ] {
+        hash.update(&zero(value).to_bits().to_le_bytes());
+    }
+    hash.update(&[match stroke.brush.mode {
+        MaskMode::Replace => 0,
+        MaskMode::Add => 1,
+        MaskMode::Subtract => 2,
+    }]);
+    hash.update(&(stroke.points.len() as u64).to_le_bytes());
+    for point in &stroke.points {
+        for value in [point.uv[0], point.uv[1], point.pressure] {
             hash.update(&zero(value).to_bits().to_le_bytes());
         }
-        hash.update(&[match stroke.brush.mode {
-            MaskMode::Replace => 0,
-            MaskMode::Add => 1,
-            MaskMode::Subtract => 2,
-        }]);
-        hash.update(&(stroke.points.len() as u64).to_le_bytes());
-        for point in &stroke.points {
-            for value in [point.uv[0], point.uv[1], point.pressure] {
-                hash.update(&zero(value).to_bits().to_le_bytes());
+    }
+}
+
+pub fn paint_stroke_digest(strokes: &[PaintStroke]) -> Result<[u8; 32], CoreError> {
+    if strokes.is_empty() {
+        return Ok([0; 32]);
+    }
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"texelith.paint-strokes\0");
+    hash.update(&1u32.to_le_bytes());
+    hash.update(&(strokes.len() as u64).to_le_bytes());
+    let mut remaining = MAX_PAINT_LAYER_POINTS;
+    for stroke in strokes {
+        remaining = remaining
+            .checked_sub(stroke.stroke.points.len())
+            .ok_or_else(|| invalid("paint layer point limit exceeded"))?;
+        stroke.validate()?;
+        hash_geometry(&mut hash, &stroke.stroke);
+        if stroke.erase {
+            // Paint starts with a channel presence byte (0 or 1).
+            hash.update(&[2]);
+            continue;
+        }
+        for port in crate::layers::CHANNELS {
+            let channel = stroke.paint.channel(port);
+            hash.update(&[u8::from(channel.is_some())]);
+            for value in channel.unwrap_or_default() {
+                hash.update(&zero(*value).to_bits().to_le_bytes());
             }
         }
     }
@@ -159,6 +266,7 @@ pub(crate) struct StrokeBuilder {
     /// Replay prefix before this run; extending it must replace provisional samples.
     prefix_points: usize,
     input_count: usize,
+    point_limit: usize,
 }
 
 const SAMPLE_SCALE: u64 = 1 << 48;
@@ -221,7 +329,12 @@ impl FixedSample {
 }
 
 impl StrokeBuilder {
-    pub(crate) fn new(id: StrokeId, brush: Brush, sample: BrushSample) -> Result<Self, CoreError> {
+    pub(crate) fn new(
+        id: StrokeId,
+        brush: Brush,
+        sample: BrushSample,
+        point_limit: usize,
+    ) -> Result<Self, CoreError> {
         brush.validate()?;
         sample.validate()?;
         let sample = FixedSample::new(sample);
@@ -236,11 +349,12 @@ impl StrokeBuilder {
             distance: 0,
             prefix_points: 1,
             input_count: 1,
+            point_limit,
         })
     }
 
     pub(crate) fn append(&mut self, samples: &[BrushSample]) -> Result<(), CoreError> {
-        if samples.len() > MAX_BRUSH_POINTS - self.input_count {
+        if samples.len() > self.point_limit - self.input_count {
             return Err(invalid("stroke input limit exceeded; finish and restart"));
         }
         for sample in samples {
@@ -281,7 +395,7 @@ impl StrokeBuilder {
         let length = self.start.length(self.last);
         let end = self.distance + length;
         if length > 0 {
-            if spacing == 0 || end / spacing >= MAX_BRUSH_POINTS as u128 {
+            if spacing == 0 || end / spacing >= self.point_limit as u128 {
                 return Err(invalid(
                     "resampled stroke limit exceeded; finish and restart",
                 ));
@@ -302,7 +416,7 @@ impl StrokeBuilder {
         if stroke.points.last() != Some(&last) {
             stroke.points.push(last);
         }
-        stroke.validate()?;
+        stroke.validate_with_limit(self.point_limit)?;
         Ok(stroke)
     }
 

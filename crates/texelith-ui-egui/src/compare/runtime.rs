@@ -627,7 +627,6 @@ impl Viewport {
     pub fn take_ready(&mut self) -> Option<(CompletedPreview, Option<CompletedPreview>)> {
         self.ready.take()
     }
-    #[cfg(test)]
     pub(crate) fn cached_materials(&self) -> impl Iterator<Item = &CompletedMaterial> {
         self.materials.iter().map(|(_, material)| material.as_ref())
     }

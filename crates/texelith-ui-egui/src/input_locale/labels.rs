@@ -1,5 +1,5 @@
 //! Fluent catalogs share the existing locale selection and fonts.
-use fluent_bundle::{FluentBundle, FluentResource};
+use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use std::collections::BTreeSet;
 
 pub const EN: &str = include_str!("../../locales/en-US.ftl");
@@ -13,11 +13,15 @@ fn bundle(locale: &str, source: &str) -> Result<FluentBundle<FluentResource>, St
         .map_err(|e| format!("{e:?}"))?;
     Ok(bundle)
 }
-fn find(bundle: &FluentBundle<FluentResource>, key: &str) -> Option<String> {
+fn find(
+    bundle: &FluentBundle<FluentResource>,
+    key: &str,
+    args: Option<&FluentArgs<'_>>,
+) -> Option<String> {
     let pattern = bundle.get_message(key)?.value()?;
     let mut errors = vec![];
     let result = bundle
-        .format_pattern(pattern, None, &mut errors)
+        .format_pattern(pattern, args, &mut errors)
         .to_string();
     (errors.is_empty() && !result.trim().is_empty()).then_some(result)
 }
@@ -27,12 +31,12 @@ thread_local! {
 }
 pub fn lookup(locale: &str, key: &str) -> String {
     if locale == "tr-TR"
-        && let Some(value) = TURKISH.with(|b| find(b, key))
+        && let Some(value) = TURKISH.with(|b| find(b, key, None))
     {
         return value;
     }
     ENGLISH
-        .with(|b| find(b, key))
+        .with(|b| find(b, key, None))
         .unwrap_or_else(|| key.to_owned())
 }
 pub fn text(key: &str) -> String {
@@ -86,8 +90,8 @@ pub fn keys() -> BTreeSet<String> {
 }
 
 pub fn with_fallback(key: &str, translated: &str, english: &str) -> Result<String, String> {
-    Ok(find(&bundle("tr-TR", translated)?, key)
-        .or_else(|| find(&bundle("en-US", english).ok()?, key))
+    Ok(find(&bundle("tr-TR", translated)?, key, None)
+        .or_else(|| find(&bundle("en-US", english).ok()?, key, None))
         .unwrap_or_else(|| key.to_owned()))
 }
 pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
@@ -98,7 +102,17 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
     for (locale, source) in [("en-US", english), ("tr-TR", translated)] {
         let catalog = bundle(locale, source)?;
         for key in &keys {
-            if find(&catalog, key).is_none() {
+            let mut args = FluentArgs::new();
+            match key.as_str() {
+                "paint-layer-name" => args.set("ordinal", 1),
+                "erasing-status" => args.set("layer", "Paint 1"),
+                "painting-status" => {
+                    args.set("layer", "Paint 1");
+                    args.set("channels", "Albedo");
+                }
+                _ => {}
+            }
+            if find(&catalog, key, Some(&args)).is_none() {
                 return Err(format!("missing or invalid {locale} label: {key}"));
             }
         }

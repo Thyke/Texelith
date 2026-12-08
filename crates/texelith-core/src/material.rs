@@ -37,12 +37,30 @@ pub enum MaskMode {
     Subtract,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LayerBlend {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Add,
+}
+
+impl LayerBlend {
+    fn is_normal(&self) -> bool {
+        *self == Self::Normal
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InputPort {
     Color,
     Height,
     Normal,
     Mask,
+    Roughness,
+    Metallic,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +99,8 @@ impl OutputPort {
             Self::Height => Some(InputPort::Height),
             Self::Normal => Some(InputPort::Normal),
             Self::Mask => Some(InputPort::Mask),
+            Self::Roughness => Some(InputPort::Roughness),
+            Self::Metallic => Some(InputPort::Metallic),
             _ => None,
         }
     }
@@ -191,6 +211,17 @@ pub enum MaterialNodeParams {
         threshold: f32,
         feather: f32,
         mask_mode: MaskMode,
+    },
+    PaintLayer {
+        ordinal: u32,
+        opacity: f32,
+        visible: bool,
+        #[serde(default, skip_serializing_if = "LayerBlend::is_normal")]
+        blend: LayerBlend,
+        boundary: Boundary,
+        extent: Extent,
+        stroke_digest: [u8; 32],
+        strokes: Vec<crate::PaintStroke>,
     },
     PaintMask {
         #[serde(default = "paint_boundary", skip_serializing_if = "is_paint_default")]
@@ -393,6 +424,28 @@ impl MaterialNodeParams {
                 range(*threshold, 0.0, 1.0)?;
                 range(*feather, 0.0, f32::MAX)
             }
+            Self::PaintLayer {
+                ordinal,
+                opacity,
+                extent,
+                stroke_digest,
+                strokes,
+                ..
+            } => {
+                if *ordinal == 0 {
+                    return Err(invalid("paint ordinals start at one"));
+                }
+                range(*opacity, 0.0, 1.0)?;
+                extent.validate()?;
+                let mut ids = std::collections::BTreeSet::new();
+                if strokes.iter().any(|s| !ids.insert(s.stroke.id.0)) {
+                    return Err(invalid("duplicate stroke ID"));
+                }
+                if crate::paint_stroke_digest(strokes)? != *stroke_digest {
+                    return Err(invalid("paint digest does not match vector data"));
+                }
+                Ok(())
+            }
             Self::PaintMask {
                 extent,
                 stroke_digest,
@@ -448,7 +501,7 @@ impl MaterialNodeParams {
             | Self::ColorSource(source)
             | Self::HeightSource(source)
             | Self::NormalSource { source, .. } => Some(source.extent),
-            Self::PaintMask { extent, .. } => Some(*extent),
+            Self::PaintMask { extent, .. } | Self::PaintLayer { extent, .. } => Some(*extent),
             _ => None,
         }
     }
@@ -482,6 +535,10 @@ impl MaterialNode {
 
     pub fn primary_output(&self) -> OutputPort {
         match &self.params {
+            MaterialNodeParams::PaintLayer { .. } => self
+                .inputs
+                .first()
+                .map_or(OutputPort::Albedo, |edge| edge.source.port),
             MaterialNodeParams::ColorSource(_) => OutputPort::Albedo,
             MaterialNodeParams::NormalSource { .. }
             | MaterialNodeParams::NormalFromHeight { .. } => OutputPort::Normal,
@@ -503,6 +560,9 @@ impl MaterialNode {
     }
 
     pub fn has_output(&self, port: OutputPort) -> bool {
+        if matches!(self.params, MaterialNodeParams::PaintLayer { .. }) {
+            return self.inputs.iter().any(|edge| edge.source.port == port);
+        }
         self.primary_output() == port
             || (matches!(self.params, MaterialNodeParams::Curvature { .. })
                 && matches!(port, OutputPort::Edge | OutputPort::Cavity))
@@ -514,6 +574,24 @@ impl MaterialNode {
         self.params.validate()?;
         use MaterialNodeParams as P;
         let (required, optional_mask) = match self.params {
+            P::PaintLayer { ref strokes, .. } => {
+                let mut inputs = self.inputs.iter().peekable();
+                for port in crate::layers::CHANNELS {
+                    if inputs
+                        .next_if(|edge| {
+                            edge.source.port == port && Some(edge.port) == port.input_port()
+                        })
+                        .is_none()
+                        && strokes.iter().any(|s| s.paint.channel(port).is_some())
+                    {
+                        return Err(invalid("painted channel has no input"));
+                    }
+                }
+                if self.inputs.is_empty() || inputs.next().is_some() {
+                    return Err(invalid("incorrect paint layer input semantics or order"));
+                }
+                return Ok(());
+            }
             P::LegacySource(_)
             | P::ColorSource(_)
             | P::HeightSource(_)
@@ -654,11 +732,18 @@ impl MaterialGraphDto {
         }
         let mut ids = std::collections::BTreeSet::new();
         let mut brush_points = 0;
+        let mut paint_points = 0;
         for node in &self.graph {
             if !ids.insert(node.id) {
                 return Err(CoreError::DuplicateNode(node.id));
             }
             node.validate()?;
+            if let MaterialNodeParams::PaintLayer { strokes, .. } = &node.params {
+                paint_points += strokes.iter().map(|s| s.stroke.points.len()).sum::<usize>();
+                if paint_points > crate::MAX_PAINT_LAYER_POINTS {
+                    return Err(invalid("graph paint layer point limit exceeded"));
+                }
+            }
             if let MaterialNodeParams::PaintMask { strokes, .. } = &node.params {
                 brush_points += strokes
                     .iter()
@@ -685,7 +770,7 @@ impl MaterialGraphDto {
         }
         self.check_output(self.selected_output)?;
         self.extents()?;
-        Ok(())
+        crate::layers::validate_stack(self)
     }
 }
 
@@ -1110,6 +1195,11 @@ pub fn configure_material(
         return Err(invalid("material configuration requires a material graph"));
     }
     let mut dto = MaterialGraphDto::from(graph.clone());
+    let selected_layer_output = dto
+        .node(dto.selected_output.node)
+        .filter(|n| matches!(n.params, MaterialNodeParams::PaintLayer { .. }))
+        .map(|_| dto.selected_output);
+    let layers = crate::layers::detach(&mut dto);
     let stages: Vec<_> = dto
         .graph
         .iter()
@@ -1159,6 +1249,10 @@ pub fn configure_material(
                 });
             }
         }
+    }
+    crate::layers::attach(&mut dto, layers);
+    if let Some(selected) = selected_layer_output {
+        dto.selected_output = selected;
     }
     Graph::try_from(dto)
 }

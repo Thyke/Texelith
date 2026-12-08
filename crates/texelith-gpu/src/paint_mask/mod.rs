@@ -39,6 +39,7 @@ impl Segment {
 }
 
 const UNIFORM_OFFSET: u64 = SEGMENT_BYTES * MAX_SEGMENTS_PER_BATCH as u64;
+pub(crate) const UPLOAD_BYTES: u64 = UNIFORM_OFFSET + 64;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct BatchUpload {
@@ -128,6 +129,33 @@ impl PaintKernel {
                     .into(),
             ));
         }
+        Ok(self.prepare_buffers(device, input, output, extent, pixel_bytes))
+    }
+
+    /// The layer reads the coverage buffer directly. Its batch dispatches never
+    /// load the checkpoint or execute the mask's texture-output entry branch.
+    pub(crate) fn prepare_coverage(
+        &self,
+        device: &wgpu::Device,
+        input: &wgpu::Texture,
+        dummy_output: &wgpu::Texture,
+        extent: Extent,
+    ) -> Result<PreparedPaint, GpuError> {
+        let pixel_bytes = u64::from(extent.width) * u64::from(extent.height) * 8;
+        if pixel_bytes > device.limits().max_storage_buffer_binding_size || input == dummy_output {
+            return Err(GpuError("unsupported layer coverage scratch".into()));
+        }
+        Ok(self.prepare_buffers(device, input, dummy_output, extent, pixel_bytes))
+    }
+
+    fn prepare_buffers(
+        &self,
+        device: &wgpu::Device,
+        input: &wgpu::Texture,
+        output: &wgpu::Texture,
+        extent: Extent,
+        pixel_bytes: u64,
+    ) -> PreparedPaint {
         let buffer = |size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("paint scratch"),
@@ -189,14 +217,14 @@ impl PaintKernel {
                 },
             ],
         });
-        Ok(PreparedPaint {
+        PreparedPaint {
             pipeline: self.pipeline.clone(),
             common,
             extra,
             pixels,
             upload,
             extent,
-        })
+        }
     }
 }
 
@@ -211,6 +239,10 @@ pub struct PreparedPaint {
     extent: Extent,
 }
 impl PreparedPaint {
+    pub(crate) fn coverage_buffer(&self) -> &wgpu::Buffer {
+        &self.pixels
+    }
+
     pub fn initialize(
         &self,
         queue: &wgpu::Queue,
@@ -241,6 +273,19 @@ impl PreparedPaint {
         boundary: Boundary,
         start: usize,
     ) -> usize {
+        self.batch_with_mode(queue, encoder, stroke, boundary, start, stroke.brush.mode)
+    }
+
+    /// With a cleared buffer, Replace writes exactly max(coverage) × opacity.
+    pub(crate) fn batch_with_mode(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        stroke: &BrushStroke,
+        boundary: Boundary,
+        start: usize,
+        mode: MaskMode,
+    ) -> usize {
         let count = stroke.points.len();
         let end = (start + MAX_SEGMENTS_PER_BATCH).min(count);
         let mut segments = [bytemuck::Zeroable::zeroed(); MAX_SEGMENTS_PER_BATCH];
@@ -261,7 +306,7 @@ impl PreparedPaint {
             1,
             (end - start) as u32,
             u32::from(boundary == Boundary::Repeat),
-            match stroke.brush.mode {
+            match mode {
                 MaskMode::Add => 0,
                 MaskMode::Subtract => 1,
                 MaskMode::Replace => 2,

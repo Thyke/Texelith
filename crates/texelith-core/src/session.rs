@@ -4,17 +4,17 @@ use crate::stroke::StrokeBuilder;
 use crate::{
     Brush, BrushSample, BrushStroke, CaptureIdentity, CommandAvailability, CommandError, CommandId,
     CommandOutcome, CommandRequest, CoreError, Effect, EvaluationSnapshot, ExportCapture,
-    ExportPlan, GestureId, Graph, HistoryState, ImportToken, MapKind, MapView, MaterialNodeParams,
-    Node, NodeId, NodeKind, NodeParams, ParameterAddress, ParameterDiff, ParameterValue,
-    SourceDescriptor, StrokeId, ViewState, command_descriptors, stroke_digest,
-    validate_export_for_graph,
+    ExportPlan, GestureId, Graph, HistoryState, ImportToken, MapKind, MapView, MaterialNode,
+    MaterialNodeParams, Node, NodeId, NodeKind, NodeParams, PaintStroke, PaintValues,
+    ParameterAddress, ParameterDiff, ParameterValue, SourceDescriptor, StrokeId, ViewState,
+    command_descriptors, validate_export_for_graph,
 };
 
 #[derive(Clone, Debug)]
-struct StrokeDiff {
+struct StrokeDiff<T> {
     node: NodeId,
     index: usize,
-    stroke: BrushStroke,
+    stroke: T,
     before_digest: [u8; 32],
     after_digest: [u8; 32],
 }
@@ -30,7 +30,13 @@ enum HistoryDiff {
         after: Option<ExportPlan>,
     },
     Parameter(ParameterDiff),
-    Stroke(StrokeDiff),
+    Stroke(StrokeDiff<BrushStroke>),
+    PaintStroke(StrokeDiff<PaintStroke>),
+    Layer {
+        layer: MaterialNode,
+        before: Option<usize>,
+        after: Option<usize>,
+    },
     Map {
         map: MapKind,
         before: MapView,
@@ -51,6 +57,20 @@ impl HistoryDiff {
                 Self::MaterialOptions { .. } => 0,
                 Self::Parameter(diff) => diff.byte_count() - size_of::<ParameterDiff>(),
                 Self::Stroke(diff) => diff.stroke.points.len() * size_of::<BrushSample>(),
+                Self::PaintStroke(diff) => {
+                    diff.stroke.stroke.points.len() * size_of::<BrushSample>()
+                }
+                Self::Layer { layer, .. } => {
+                    let MaterialNodeParams::PaintLayer { strokes, .. } = &layer.params else {
+                        unreachable!()
+                    };
+                    layer.inputs.len() * size_of::<crate::InputEdge>()
+                        + strokes.len() * size_of::<PaintStroke>()
+                        + strokes
+                            .iter()
+                            .map(|s| s.stroke.points.len() * size_of::<BrushSample>())
+                            .sum::<usize>()
+                }
                 Self::Map { .. } => 0,
                 Self::ExportSettings { before, after } => before
                     .iter()
@@ -61,12 +81,38 @@ impl HistoryDiff {
     }
 }
 
+#[derive(Clone, Copy)]
+enum StrokeEdit {
+    Insert,
+    Replace,
+    Remove,
+}
+
+impl StrokeEdit {
+    fn apply<T>(self, strokes: &mut Vec<T>, index: usize, value: impl FnOnce() -> T) {
+        match self {
+            Self::Insert => strokes.insert(index, value()),
+            Self::Replace => strokes[index] = value(),
+            Self::Remove => {
+                strokes.remove(index);
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 struct StrokeGesture {
     node: NodeId,
     index: usize,
     before_digest: [u8; 32],
     builder: StrokeBuilder,
+    paint: Option<StrokePaint>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct StrokePaint {
+    values: PaintValues,
+    erase: bool,
 }
 
 #[derive(Debug)]
@@ -310,6 +356,12 @@ impl Session {
             }),
             CommandId::BeginGesture => self.document.is_some() && self.gesture.is_none() && self.stroke.is_none(),
             CommandId::CommitGesture | CommandId::CancelGesture => self.gesture.is_some(),
+            CommandId::AddPaintLayer => self.gesture.is_none() && self.stroke.is_none()
+                && self.document.as_ref().is_some_and(|d| d.graph.is_material()),
+            CommandId::SelectLayer => self.document.as_ref().is_some_and(|d| d.graph.is_material()),
+            CommandId::RemoveLayer | CommandId::MoveLayer | CommandId::BeginPaintStroke =>
+                self.gesture.is_none() && self.stroke.is_none() && self.document.as_ref()
+                    .is_some_and(|d| d.graph.material_nodes().iter().any(|n| matches!(n.params, MaterialNodeParams::PaintLayer { .. }))),
             CommandId::BeginStroke => self.gesture.is_none() && self.stroke.is_none() && self.document.as_ref().is_some_and(|snapshot| snapshot.graph.material_nodes().iter().any(|node| matches!(&node.params, MaterialNodeParams::PaintMask { stroke_digest, strokes, .. } if !strokes.is_empty() || *stroke_digest == [0; 32]))),
             CommandId::AppendStroke | CommandId::CommitStroke | CommandId::CancelStroke => self.stroke.is_some(),
             CommandId::Undo => changed || !self.undo.is_empty(),
@@ -406,12 +458,65 @@ impl Session {
                 self.gesture = None;
                 changed
             }
+            CommandRequest::AddPaintLayer {} => {
+                let graph = &self.require_document()?.graph;
+                let layer = crate::layers::new_layer(graph)?;
+                let id = layer.id;
+                let index = crate::layer_stack(graph).len();
+                self.edit_layer(layer, None, Some(index))?;
+                self.view.selected_layer = Some(id);
+                true
+            }
+            CommandRequest::RemoveLayer { node } | CommandRequest::MoveLayer { node, .. } => {
+                let graph = &self.require_document()?.graph;
+                let stack = crate::layer_stack(graph);
+                let index = stack
+                    .iter()
+                    .position(|id| *id == node)
+                    .ok_or(CoreError::InvalidMaterial("target must be a paint layer"))?;
+                let to = match request {
+                    CommandRequest::MoveLayer { index, .. } => Some(index),
+                    _ => None,
+                };
+                self.edit_layer(
+                    graph.material_node(node).expect("stack node").clone(),
+                    Some(index),
+                    to,
+                )?
+            }
+            CommandRequest::SelectLayer { node } => {
+                let graph = &self.require_document()?.graph;
+                if !graph.is_material()
+                    || node.is_some_and(|n| !crate::layer_stack(graph).contains(&n))
+                {
+                    return Err(CoreError::InvalidMaterial("target must be a paint layer").into());
+                }
+                self.view.selected_layer = node;
+                false
+            }
+            CommandRequest::BeginPaintStroke {
+                node,
+                stroke_id,
+                brush,
+                paint,
+                erase,
+                sample,
+            } => self.begin_stroke(
+                node,
+                stroke_id,
+                brush,
+                sample,
+                Some(StrokePaint {
+                    values: paint,
+                    erase,
+                }),
+            )?,
             CommandRequest::BeginStroke {
                 node,
                 stroke_id,
                 brush,
                 sample,
-            } => self.begin_stroke(node, stroke_id, brush, sample)?,
+            } => self.begin_stroke(node, stroke_id, brush, sample, None)?,
             CommandRequest::AppendStroke { stroke_id, samples } => {
                 self.append_stroke(stroke_id, &samples)?
             }
@@ -422,7 +527,7 @@ impl Session {
             }
             CommandRequest::CancelStroke { stroke_id } => {
                 let diff = self.stroke_diff(self.match_stroke(stroke_id)?);
-                let changed = self.change_diff(&HistoryDiff::Stroke(diff), false)?;
+                let changed = self.change_diff(&diff, false)?;
                 self.stroke = None;
                 changed
             }
@@ -931,11 +1036,7 @@ impl Session {
                 .as_ref()
                 .filter(|gesture| gesture.changed())
                 .map(|gesture| HistoryDiff::Parameter(gesture.diff.clone()))
-                .or_else(|| {
-                    self.stroke
-                        .as_ref()
-                        .map(|stroke| HistoryDiff::Stroke(self.stroke_diff(stroke)))
-                })
+                .or_else(|| self.stroke.as_ref().map(|stroke| self.stroke_diff(stroke)))
                 .or_else(|| self.undo.last().cloned())
         }
         .expect("enabled history command");
@@ -963,6 +1064,28 @@ impl Session {
         Ok((changed, is_map, is_export))
     }
 
+    fn edit_layer(
+        &mut self,
+        layer: MaterialNode,
+        before: Option<usize>,
+        after: Option<usize>,
+    ) -> Result<bool, CommandError> {
+        if self.stroke.is_some() || self.gesture.is_some() {
+            return Err(CommandError::GestureAlreadyActive);
+        }
+        if before == after {
+            return Ok(false);
+        }
+        let diff = HistoryDiff::Layer {
+            layer,
+            before,
+            after,
+        };
+        self.change_diff(&diff, true)?;
+        self.commit_diff(diff);
+        Ok(true)
+    }
+
     fn match_stroke(&self, id: StrokeId) -> Result<&StrokeGesture, CommandError> {
         self.stroke
             .as_ref()
@@ -970,40 +1093,48 @@ impl Session {
             .ok_or(CommandError::StaleStroke(id))
     }
 
-    fn stroke_diff(&self, stroke: &StrokeGesture) -> StrokeDiff {
-        let (strokes, after_digest) = self.mask(stroke.node).expect("active stroke node");
-        StrokeDiff {
-            node: stroke.node,
-            index: stroke.index,
-            stroke: strokes[stroke.index].clone(),
-            before_digest: stroke.before_digest,
-            after_digest,
+    fn stroke_diff(&self, gesture: &StrokeGesture) -> HistoryDiff {
+        let node = gesture.node;
+        let index = gesture.index;
+        let before_digest = gesture.before_digest;
+        match &self
+            .require_document()
+            .expect("active document")
+            .graph
+            .material_node(node)
+            .expect("active stroke node")
+            .params
+        {
+            MaterialNodeParams::PaintLayer {
+                strokes,
+                stroke_digest,
+                ..
+            } => HistoryDiff::PaintStroke(StrokeDiff {
+                node,
+                index,
+                before_digest,
+                after_digest: *stroke_digest,
+                stroke: strokes[index].clone(),
+            }),
+            MaterialNodeParams::PaintMask {
+                strokes,
+                stroke_digest,
+                ..
+            } => HistoryDiff::Stroke(StrokeDiff {
+                node,
+                index,
+                before_digest,
+                after_digest: *stroke_digest,
+                stroke: strokes[index].clone(),
+            }),
+            _ => unreachable!("validated stroke target"),
         }
     }
 
     fn commit_stroke(&mut self) {
-        if let Some(stroke) = &self.stroke {
-            let diff = self.stroke_diff(stroke);
-            self.stroke = None;
-            self.commit_diff(HistoryDiff::Stroke(diff));
-        }
-    }
-
-    fn mask(&self, node: NodeId) -> Result<(&[BrushStroke], [u8; 32]), CommandError> {
-        let document = self.document.as_ref().ok_or(CommandError::NoDocument)?;
-        let target = document
-            .graph
-            .material_node(node)
-            .ok_or(CoreError::MissingNode(node))?;
-        if let MaterialNodeParams::PaintMask {
-            strokes,
-            stroke_digest,
-            ..
-        } = &target.params
-        {
-            Ok((strokes, *stroke_digest))
-        } else {
-            Err(CoreError::InvalidMaterial("stroke target must be a PaintMask").into())
+        if let Some(gesture) = self.stroke.take() {
+            let diff = self.stroke_diff(&gesture);
+            self.commit_diff(diff);
         }
     }
 
@@ -1013,32 +1144,81 @@ impl Session {
         id: StrokeId,
         brush: Brush,
         sample: BrushSample,
+        paint: Option<StrokePaint>,
     ) -> Result<bool, CommandError> {
         if self.gesture.is_some() || self.stroke.is_some() {
             return Err(CommandError::GestureAlreadyActive);
         }
-        self.ensure_unlocked(node)?;
-        let builder = StrokeBuilder::new(id, brush, sample)?;
-        let (strokes, before_digest) = self.mask(node)?;
-        if strokes.is_empty() && before_digest != [0; 32] {
-            return Err(CoreError::InvalidMaterial(
-                "digest-only legacy mask has no replay data; create a vector mask before painting",
-            )
-            .into());
-        }
-        if strokes.iter().any(|stroke| stroke.id == id) {
+        let graph = &self.require_document()?.graph;
+        let target = graph
+            .material_node(node)
+            .ok_or(CoreError::MissingNode(node))?;
+        let (index, before_digest, duplicate, limit) = match (&target.params, paint) {
+            (
+                MaterialNodeParams::PaintLayer {
+                    strokes,
+                    stroke_digest,
+                    ..
+                },
+                Some(StrokePaint { values, erase }),
+            ) => {
+                values.validate_for_stroke(erase)?;
+                for port in crate::layers::CHANNELS {
+                    let affects_port = if erase {
+                        strokes.iter().any(|s| s.paint.channel(port).is_some())
+                    } else {
+                        values.channel(port).is_some()
+                    };
+                    if affects_port && self.map_view(port.map_kind())?.locked {
+                        return Err(CoreError::InvalidMaterial("map is locked").into());
+                    }
+                }
+                (
+                    strokes.len(),
+                    *stroke_digest,
+                    strokes.iter().any(|s| s.stroke.id == id),
+                    crate::MAX_PAINT_LAYER_POINTS,
+                )
+            }
+            (
+                MaterialNodeParams::PaintMask {
+                    strokes,
+                    stroke_digest,
+                    ..
+                },
+                None,
+            ) => {
+                self.ensure_unlocked(node)?;
+                if strokes.is_empty() && *stroke_digest != [0; 32] {
+                    return Err(CoreError::InvalidMaterial("digest-only legacy mask has no replay data; create a vector mask before painting").into());
+                }
+                (
+                    strokes.len(),
+                    *stroke_digest,
+                    strokes.iter().any(|s| s.id == id),
+                    crate::MAX_BRUSH_POINTS,
+                )
+            }
+            _ => return Err(CoreError::InvalidMaterial("incorrect stroke target").into()),
+        };
+        if duplicate {
             return Err(CoreError::InvalidMaterial("stroke ID already exists").into());
         }
-        let index = strokes.len();
-        let mut strokes = strokes.to_vec();
-        strokes.push(builder.preview()?);
-        let digest = stroke_digest(&strokes)?;
-        let changed = self.change_mask(node, strokes, digest)?;
+        let builder = StrokeBuilder::new(id, brush, sample, limit)?;
+        let changed = self.change_stroke(
+            node,
+            index,
+            &builder.preview()?,
+            paint,
+            StrokeEdit::Insert,
+            None,
+        )?;
         self.stroke = Some(StrokeGesture {
             node,
             index,
             before_digest,
             builder,
+            paint,
         });
         Ok(changed)
     }
@@ -1051,11 +1231,14 @@ impl Session {
         let active = self.match_stroke(id)?;
         let mut builder = active.builder.clone();
         builder.append(samples)?;
-        let node = active.node;
-        let mut strokes = self.mask(node)?.0.to_vec();
-        strokes[active.index] = builder.preview()?;
-        let digest = stroke_digest(&strokes)?;
-        let changed = self.change_mask(node, strokes, digest)?;
+        let changed = self.change_stroke(
+            active.node,
+            active.index,
+            &builder.preview()?,
+            active.paint,
+            StrokeEdit::Replace,
+            None,
+        )?;
         self.stroke.as_mut().expect("matching stroke").builder = builder;
         Ok(changed)
     }
@@ -1091,84 +1274,157 @@ impl Session {
                     diff.before.clone()
                 },
             ),
-            HistoryDiff::Stroke(diff) => {
-                let mut strokes = self.mask(diff.node)?.0.to_vec();
+            HistoryDiff::Stroke(diff) => self.change_stroke(
+                diff.node,
+                diff.index,
+                &diff.stroke,
+                None,
                 if redo {
-                    strokes.insert(diff.index, diff.stroke.clone());
+                    StrokeEdit::Insert
                 } else {
-                    strokes.remove(diff.index);
+                    StrokeEdit::Remove
+                },
+                Some(if redo {
+                    diff.after_digest
+                } else {
+                    diff.before_digest
+                }),
+            ),
+            HistoryDiff::PaintStroke(diff) => self.change_stroke(
+                diff.node,
+                diff.index,
+                &diff.stroke.stroke,
+                Some(StrokePaint {
+                    values: diff.stroke.paint,
+                    erase: diff.stroke.erase,
+                }),
+                if redo {
+                    StrokeEdit::Insert
+                } else {
+                    StrokeEdit::Remove
+                },
+                Some(if redo {
+                    diff.after_digest
+                } else {
+                    diff.before_digest
+                }),
+            ),
+            HistoryDiff::Layer {
+                layer,
+                before,
+                after,
+            } => {
+                let (from, to) = if redo {
+                    (*before, *after)
+                } else {
+                    (*after, *before)
+                };
+                let (graph, settings) = crate::layers::edit(
+                    &self.require_document()?.graph,
+                    self.export_settings.as_ref(),
+                    layer,
+                    from,
+                    to,
+                )?;
+                let generation = self.next_generation()?;
+                self.document = Some(EvaluationSnapshot { generation, graph });
+                self.export_settings = settings;
+                if to.is_none() && self.view.selected_layer == Some(layer.id) {
+                    self.view.selected_layer = None;
                 }
-                self.change_mask(
-                    diff.node,
-                    strokes,
-                    if redo {
-                        diff.after_digest
-                    } else {
-                        diff.before_digest
-                    },
-                )
+                Ok(true)
             }
         }
     }
 
-    fn change_mask(
+    fn change_stroke(
         &mut self,
         node: NodeId,
-        strokes: Vec<BrushStroke>,
-        digest: [u8; 32],
+        index: usize,
+        stroke: &BrushStroke,
+        paint: Option<StrokePaint>,
+        edit: StrokeEdit,
+        expected_digest: Option<[u8; 32]>,
     ) -> Result<bool, CommandError> {
-        let (before, before_digest) = self.mask(node)?;
-        if before == strokes && before_digest == digest {
-            return Ok(false);
-        }
-        let generation = self.next_generation()?;
-        let document = self.document.as_mut().ok_or(CommandError::NoDocument)?;
-        let material = document.graph.material.as_mut().expect("material mask");
-        let target = material
-            .graph
-            .iter()
-            .position(|target| target.id == node)
-            .expect("mask exists");
-        let MaterialNodeParams::PaintMask {
-            extent, boundary, ..
-        } = material.graph[target].params
-        else {
-            unreachable!("mask checked")
-        };
-        let params = MaterialNodeParams::PaintMask {
-            boundary,
-            extent,
-            stroke_digest: digest,
-            strokes,
-        };
-        params.validate()?;
-        let points: usize = material
-            .graph
-            .iter()
-            .filter(|target| target.id != node)
-            .map(|target| match &target.params {
-                MaterialNodeParams::PaintMask { strokes, .. } => {
-                    strokes.iter().map(|stroke| stroke.points.len()).sum()
+        let graph = &self.require_document()?.graph;
+        let mut params = graph
+            .material_node(node)
+            .ok_or(CoreError::MissingNode(node))?
+            .params
+            .clone();
+        let (digest, limit) = match (&mut params, paint) {
+            (
+                MaterialNodeParams::PaintLayer {
+                    strokes,
+                    stroke_digest,
+                    ..
+                },
+                Some(StrokePaint { values, erase }),
+            ) => {
+                if matches!(edit, StrokeEdit::Replace) && strokes[index].stroke == *stroke {
+                    return Ok(false);
                 }
-                _ => 0,
-            })
-            .sum();
-        let MaterialNodeParams::PaintMask { strokes, .. } = &params else {
-            unreachable!()
+                edit.apply(strokes, index, || PaintStroke {
+                    stroke: stroke.clone(),
+                    paint: values,
+                    erase,
+                });
+                *stroke_digest = crate::paint_stroke_digest(strokes)?;
+                (*stroke_digest, crate::MAX_PAINT_LAYER_POINTS)
+            }
+            (
+                MaterialNodeParams::PaintMask {
+                    strokes,
+                    stroke_digest,
+                    ..
+                },
+                None,
+            ) => {
+                if matches!(edit, StrokeEdit::Replace) && strokes[index] == *stroke {
+                    return Ok(false);
+                }
+                edit.apply(strokes, index, || stroke.clone());
+                *stroke_digest = crate::stroke_digest(strokes)?;
+                (*stroke_digest, crate::MAX_BRUSH_POINTS)
+            }
+            _ => return Err(CoreError::InvalidMaterial("incorrect stroke target").into()),
         };
-        if points
-            + strokes
-                .iter()
-                .map(|stroke| stroke.points.len())
-                .sum::<usize>()
-            > crate::MAX_BRUSH_POINTS
-        {
+        if expected_digest.is_some_and(|expected| expected != digest) {
+            return Err(CoreError::InvalidMaterial("stroke history digest mismatch").into());
+        }
+        let points = graph
+            .material_nodes()
+            .iter()
+            .map(
+                |n| match (if n.id == node { &params } else { &n.params }, paint) {
+                    (MaterialNodeParams::PaintLayer { strokes, .. }, Some(_)) => {
+                        strokes.iter().map(|s| s.stroke.points.len()).sum::<usize>()
+                    }
+                    (MaterialNodeParams::PaintMask { strokes, .. }, None) => {
+                        strokes.iter().map(|s| s.points.len()).sum::<usize>()
+                    }
+                    _ => 0,
+                },
+            )
+            .sum::<usize>();
+        if points > limit {
             return Err(CoreError::InvalidMaterial(
                 "graph brush point limit exceeded; finish and restart",
             )
             .into());
         }
-        material.graph[target].params = params;
+        let generation = self.next_generation()?;
+        let document = self.document.as_mut().expect("validated stroke target");
+        document
+            .graph
+            .material
+            .as_mut()
+            .expect("material")
+            .graph
+            .iter_mut()
+            .find(|n| n.id == node)
+            .expect("validated stroke target")
+            .params = params;
         document.generation = generation;
         Ok(true)
     }

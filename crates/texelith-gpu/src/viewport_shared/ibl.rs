@@ -69,6 +69,16 @@ impl LightingPipeline {
     }
 }
 impl ViewportRenderer {
+    pub(crate) fn warm_ibl(&self, device: &wgpu::Device) {
+        self.lighting_pipeline(device);
+    }
+
+    fn lighting_pipeline(&self, device: &wgpu::Device) -> &LightingPipeline {
+        self.ibl.get_or_init(|| {
+            LightingPipeline::new(device, &self.material_layout, &self.object_layout)
+        })
+    }
+
     /// Environment views are admitted irradiance, specular atlas and BRDF LUT.
     pub fn prepare_pbr_ibl(
         &self,
@@ -77,9 +87,7 @@ impl ViewportRenderer {
         mesh: (&wgpu::Buffer, &wgpu::Buffer, u32),
         environment: [&wgpu::TextureView; 3],
     ) -> PreparedPreview {
-        let lighting = self.ibl.get_or_init(|| {
-            LightingPipeline::new(device, &self.material_layout, &self.object_layout)
-        });
+        let lighting = self.lighting_pipeline(device);
         let scene = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("T-067 lit environment"),
             layout: &lighting.layout,
@@ -102,8 +110,10 @@ impl ViewportRenderer {
                 },
             ],
         });
-        let mut prepared = self.prepare_pbr(device, bindings, mesh.0, mesh.1, mesh.2);
+        let mut prepared = self.prepare(device, bindings);
         prepared.render_pipeline = lighting.pipeline.clone();
+        prepared.display_pipeline = self.pbr_display.clone();
+        prepared.mesh = Some((mesh.0.clone(), mesh.1.clone(), mesh.2));
         prepared.scene = scene;
         prepared.background = Some(lighting.background.clone());
         prepared

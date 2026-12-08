@@ -1,19 +1,48 @@
 use super::*;
-use crate::inspectors::{PaintPhase, PickRequest, source_uv};
-use texelith_core::{Brush, BrushSample, MaterialNodeParams, StrokeId};
+use crate::inspectors::{PaintPhase, PaintTool, PickRequest, source_uv};
+use texelith_core::{Brush, BrushSample, MaterialNodeParams, PaintValues, StrokeId};
 impl Controls {
     pub fn set_brush_enabled(&mut self, enabled: bool) {
-        if !enabled && let Some(stroke_id) = self.session.history().active_stroke {
+        self.set_paint_tool(enabled.then_some(PaintTool::Brush));
+    }
+    pub(crate) fn active_paint_tool(&self) -> Option<PaintTool> {
+        self.inspectors.paint_tool.filter(|tool| {
+            *tool == PaintTool::Brush || self.session.view_state().selected_layer.is_some()
+        })
+    }
+    pub(crate) fn paint_tool_enabled(&self, tool: PaintTool) -> bool {
+        let has_layer = self.session.view_state().selected_layer.is_some();
+        match tool {
+            PaintTool::Eraser => has_layer,
+            PaintTool::Brush => {
+                self.active_paint_tool() == Some(PaintTool::Brush)
+                    || has_layer
+                    || self.session.snapshot().is_some_and(|s| {
+                        s.graph
+                            .material_outputs()
+                            .is_some_and(|maps| maps.contains_key(&MapKind::Mask))
+                    })
+            }
+        }
+    }
+    pub(crate) fn set_paint_tool(&mut self, tool: Option<PaintTool>) {
+        if tool == Some(PaintTool::Eraser) && !self.paint_tool_enabled(PaintTool::Eraser) {
+            return;
+        }
+        if tool != self.inspectors.paint_tool
+            && let Some(stroke_id) = self.session.history().active_stroke
+        {
             self.action(UiAction::Request(CommandRequest::CommitStroke {
                 stroke_id,
             }));
+            self.inspectors.last_uv = None;
         }
-        if enabled && self.session.view_state().tiles.count > 1 {
+        if tool.is_some() && self.session.view_state().tiles.count > 1 {
             let mut tiles = self.session.view_state().tiles;
             tiles.count = 1;
             self.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
         }
-        self.inspectors.painting = enabled;
+        self.inspectors.paint_tool = tool;
         self.inspectors.armed = None;
     }
     pub fn set_brush(&mut self, brush: Brush) -> Result<(), String> {
@@ -40,7 +69,11 @@ impl Controls {
             self.inspectors.last_uv = None;
             return;
         }
-        if !self.inspectors.painting || self.selected_locked() {
+        let selected = self.session.view_state().selected_layer;
+        let Some(tool) = self.active_paint_tool() else {
+            return;
+        };
+        if selected.is_none() && self.selected_locked() {
             return;
         }
         let sample = BrushSample { uv, pressure: 1.0 };
@@ -48,40 +81,61 @@ impl Controls {
             self.message = e.to_string();
             return;
         }
-        let Some(snapshot) = self.session.snapshot() else {
-            return;
-        };
-        let Some(mask) = snapshot
-            .graph
-            .material_outputs()
-            .and_then(|m| m.get(&MapKind::Mask))
-        else {
-            return;
-        };
         match phase {
             PaintPhase::Begin => {
-                let existing = snapshot
-                    .graph
-                    .material_node(mask.node)
-                    .and_then(|n| match &n.params {
-                        MaterialNodeParams::PaintMask { strokes, .. } => {
-                            strokes.iter().map(|s| s.id.0).max()
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or(0);
-                self.inspectors.next_stroke = self
-                    .inspectors
-                    .next_stroke
-                    .max(existing)
-                    .checked_add(1)
-                    .expect("stroke IDs exhausted");
-                self.action(UiAction::Request(CommandRequest::BeginStroke {
-                    node: mask.node,
-                    stroke_id: StrokeId(self.inspectors.next_stroke),
-                    brush: self.inspectors.brush,
-                    sample,
-                }));
+                let Some(snapshot) = self.session.snapshot() else {
+                    return;
+                };
+                let brush = self.inspectors.brush;
+                let request = if let Some(node) = selected {
+                    let Some(layer) = crate::workspace::layers::layer(&snapshot.graph, node) else {
+                        return;
+                    };
+                    let erase = tool == PaintTool::Eraser;
+                    let paint = if erase {
+                        PaintValues::default()
+                    } else {
+                        self.inspectors.paint.values()
+                    };
+                    if !erase && paint == PaintValues::default() {
+                        self.message = crate::workspace::labels::text("choose-paint-channel");
+                        return;
+                    }
+                    let existing = layer.strokes.iter().map(|s| s.stroke.id.0).max();
+                    CommandRequest::BeginPaintStroke {
+                        node,
+                        stroke_id: self.next_stroke_id(existing),
+                        brush,
+                        paint,
+                        erase,
+                        sample,
+                    }
+                } else {
+                    let Some(mask) = snapshot
+                        .graph
+                        .material_outputs()
+                        .and_then(|m| m.get(&MapKind::Mask))
+                    else {
+                        return;
+                    };
+                    let existing =
+                        snapshot
+                            .graph
+                            .material_node(mask.node)
+                            .and_then(|n| match &n.params {
+                                MaterialNodeParams::PaintMask { strokes, .. } => {
+                                    strokes.iter().map(|s| s.id.0).max()
+                                }
+                                _ => None,
+                            });
+                    CommandRequest::BeginStroke {
+                        node: mask.node,
+                        stroke_id: self.next_stroke_id(existing),
+                        brush,
+                        sample,
+                    }
+                };
+                self.action(UiAction::Request(request));
             }
             PaintPhase::Append => {
                 if self.inspectors.last_uv == Some(uv) {
@@ -106,6 +160,16 @@ impl Controls {
         }
         self.inspectors.last_uv = Some(uv);
     }
+    fn next_stroke_id(&mut self, existing: Option<u64>) -> StrokeId {
+        self.inspectors.next_stroke = self
+            .inspectors
+            .next_stroke
+            .max(existing.unwrap_or(0))
+            .checked_add(1)
+            .expect("stroke IDs exhausted");
+        StrokeId(self.inspectors.next_stroke)
+    }
+
     pub fn request_color_pick(
         &mut self,
         address: ParameterAddress,
@@ -199,7 +263,8 @@ impl Controls {
         if escape || !focused {
             return;
         }
-        if !self.inspectors.painting && self.inspectors.armed.is_none() {
+        let painting = self.active_paint_tool().is_some();
+        if !painting && self.inspectors.armed.is_none() {
             if response.dragged() {
                 self.preview.pan += ui.input(|i| i.pointer.delta());
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -233,33 +298,32 @@ impl Controls {
             }
             return;
         }
-        if self.inspectors.painting {
-            if let (Some(uv), Some(pos)) = (uv, position)
-                && (response.hovered() || self.session.history().active_stroke.is_some())
-            {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-                let radius = self.inspectors.brush.radius;
-                let radii = rect.size() * radius / tiles.max(1) as f32;
-                let painter = ui.painter().with_clip_rect(rect);
-                painter.add(egui::epaint::EllipseShape::stroke(
-                    pos,
-                    radii,
-                    egui::Stroke::new(1.5, egui::Color32::WHITE),
-                ));
-                painter.add(egui::epaint::EllipseShape::stroke(
-                    pos,
-                    radii * self.inspectors.brush.hardness,
-                    egui::Stroke::new(1.0, egui::Color32::BLACK),
-                ));
-                if pressed && response.hovered() {
-                    self.paint_at(uv, PaintPhase::Begin);
-                } else if down && self.session.history().active_stroke.is_some() {
-                    self.paint_at(uv, PaintPhase::Append);
-                }
+        if painting
+            && let (Some(uv), Some(pos)) = (uv, position)
+            && (response.hovered() || self.session.history().active_stroke.is_some())
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+            let radius = self.inspectors.brush.radius;
+            let radii = rect.size() * radius / tiles.max(1) as f32;
+            let painter = ui.painter().with_clip_rect(rect);
+            painter.add(egui::epaint::EllipseShape::stroke(
+                pos,
+                radii,
+                egui::Stroke::new(1.5, egui::Color32::WHITE),
+            ));
+            painter.add(egui::epaint::EllipseShape::stroke(
+                pos,
+                radii * self.inspectors.brush.hardness,
+                egui::Stroke::new(1.0, egui::Color32::BLACK),
+            ));
+            if pressed && response.hovered() {
+                self.paint_at(uv, PaintPhase::Begin);
+            } else if down && self.session.history().active_stroke.is_some() {
+                self.paint_at(uv, PaintPhase::Append);
             }
-            if released {
-                self.paint_at(uv.unwrap_or([0.0, 0.0]), PaintPhase::End);
-            }
+        }
+        if released && (painting || self.session.history().active_stroke.is_some()) {
+            self.paint_at(uv.unwrap_or([0.0, 0.0]), PaintPhase::End);
         }
     }
     pub fn inspector_parameter_rects(&self, address: ParameterAddress) -> &[egui::Rect] {
@@ -342,7 +406,7 @@ impl Controls {
                     return;
                 }
                 ui.add_enabled_ui(!self.selected_locked(), |ui| {
-                    let mut enabled = self.inspectors.painting;
+                    let mut enabled = self.active_paint_tool() == Some(PaintTool::Brush);
                     if ui
                         .checkbox(
                             &mut enabled,

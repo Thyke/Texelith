@@ -13,6 +13,52 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
     };
     let requests = [
         (
+            CommandRequest::AddPaintLayer {},
+            "layer.add_paint",
+            PayloadSchema::Empty,
+        ),
+        (
+            CommandRequest::RemoveLayer { node: NodeId(2) },
+            "layer.remove",
+            PayloadSchema::Layer,
+        ),
+        (
+            CommandRequest::MoveLayer {
+                node: NodeId(2),
+                index: 0,
+            },
+            "layer.move",
+            PayloadSchema::LayerMove,
+        ),
+        (
+            CommandRequest::SelectLayer { node: None },
+            "layer.select",
+            PayloadSchema::LayerSelection,
+        ),
+        (
+            CommandRequest::BeginPaintStroke {
+                node: NodeId(2),
+                stroke_id: StrokeId(6),
+                brush: Brush {
+                    radius: 0.2,
+                    hardness: 0.5,
+                    opacity: 1.0,
+                    mode: MaskMode::Replace,
+                },
+                paint: texelith_core::PaintValues {
+                    height: Some(0.5),
+                    ..Default::default()
+                },
+                erase: false,
+                sample: BrushSample {
+                    uv: [0.2; 2],
+                    pressure: 1.0,
+                },
+            },
+            "layer.begin_paint_stroke",
+            PayloadSchema::BeginPaintStroke,
+        ),
+        (
             CommandRequest::NewFromImage {
                 token: ImportToken(1),
                 source: OpaqueLocator("source-token".into()),
@@ -315,6 +361,38 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
         assert!(!matching[0].label.is_empty());
         let value = serde_json::to_value(&request).unwrap();
         assert_eq!(value["id"], stable_id);
+        if let CommandRequest::BeginPaintStroke {
+            node,
+            stroke_id,
+            brush,
+            sample,
+            ..
+        } = &request
+        {
+            let mut legacy = value.clone();
+            assert_eq!(
+                legacy["payload"].as_object_mut().unwrap().remove("erase"),
+                Some(false.into())
+            );
+            assert_eq!(
+                serde_json::from_value::<CommandRequest>(legacy).unwrap(),
+                request
+            );
+            let erase = CommandRequest::BeginPaintStroke {
+                node: *node,
+                stroke_id: *stroke_id,
+                brush: *brush,
+                paint: Default::default(),
+                erase: true,
+                sample: *sample,
+            };
+            let encoded = serde_json::to_value(&erase).unwrap();
+            assert_eq!(encoded["payload"]["erase"], true);
+            assert_eq!(
+                serde_json::from_value::<CommandRequest>(encoded).unwrap(),
+                erase
+            );
+        }
         assert_eq!(
             serde_json::from_value::<CommandRequest>(value).unwrap(),
             request

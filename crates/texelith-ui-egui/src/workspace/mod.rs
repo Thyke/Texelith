@@ -1,5 +1,8 @@
 //! Simple workspace diagnostics.
 pub(crate) mod labels;
+#[cfg(test)]
+mod layer_tests;
+pub(crate) mod layers;
 mod layout;
 pub(crate) mod snapshots;
 pub(crate) mod studio;

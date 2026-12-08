@@ -132,30 +132,35 @@ impl Runtime {
                 maps[i - 8].0.id
             }
         });
-        self.pool
-            .lock()
-            .unwrap()
-            .backing
-            .pbr_bindings
-            .entry(key)
-            .or_insert_with(|| {
-                self.viewport.as_ref().expect("viewport").prepare_pbr(
-                    &self.device,
-                    ViewportBindings {
-                        hdr: leases[0].view(),
-                        depth: leases[1].view(),
-                        display: leases[2].view(),
-                        scene_uniform: leases[3].buffer(),
-                        material_uniform: leases[4].buffer(),
-                        object_uniform: leases[5].buffer(),
-                        material: std::array::from_fn(|i| maps[i].view()),
-                        extent: plan.extent,
-                    },
-                    leases[6].buffer(),
-                    leases[7].buffer(),
-                    index_count,
-                )
-            });
+        if environment.is_none() {
+            let viewport = self.viewport.as_ref().expect("viewport");
+            // Compile before taking the shared resource pool lock.
+            viewport.direct_pipeline(&self.device);
+            self.pool
+                .lock()
+                .unwrap()
+                .backing
+                .pbr_bindings
+                .entry(key)
+                .or_insert_with(|| {
+                    viewport.prepare_pbr(
+                        &self.device,
+                        ViewportBindings {
+                            hdr: leases[0].view(),
+                            depth: leases[1].view(),
+                            display: leases[2].view(),
+                            scene_uniform: leases[3].buffer(),
+                            material_uniform: leases[4].buffer(),
+                            object_uniform: leases[5].buffer(),
+                            material: std::array::from_fn(|i| maps[i].view()),
+                            extent: plan.extent,
+                        },
+                        leases[6].buffer(),
+                        leases[7].buffer(),
+                        index_count,
+                    )
+                });
+        }
         let mesh = if custom {
             &self.compare_mesh.as_ref().expect("custom mesh").1
         } else {

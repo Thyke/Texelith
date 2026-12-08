@@ -329,7 +329,7 @@ fn common(
         ],
     })
 }
-fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
+pub(crate) fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
     let sampled = |binding| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,

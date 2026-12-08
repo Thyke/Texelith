@@ -69,6 +69,7 @@ impl Worker {
         let (send, receive) = bounded(1);
         let (events, recv) = bounded(1);
         let (stop, stopped) = bounded(1);
+        let trace_import = std::env::var_os("TEXELITH_IMPORT_TIMINGS").is_some();
         let thread = std::thread::Builder::new()
             .name("texelith-material-presentation".into())
             .spawn(move || {
@@ -80,12 +81,15 @@ impl Worker {
                     let event = match work {
                         Work::Load { token, path, kind, convention } => {
                             let _cpu = crate::batch_jobs::memory::reserve();
-                            Event::Loaded {
-                                token,
-                                result: presenter::decode(&path, kind, convention),
+                            let start = trace_import.then(Instant::now);
+                            let result = presenter::decode(&path, kind, convention);
+                            if let Some(start) = start {
+                                eprintln!("import decode_ms={:.3}", start.elapsed().as_secs_f64() * 1000.);
                             }
+                            Event::Loaded { token, result }
                         },
                         Work::Present { bundle, map, heatmap, save } => {
+                            let start = trace_import.then(Instant::now);
                             let id = bundle.request_id;
                             let captured = bundle.generation;
                             let quality = bundle.quality;
@@ -95,6 +99,9 @@ impl Worker {
                             } else {
                                 presenter::present(device.clone(), queue.clone(), bundle, map, heatmap, save.as_deref(), Some(&generation))
                             };
+                            if let Some(start) = start {
+                                eprintln!("import presenter request={id} present_ms={:.3}", start.elapsed().as_secs_f64() * 1000.);
+                            }
                             Event::Presented { id, generation: captured, quality, extent, map, result }
                         }
                     };
@@ -131,6 +138,7 @@ pub(crate) struct MaterialIntegration {
     next: u64,
     seen: u64,
     seen_gesture: Option<GestureId>,
+    seen_stroke: Option<texelith_core::StrokeId>,
     seen_output: Option<OutputRef>,
     active: Option<(u64, u64, MapKind)>,
     ready: bool,
@@ -183,6 +191,7 @@ impl MaterialIntegration {
             next: 0,
             seen: 0,
             seen_gesture: None,
+            seen_stroke: None,
             seen_output: None,
             active: None,
             ready: false,
@@ -299,7 +308,9 @@ impl MaterialIntegration {
                                             // Finish samples of the same held gesture. Requiring
                                             // the newest generation starves a continuously moving slider.
                                             || (self.seen_gesture.is_some()
-                                                && self.seen_gesture == c.session().history().active_gesture))
+                                                && self.seen_gesture == c.session().history().active_gesture)
+                                            || (self.seen_stroke.is_some()
+                                                && self.seen_stroke == c.session().history().active_stroke))
                                 })
                                 && self.latest_import.is_none()
                                 && !c.project_busy()
@@ -516,7 +527,9 @@ impl MaterialIntegration {
                 self.active = Some((self.next, c.session().snapshot().unwrap().generation, map));
                 self.saving = saving;
                 self.seen = c.render_revision;
-                self.seen_gesture = c.session().history().active_gesture;
+                let history = c.session().history();
+                self.seen_gesture = history.active_gesture;
+                self.seen_stroke = history.active_stroke;
                 self.seen_output =
                     Some(c.session().snapshot().unwrap().graph.selected_output_ref());
                 self.seen_heatmap = self.heatmap;

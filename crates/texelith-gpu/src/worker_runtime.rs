@@ -52,6 +52,7 @@ macro_rules! register_nodes {
                 supports: $state::supports,
                 scratch: $state::scratch,
                 evaluate: $state::evaluate,
+                name: stringify!($state),
             },) ?)*
         ];
     };
@@ -63,6 +64,7 @@ pub(crate) struct NodeRegistration {
     pub(crate) scratch:
         fn(&texelith_core::MaterialNode, Extent) -> std::result::Result<u64, crate::MaterialError>,
     evaluate: fn(&mut Runtime, &NodeContext<'_>) -> Result<Lease>,
+    name: &'static str,
 }
 pub(crate) fn node_registration(
     node: &texelith_core::MaterialNode,
@@ -308,6 +310,7 @@ fn texture_desc(extent: Extent, format: wgpu::TextureFormat) -> AllocationDesc {
 }
 
 struct Runtime {
+    trace_import: bool,
     export: Option<export_runtime::State>,
     export_kernel: crate::ExportPackingKernel,
     device: Arc<wgpu::Device>,
@@ -327,6 +330,7 @@ struct Runtime {
     viewport_bytes: u64,
     readback_reservation: Option<DisplayLease>,
     nodes: NodeStates,
+    normal_warmup: Option<std::thread::JoinHandle<Result<wgpu::ComputePipeline>>>,
     viewport: Option<crate::viewport_shared::ViewportRenderer>,
     preview_mips: preview_mips::State,
     // FAZ1_GPU_RUNTIME_FIELDS: T-069
@@ -373,11 +377,14 @@ pub(super) fn run(
     shared: Arc<Mutex<Mailboxes>>,
     pool: Arc<Mutex<ResourcePool>>,
     wake: Receiver<()>,
+    warm_viewport: bool,
 ) {
+    let trace_import = std::env::var_os("TEXELITH_IMPORT_TIMINGS").is_some();
     let scopes = error_scopes(&device);
-    let initialized = drive_future(&device, GpuExecutor::new(device.clone(), queue.clone()));
-    let executor = match finish_scopes(&device, &shared, scopes, initialized.map_err(Failure::Gpu))
-    {
+    let start = trace_import.then(Instant::now);
+    let executor = drive_future(&device, GpuExecutor::new(device.clone(), queue.clone()));
+    trace_import_stage(start, "executor_pipelines");
+    let executor = match finish_scopes(&device, &shared, scopes, executor.map_err(Failure::Gpu)) {
         Ok(executor) => executor,
         Err(error) => {
             shared.lock().unwrap().scheduler.close();
@@ -385,7 +392,35 @@ pub(super) fn run(
             return;
         }
     };
+    // Compilation creates pipeline objects on the shared device. Keep it off
+    // the material worker's critical path; all command submission stays here.
+    let normal_warmup = {
+        let device = device.clone();
+        let shared = shared.clone();
+        std::thread::Builder::new()
+            .name("texelith-normal-pipeline".into())
+            .spawn(move || {
+                let scopes = error_scopes(&device);
+                let start = trace_import.then(Instant::now);
+                let pipeline = crate::normal_filters::pipeline(&device);
+                trace_import_stage(start, "normal_pipeline");
+                finish_scopes(&device, &shared, scopes, Ok(pipeline))
+            })
+            .ok()
+    };
+    let mut viewport_warmup = if warm_viewport {
+        let device = device.clone();
+        let shared = shared.clone();
+        // Fall back to the normal lazy viewport path if a helper cannot start.
+        std::thread::Builder::new()
+            .name("texelith-viewport-pipelines".into())
+            .spawn(move || compile_viewport(&device, &shared, trace_import))
+            .ok()
+    } else {
+        None
+    };
     let mut runtime = Runtime {
+        trace_import,
         export: None,
         export_kernel: crate::ExportPackingKernel::default(),
         device,
@@ -401,6 +436,7 @@ pub(super) fn run(
         viewport_bytes: 0,
         readback_reservation: None,
         nodes: NodeStates::default(),
+        normal_warmup,
         viewport: None,
         preview_mips: Default::default(),
         // FAZ1_GPU_RUNTIME_INIT: T-069
@@ -435,7 +471,9 @@ pub(super) fn run(
         let upload = runtime.shared.lock().unwrap().upload.take();
         if let Some(upload) = upload {
             let hash = upload.descriptor.content_hash;
+            let start = trace_import.then(Instant::now);
             let outcome = runtime.upload(upload);
+            trace_import_stage(start, "upload");
             {
                 let mut state = runtime.shared.lock().unwrap();
                 state.uploading = false;
@@ -451,7 +489,17 @@ pub(super) fn run(
         let work = runtime.shared.lock().unwrap().scheduler.start_next();
         if let Some(work) = work {
             let result = if work.preview.is_some() {
-                runtime.evaluate_preview(&work)
+                let initialized = viewport_warmup.take().map_or(Ok(()), |warmup| {
+                    let start = trace_import.then(Instant::now);
+                    let pipelines = warmup.join();
+                    trace_import_stage(start, "viewport_warmup_wait");
+                    let (renderer, kernel) = pipelines
+                        .map_err(|_| GpuError("Viewport pipeline compilation panicked".into()))??;
+                    runtime.viewport = Some(renderer);
+                    runtime.ibl_kernel = kernel;
+                    Ok(())
+                });
+                initialized.and_then(|()| runtime.evaluate_preview(&work))
             } else if work.material.is_some() {
                 runtime.evaluate_material(&work)
             } else {
@@ -488,8 +536,64 @@ pub(super) fn run(
         }
         let _ = runtime.wake.recv_timeout(Duration::from_millis(1));
     }
+    if let Some(warmup) = viewport_warmup {
+        let _ = warmup.join();
+    }
+    if let Some(warmup) = runtime.normal_warmup.take() {
+        let _ = warmup.join();
+    }
     // Submitted work is retired inside evaluate/upload before reaching here.
     // External display leases can outlive this worker and keep their accounting.
+}
+
+fn compile_viewport(
+    device: &wgpu::Device,
+    shared: &Mutex<Mailboxes>,
+    trace_import: bool,
+) -> Result<(
+    crate::viewport_shared::ViewportRenderer,
+    Option<crate::ibl::IblKernel>,
+)> {
+    std::thread::scope(|scope| {
+        // These pipelines have no dependency on the viewport render layouts.
+        // Error scopes belong to the thread that creates the pipelines.
+        let compute = std::thread::Builder::new()
+            .name("texelith-ibl-pipelines".into())
+            .spawn_scoped(scope, || {
+                let scopes = error_scopes(device);
+                let start = trace_import.then(Instant::now);
+                let kernel = crate::ibl::IblKernel::new(device);
+                trace_import_stage(start, "viewport_ibl_compute_pipelines");
+                finish_scopes(device, shared, scopes, Ok(kernel))
+            })
+            .ok();
+
+        let scopes = error_scopes(device);
+        let start = trace_import.then(Instant::now);
+        let renderer = crate::viewport_shared::ViewportRenderer::new(device);
+        trace_import_stage(start, "viewport_base_pipelines");
+        let start = trace_import.then(Instant::now);
+        renderer.warm_ibl(device);
+        trace_import_stage(start, "viewport_ibl_render_pipelines");
+        let renderer = finish_scopes(device, shared, scopes, Ok(renderer));
+        let kernel = compute
+            .map(|compute| {
+                compute
+                    .join()
+                    .map_err(|_| GpuError("IBL pipeline compilation panicked".into()))?
+            })
+            .transpose()?;
+        Ok((renderer?, kernel))
+    })
+}
+
+fn trace_import_stage(start: Option<Instant>, stage: &str) {
+    if let Some(start) = start {
+        eprintln!(
+            "import {stage}_ms={:.3}",
+            start.elapsed().as_secs_f64() * 1000.
+        );
+    }
 }
 
 fn report_failure(shared: &Arc<Mutex<Mailboxes>>, failure: Failure) {

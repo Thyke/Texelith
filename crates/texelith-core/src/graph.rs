@@ -207,6 +207,9 @@ impl NodeParams {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParameterId {
+    LayerOpacity,
+    LayerVisible,
+    LayerBlend,
     Black,
     White,
     Gamma,
@@ -627,6 +630,7 @@ pub enum CoreError {
     },
     DuplicateNode(NodeId),
     MissingNode(NodeId),
+    LayerOutputUsedByExport(crate::OutputRef),
     MissingInput(NodeId),
     UnexpectedInput(NodeId),
     Cycle(NodeId),
@@ -663,6 +667,11 @@ impl fmt::Display for CoreError {
             }
             Self::DuplicateNode(id) => write!(f, "duplicate node {}", id.0),
             Self::MissingNode(id) => write!(f, "node {} does not exist", id.0),
+            Self::LayerOutputUsedByExport(output) => write!(
+                f,
+                "export settings reference the intermediate {:?} output of layer {}",
+                output.port, output.node.0
+            ),
             Self::MissingInput(id) => write!(f, "node {} requires a height input", id.0),
             Self::UnexpectedInput(id) => write!(f, "source node {} cannot have an input", id.0),
             Self::Cycle(id) => write!(f, "cycle at node {}", id.0),

@@ -696,8 +696,15 @@ fn run_inner(
             crate::workspace::studio::theme(&cc.egui_ctx);
             let worker = PollWorker::spawn(gpu.clone(), Arc::clone(&creator_progress))?;
             let integrated = !app_config.render_smoke && !app_config.command_smoke;
+            let material_mode =
+                integrated && !app_config.integration_smoke && !app_config.perf_scenario;
             let compute = if integrated {
-                Some(Arc::new(texelith_gpu::GpuWorker::spawn(
+                let spawn = if material_mode {
+                    texelith_gpu::GpuWorker::spawn_for_viewport
+                } else {
+                    texelith_gpu::GpuWorker::spawn
+                };
+                Some(Arc::new(spawn(
                     gpu.device.clone(),
                     gpu.queue.clone(),
                     Default::default(),
@@ -730,8 +737,6 @@ fn run_inner(
             if let Some(i) = &mut integration {
                 i.perf = creator_perf.clone();
             }
-            let material_mode =
-                integrated && !app_config.integration_smoke && !app_config.perf_scenario;
             if material_mode && let Some(i) = &mut integration {
                 i.material = Some(crate::material_ui::MaterialIntegration::new(
                     i.gpu.clone(),

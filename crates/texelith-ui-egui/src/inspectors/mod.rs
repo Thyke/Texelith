@@ -25,9 +25,56 @@ pub struct PickRequest {
     pub uv: [f32; 2],
 }
 
+/// Tool state retains each value when the artist switches its channel off.
+pub(crate) struct PaintSettings {
+    pub color: [f32; 3],
+    pub hex: String,
+    pub roughness: f32,
+    pub metallic: f32,
+    pub height: f32,
+    pub color_on: bool,
+    pub roughness_on: bool,
+    pub metallic_on: bool,
+    pub height_on: bool,
+}
+
+impl Default for PaintSettings {
+    fn default() -> Self {
+        Self {
+            color: [0x5a, 0x7d, 0x2a].map(egui::ecolor::linear_f32_from_gamma_u8),
+            hex: "#5a7d2a".into(),
+            roughness: 0.85,
+            metallic: 0.,
+            height: 0.5,
+            color_on: true,
+            roughness_on: true,
+            metallic_on: false,
+            height_on: false,
+        }
+    }
+}
+
+impl PaintSettings {
+    pub fn values(&self) -> PaintValues {
+        PaintValues {
+            color: self.color_on.then_some(self.color),
+            roughness: self.roughness_on.then_some(self.roughness),
+            metallic: self.metallic_on.then_some(self.metallic),
+            height: self.height_on.then_some(self.height),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PaintTool {
+    Brush,
+    Eraser,
+}
+
 pub(crate) struct InspectorState {
-    pub painting: bool,
+    pub paint_tool: Option<PaintTool>,
     pub brush: Brush,
+    pub paint: PaintSettings,
     pub next_stroke: u64,
     pub last_uv: Option<[f32; 2]>,
     pub armed: Option<ParameterAddress>,
@@ -42,7 +89,8 @@ pub(crate) struct InspectorState {
 impl Default for InspectorState {
     fn default() -> Self {
         Self {
-            painting: false,
+            paint_tool: None,
+            paint: PaintSettings::default(),
             brush: Brush {
                 radius: 0.04,
                 hardness: 0.5,

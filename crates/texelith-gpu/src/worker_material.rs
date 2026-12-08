@@ -61,6 +61,7 @@ impl Runtime {
         if let Some(prepared) = pool.backing.bindings.get_mut(&key) {
             prepared.update(operation)?;
         } else {
+            let start = self.trace_import.then(Instant::now);
             let prepared = self.executor.prepare_pooled(
                 operation,
                 input.texture(),
@@ -68,6 +69,13 @@ impl Runtime {
                 source,
                 (leases[1].buffer(), has_weights.then(|| leases[3].buffer())),
             )?;
+            if let Some(start) = start {
+                eprintln!(
+                    "import pass_pipeline_and_binding index={} ms={:.3}",
+                    key.pipeline,
+                    start.elapsed().as_secs_f64() * 1000.
+                );
+            }
             pool.backing.bindings.insert(key, prepared);
         }
         leases.push(input);
@@ -84,6 +92,7 @@ impl Runtime {
     }
 
     pub(super) fn evaluate_material(&mut self, work: &Work) -> Result<()> {
+        let start = self.trace_import.then(Instant::now);
         let request = work.material.as_ref().expect("material work");
         let reservations = self.shared.lock().unwrap().reservations;
         let plan = MaterialPlan::new(request, self.config.budget_bytes, reservations).map_err(
@@ -155,6 +164,16 @@ impl Runtime {
                 })
                 .collect(),
         };
+        if let Some(start) = start {
+            eprintln!(
+                "import evaluation request={} quality={:?} extent={}x{} ms={:.3}",
+                request.request_id,
+                request.quality,
+                request.extent.width,
+                request.extent.height,
+                start.elapsed().as_secs_f64() * 1000.
+            );
+        }
         let mut state = self.shared.lock().unwrap();
         if state.scheduler.complete(work.id) == Completion::Published {
             state.scheduler.try_latest_material();
@@ -227,6 +246,7 @@ impl Runtime {
             let source_extent = graph.material_output_extent(id.0)?;
             let registration = node_registration(node)
                 .ok_or_else(|| GpuError("Unsupported material node".into()))?;
+            let start = self.trace_import.then(Instant::now);
             let output = (registration.evaluate)(
                 self,
                 &NodeContext {
@@ -239,6 +259,16 @@ impl Runtime {
                     live: &live,
                 },
             )?;
+            if let Some(start) = start {
+                eprintln!(
+                    "import node request={} node={:?} port={:?} kernel={} ms={:.3}",
+                    request.request_id,
+                    node.id,
+                    id.0.port,
+                    registration.name,
+                    start.elapsed().as_secs_f64() * 1000.
+                );
+            }
             // Immutable sets reuse declared maps (notably height) across output
             // requests. These leases remain evictable under the existing LRU cap.
             if request.outputs.values().any(|o| *o == id.0)
