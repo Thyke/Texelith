@@ -4,6 +4,7 @@ pub(crate) mod labels;
 mod layer_tests;
 pub(crate) mod layers;
 mod layout;
+mod modes;
 pub(crate) mod snapshots;
 pub(crate) mod studio;
 mod title_bar;
@@ -171,7 +172,7 @@ pub fn exercise() -> Result<usize, String> {
         }
         let layout = c.workspace_layout();
         let center = layout.center.ok_or("missing viewport slot")?;
-        let export = layout.export.ok_or("missing export slot")?;
+        let export = layout.title_bar_export.ok_or("missing title-bar export")?;
         if center.width() <= 0.0
             || center.height() <= 0.0
             || center.intersects(export)

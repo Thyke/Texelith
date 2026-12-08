@@ -47,6 +47,9 @@ impl Controls {
             for (node, parameter) in
                 crate::inspectors::key_controls::parameters(selected.port.map_kind(), &nodes)
             {
+                if parameter == ParameterId::SeamlessMethod {
+                    continue;
+                }
                 let value = node
                     .params
                     .parameter(parameter)
@@ -96,7 +99,6 @@ impl Controls {
                         ui.small(text("Normal preview and legacy PNG: OpenGL +Y"));
                     }
 
-                    self.paint_tools(ui);
                     for node in nodes {
                         let title = match node.params {
                             MaterialNodeParams::HeightFromAlbedo { .. } => "Height bands",
@@ -108,7 +110,6 @@ impl Controls {
                             MaterialNodeParams::Roughness { .. } => "Roughness curve",
                             MaterialNodeParams::Metallic { .. } => "Metallic selection",
                             MaterialNodeParams::Levels { .. } => "Height remap",
-                            MaterialNodeParams::Seamless { .. } => "Seamless method",
                             MaterialNodeParams::PaintMask { .. } => "Paint boundary",
                             MaterialNodeParams::Blur { .. } => "Blur",
                             _ => continue,
@@ -157,7 +158,7 @@ impl Controls {
         }
     }
 
-    fn procedural_parameter(
+    pub(crate) fn procedural_parameter(
         &mut self,
         ui: &mut egui::Ui,
         address: ParameterAddress,

@@ -340,7 +340,7 @@ impl Session {
             CommandId::CancelExport => self.export_active,
             CommandId::SetExportSettings | CommandId::SaveExportPreset | CommandId::SaveProject | CommandId::SaveProjectAs => self.document.is_some(),
             CommandId::RequestExport => self.document.is_some() && self.export_settings.is_some(),
-            CommandId::SetVisible | CommandId::SetLocked | CommandId::SetMode | CommandId::SetMesh | CommandId::SetLight | CommandId::SetTiles | CommandId::SetPom | CommandId::SetCamera | CommandId::CaptureA | CommandId::CaptureB | CommandId::SetSplit => self.document.is_some(),
+            CommandId::SetVisible | CommandId::SetLocked | CommandId::SetWorkspace | CommandId::SetMode | CommandId::SetMesh | CommandId::SetLight | CommandId::SetTiles | CommandId::SetPom | CommandId::SetCamera | CommandId::CaptureA | CommandId::CaptureB | CommandId::SetSplit => self.document.is_some(),
             CommandId::SetParameter => self.document.is_some() && self.stroke.is_none(),
             CommandId::SelectOutput => self.document.is_some(),
             CommandId::ConfigureMaterial | CommandId::InspectSeams | CommandId::SelectMap => self
@@ -612,6 +612,16 @@ impl Session {
                 state.locked = locked;
                 document_changed = self.set_map(map, state)?;
                 preview_changed = document_changed;
+                false
+            }
+            CommandRequest::SetWorkspace { mode } => {
+                self.require_document()?;
+                if self.view.workspace != mode {
+                    self.commit_gesture();
+                    self.commit_stroke();
+                    self.view.workspace = mode;
+                    preview_changed = true;
+                }
                 false
             }
             CommandRequest::SetMode { mode } => {

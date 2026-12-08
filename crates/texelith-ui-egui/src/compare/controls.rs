@@ -205,61 +205,13 @@ impl Controls {
                     if !compact {
                         ui.label(label("tiling"));
                     }
-                    let mut tiles = self.session.view_state().tiles;
-                    for (count, title) in [(1, "1x"), (2, "2x2"), (3, "3x3")] {
-                        if theme::segment(ui, tiles.count == count, title).clicked() {
-                            tiles.count = count;
-                        }
-                    }
-                    if tiles != self.session.view_state().tiles {
-                        self.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
-                    }
+                    self.tile_counts(ui);
                     ui.separator();
                     if !compact {
                         ui.label(label("seamless-tiling"));
                     }
-                    for (key, method) in [
-                        (
-                            "make-seamless",
-                            texelith_core::SeamlessMethod::OffsetBlend { overlap: 0.25 },
-                        ),
-                        (
-                            "fix-seams",
-                            texelith_core::SeamlessMethod::Histogram {
-                                base: texelith_core::SeamlessBase::OffsetBlend { overlap: 0.25 },
-                                strength: 1.,
-                            },
-                        ),
-                        (
-                            "match-edges",
-                            texelith_core::SeamlessMethod::Splat {
-                                seed: 0,
-                                grid: 4,
-                                overlap: 0.25,
-                            },
-                        ),
-                    ] {
-                        if ui
-                            .add_enabled(
-                                self.session.snapshot().is_some(),
-                                egui::Button::new(label(key)),
-                            )
-                            .clicked()
-                        {
-                            self.studio_seamless(method);
-                        }
-                    }
-                    let mut heatmap = self.heatmap;
-                    let heatmap_toggle = ui.toggle_value(
-                        &mut heatmap,
-                        crate::material_ui::labels::text("Seam heatmap"),
-                    );
-                    self.workspace.layout.heatmap = Some(heatmap_toggle.rect);
-                    if heatmap_toggle.changed() {
-                        self.action(UiAction::Request(CommandRequest::InspectSeams {
-                            enabled: heatmap,
-                        }));
-                    }
+                    self.seamless_actions(ui, false);
+                    self.workspace.layout.heatmap = Some(self.seam_heatmap_toggle(ui).rect);
                     let (info, response) =
                         ui.allocate_exact_size(egui::vec2(18., 18.), egui::Sense::hover());
                     ui.painter().circle_stroke(
@@ -282,6 +234,70 @@ impl Controls {
             });
         self.workspace.layout.viewport_toolbar = Some(toolbar.inner.intersect(ui.clip_rect()));
         ui.separator();
+    }
+
+    pub(crate) fn tile_counts(&mut self, ui: &mut egui::Ui) {
+        let mut tiles = self.session.view_state().tiles;
+        for (count, title) in [(1, "1x"), (2, "2x2"), (3, "3x3")] {
+            if theme::segment(ui, tiles.count == count, title).clicked() {
+                tiles.count = count;
+            }
+        }
+        if tiles != self.session.view_state().tiles {
+            self.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
+        }
+    }
+
+    pub(crate) fn seamless_actions(&mut self, ui: &mut egui::Ui, explanations: bool) {
+        use crate::workspace::labels::text as label;
+        for (key, method) in [
+            (
+                "make-seamless",
+                texelith_core::SeamlessMethod::OffsetBlend { overlap: 0.25 },
+            ),
+            (
+                "fix-seams",
+                texelith_core::SeamlessMethod::Histogram {
+                    base: texelith_core::SeamlessBase::OffsetBlend { overlap: 0.25 },
+                    strength: 1.,
+                },
+            ),
+            (
+                "match-edges",
+                texelith_core::SeamlessMethod::Splat {
+                    seed: 0,
+                    grid: 4,
+                    overlap: 0.25,
+                },
+            ),
+        ] {
+            if ui
+                .add_enabled(
+                    self.session.snapshot().is_some(),
+                    egui::Button::new(label(key)),
+                )
+                .clicked()
+            {
+                self.studio_seamless(method);
+            }
+            if explanations {
+                ui.small(label(&format!("{key}-help")));
+            }
+        }
+    }
+
+    pub(crate) fn seam_heatmap_toggle(&mut self, ui: &mut egui::Ui) -> egui::Response {
+        let mut heatmap = self.heatmap;
+        let heatmap_toggle = ui.toggle_value(
+            &mut heatmap,
+            crate::material_ui::labels::text("Seam heatmap"),
+        );
+        if heatmap_toggle.changed() {
+            self.action(UiAction::Request(CommandRequest::InspectSeams {
+                enabled: heatmap,
+            }));
+        }
+        heatmap_toggle
     }
 
     fn studio_seamless(&mut self, method: texelith_core::SeamlessMethod) {

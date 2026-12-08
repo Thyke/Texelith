@@ -60,6 +60,8 @@ pub enum CommandId {
     SetLocked,
     #[serde(rename = "view.set_mode")]
     SetMode,
+    #[serde(rename = "view.set_workspace")]
+    SetWorkspace,
     #[serde(rename = "view.set_mesh")]
     SetMesh,
     #[serde(rename = "view.set_light")]
@@ -126,6 +128,7 @@ impl CommandId {
             Self::SetVisible => "material.set_visible",
             Self::SetLocked => "material.set_locked",
             Self::SetMode => "view.set_mode",
+            Self::SetWorkspace => "view.set_workspace",
             Self::SetMesh => "view.set_mesh",
             Self::SetLight => "view.set_light",
             Self::SetTiles => "view.set_tiles",
@@ -290,6 +293,8 @@ pub enum CommandRequest {
     SetLocked { map: MapKind, locked: bool },
     #[serde(rename = "view.set_mode")]
     SetMode { mode: ViewMode },
+    #[serde(rename = "view.set_workspace")]
+    SetWorkspace { mode: WorkspaceMode },
     #[serde(rename = "view.set_mesh")]
     SetMesh { mesh: PreviewMesh },
     #[serde(rename = "view.set_light")]
@@ -359,6 +364,7 @@ impl CommandRequest {
             Self::SetVisible { .. } => CommandId::SetVisible,
             Self::SetLocked { .. } => CommandId::SetLocked,
             Self::SetMode { .. } => CommandId::SetMode,
+            Self::SetWorkspace { .. } => CommandId::SetWorkspace,
             Self::SetMesh { .. } => CommandId::SetMesh,
             Self::SetLight { .. } => CommandId::SetLight,
             Self::SetTiles { .. } => CommandId::SetTiles,
@@ -407,6 +413,7 @@ pub enum PayloadSchema {
     MapVisible,
     MapLocked,
     ViewMode,
+    WorkspaceMode,
     ViewMesh,
     ViewLight,
     ViewTiles,
@@ -457,7 +464,7 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
     use CommandId as C;
     use PayloadSchema as P;
     use UndoPolicy as U;
-    static DESCRIPTORS: [CommandDescriptor; 42] = [
+    static DESCRIPTORS: [CommandDescriptor; 43] = [
         CommandDescriptor {
             id: C::AddPaintLayer,
             label: "layer.add_paint",
@@ -620,6 +627,13 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             payload: P::MapLocked,
             availability: A::Document,
             undo_policy: U::ParameterDiff,
+        },
+        CommandDescriptor {
+            id: C::SetWorkspace,
+            label: "view.set_workspace",
+            payload: P::WorkspaceMode,
+            availability: A::Document,
+            undo_policy: U::None,
         },
         CommandDescriptor {
             id: C::SetMode,

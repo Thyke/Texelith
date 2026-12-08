@@ -470,7 +470,14 @@ mod tests {
                         }));
                     }
                     c.preview.split_view = state >= 3;
-                    c.workspace.export_options_open = state == 4;
+                    if state >= 3 {
+                        let mode = if state == 4 {
+                            WorkspaceMode::Export
+                        } else {
+                            WorkspaceMode::Paint
+                        };
+                        c.action(UiAction::Request(CommandRequest::SetWorkspace { mode }));
+                    }
                     let ctx = egui::Context::default();
                     theme(&ctx);
                     for _ in 0..4 {
@@ -481,12 +488,9 @@ mod tests {
                         egui::Rect::from_min_size(egui::Pos2::ZERO, size.into()).expand(0.5);
                     for rect in [
                         layout.title_bar,
-                        layout.export,
-                        layout.export_material,
-                        layout.export_settings.or(layout.export_options),
+                        layout.title_bar_export,
                         layout.viewport_toolbar,
                         layout.view_bar,
-                        layout.tool_rail,
                         layout.center,
                     ] {
                         assert!(
@@ -496,11 +500,20 @@ mod tests {
                     }
                     assert!(layout.center.unwrap().width() > 120.);
                     assert!(layout.center.unwrap().height() > 100.);
-                    assert!(!layout.center.unwrap().intersects(layout.export.unwrap()));
-                    if layout.inspector.is_some() {
+                    assert_eq!(layout.tool_rail.is_some(), state == 3);
+                    assert_eq!(layout.export.is_some(), state == 4);
+                    if let Some(rail) = layout.tool_rail {
+                        assert!(bounds.contains_rect(rail));
+                    }
+                    if let Some(export) = layout.export {
                         assert!(
-                            layout.export_material.unwrap().bottom()
-                                <= layout.export_options.unwrap().top()
+                            bounds.contains_rect(export)
+                                && !layout.center.unwrap().intersects(export)
+                        );
+                        assert!(export.contains_rect(layout.export_material.unwrap()));
+                        assert!(
+                            layout.export_options_area.unwrap().bottom()
+                                <= layout.export_material.unwrap().top()
                         );
                     }
                     if let Some(inspector) = layout.inspector {

@@ -101,9 +101,9 @@ fn inspector_slider_drag_keeps_canvas_and_surrounding_panels_identical_every_fra
             (ViewMode::ThreeD, false),
             (ViewMode::ThreeD, true),
         ] {
-            for export_options in [false, true] {
+            for advanced in [false, true] {
                 let mut c = material(mode, split);
-                c.workspace.export_options_open = export_options;
+                c.inspectors.advanced = advanced;
                 let ctx = egui::Context::default();
                 theme(&ctx);
                 for _ in 0..5 {
@@ -138,13 +138,13 @@ fn inspector_slider_drag_keeps_canvas_and_surrounding_panels_identical_every_fra
                     let actual = frame(&mut c, &ctx, size, vec![egui::Event::PointerMoved(pos)]);
                     assert_eq!(
                         actual, canvas,
-                        "{size:?} {mode:?}, split={split}, options={export_options}, step={step}"
+                        "{size:?} {mode:?}, split={split}, advanced={advanced}, step={step}"
                     );
                     let layout = c.workspace_layout();
                     assert_eq!(layout.center, before.center);
                     assert_eq!(layout.maps, before.maps);
                     assert_eq!(layout.inspector, before.inspector);
-                    assert_eq!(layout.export, before.export);
+                    assert_eq!(layout.title_bar_export, before.title_bar_export);
                     let current = &c
                         .inspectors
                         .parameter_rects
@@ -362,48 +362,29 @@ fn review_controls_fit_at_native_150_percent_without_horizontal_scrolling() {
                     "{size:?}, tr={turkish}: {rect:?} outside {toolbar:?}"
                 );
             }
-            let inspector = before.inspector.unwrap().shrink(1.);
-            for rect in [
-                before.export_material.unwrap(),
-                before.export_settings.or(before.export_options).unwrap(),
-            ] {
+            let export = before.title_bar_export.unwrap();
+            assert!(before.title_bar.unwrap().contains_rect(export));
+            let tab = before.workspace_tabs[3].unwrap().center();
+            for pressed in [true, false] {
+                frame(&mut c, &ctx, size, pointer(tab, pressed));
+            }
+            for _ in 0..5 {
+                frame(&mut c, &ctx, size, vec![]);
+            }
+            let layout = c.workspace_layout();
+            let inspector = layout.inspector.unwrap();
+            assert_eq!(layout.title_bar_export, Some(export));
+            for rect in [layout.destination.unwrap(), layout.export_material.unwrap()] {
                 assert!(
                     inspector.contains_rect(rect),
                     "{size:?}, tr={turkish}: {rect:?} outside {inspector:?}"
                 );
             }
-            let compact = size[1] < 700.;
-            assert_eq!(before.destination.is_none(), compact);
-            if compact {
-                assert!(before.export_options.is_none());
-                let settings = before.export_settings.unwrap().center();
-                for pressed in [true, false] {
-                    frame(&mut c, &ctx, size, pointer(settings, pressed));
-                }
-                frame(&mut c, &ctx, size, vec![]);
-                assert!(
-                    c.workspace_layout().destination.is_some(),
-                    "settings opened"
-                );
-            } else {
-                assert!(inspector.contains_rect(before.destination.unwrap()));
-            }
-            c.inspectors.advanced = true;
-            c.workspace.export_options_open = true;
-            for _ in 0..5 {
-                frame(&mut c, &ctx, size, vec![]);
-            }
-            assert_eq!(
-                c.workspace_layout().export_material,
-                before.export_material,
-                "expanding options must preserve the primary action"
-            );
             assert!(
-                !c.workspace_layout()
+                !layout
                     .export_options_area
                     .unwrap()
-                    .intersects(before.export_material.unwrap()),
-                "advanced options must leave the pinned Export button unobstructed"
+                    .intersects(layout.export_material.unwrap())
             );
             c.set_export_status(
                 Some(crate::export_jobs::JobStatus {

@@ -6,17 +6,19 @@ impl Controls {
         self.set_paint_tool(enabled.then_some(PaintTool::Brush));
     }
     pub(crate) fn active_paint_tool(&self) -> Option<PaintTool> {
-        self.inspectors.paint_tool.filter(|tool| {
-            *tool == PaintTool::Brush || self.session.view_state().selected_layer.is_some()
-        })
+        self.inspectors
+            .paint_tool
+            .filter(|tool| self.paint_tool_enabled(*tool))
     }
     pub(crate) fn paint_tool_enabled(&self, tool: PaintTool) -> bool {
+        if self.session.view_state().workspace != texelith_core::WorkspaceMode::Paint {
+            return false;
+        }
         let has_layer = self.session.view_state().selected_layer.is_some();
         match tool {
             PaintTool::Eraser | PaintTool::Clone => has_layer,
             PaintTool::Brush => {
-                self.active_paint_tool() == Some(PaintTool::Brush)
-                    || has_layer
+                has_layer
                     || self.session.snapshot().is_some_and(|s| {
                         s.graph
                             .material_outputs()
@@ -26,9 +28,7 @@ impl Controls {
         }
     }
     pub(crate) fn set_paint_tool(&mut self, tool: Option<PaintTool>) {
-        if matches!(tool, Some(PaintTool::Eraser | PaintTool::Clone))
-            && self.session.view_state().selected_layer.is_none()
-        {
+        if tool.is_some_and(|tool| !self.paint_tool_enabled(tool)) {
             return;
         }
         if tool != self.inspectors.paint_tool
@@ -413,7 +413,7 @@ impl Controls {
     }
 }
 impl Controls {
-    pub(super) fn paint_tools(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn paint_tools(&mut self, ui: &mut egui::Ui) {
         let Some(snapshot) = self.session.snapshot() else {
             return;
         };

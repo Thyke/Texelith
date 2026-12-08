@@ -145,6 +145,9 @@ fn pointer_stroke_has_one_history_entry_escape_cancels_and_focus_loss_commits() 
         painted_mask: true,
     }));
     select(&mut c, MapKind::Metallic);
+    c.action(UiAction::Request(CommandRequest::SetWorkspace {
+        mode: WorkspaceMode::Paint,
+    }));
     c.set_brush_enabled(true);
     let before = c.session().history().undo_entries;
     c.paint_at([0.1, 0.2], PaintPhase::Begin);
@@ -276,6 +279,9 @@ fn viewport_pointer_release_outside_image_commits_and_escape_does_not_restart_he
         painted_mask: true,
     }));
     select(&mut c, MapKind::Mask);
+    c.action(UiAction::Request(CommandRequest::SetWorkspace {
+        mode: WorkspaceMode::Paint,
+    }));
     c.set_brush_enabled(true);
     let ctx = egui::Context::default();
     for _ in 0..3 {

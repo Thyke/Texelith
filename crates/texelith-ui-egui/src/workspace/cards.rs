@@ -3,80 +3,9 @@ use crate::inspectors::PaintTool;
 use crate::theme;
 use crate::workspace::{self, Card, labels::text as label};
 
-// Keep the measured 350-point Export section when the inspector can also show 260 points of content.
-const EXPORT_SECTION_HEIGHT: f32 = 350.;
-const FULL_EXPORT_MIN_HEIGHT: f32 = EXPORT_SECTION_HEIGHT + 260.;
-
 impl Controls {
-    fn export_popup(
-        &mut self,
-        button: &egui::Response,
-        export: impl FnOnce(&mut Self, &mut egui::Ui),
-    ) {
-        self.workspace.layout.export_settings = Some(button.rect);
-        egui::Popup::menu(button)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                ui.set_width(300.);
-                let scroll = egui::ScrollArea::vertical()
-                    .max_height(380.)
-                    .show(ui, |ui| export(self, ui));
-                self.workspace.layout.export = Some(scroll.inner_rect);
-                self.workspace.layout.export_settings_area = Some(scroll.inner_rect);
-            });
-    }
-
-    pub(super) fn workspace_panels(
-        &mut self,
-        root: &mut egui::Ui,
-        inspector: impl FnOnce(&mut Self, &mut egui::Ui),
-        export: impl FnOnce(&mut Self, &mut egui::Ui),
-    ) {
+    fn show_tool_rail(&mut self, root: &mut egui::Ui) {
         use crate::workspace::studio::{self, Icon};
-        egui::Panel::bottom("studio-status")
-            .exact_size(30.)
-            .show(root, |ui| {
-                ui.horizontal(|ui| {
-                    let busy = self.export_busy() || self.workspace.busy;
-                    if busy {
-                        ui.spinner();
-                    } else {
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(18., 18.), egui::Sense::hover());
-                        ui.painter()
-                            .circle_filled(rect.center(), theme::XS, theme::SUCCESS);
-                    }
-                    ui.label(if self.export_busy() {
-                        crate::input_locale::labels::text("export-busy")
-                    } else if let Some(status) = self.paint_status() {
-                        status
-                    } else if busy {
-                        label("processing")
-                    } else {
-                        label("ready")
-                    })
-                    .on_hover_text(format!(
-                        "{}\n{}",
-                        self.workspace.status, self.native_files.export_detail
-                    ));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label("sRGB / Linear (Auto)")
-                            .on_hover_text(&self.workspace.gpu);
-                        theme::separator(ui);
-                        ui.label("PBR (8 / 16-bit)")
-                            .on_hover_text(&self.workspace.gpu);
-                        if let Some(snapshot) = self.session.snapshot()
-                            && let Ok(extent) = snapshot
-                                .graph
-                                .material_output_extent(snapshot.graph.selected_output_ref())
-                        {
-                            theme::separator(ui);
-                            ui.label(format!("{} \u{d7} {}", extent.width, extent.height))
-                                .on_hover_text(&self.workspace.gpu);
-                        }
-                    });
-                });
-            });
         let rail = egui::Panel::left("studio-tool-rail")
             .exact_size(80.)
             .resizable(false)
@@ -126,6 +55,75 @@ impl Controls {
                 }
             });
         self.workspace.layout.tool_rail = Some(rail.response.rect);
+    }
+
+    pub(super) fn workspace_panels(
+        &mut self,
+        root: &mut egui::Ui,
+        inspector: impl FnOnce(&mut Self, &mut egui::Ui),
+        export: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        use crate::workspace::studio::{self, Icon};
+        egui::Panel::bottom("studio-status")
+            .exact_size(30.)
+            .show(root, |ui| {
+                ui.horizontal(|ui| {
+                    let busy = self.export_busy() || self.workspace.busy;
+                    let failed = !self.export_feedback.is_empty();
+                    if busy {
+                        ui.spinner();
+                    } else {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(18., 18.), egui::Sense::hover());
+                        let color = if failed {
+                            ui.visuals().error_fg_color
+                        } else {
+                            theme::SUCCESS
+                        };
+                        ui.painter().circle_filled(rect.center(), theme::XS, color);
+                    }
+                    let status = if failed {
+                        self.export_feedback.clone()
+                    } else if self.export_busy() {
+                        crate::input_locale::labels::text("export-busy")
+                    } else if let Some(status) = self.paint_status() {
+                        status
+                    } else if busy {
+                        label("processing")
+                    } else {
+                        label("ready")
+                    };
+                    let status = if failed {
+                        egui::RichText::new(status).color(ui.visuals().error_fg_color)
+                    } else {
+                        egui::RichText::new(status)
+                    };
+                    ui.add(egui::Label::new(status).truncate())
+                        .on_hover_text(format!(
+                            "{}\n{}",
+                            self.workspace.status, self.native_files.export_detail
+                        ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label("sRGB / Linear (Auto)")
+                            .on_hover_text(&self.workspace.gpu);
+                        theme::separator(ui);
+                        ui.label("PBR (8 / 16-bit)")
+                            .on_hover_text(&self.workspace.gpu);
+                        if let Some(snapshot) = self.session.snapshot()
+                            && let Ok(extent) = snapshot
+                                .graph
+                                .material_output_extent(snapshot.graph.selected_output_ref())
+                        {
+                            theme::separator(ui);
+                            ui.label(format!("{} \u{d7} {}", extent.width, extent.height))
+                                .on_hover_text(&self.workspace.gpu);
+                        }
+                    });
+                });
+            });
+        if self.session.view_state().workspace == texelith_core::WorkspaceMode::Paint {
+            self.show_tool_rail(root);
+        }
         let width = root.ctx().content_rect().width();
         let inspector_open = self.workspace.inspector_is_open(width);
         let panel_width = if inspector_open {
@@ -161,98 +159,20 @@ impl Controls {
             workspace::bounded_panel_contents(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = theme::XS;
                 if !inspector_open {
-                    let toggle = studio::small_button(ui, Icon::Batch, &label("layers"), false);
+                    let toggle = studio::small_button(ui, Icon::Batch, &label("inspector"), false);
                     self.workspace.layout.inspector_toggle = Some(toggle.rect);
                     if toggle.clicked() {
                         self.workspace.inspector_open = Some(true);
                     }
-                    let button =
-                        studio::small_button(ui, Icon::Export, &label("export-action"), false);
-                    self.workspace.layout.export_material = Some(button.rect);
-                    self.workspace.layout.export = Some(button.rect);
-                    self.export_popup(&button, export);
                     return;
                 }
-                ui.horizontal(|ui| {
-                    for (paint, key) in [(false, "layer-tab"), (true, "paint-tab")] {
-                        if theme::segment(ui, self.workspace.paint_tab == paint, label(key))
-                            .clicked()
-                        {
-                            self.workspace.paint_tab = paint;
-                        }
-                    }
-                    {
-                        let toggle = ui.small_button("\u{bb}").on_hover_text(label("inspector"));
-                        self.workspace.layout.inspector_toggle = Some(toggle.rect);
-                        if toggle.clicked() {
-                            self.workspace.inspector_open = Some(false);
-                        }
-                    }
-                });
+                let toggle = ui.small_button("\u{bb}").on_hover_text(label("inspector"));
+                self.workspace.layout.inspector_toggle = Some(toggle.rect);
+                if toggle.clicked() {
+                    self.workspace.inspector_open = Some(false);
+                }
                 theme::separator(ui);
-                if ui.available_height() < FULL_EXPORT_MIN_HEIGHT {
-                    egui::Panel::bottom("studio-compact-export")
-                        .exact_size(42.)
-                        .frame(egui::Frame::NONE)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let settings = studio::small_button(
-                                    ui,
-                                    Icon::Settings,
-                                    &label("export-settings"),
-                                    false,
-                                );
-                                self.export_popup(&settings, export);
-                                let export = self.primary_export_button(ui, false);
-                                self.workspace.layout.export_material = Some(export.rect);
-                                self.workspace.layout.export = Some(export.rect);
-                            });
-                        });
-                } else {
-                    egui::Panel::bottom("studio-pinned-export")
-                        .exact_size(EXPORT_SECTION_HEIGHT)
-                        .resizable(false)
-                        .frame(egui::Frame::NONE)
-                        .show(ui, |ui| {
-                            let section = egui::Frame::group(ui.style()).show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                theme::panel_header(ui, label("export-action"))
-                                    .default_open(true)
-                                    .show_unindented(ui, |ui| export(self, ui));
-                            });
-                            self.workspace.layout.export =
-                                Some(section.response.rect.intersect(ui.clip_rect()));
-                        });
-                }
-                if self.workspace.paint_tab {
-                    ui.add_enabled(false, egui::Label::new(label("paint-placeholder")));
-                    return;
-                }
-                let scroll = egui::ScrollArea::vertical()
-                    .id_salt("layer-panel-scroll")
-                    .show(ui, |ui| {
-                        if self.show_layers(ui) {
-                            return;
-                        }
-                        ui.add_space(theme::SM);
-                        let map = self
-                            .session
-                            .snapshot()
-                            .map(|s| {
-                                text(material_ui::map_label(
-                                    s.graph.selected_output_ref().port.map_kind(),
-                                ))
-                            })
-                            .unwrap_or_default();
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            theme::panel_title(ui, format!("{} {}", map, label("properties")))
-                                .default_open(true)
-                                .show_unindented(ui, |ui| inspector(self, ui));
-                        });
-                    });
-                self.workspace.layout.layer_list_area =
-                    Some(scroll.inner_rect.intersect(ui.clip_rect()));
+                self.show_mode_panel(ui, inspector, export);
             });
         });
         if inspector_open {
@@ -300,7 +220,7 @@ impl Controls {
             ui.label(label("destination"));
             let response =
                 ui.add(egui::TextEdit::singleline(&mut self.destination).desired_width(200.0));
-            self.workspace.layout.destination = Some(response.rect);
+            self.workspace.layout.png_destination = Some(response.rect);
             if ui
                 .button(crate::input_locale::labels::text("native-browse"))
                 .clicked()
@@ -309,6 +229,7 @@ impl Controls {
             }
             if self.focus == Some(CommandId::SavePng) {
                 response.request_focus();
+                response.scroll_to_me(None);
                 self.focus = None;
             }
             let selected = self

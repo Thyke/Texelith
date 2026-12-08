@@ -3,6 +3,9 @@ use crate::{input_locale::labels as input_labels, material_ui::ImportKind};
 use egui::{Event, FullOutput, Key, Modifiers, PointerButton, Pos2, Rect, Shape, ViewportCommand};
 use texelith_core::{CommandId, MapKind, NormalConvention, ViewMode};
 
+#[path = "mode_tests.rs"]
+mod mode_tests;
+
 struct Studio {
     controls: Controls,
     context: egui::Context,
@@ -227,6 +230,8 @@ fn file_menu_retains_open_save_export_and_batch_routes_and_closes_documents() {
     title.click(title.layout().title_bar_export.unwrap().center());
     let title_plan = export_plan(&mut title.controls);
     let mut inspector = Studio::new([1280., 800.], 1.);
+    inspector.click(inspector.layout().workspace_tabs[3].unwrap().center());
+    inspector.settle();
     inspector.click(inspector.layout().export_material.unwrap().center());
     assert_eq!(title_plan, export_plan(&mut inspector.controls));
     assert_eq!(menu_plan, title_plan);
@@ -441,6 +446,13 @@ fn hiding_interface_expands_the_viewport_and_restores_without_editing() {
 
 #[test]
 fn title_bar_controls_fit_supported_sizes() {
+    for turkish in [false, true] {
+        crate::material_ui::labels::set_turkish(turkish);
+        assert_title_bar_fits();
+    }
+}
+
+fn assert_title_bar_fits() {
     for size in [[960., 600.], [1920., 1080.]] {
         for scale in [1., 1.5, 2.] {
             let mut studio = Studio::new(size, scale);
@@ -452,9 +464,12 @@ fn title_bar_controls_fit_supported_sizes() {
                 studio.bounds.contains_rect(title),
                 "{size:?} / {scale}: {title:?}"
             );
-            let controls = [
+            let mut controls = vec![
                 layout.logo_menu,
-                layout.document_name,
+                layout.workspace_tabs[0],
+                layout.workspace_tabs[1],
+                layout.workspace_tabs[2],
+                layout.workspace_tabs[3],
                 layout.command_field,
                 layout.hide_ui,
                 layout.title_bar_export,
@@ -462,8 +477,17 @@ fn title_bar_controls_fit_supported_sizes() {
                 layout.window_buttons[1],
                 layout.window_buttons[2],
             ]
-            .map(Option::unwrap);
-            for control in controls {
+            .into_iter()
+            .map(Option::unwrap)
+            .collect::<Vec<_>>();
+            if let Some(document) = layout.document_name {
+                controls.insert(1, document);
+            } else {
+                assert!(
+                    title.width() <= crate::theme::CHROME_COMPACT_WIDTH + crate::theme::XL * 4.
+                );
+            }
+            for &control in &controls {
                 assert!(
                     title.contains_rect(control),
                     "{size:?} / {scale}: {control:?}"
@@ -484,7 +508,7 @@ fn title_bar_sends_drag_double_click_and_resize_commands() {
     let mut studio = Studio::new([1280., 800.], 1.);
     let layout = studio.layout();
     let drag = Pos2::new(
-        (layout.document_name.unwrap().right() + layout.command_field.unwrap().left()) / 2.,
+        (layout.document_name.unwrap().right() + layout.workspace_tabs[0].unwrap().left()) / 2.,
         layout.title_bar.unwrap().center().y,
     );
     let first_press = studio.press(drag, true);

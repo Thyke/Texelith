@@ -6,6 +6,59 @@ use texelith_core::{
 };
 
 #[test]
+fn workspace_is_view_only_and_round_trips_in_project_files() {
+    use texelith_core::*;
+    let source = SourceDescriptor {
+        content_hash: [21; 32],
+        extent: Extent::new(16, 16).unwrap(),
+        interpretation: InputInterpretation::SrgbPhoto,
+    };
+    let graph = material_from_source(source.clone()).unwrap();
+    let export = BuiltinExportPresets
+        .find("unreal-v1", 1)
+        .unwrap()
+        .bind(&graph, &[])
+        .unwrap();
+    let mut session = Session::from_snapshot(EvaluationSnapshot {
+        generation: 7,
+        graph: graph.clone(),
+    });
+    let history = session.history();
+    let revision = session.document_revision();
+    session
+        .dispatch(CommandRequest::SetWorkspace {
+            mode: WorkspaceMode::Tile,
+        })
+        .unwrap();
+    assert_eq!(session.history(), history);
+    assert_eq!(session.document_revision(), revision);
+    assert_eq!(session.snapshot().unwrap().generation, 7);
+    let file = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: 1,
+        graph: graph.into(),
+        assets: vec![AssetRef {
+            id: 1,
+            relative_path: "source.png".into(),
+            decoded_hash: source.content_hash,
+            interpretation: source.interpretation,
+        }],
+        export,
+        view: session.view_state().clone().into(),
+    };
+    let mut json = serde_json::to_value(file).unwrap();
+    for expected in [WorkspaceMode::Tile, WorkspaceMode::Generate] {
+        let file = validate_project(serde_json::from_value(json.clone()).unwrap()).unwrap();
+        let mut opened = Session::new();
+        let token = ProjectOpenToken(1);
+        opened.begin_project_open(token).unwrap();
+        opened.complete_project_open(token, file).unwrap();
+        assert_eq!(opened.view_state().workspace, expected);
+        json["view"].as_object_mut().unwrap().remove("workspace");
+    }
+}
+
+#[test]
 fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
     let address = ParameterAddress {
         node: NodeId(2),
@@ -178,6 +231,13 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             },
             "material.set_locked",
             PayloadSchema::MapLocked,
+        ),
+        (
+            CommandRequest::SetWorkspace {
+                mode: texelith_core::WorkspaceMode::Paint,
+            },
+            "view.set_workspace",
+            PayloadSchema::WorkspaceMode,
         ),
         (
             CommandRequest::SetMode {

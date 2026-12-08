@@ -1,6 +1,13 @@
 use fluent_bundle::{FluentBundle, FluentResource};
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(test))]
 static TURKISH: AtomicBool = AtomicBool::new(false);
+// Each libtest case renders on its own thread, including its input handlers.
+#[cfg(test)]
+thread_local! {
+    static TURKISH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 thread_local! {
     static EN:FluentBundle<FluentResource> = bundle("en-US",include_str!("en-US.ftl"));
     static TR:FluentBundle<FluentResource> = bundle("tr-TR",include_str!("tr-TR.ftl"));
@@ -13,9 +20,17 @@ fn bundle(locale: &str, source: &str) -> FluentBundle<FluentResource> {
     bundle
 }
 pub fn is_turkish() -> bool {
+    #[cfg(test)]
+    {
+        TURKISH.get()
+    }
+    #[cfg(not(test))]
     TURKISH.load(Ordering::Relaxed)
 }
 pub fn set_turkish(value: bool) {
+    #[cfg(test)]
+    TURKISH.set(value);
+    #[cfg(not(test))]
     TURKISH.store(value, Ordering::Relaxed);
 }
 pub fn text(english: &str) -> String {

@@ -337,11 +337,7 @@ mod tests {
             let first = path_frame(&mut c, &ctx, field, vec![]);
             let header = match field {
                 0 => Some(crate::workspace::labels::text("import")),
-                1 => Some(format!(
-                    "\u{203a} {}",
-                    crate::workspace::labels::text("more-options")
-                )),
-                2 => None,
+                1 | 2 => None,
                 3 | 4 => Some(crate::compare::labels::text("assets")),
                 _ => None,
             };

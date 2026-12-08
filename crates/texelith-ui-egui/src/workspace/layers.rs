@@ -259,6 +259,8 @@ impl Controls {
             .copied()
             .unwrap_or_default();
         self.layer_row(ui, None, &label("base-layer"), state.visible, 1.);
+        theme::separator(ui);
+        theme::section_label(ui, label("paint-properties"));
         let Some((node, data)) = self
             .session
             .view_state()
@@ -266,6 +268,7 @@ impl Controls {
             .and_then(|id| layer(&snapshot.graph, id).map(|data| (id, data)))
         else {
             blend_picker(ui, None);
+            self.paint_tools(ui);
             return false;
         };
         self.inspectors.parameter_rects.clear();
@@ -295,7 +298,12 @@ impl Controls {
         ui.add_space(theme::SM);
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            theme::panel_header(ui, label("tool-brush"))
+            let tool = match self.active_paint_tool() {
+                Some(PaintTool::Eraser) => "tool-eraser",
+                Some(PaintTool::Clone) => "tool-clone",
+                _ => "tool-brush",
+            };
+            theme::panel_header(ui, label(tool))
                 .default_open(true)
                 .show_unindented(ui, |ui| self.layer_brush(ui, data.extent));
         });

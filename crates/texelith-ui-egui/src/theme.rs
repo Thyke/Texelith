@@ -13,6 +13,7 @@ pub(crate) const SEPARATOR: Color32 = Color32::from_rgb(51, 53, 58);
 pub(crate) const TEXT: Color32 = Color32::from_gray(238);
 pub(crate) const SECONDARY: Color32 = Color32::from_rgb(163, 165, 171);
 pub(crate) const DISABLED: Color32 = Color32::from_rgb(92, 94, 99);
+// Selected workspace text shares the accent with the primary action and selection markers.
 pub(crate) const ACCENT: Color32 = Color32::from_rgb(233, 151, 58);
 pub(crate) const ON_ACCENT: Color32 = BACKGROUND;
 pub(crate) const SUCCESS: Color32 = Color32::from_rgb(76, 175, 106);
@@ -127,13 +128,24 @@ pub(crate) fn apply(ctx: &Context) {
 }
 
 pub(crate) fn panel_header(ui: &Ui, label: String) -> egui::CollapsingHeader {
-    let caps = if crate::material_ui::labels::is_turkish() {
+    // Keep the original label's persisted open state across the typography change.
+    panel_title(ui, section_caps(&label)).id_salt(label.as_str())
+}
+
+fn section_caps(label: &str) -> String {
+    if crate::material_ui::labels::is_turkish() {
         label.replace('i', "İ").to_uppercase()
     } else {
         label.to_uppercase()
-    };
-    // Keep the original label's persisted open state across the typography change.
-    panel_title(ui, caps).id_salt(label.as_str())
+    }
+}
+
+pub(crate) fn section_label(ui: &mut Ui, label: String) -> Response {
+    ui.label(
+        RichText::new(section_caps(&label))
+            .font(semibold(ui, SMALL))
+            .extra_letter_spacing(1.),
+    )
 }
 
 pub(crate) fn panel_title(ui: &Ui, label: String) -> egui::CollapsingHeader {
@@ -152,33 +164,47 @@ pub(crate) fn segment(ui: &mut Ui, selected: bool, label: impl Into<String>) -> 
     ui.selectable_label(selected, label)
 }
 
+pub(crate) enum PrimaryButtonStyle {
+    Panel,
+    Title,
+    Icon,
+}
+
 pub(crate) fn primary_button(
     ui: &mut Ui,
     label: String,
     enabled: bool,
     icon: crate::workspace::studio::Icon,
-    compact: bool,
+    style: PrimaryButtonStyle,
 ) -> Response {
     let (fill, text) = if enabled {
         (ACCENT, ON_ACCENT)
     } else {
         (RAISED, TEXT)
     };
-    let label = RichText::new(label).font(semibold(ui, TITLE)).color(text);
-    let button = if compact {
-        Button::new(label).min_size(vec2(XL * 2., CHROME_CONTROL_HEIGHT))
-    } else {
-        Button::new((
-            egui::Atom::grow(),
-            egui::Atom::paint(egui::Vec2::splat(ICON), move |ui, args| {
-                crate::workspace::studio::paint_icon(ui, icon, args.rect.center(), ICON, text)
-            }),
-            label,
-            egui::Atom::grow(),
-        ))
-        .min_size(vec2(ui.available_width(), 42.))
+    let title = RichText::new(&label).font(semibold(ui, TITLE)).color(text);
+    let glyph = egui::Atom::paint(egui::Vec2::splat(ICON), move |ui, args| {
+        crate::workspace::studio::paint_icon(ui, icon, args.rect.center(), ICON, text)
+    });
+    let button = match style {
+        PrimaryButtonStyle::Panel => {
+            Button::new((egui::Atom::grow(), glyph, title, egui::Atom::grow()))
+                .min_size(vec2(ui.available_width(), 42.))
+        }
+        PrimaryButtonStyle::Title => {
+            Button::new(title).min_size(vec2(XL * 2., CHROME_CONTROL_HEIGHT))
+        }
+        PrimaryButtonStyle::Icon => {
+            Button::new(glyph).min_size(egui::Vec2::splat(CHROME_CONTROL_HEIGHT))
+        }
     };
-    ui.add_enabled(enabled, button.fill(fill))
+    let response = ui.add_enabled(enabled, button.fill(fill));
+    if matches!(style, PrimaryButtonStyle::Icon) {
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
+        response.on_hover_text(label)
+    } else {
+        response
+    }
 }
 
 /// Floating viewport controls use the same panel finish with a larger corner radius.

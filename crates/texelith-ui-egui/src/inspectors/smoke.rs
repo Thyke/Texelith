@@ -242,6 +242,9 @@ pub fn run(config: &Config) -> Result<(), String> {
             },
         );
         select(&mut runtime, &mut c, &device, MapKind::Mask)?;
+        c.action(UiAction::Request(CommandRequest::SetWorkspace {
+            mode: WorkspaceMode::Paint,
+        }));
         c.set_brush_enabled(true);
         let before = c.session().history().undo_entries;
         c.paint_at([0.2, 0.3], super::PaintPhase::Begin);
