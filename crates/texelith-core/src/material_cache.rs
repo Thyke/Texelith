@@ -4,8 +4,8 @@
 use crate::cache::{extent_bytes, float_bytes, u32_bytes};
 use crate::{
     Boundary, CacheKey, CacheRevisions, CoreError, Extent, InputInterpretation, InputPort,
-    MapFormat, MaskMode, MaterialNode, MaterialNodeParams, NormalConvention, NormalFilter,
-    OutputPort, SeamlessBase, SeamlessMethod, SourceDescriptor,
+    LayerBlend, MapFormat, MaskMode, MaterialNode, MaterialNodeParams, NormalConvention,
+    NormalFilter, OutputPort, SeamlessBase, SeamlessMethod, SourceDescriptor,
 };
 
 pub fn material_node_cache_key(
@@ -109,6 +109,7 @@ fn encode(
         boundary: mode,
         extent: layer_extent,
         opacity,
+        blend,
         strokes,
         ..
     } = &node.params
@@ -134,6 +135,14 @@ fn encode(
         bytes.extend_from_slice(&inputs[channel_index(node, output)].0);
         extent_bytes(&mut bytes, extent);
         extent_bytes(&mut bytes, source_extent);
+        // Normal retains the original schema-2 bytes.
+        match blend {
+            LayerBlend::Normal => {}
+            LayerBlend::Multiply => bytes.push(1),
+            LayerBlend::Screen => bytes.push(2),
+            LayerBlend::Overlay => bytes.push(3),
+            LayerBlend::Add => bytes.push(4),
+        }
         return bytes;
     }
     parameters(&mut bytes, &node.params);

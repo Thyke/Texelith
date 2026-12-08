@@ -6,8 +6,8 @@ use crate::{
 };
 use std::{borrow::Cow, collections::BTreeMap};
 use texelith_core::{
-    Boundary, MaskMode, MaterialNode, MaterialNodeParams, OutputPort, PaintStroke, PaintValues,
-    paint_stroke_digest,
+    Boundary, LayerBlend, MaskMode, MaterialNode, MaterialNodeParams, OutputPort, PaintStroke,
+    PaintValues, paint_stroke_digest,
 };
 
 type Digest = [u8; 32];
@@ -240,6 +240,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         strokes,
         boundary,
         opacity,
+        blend,
         ..
     } = &context.node.params
     else {
@@ -326,6 +327,15 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         .expect("completed accumulation");
     let mut params = NodeUniform::new(extent, extent);
     params.parameters[0] = *opacity;
+    // Composite flags match the mode tags in blend.wgsl.
+    params.flags[0] = match blend {
+        LayerBlend::Normal => 0,
+        LayerBlend::Multiply => 1,
+        LayerBlend::Screen => 2,
+        LayerBlend::Overlay => 3,
+        LayerBlend::Add => 4,
+    };
+    params.flags[1] = u32::from(port != OutputPort::Height);
     let mut encoder = runtime.device.create_command_encoder(&Default::default());
     Blend {
         pipeline: if port == OutputPort::Albedo {

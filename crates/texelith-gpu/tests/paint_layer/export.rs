@@ -4,10 +4,19 @@ use texelith_gpu::{ExportRequest, ExportStage, JobId};
 
 #[test]
 fn full_resolution_export_contains_composited_linear_albedo() {
+    export_matches(LayerBlend::Normal);
+}
+
+#[test]
+fn full_resolution_export_uses_the_layer_blend_mode() {
+    export_matches(LayerBlend::Multiply);
+}
+
+fn export_matches(blend: LayerBlend) {
     with_gpu(|gpu| {
         let f = Fixture::new(gpu, Extent::new(37, 45).unwrap());
         let strokes = [color(1, [0.03, 0.5], [0.0, 1.0, 0.5])];
-        let graph = f.layer(&strokes, 0.5, true);
+        let graph = f.layer_with_blend(&strokes, 0.5, true, blend);
         let albedo = graph.material_outputs().unwrap()[&MapKind::Albedo];
         let snapshot = EvaluationSnapshot {
             generation: 1,
@@ -54,7 +63,10 @@ fn full_resolution_export_contains_composited_linear_albedo() {
             f.worker.try_export_plane()
         });
         assert_eq!(plane.metadata.extent, f.extent);
-        let expected = reference(f.extent, &strokes, 0.5);
+        let expected =
+            reference_blend_over(f.extent, &strokes, 0.5, MapKind::Albedo, blend, |_| {
+                [1.0, 0.0, 1.0, 1.0]
+            });
         assert_eq!(plane.pixels.len(), expected.len() * 3);
         for (rgb, expected) in plane.pixels.as_chunks::<3>().0.iter().zip(expected) {
             for c in 0..3 {

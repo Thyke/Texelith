@@ -2,8 +2,9 @@
 
 use crate::{
     Boundary, Brush, BrushSample, CoreError, EvaluationSnapshot, ExportCapture, ExportPlan,
-    ExportPreset, MATERIAL_PARAMETER_DESCRIPTORS, MapKind, MaskMode, MaterialParameterDescriptor,
-    NodeId, NormalConvention, NormalFilter, ParameterId, SeamlessMethod, StrokeId,
+    ExportPreset, LayerBlend, MATERIAL_PARAMETER_DESCRIPTORS, MapKind, MaskMode,
+    MaterialParameterDescriptor, NodeId, NormalConvention, NormalFilter, ParameterId,
+    SeamlessMethod, StrokeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -176,6 +177,7 @@ pub enum ParameterValue {
     Filter(NormalFilter),
     Convention(NormalConvention),
     MaskMode(MaskMode),
+    LayerBlend(LayerBlend),
     SeamlessMethod(SeamlessMethod),
 }
 

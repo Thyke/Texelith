@@ -30,6 +30,15 @@ impl Fixture {
     }
 
     pub fn with_color(gpu: &Gpu, extent: Extent, pixel: impl Fn(usize) -> [u8; 4]) -> Self {
+        Self::with_sources(gpu, extent, pixel, 0.25)
+    }
+
+    pub fn with_sources(
+        gpu: &Gpu,
+        extent: Extent,
+        pixel: impl Fn(usize) -> [u8; 4],
+        height: f32,
+    ) -> Self {
         let worker =
             GpuWorker::spawn(gpu.device.clone(), gpu.queue.clone(), GpuConfig::default()).unwrap();
         let install = |pixels: TypedSourcePixels| {
@@ -50,7 +59,7 @@ impl Fixture {
             pixels: (0..count).flat_map(pixel).collect::<Vec<_>>().into(),
             interpretation: InputInterpretation::SrgbPhoto,
         });
-        let height = install(TypedSourcePixels::HeightF32(vec![0.25; count].into()));
+        let height = install(TypedSourcePixels::HeightF32(vec![height; count].into()));
         let base = configure_material(&material_from_source(color).unwrap(), false, false).unwrap();
         let mut dto = MaterialGraphDto::from(base);
         let node = dto
@@ -68,6 +77,16 @@ impl Fixture {
     }
 
     pub fn layer(&self, strokes: &[PaintStroke], opacity: f32, visible: bool) -> Graph {
+        self.layer_with_blend(strokes, opacity, visible, LayerBlend::Normal)
+    }
+
+    pub fn layer_with_blend(
+        &self,
+        strokes: &[PaintStroke],
+        opacity: f32,
+        visible: bool,
+        blend: LayerBlend,
+    ) -> Graph {
         let mut session = Session::from_snapshot(EvaluationSnapshot {
             generation: 1,
             graph: self.base.clone(),
@@ -85,6 +104,7 @@ impl Fixture {
             extent: self.extent,
             visible,
             opacity,
+            blend,
             stroke_digest: paint_stroke_digest(strokes).unwrap(),
             strokes: strokes.to_vec(),
         };
@@ -176,6 +196,17 @@ pub fn reference_over(
     map: MapKind,
     base: impl Fn(usize) -> [f64; 4],
 ) -> Vec<[f64; 4]> {
+    reference_blend_over(extent, strokes, opacity, map, LayerBlend::Normal, base)
+}
+
+pub fn reference_blend_over(
+    extent: Extent,
+    strokes: &[PaintStroke],
+    opacity: f32,
+    map: MapKind,
+    blend: LayerBlend,
+    base: impl Fn(usize) -> [f64; 4],
+) -> Vec<[f64; 4]> {
     let mut accumulation = vec![[0.0; 4]; (extent.width * extent.height) as usize];
     for stroke in strokes {
         let values = match map {
@@ -204,8 +235,23 @@ pub fn reference_over(
     }
     for (i, pa) in accumulation.iter_mut().enumerate() {
         let rgb = base(i);
-        for c in 0..3 {
-            pa[c] = rgb[c] * (1.0 - f64::from(opacity) * pa[3]) + f64::from(opacity) * pa[c];
+        let alpha = pa[3];
+        if alpha == 0.0 {
+            *pa = rgb;
+            continue;
+        }
+        let weight = f64::from(opacity) * alpha;
+        for (premultiplied, b) in pa[..3].iter_mut().zip(rgb) {
+            let p = *premultiplied / alpha;
+            let blended = match blend {
+                LayerBlend::Normal => p,
+                LayerBlend::Multiply => b * p,
+                LayerBlend::Screen => 1.0 - (1.0 - b) * (1.0 - p),
+                LayerBlend::Overlay if b < 0.5 => 2.0 * b * p,
+                LayerBlend::Overlay => 1.0 - 2.0 * (1.0 - b) * (1.0 - p),
+                LayerBlend::Add => b + p,
+            };
+            *premultiplied = (b * (1.0 - weight) + blended * weight).clamp(0.0, 1.0);
         }
         pa[3] = 1.0;
     }

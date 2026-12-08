@@ -105,6 +105,109 @@ fn normal_blend_order_opacity_and_drag_match_reference_and_cold_replay() {
 }
 
 #[test]
+fn albedo_modes_match_reference_and_reuse_accumulated_strokes() {
+    with_gpu(|gpu| {
+        let f = Fixture::with_color(gpu, Extent::new(47, 39).unwrap(), |_| [80, 190, 220, 255]);
+        let render = |graph: &Graph, id| {
+            let result = f.evaluate(f.request(graph, &[MapKind::Albedo], id, Quality::Full));
+            gpu.read(result.outputs[&MapKind::Albedo].texture())
+        };
+        let base = render(&f.base, 1);
+        let strokes = [
+            color(1, [0.43, 0.47], [0.22, 0.55, 0.9375]),
+            color(2, [0.56, 0.53], [0.62, 0.125, 0.75]),
+        ];
+        let opacity = 0.65;
+        let graph = |blend| f.layer_with_blend(&strokes, opacity, true, blend);
+        let normal = render(&graph(LayerBlend::Normal), 2);
+        let counters = diagnostics();
+        for (i, mode) in [
+            LayerBlend::Normal,
+            LayerBlend::Screen,
+            LayerBlend::Overlay,
+            LayerBlend::Add,
+            LayerBlend::Multiply,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let actual = render(&graph(mode), i as u64 + 3);
+            compare(
+                &actual,
+                &reference_blend_over(f.extent, &strokes, opacity, MapKind::Albedo, mode, |i| {
+                    base[i]
+                }),
+            );
+            assert_eq!(diagnostics(), counters, "{mode:?} reuses the accumulation");
+        }
+        assert_eq!(render(&graph(LayerBlend::Normal), 8), normal);
+        assert_eq!(diagnostics(), counters);
+
+        let white = [color(1, [0.5; 2], [1.0; 3])];
+        assert_eq!(
+            render(
+                &f.layer_with_blend(&white, opacity, true, LayerBlend::Multiply),
+                9
+            ),
+            base
+        );
+        f.clear();
+        assert_eq!(render(&graph(LayerBlend::Normal), 10), normal);
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn add_keeps_height_above_one_and_updates_derived_normals() {
+    with_gpu(|gpu| {
+        let f = Fixture::with_sources(
+            gpu,
+            Extent::new(47, 39).unwrap(),
+            |_| [255, 0, 255, 255],
+            0.8,
+        );
+        let mut stroke = color(1, [0.5; 2], [0.5; 3]);
+        stroke.stroke.brush.opacity = 1.0;
+        stroke.stroke.points[0].pressure = 1.0;
+        stroke.paint = PaintValues {
+            height: Some(0.5),
+            roughness: Some(1.0),
+            metallic: Some(1.0),
+            ..Default::default()
+        };
+        let strokes = [stroke];
+        let kinds = [
+            MapKind::Height,
+            MapKind::Normal,
+            MapKind::Roughness,
+            MapKind::Metallic,
+        ];
+        let render = |mode, id| {
+            let graph = f.layer_with_blend(&strokes, 1.0, true, mode);
+            f.evaluate(f.request(&graph, &kinds, id, Quality::Full))
+        };
+        let normal = render(LayerBlend::Normal, 1);
+        let counters = diagnostics();
+        let add = render(LayerBlend::Add, 2);
+        assert_eq!(diagnostics(), counters);
+        let center = ((f.extent.height / 2) * f.extent.width + f.extent.width / 2) as usize;
+        for (kind, expected) in [
+            (MapKind::Height, 1.3),
+            (MapKind::Roughness, 1.0),
+            (MapKind::Metallic, 1.0),
+        ] {
+            let pixels = gpu.read(add.outputs[&kind].texture());
+            assert!((pixels[center][0] - expected).abs() < 0.001, "{kind:?}");
+        }
+        assert_ne!(
+            gpu.read(add.outputs[&MapKind::Normal].texture()),
+            gpu.read(normal.outputs[&MapKind::Normal].texture()),
+        );
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
 fn erase_restores_both_channels_and_reuses_the_checkpoint_during_drag() {
     with_gpu(|gpu| {
         let f = Fixture::new(gpu, Extent::new(67, 39).unwrap());

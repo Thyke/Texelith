@@ -1,8 +1,8 @@
 //! Typed material controls and discovery metadata. Edits reuse DTO validation.
 
 use crate::{
-    Boundary, CoreError, MaskMode, MaterialNodeParams, NormalConvention, NormalFilter, ParameterId,
-    ParameterValue, SeamlessMethod,
+    Boundary, CoreError, LayerBlend, MaskMode, MaterialNodeParams, NormalConvention, NormalFilter,
+    ParameterId, ParameterValue, SeamlessMethod,
 };
 use serde::Serialize;
 
@@ -60,6 +60,10 @@ pub enum ParameterSchema {
         choices: &'static [MaskMode],
         default: MaskMode,
     },
+    LayerBlend {
+        choices: &'static [LayerBlend],
+        default: LayerBlend,
+    },
     SeamlessMethod {
         choices: &'static [&'static str],
         overlap: [f32; 2],
@@ -106,7 +110,7 @@ const BANDS: ParameterSchema = ParameterSchema::FloatVector {
     default: &[1.0],
 };
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 35] = [
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 36] = [
     MaterialParameterDescriptor {
         id: ParameterId::LayerOpacity,
         node_kinds: &["PaintLayer"],
@@ -116,6 +120,20 @@ pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 35] = [
         id: ParameterId::LayerVisible,
         node_kinds: &["PaintLayer"],
         value_schema: ParameterSchema::Bool { default: true },
+    },
+    MaterialParameterDescriptor {
+        id: ParameterId::LayerBlend,
+        node_kinds: &["PaintLayer"],
+        value_schema: ParameterSchema::LayerBlend {
+            choices: &[
+                LayerBlend::Normal,
+                LayerBlend::Multiply,
+                LayerBlend::Screen,
+                LayerBlend::Overlay,
+                LayerBlend::Add,
+            ],
+            default: LayerBlend::Normal,
+        },
     },
     MaterialParameterDescriptor {
         id: ParameterId::Black,
@@ -365,6 +383,7 @@ macro_rules! material_parameters {
 material_parameters! {
     (PaintLayer, opacity, LayerOpacity, Float),
     (PaintLayer, visible, LayerVisible, Bool),
+    (PaintLayer, blend, LayerBlend, LayerBlend),
     (HeightFromAlbedo, band_weights, BandWeights, FloatVector),
     (HeightFromAlbedo, coarse_weight, CoarseWeight, Float),
     (HeightFromAlbedo, remove_coarse, RemoveCoarse, Bool),

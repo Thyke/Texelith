@@ -209,6 +209,7 @@ impl NodeParams {
 pub enum ParameterId {
     LayerOpacity,
     LayerVisible,
+    LayerBlend,
     Black,
     White,
     Gamma,

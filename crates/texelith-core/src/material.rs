@@ -37,6 +37,22 @@ pub enum MaskMode {
     Subtract,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LayerBlend {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Add,
+}
+
+impl LayerBlend {
+    fn is_normal(&self) -> bool {
+        *self == Self::Normal
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InputPort {
     Color,
@@ -200,6 +216,8 @@ pub enum MaterialNodeParams {
         ordinal: u32,
         opacity: f32,
         visible: bool,
+        #[serde(default, skip_serializing_if = "LayerBlend::is_normal")]
+        blend: LayerBlend,
         boundary: Boundary,
         extent: Extent,
         stroke_digest: [u8; 32],

@@ -159,6 +159,7 @@ pub(crate) fn new_layer(graph: &Graph) -> Result<MaterialNode, CoreError> {
             ordinal,
             opacity: 1.0,
             visible: true,
+            blend: crate::LayerBlend::Normal,
             boundary: Boundary::Repeat,
             extent: graph.material_output_extent(*output)?,
             stroke_digest: [0; 32],

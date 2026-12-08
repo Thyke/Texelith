@@ -260,6 +260,156 @@ fn keys(graph: &Graph) -> BTreeMap<MapKind, CacheKey> {
 }
 
 #[test]
+fn blend_is_one_history_edit_and_round_trips_through_the_project() {
+    let mut s = session(64, InputInterpretation::SrgbPhoto);
+    let node = add(&mut s);
+    let normal = graph(&s);
+    let project_json = |graph: &Graph| {
+        serde_json::to_string(&ProjectFile {
+            format: "texelith.project".into(),
+            schema_version: 1,
+            graph: MaterialGraphDto::from(graph.clone()),
+            assets: vec![AssetRef {
+                id: 1,
+                relative_path: "color.png".into(),
+                decoded_hash: [1; 32],
+                interpretation: InputInterpretation::SrgbPhoto,
+            }],
+            export: preset_plan(graph),
+            view: SavedView::from(ViewState::default()),
+        })
+        .unwrap()
+    };
+    let normal_json = project_json(&normal);
+    assert!(!normal_json.contains("\"blend\""));
+    let legacy = validate_project(serde_json::from_str(&normal_json).unwrap()).unwrap();
+    assert_eq!(legacy.graph(), &normal);
+
+    let entries = s.history().undo_entries;
+    let multiply = ParameterValue::LayerBlend(LayerBlend::Multiply);
+    set(&mut s, node, ParameterId::LayerBlend, multiply.clone());
+    let blended = graph(&s);
+    assert_eq!(s.history().undo_entries, entries + 1);
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), normal);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), blended);
+
+    let saved = project_json(&blended);
+    assert!(saved.contains("\"blend\":\"Multiply\""));
+    let restored = validate_project(serde_json::from_str(&saved).unwrap()).unwrap();
+    assert_eq!(restored.graph(), &blended);
+    assert_eq!(
+        restored
+            .graph()
+            .material_node(node)
+            .unwrap()
+            .params
+            .parameter(ParameterId::LayerBlend)
+            .unwrap(),
+        multiply
+    );
+}
+
+#[test]
+fn normal_layer_keeps_legacy_keys_and_blend_only_changes_painted_outputs() {
+    let mut s = session(64, InputInterpretation::SrgbPhoto);
+    let node = add(&mut s);
+    let extent = Extent::new(64, 64).unwrap();
+    let inputs = [
+        CacheKey([1; 32]),
+        CacheKey([2; 32]),
+        CacheKey([3; 32]),
+        CacheKey([4; 32]),
+    ];
+    let key = |g: &Graph, port| {
+        material_node_cache_key(
+            g.material_node(node).unwrap(),
+            port,
+            &inputs,
+            extent,
+            extent,
+            CacheRevisions::CURRENT,
+        )
+        .unwrap()
+    };
+    s.dispatch(begin(
+        node,
+        1,
+        PaintValues {
+            height: Some(0.6),
+            roughness: Some(0.3),
+            metallic: Some(0.4),
+            ..color()
+        },
+    ))
+    .unwrap();
+    commit(&mut s, 1);
+    let normal = graph(&s);
+    set(
+        &mut s,
+        node,
+        ParameterId::LayerBlend,
+        ParameterValue::LayerBlend(LayerBlend::Multiply),
+    );
+    let multiply = graph(&s);
+    // Captured from the schema-2 encoder before adding blend modes.
+    let golden = [
+        (
+            OutputPort::Albedo,
+            "d832222b472648c965daf75162238476c2f100c631ed916c9e7fd3d5a237a22e",
+        ),
+        (
+            OutputPort::Height,
+            "17a1b2880b7095d9f5565851874304e7ad9e260d0154bdb24b488c1962fa946a",
+        ),
+        (
+            OutputPort::Roughness,
+            "1d7281cdc0e9c516ad16e8a2fc282fd8aa10ce064b8313dbb6507a0e817c30cf",
+        ),
+        (
+            OutputPort::Metallic,
+            "6ec01e4a76d86a0508985a993fafa3cee2ec87ff382cc8cd8d565dabbe02332b",
+        ),
+    ];
+    for (port, expected) in golden {
+        let normal_key = key(&normal, port);
+        assert_eq!(
+            blake3::Hash::from_bytes(normal_key.0).to_hex().as_str(),
+            expected
+        );
+        assert_ne!(key(&multiply, port), normal_key);
+    }
+
+    for (parameter, value) in [
+        (ParameterId::LayerVisible, ParameterValue::Bool(false)),
+        (ParameterId::LayerOpacity, ParameterValue::Float(0.0)),
+    ] {
+        set(&mut s, node, parameter, value);
+        let aliased = graph(&s);
+        for ((port, _), input) in golden.into_iter().zip(inputs) {
+            assert_eq!(key(&aliased, port), input);
+        }
+        s.dispatch(CommandRequest::Undo).unwrap();
+    }
+
+    s.dispatch(CommandRequest::Undo).unwrap();
+    s.dispatch(CommandRequest::Undo).unwrap();
+    s.dispatch(begin(node, 2, color())).unwrap();
+    commit(&mut s, 2);
+    set(
+        &mut s,
+        node,
+        ParameterId::LayerBlend,
+        ParameterValue::LayerBlend(LayerBlend::Multiply),
+    );
+    let partial = graph(&s);
+    for ((port, _), input) in golden.into_iter().zip(inputs).skip(1) {
+        assert_eq!(key(&partial, port), input);
+    }
+}
+
+#[test]
 fn only_painted_channels_and_their_derivatives_change_keys() {
     use MapKind::*;
     let mut s = session(64, InputInterpretation::SrgbPhoto);

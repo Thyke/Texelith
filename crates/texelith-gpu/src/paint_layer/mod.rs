@@ -1,4 +1,4 @@
-//! Premultiplied paint accumulation and Normal layer compositing.
+//! Premultiplied paint accumulation and per-channel layer compositing.
 use crate::{NodeUniform, executor::common_layout};
 use std::sync::atomic::{AtomicU64, Ordering};
 

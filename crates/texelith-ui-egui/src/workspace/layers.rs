@@ -7,14 +7,15 @@ use fluent_bundle::FluentArgs;
 use labels::text as label;
 use studio::Icon;
 use texelith_core::{
-    CommandRequest, Extent, Graph, MapKind, MaterialNodeParams, NodeId, PaintStroke,
-    ParameterAddress, ParameterId, ParameterValue, layer_stack,
+    CommandRequest, Extent, Graph, LayerBlend, MapKind, MaterialNodeParams, NodeId, PaintStroke,
+    ParameterAddress, ParameterId, ParameterSchema, ParameterValue, layer_stack,
 };
 
 pub(crate) struct Layer<'a> {
     pub ordinal: u32,
     pub opacity: f32,
     pub visible: bool,
+    pub blend: LayerBlend,
     pub extent: Extent,
     pub strokes: &'a [PaintStroke],
 }
@@ -24,6 +25,7 @@ pub(crate) fn layer(graph: &Graph, node: NodeId) -> Option<Layer<'_>> {
         ordinal,
         opacity,
         visible,
+        blend,
         extent,
         strokes,
         ..
@@ -35,6 +37,7 @@ pub(crate) fn layer(graph: &Graph, node: NodeId) -> Option<Layer<'_>> {
         ordinal: *ordinal,
         opacity: *opacity,
         visible: *visible,
+        blend: *blend,
         extent: *extent,
         strokes,
     })
@@ -44,6 +47,58 @@ fn layer_name(ordinal: u32) -> String {
     let mut args = FluentArgs::new();
     args.set("ordinal", ordinal);
     labels::format("paint-layer-name", Some(&args))
+}
+
+fn blend_label(blend: LayerBlend) -> String {
+    label(match blend {
+        LayerBlend::Normal => "blend-normal",
+        LayerBlend::Multiply => "blend-multiply",
+        LayerBlend::Screen => "blend-screen",
+        LayerBlend::Overlay => "blend-overlay",
+        LayerBlend::Add => "blend-add",
+    })
+}
+
+pub(super) fn blend_picker(
+    ui: &mut egui::Ui,
+    selected: Option<(NodeId, LayerBlend)>,
+) -> egui::InnerResponse<Option<CommandRequest>> {
+    let mut blend = selected.map(|(_, mode)| mode).unwrap_or_default();
+    let ParameterSchema::LayerBlend { choices, .. } =
+        &ParameterId::LayerBlend.material_descriptor().value_schema
+    else {
+        unreachable!("layer blend descriptor")
+    };
+    let response = ui
+        .horizontal(|ui| {
+            ui.label(label("layer-blend"));
+            ui.add_enabled_ui(selected.is_some(), |ui| {
+                egui::ComboBox::from_id_salt("paint-blend")
+                    .selected_text(blend_label(blend))
+                    .show_ui(ui, |ui| {
+                        for &mode in *choices {
+                            ui.selectable_value(&mut blend, mode, blend_label(mode));
+                        }
+                    })
+                    .response
+            })
+            .inner
+        })
+        .inner;
+    let request = selected
+        .filter(|&(_, mode)| mode != blend)
+        .map(|(node, _)| CommandRequest::SetParameter {
+            address: ParameterAddress {
+                node,
+                parameter: ParameterId::LayerBlend,
+            },
+            value: ParameterValue::LayerBlend(blend),
+            gesture: None,
+        });
+    egui::InnerResponse {
+        inner: request,
+        response,
+    }
 }
 
 pub(super) fn diameter_px(radius: f32, extent: Extent) -> u32 {
@@ -173,6 +228,7 @@ impl Controls {
         });
         let Some(snapshot) = snapshot else {
             ui.add_enabled(false, egui::Label::new(label("base-layer")));
+            blend_picker(ui, None);
             return false;
         };
         for node in stack.into_iter().rev() {
@@ -201,6 +257,7 @@ impl Controls {
             .selected_layer
             .and_then(|id| layer(&snapshot.graph, id).map(|data| (id, data)))
         else {
+            blend_picker(ui, None);
             return false;
         };
         self.inspectors.parameter_rects.clear();
@@ -224,16 +281,9 @@ impl Controls {
             ParameterValue::Float(opacity),
             &responses,
         );
-        ui.horizontal(|ui| {
-            ui.label(label("layer-blend"));
-            ui.add_enabled_ui(false, |ui| {
-                egui::ComboBox::from_id_salt("paint-blend")
-                    .selected_text(label("blend-normal"))
-                    .show_ui(ui, |ui| {
-                        ui.label(label("blend-normal"));
-                    });
-            });
-        });
+        if let Some(request) = blend_picker(ui, Some((node, data.blend))).inner {
+            self.action(UiAction::Request(request));
+        }
         ui.add_space(6.);
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_min_width(ui.available_width());

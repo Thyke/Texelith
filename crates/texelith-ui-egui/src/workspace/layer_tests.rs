@@ -47,6 +47,101 @@ fn frame(c: &mut Controls, ctx: &egui::Context, size: egui::Vec2, events: Vec<eg
     output.textures_delta.clear();
 }
 
+fn text_position(shape: &egui::epaint::Shape, label: &str) -> Option<egui::Pos2> {
+    match shape {
+        egui::epaint::Shape::Text(text) if text.galley.text() == label => {
+            Some(text.visual_bounding_rect().center())
+        }
+        egui::epaint::Shape::Vec(shapes) => shapes.iter().find_map(|s| text_position(s, label)),
+        _ => None,
+    }
+}
+
+#[test]
+fn blend_picker_requires_a_selected_layer_and_sends_one_parameter_edit() {
+    let mut c = material();
+    let ctx = egui::Context::default();
+    studio::theme(&ctx);
+    let draw = |c: &Controls, events| {
+        let mut response = None;
+        let mut requests = Vec::new();
+        let selection = c.session.view_state().selected_layer.map(|node| {
+            let snapshot = c.session.snapshot().unwrap();
+            (node, layers::layer(&snapshot.graph, node).unwrap().blend)
+        });
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(640., 480.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let picker = layers::blend_picker(ui, selection);
+                requests.extend(picker.inner);
+                response = Some(picker.response);
+            },
+        );
+        output.textures_delta.clear();
+        (response.unwrap(), requests, output)
+    };
+    let click = |c: &Controls, pos| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let (_, mut requests, _) = draw(c, vec![egui::Event::PointerMoved(pos), button(true)]);
+        let (_, released, output) = draw(c, vec![button(false)]);
+        requests.extend(released);
+        (requests, output)
+    };
+
+    let (disabled, _, _) = draw(&c, vec![]);
+    assert!(!disabled.enabled());
+    assert!(click(&c, disabled.rect.center()).0.is_empty());
+    assert!(!egui::ComboBox::is_open(&ctx, disabled.id));
+
+    let node = add(&mut c);
+    let before = c.session.history().undo_entries;
+    let (enabled, _, _) = draw(&c, vec![]);
+    assert!(enabled.enabled());
+    assert!(click(&c, enabled.rect.center()).0.is_empty());
+    assert!(egui::ComboBox::is_open(&ctx, enabled.id));
+    let (_, _, menu) = draw(&c, vec![]);
+    let multiply = super::labels::text("blend-multiply");
+    let position = menu
+        .shapes
+        .iter()
+        .find_map(|s| text_position(&s.shape, &multiply))
+        .expect("Multiply menu item");
+    let (requests, _) = click(&c, position);
+    assert_eq!(
+        requests,
+        [CommandRequest::SetParameter {
+            address: ParameterAddress {
+                node,
+                parameter: ParameterId::LayerBlend,
+            },
+            value: ParameterValue::LayerBlend(LayerBlend::Multiply),
+            gesture: None,
+        }]
+    );
+    for request in requests {
+        c.action(UiAction::Request(request));
+    }
+    assert_eq!(c.session.history().undo_entries, before + 1);
+    let snapshot = c.session.snapshot().unwrap();
+    assert_eq!(
+        layers::layer(&snapshot.graph, node).unwrap().blend,
+        LayerBlend::Multiply
+    );
+    assert!(draw(&c, vec![]).1.is_empty());
+}
+
 #[test]
 fn brush_paints_selected_channels_live_and_commits_once() {
     let mut c = material();
@@ -177,13 +272,6 @@ fn eraser_previews_and_commits_once_and_escape_cancels() {
 
 #[test]
 fn eraser_hides_channel_rows_and_keeps_brush_settings() {
-    fn contains(shape: &egui::epaint::Shape, label: &str) -> bool {
-        match shape {
-            egui::epaint::Shape::Text(text) => text.galley.text() == label,
-            egui::epaint::Shape::Vec(shapes) => shapes.iter().any(|s| contains(s, label)),
-            _ => false,
-        }
-    }
     let mut c = material();
     add(&mut c);
     let ctx = egui::Context::default();
@@ -198,7 +286,10 @@ fn eraser_hides_channel_rows_and_keeps_brush_settings() {
         output.textures_delta.clear();
         let drawn = |key| {
             let label = super::labels::text(key);
-            output.shapes.iter().any(|s| contains(&s.shape, &label))
+            output
+                .shapes
+                .iter()
+                .any(|s| text_position(&s.shape, &label).is_some())
         };
         assert_eq!(drawn("paint-channels"), !erasing);
         assert_eq!(drawn("paint-color"), !erasing);
