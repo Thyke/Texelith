@@ -18,12 +18,131 @@ struct Progress {
     rendered: AtomicU64,
     completed: AtomicU64,
     errors: Mutex<Vec<String>>,
+    surface_reconfigure_timeouts: Mutex<SurfaceReconfigureTimeouts>,
+    resize_capture: Mutex<Option<crate::workspace::snapshots::ResizeCapture>>,
+    resize_probe_load: Option<Arc<crate::workspace::snapshots::ResizeProbeLoad>>,
     screenshot: Mutex<Option<Arc<egui::ColorImage>>>,
     resized_screenshot: Mutex<Option<Arc<egui::ColorImage>>>,
     integration: Mutex<Option<serde_json::Value>>,
 }
 
+#[derive(Default)]
+struct SurfaceReconfigureTimeouts {
+    count: u64,
+    last: Option<Instant>,
+    retry_pending: bool,
+    last_retry: Option<(u64, [u32; 2])>,
+    consecutive_retries: u32,
+}
+
+impl SurfaceReconfigureTimeouts {
+    /// A full second without a timeout ends a resize warning burst.
+    fn record(&mut self, now: Instant) -> bool {
+        self.count += 1;
+        self.retry_pending = true;
+        self.last
+            .replace(now)
+            .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
+    }
+
+    fn take_retry(&mut self, frame_nr: u64, size: [u32; 2]) -> Result<bool, &'static str> {
+        if !self.retry_pending || self.last_retry == Some((frame_nr, size)) {
+            return Ok(false);
+        }
+        self.retry_pending = false;
+        if self.last_retry != frame_nr.checked_sub(1).map(|previous| (previous, size)) {
+            self.consecutive_retries = 0;
+        }
+        self.last_retry = Some((frame_nr, size));
+        if self.consecutive_retries == 3 {
+            return Err("surface reconfiguration failed on three consecutive paint attempts");
+        }
+        self.consecutive_retries += 1;
+        Ok(true)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_surface_reconfigure_timeout(error: &wgpu::Error) -> bool {
+    use wgpu::wgc::{error::ContextError, present::ConfigureSurfaceError};
+
+    let wgpu::Error::Validation { source, .. } = error else {
+        return false;
+    };
+    source
+        .downcast_ref::<ContextError>()
+        .is_some_and(|context| {
+            context.fn_ident == "Surface::configure"
+                && matches!(
+                    context.source.downcast_ref(),
+                    Some(ConfigureSurfaceError::GpuWaitTimeout)
+                )
+        })
+}
+
 impl Progress {
+    fn retry_surface_before_paint(&self, ctx: &egui::Context, frame: &mut eframe::Frame) -> bool {
+        let retry = {
+            let mut timeouts = self.surface_reconfigure_timeouts.lock().unwrap();
+            if !timeouts.retry_pending {
+                return false;
+            }
+            let pixels = ctx.viewport_rect().size() * ctx.pixels_per_point();
+            timeouts.take_retry(
+                ctx.cumulative_frame_nr(),
+                [pixels.x.round() as u32, pixels.y.round() as u32],
+            )
+        };
+        match retry {
+            Ok(false) => return false,
+            Err(error) => {
+                self.error(error);
+                return false;
+            }
+            Ok(true) => {}
+        }
+
+        // eframe 0.37 on_window_resized -> Surface::configure can race a submit
+        // (wgpu-core 30.0.1 device/resource.rs, GpuWaitTimeout). DX12 can still
+        // acquire the old buffer as Success, so on_surface_status cannot retry.
+        // A changed Frame surface config makes Painter retry BEFORE acquisition
+        // in this paint. wgpu 30's default latency and our explicit 2 are equal.
+        // Remove when the painter itself retries failed resize configurations.
+        if let Some(mut config) = frame.wgpu_surface_config() {
+            config.desired_maximum_frame_latency = match config.desired_maximum_frame_latency {
+                Some(2) => None,
+                None => Some(2),
+                _ => {
+                    self.error("unexpected frame latency during surface recovery");
+                    return false;
+                }
+            };
+            frame.set_wgpu_surface_config(config);
+            ctx.request_repaint();
+            return true;
+        }
+        false
+    }
+
+    fn uncaptured_error(&self, error: wgpu::Error) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if is_surface_reconfigure_timeout(&error) {
+            if let Some(load) = &self.resize_probe_load {
+                load.stop();
+            }
+            if self
+                .surface_reconfigure_timeouts
+                .lock()
+                .unwrap()
+                .record(Instant::now())
+            {
+                eprintln!("GPU warning: surface reconfiguration timed out waiting for the GPU");
+            }
+            return;
+        }
+        self.error(error);
+    }
+
     fn error(&self, error: impl ToString) {
         let message = error.to_string();
         eprintln!("GPU diagnostic error: {message}");
@@ -34,7 +153,7 @@ impl Progress {
     }
 }
 
-/// Runs only nonblocking polls on a named worker; never polls from App::ui.
+/// Polls for completion outside App::ui and drives transfer load in the resize probe.
 struct PollWorker {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -47,12 +166,28 @@ impl PollWorker {
         let thread = thread::Builder::new()
             .name("texelith-gpu-completion".into())
             .spawn(move || {
+                let resize_probe = progress.resize_probe_load.as_ref().map(|load| {
+                    let scratch = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("growing resize probe scratch"),
+                        size: 8 * 1024 * 1024,
+                        usage: wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                    (load, scratch)
+                });
                 while !worker_stop.load(Ordering::Acquire) {
                     if let Err(error) = gpu.device.poll(wgpu::PollType::Poll) {
                         progress.error(error);
                         break;
                     }
-                    thread::sleep(Duration::from_millis(2));
+                    if resize_probe
+                        .as_ref()
+                        .is_some_and(|(load, scratch)| load.pump(&gpu, scratch))
+                    {
+                        thread::yield_now();
+                    } else {
+                        thread::sleep(Duration::from_millis(2));
+                    }
                 }
             })?;
         Ok(Self {
@@ -176,7 +311,8 @@ impl eframe::App for Shell {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let retry = self.progress.retry_surface_before_paint(ui.ctx(), frame);
         if self.export_close_prompt {
             use crate::input_locale::labels::text;
             egui::Window::new(text("export-close-title"))
@@ -227,12 +363,35 @@ impl eframe::App for Shell {
                 // worker starts submitting. This is snapshot setup, not measured startup.
                 self.snapshot_scale_ready_at = Some(Instant::now() + Duration::from_millis(200));
             }
-            if self.started.elapsed() > Duration::from_secs(60) {
+            // In the resize regression, allow a slow batch run to finish all
+            // states. Only a completed capture resets its stall deadline.
+            let snapshot_progress = if self.config.studio_resize_smoke {
+                self.studio_snapshots
+                    .last_capture_at
+                    .unwrap_or(self.started)
+            } else {
+                self.started
+            };
+            if snapshot_progress.elapsed() > Duration::from_secs(60) {
                 self.progress.error("UI snapshot timed out");
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 return;
             }
             if self.config.studio_snapshots {
+                if let Some(load) = &self.progress.resize_probe_load {
+                    let progress = self.progress.clone();
+                    if let Err(error) =
+                        self.studio_snapshots
+                            .probe_resize(&ctx, retry, load, move |capture| {
+                                *progress.resize_capture.lock().unwrap() = Some(capture);
+                            })
+                    {
+                        load.stop();
+                        self.progress.error(error);
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        return;
+                    }
+                }
                 let settled = self.integration.as_ref().is_none_or(|i| {
                     i.material.as_ref().is_none_or(|m| {
                         if crate::compare::active(&self.controls) {
@@ -644,7 +803,10 @@ fn run_inner(
             .viewport
             .with_inner_size([width as f32 * scale, height as f32 * scale]);
     }
-    let progress = Arc::new(Progress::default());
+    let progress = Arc::new(Progress {
+        resize_probe_load: config.studio_resize_smoke.then(Arc::default),
+        ..Default::default()
+    });
     let runtime = Arc::new(Mutex::new(Runtime::default()));
     let creator_progress = Arc::clone(&progress);
     let creator_runtime = Arc::clone(&runtime);
@@ -686,7 +848,7 @@ fn run_inner(
             let gpu = bridge.shared_gpu();
             let errors = Arc::clone(&creator_progress);
             gpu.device
-                .on_uncaptured_error(Arc::new(move |error| errors.error(error)));
+                .on_uncaptured_error(Arc::new(move |error| errors.uncaptured_error(error)));
             let errors = Arc::clone(&creator_progress);
             gpu.device.set_device_lost_callback(move |reason, message| {
                 if reason != wgpu::DeviceLostReason::Destroyed {
@@ -989,8 +1151,16 @@ fn run_inner(
             }?;
         }
     }
+    let resize_capture = progress.resize_capture.lock().unwrap();
+    if config.studio_resize_smoke
+        && !resize_capture.as_ref().is_some_and(|capture| {
+            capture.held_size == capture.captured_size && capture.frame_after_timeout.is_some()
+        })
+    {
+        progress.error("missing rendered frame at the held size within three frames of a growing resize timeout");
+    }
     let errors = progress.errors.lock().unwrap().clone();
-    let report = serde_json::json!({
+    let mut report = serde_json::json!({
         "task": if config.studio_snapshots { "T-147" } else if config.projects_snapshots { "T-088" } else if config.packing_snapshots { "T-083" } else if config.viewport { "T-069" } else if config.input_snapshots { "T-073" } else if config.ui_snapshot.is_some() { "T-072" } else if config.input.is_some() && !config.integration_smoke { "T-061" } else if config.input.is_some() || config.integration_smoke { "T-019" } else { "T-013" }, "passed": errors.is_empty(),
         "integration": progress.integration.lock().unwrap().clone(),
         "gpu_allocated_bytes_after_shutdown": runtime.compute.as_ref().map(|w| w.diagnostics().allocated_bytes),
@@ -1008,9 +1178,13 @@ fn run_inner(
             "immutable diagnostic allocations; unregister old native ID before future frames; encoder completion retains lease through last referencing submission; no pooling or frame-delay reuse"
         },
         "validation_errors": errors,
+        "surface_reconfigure_timeouts": progress.surface_reconfigure_timeouts.lock().unwrap().count,
         "screenshot": screenshot_path.filter(|_| progress.screenshot.lock().unwrap().is_some()),
         "resized_screenshot": resized_screenshot_path.filter(|_| progress.resized_screenshot.lock().unwrap().is_some()),
     });
+    if config.studio_resize_smoke {
+        report["resize_recovery"] = serde_json::to_value(&*resize_capture).unwrap();
+    }
     if let Some(path) = &config.report {
         if let Some(parent) = path
             .parent()
@@ -1114,4 +1288,79 @@ fn write_evidence_screenshot(
     }
     write_screenshot(path, &egui::ColorImage::new([width, height], pixels))
         .map_err(|e| e.to_string())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod surface_warning_tests {
+    use super::*;
+    use wgpu::wgc::{error::ContextError, present::ConfigureSurfaceError};
+
+    #[test]
+    fn only_the_surface_configure_validation_timeout_is_a_warning() {
+        let context = |fn_ident, cause| {
+            Box::new(ContextError {
+                fn_ident,
+                source: Box::new(cause),
+                label: String::new(),
+            })
+        };
+        let validation = |fn_ident, cause| {
+            wgpu::Error::Validation {
+            source: context(fn_ident, cause),
+            description: "In Surface::configure: Failed to wait for GPU to come idle before reconfiguring the Surface".into(),
+        }
+        };
+        let timeout = || ConfigureSurfaceError::GpuWaitTimeout;
+        let progress = Progress::default();
+        progress.uncaptured_error(validation("Surface::configure", timeout()));
+        assert_eq!(
+            progress.surface_reconfigure_timeouts.lock().unwrap().count,
+            1
+        );
+        assert!(progress.errors.lock().unwrap().is_empty());
+
+        for other in [
+            validation("Queue::submit", timeout()),
+            validation("Surface::configure", ConfigureSurfaceError::ZeroArea),
+            wgpu::Error::Internal {
+                source: context("Surface::configure", timeout()),
+                description: "internal error".into(),
+            },
+        ] {
+            assert!(!is_surface_reconfigure_timeout(&other));
+            progress.uncaptured_error(other);
+        }
+        assert_eq!(
+            progress.surface_reconfigure_timeouts.lock().unwrap().count,
+            1
+        );
+        assert!(!progress.errors.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn each_timeout_is_counted_and_only_the_first_of_a_burst_is_logged() {
+        let mut warnings = SurfaceReconfigureTimeouts::default();
+        let start = Instant::now();
+        assert!(warnings.record(start));
+        assert!(!warnings.record(start + Duration::from_millis(900)));
+        assert!(!warnings.record(start + Duration::from_millis(1800)));
+        assert!(warnings.record(start + Duration::from_millis(2800)));
+        assert_eq!(warnings.count, 4);
+    }
+
+    #[test]
+    fn surface_retries_are_bounded_per_size_and_stop_after_success() {
+        let mut timeouts = SurfaceReconfigureTimeouts::default();
+        let size = [1921, 1080];
+        for frame in 1..=3 {
+            timeouts.record(Instant::now());
+            assert_eq!(timeouts.take_retry(frame, size), Ok(true));
+            assert_eq!(timeouts.take_retry(frame, size), Ok(false));
+        }
+        timeouts.record(Instant::now());
+        assert!(timeouts.take_retry(4, size).is_err());
+        timeouts.record(Instant::now());
+        assert_eq!(timeouts.take_retry(5, [1922, 1080]), Ok(true));
+        assert_eq!(timeouts.take_retry(6, [1922, 1080]), Ok(false));
+    }
 }

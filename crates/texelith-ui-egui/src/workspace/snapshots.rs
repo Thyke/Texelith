@@ -1,16 +1,161 @@
 //! Native Layer Studio matrix. Run once empty and once with --input.
-use crate::{command_adapter::UiAction, controls::Controls, material_ui::snapshots::Captures};
-use std::time::{Duration, Instant};
+use crate::{
+    command_adapter::UiAction,
+    controls::Controls,
+    inspectors::{PaintPhase, PaintSettings},
+    material_ui::snapshots::Captures,
+};
+use std::{
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
+};
 use texelith_core::*;
+
+#[derive(serde::Serialize)]
+pub(crate) struct ResizeCapture {
+    pub held_size: [usize; 2],
+    pub captured_size: [usize; 2],
+    pub frame_after_timeout: Option<u8>,
+}
+
+/// Diagnostic transfer submissions make the native configure/submit race
+/// observable even if the material worker finishes between resize events.
+#[derive(Default)]
+pub(crate) struct ResizeProbeLoad {
+    deadline: OnceLock<Instant>,
+    enabled: AtomicBool,
+    in_flight: AtomicU32,
+}
+
+impl ResizeProbeLoad {
+    fn arm(&self) -> Result<bool, &'static str> {
+        let now = Instant::now();
+        let deadline = self.deadline.get_or_init(|| now + Duration::from_secs(10));
+        if now >= *deadline {
+            return Err("DX12 growing resize did not elicit a configure timeout within 10 seconds");
+        }
+        self.enabled.store(true, Ordering::Release);
+        Ok(self.in_flight.load(Ordering::Acquire) != 0)
+    }
+
+    pub fn stop(&self) {
+        self.enabled.store(false, Ordering::Release);
+    }
+
+    /// Called only on the completion thread. Keep at most two transfers on
+    /// the shared queue, so another submission can land during configure's wait.
+    pub fn pump(self: &Arc<Self>, gpu: &crate::SharedGpu, buffer: &wgpu::Buffer) -> bool {
+        if !self.enabled.load(Ordering::Acquire)
+            || self
+                .deadline
+                .get()
+                .is_none_or(|deadline| Instant::now() >= *deadline)
+        {
+            return false;
+        }
+        if self.in_flight.load(Ordering::Acquire) < 2 {
+            let mut encoder = gpu
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("growing resize probe"),
+                });
+            encoder.clear_buffer(buffer, 0, None);
+            self.in_flight.fetch_add(1, Ordering::AcqRel);
+            let load = self.clone();
+            encoder.on_submitted_work_done(move || {
+                load.in_flight.fetch_sub(1, Ordering::AcqRel);
+            });
+            gpu.queue.submit([encoder.finish()]);
+        }
+        true
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Driver {
     stage: usize,
     started: Option<Instant>,
     requested: bool,
+    pub(crate) last_capture_at: Option<Instant>,
+    probe_width: Option<u32>,
+    held_since_frame: Option<u64>,
 }
 
 impl Driver {
+    /// Grow the native window during material updates, then hold the first
+    /// growing size whose configure timed out. A screenshot of the right edge
+    /// identifies the actual rendered frame independently of readback latency.
+    pub fn probe_resize(
+        &mut self,
+        ctx: &egui::Context,
+        retry: bool,
+        load: &ResizeProbeLoad,
+        on_capture: impl FnOnce(ResizeCapture) + Send + 'static,
+    ) -> Result<(), &'static str> {
+        let rect = ctx.content_rect();
+        let scale = ctx.pixels_per_point();
+        let width = (rect.width() * scale).round() as u32;
+        let height = (rect.height() * scale).round() as u32;
+        let frame = ctx.cumulative_frame_nr();
+        if retry
+            && self.probe_width == Some(width)
+            && width > 1920
+            && self.held_since_frame.is_none()
+        {
+            self.held_since_frame = Some(frame);
+            ctx.request_screenshot(move |image| {
+                let pixel = image[(image.width() - 1, image.height() / 2)];
+                let frame_after_timeout = match [pixel.r(), pixel.g(), pixel.b()] {
+                    [255, 0, 0] => Some(1),
+                    [0, 255, 0] => Some(2),
+                    [0, 0, 255] => Some(3),
+                    _ => None,
+                };
+                on_capture(ResizeCapture {
+                    held_size: [width as usize, height as usize],
+                    captured_size: image.size,
+                    frame_after_timeout,
+                });
+            });
+        } else if retry && self.held_since_frame.is_none() {
+            // A timeout at the base width also needs a clean recovery paint.
+            // Resume the growth probe on a later frame.
+            ctx.request_repaint();
+            return Ok(());
+        }
+        if let Some(first) = self.held_since_frame {
+            let color = match frame - first {
+                0 => egui::Color32::RED,
+                1 => egui::Color32::GREEN,
+                2 => egui::Color32::BLUE,
+                _ => return Ok(()),
+            };
+            ctx.debug_painter().rect_filled(
+                egui::Rect::from_min_max(
+                    rect.right_center() - egui::vec2(8., 4.),
+                    rect.right_center() + egui::vec2(0., 4.),
+                ),
+                0.,
+                color,
+            );
+            ctx.request_repaint();
+        } else if self.started.is_some() {
+            if load.arm()? && self.probe_width.is_none_or(|w| w == width) {
+                let next = if width >= 1984 { 1920 } else { width + 1 };
+                self.probe_width = Some(next);
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                    next as f32 / scale,
+                    height as f32 / scale,
+                )));
+            }
+            ctx.request_repaint();
+        }
+        Ok(())
+    }
+
     pub fn tick(
         &mut self,
         ctx: &egui::Context,
@@ -31,6 +176,12 @@ impl Driver {
         if self.stage == size_count * states {
             return true;
         }
+        // A 3D capture needs a settled viewport render at the current extent.
+        // Finish the resize probe in the initial 2D state before taking any
+        // of the 19 captures or switching to a size-dependent material view.
+        if config.studio_resize_smoke && self.started.is_some() && self.held_since_frame.is_none() {
+            return false;
+        }
         if material && c.session().snapshot().is_none() {
             return false;
         }
@@ -48,7 +199,8 @@ impl Driver {
             1.
         };
         let desired_size = egui::vec2(width as f32, height as f32) / scale;
-        if self.started.is_none()
+        if self.probe_width.is_none()
+            && self.started.is_none()
             && (ctx.content_rect().size() - desired_size).abs().max_elem() > 1.
         {
             // Resize only between settled states, before requesting new GPU work.
@@ -167,6 +319,9 @@ impl Driver {
                 }
                 if paint {
                     c.add_paint_layer();
+                    if config.readme_snapshots {
+                        paint_moss(c);
+                    }
                 } else if state >= 11 && !review {
                     c.action(UiAction::Request(CommandRequest::ConfigureMaterial {
                         seamless: matches!(state, 12 | 14),
@@ -183,7 +338,9 @@ impl Driver {
                     }));
                 }
                 c.action(UiAction::Request(CommandRequest::SelectMap {
-                    map: if review {
+                    map: if review && paint {
+                        MapKind::Albedo
+                    } else if review {
                         MapKind::Normal
                     } else if state >= 11 {
                         MapKind::Albedo
@@ -204,6 +361,7 @@ impl Driver {
             self.started = Some(Instant::now());
         } else if self.requested {
             if captures.lock().unwrap().contains_key(&name) {
+                self.last_capture_at = Some(Instant::now());
                 if paint && let Some(node) = c.session().view_state().selected_layer {
                     c.action(UiAction::Request(CommandRequest::RemoveLayer { node }));
                     c.set_brush_enabled(false);
@@ -223,4 +381,26 @@ impl Driver {
         }
         false
     }
+}
+
+fn paint_moss(c: &mut Controls) {
+    c.inspectors.paint = PaintSettings {
+        color: [0x5a, 0x7d, 0x2a].map(egui::ecolor::linear_f32_from_gamma_u8),
+        hex: "#5a7d2a".into(),
+        color_on: true,
+        ..Default::default()
+    };
+    c.set_brush(Brush {
+        radius: 0.085,
+        hardness: 0.25,
+        opacity: 0.72,
+        mode: MaskMode::Replace,
+    })
+    .expect("gallery brush settings are valid");
+
+    c.paint_at([0.32, 0.34], PaintPhase::Begin);
+    for uv in [[0.39, 0.30], [0.46, 0.29], [0.53, 0.31], [0.59, 0.36]] {
+        c.paint_at(uv, PaintPhase::Append);
+    }
+    c.paint_at([0.59, 0.36], PaintPhase::End);
 }
