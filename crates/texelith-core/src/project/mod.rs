@@ -62,6 +62,7 @@ impl From<SavedView> for ViewState {
             camera: v.camera,
             maps: v.maps,
             split_fraction: v.split_fraction,
+            selected_layer: None,
             capture_a: None,
             capture_b: None,
         }

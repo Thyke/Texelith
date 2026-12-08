@@ -13,6 +13,16 @@ pub use view::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CommandId {
+    #[serde(rename = "layer.add_paint")]
+    AddPaintLayer,
+    #[serde(rename = "layer.remove")]
+    RemoveLayer,
+    #[serde(rename = "layer.move")]
+    MoveLayer,
+    #[serde(rename = "layer.select")]
+    SelectLayer,
+    #[serde(rename = "layer.begin_paint_stroke")]
+    BeginPaintStroke,
     #[serde(rename = "material.configure")]
     ConfigureMaterial,
     #[serde(rename = "view.inspect_seams")]
@@ -92,6 +102,11 @@ pub enum CommandId {
 impl CommandId {
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::AddPaintLayer => "layer.add_paint",
+            Self::RemoveLayer => "layer.remove",
+            Self::MoveLayer => "layer.move",
+            Self::SelectLayer => "layer.select",
+            Self::BeginPaintStroke => "layer.begin_paint_stroke",
             Self::ConfigureMaterial => "material.configure",
             Self::InspectSeams => "view.inspect_seams",
             Self::NewFromImage => "document.new_from_image",
@@ -190,6 +205,22 @@ impl ParameterValue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "id", content = "payload", deny_unknown_fields)]
 pub enum CommandRequest {
+    #[serde(rename = "layer.add_paint")]
+    AddPaintLayer {},
+    #[serde(rename = "layer.remove")]
+    RemoveLayer { node: NodeId },
+    #[serde(rename = "layer.move")]
+    MoveLayer { node: NodeId, index: usize },
+    #[serde(rename = "layer.select")]
+    SelectLayer { node: Option<NodeId> },
+    #[serde(rename = "layer.begin_paint_stroke")]
+    BeginPaintStroke {
+        node: NodeId,
+        stroke_id: StrokeId,
+        brush: Brush,
+        paint: crate::PaintValues,
+        sample: BrushSample,
+    },
     #[serde(rename = "project.save")]
     SaveProject { destination: OpaqueLocator },
     #[serde(rename = "project.save_as")]
@@ -299,6 +330,11 @@ impl CommandRequest {
             Self::OpenProject { .. } => CommandId::OpenProject,
             Self::SaveProject { .. } => CommandId::SaveProject,
             Self::SaveProjectAs { .. } => CommandId::SaveProjectAs,
+            Self::AddPaintLayer { .. } => CommandId::AddPaintLayer,
+            Self::RemoveLayer { .. } => CommandId::RemoveLayer,
+            Self::MoveLayer { .. } => CommandId::MoveLayer,
+            Self::SelectLayer { .. } => CommandId::SelectLayer,
+            Self::BeginPaintStroke { .. } => CommandId::BeginPaintStroke,
             Self::ConfigureMaterial { .. } => CommandId::ConfigureMaterial,
             Self::InspectSeams { .. } => CommandId::InspectSeams,
             Self::NewFromImage { .. } => CommandId::NewFromImage,
@@ -341,6 +377,10 @@ impl CommandRequest {
 /// Coupled constraints such as the levels interval are validated by node DTOs.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum PayloadSchema {
+    Layer,
+    LayerMove,
+    LayerSelection,
+    BeginPaintStroke,
     MaterialOptions,
     Toggle,
     Import,
@@ -380,6 +420,7 @@ pub enum AvailabilityRequirement {
     NoActiveGesture,
     ActiveGesture,
     PaintMask,
+    PaintLayer,
     ActiveStroke,
     UndoHistory,
     RedoHistory,
@@ -387,6 +428,7 @@ pub enum AvailabilityRequirement {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UndoPolicy {
+    LayerDiff,
     NewDocument,
     ParameterDiff,
     Gesture,
@@ -409,7 +451,42 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
     use CommandId as C;
     use PayloadSchema as P;
     use UndoPolicy as U;
-    static DESCRIPTORS: [CommandDescriptor; 37] = [
+    static DESCRIPTORS: [CommandDescriptor; 42] = [
+        CommandDescriptor {
+            id: C::AddPaintLayer,
+            label: "layer.add_paint",
+            payload: P::Empty,
+            availability: A::Document,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::RemoveLayer,
+            label: "layer.remove",
+            payload: P::Layer,
+            availability: A::PaintLayer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::MoveLayer,
+            label: "layer.move",
+            payload: P::LayerMove,
+            availability: A::PaintLayer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::SelectLayer,
+            label: "layer.select",
+            payload: P::LayerSelection,
+            availability: A::Document,
+            undo_policy: U::None,
+        },
+        CommandDescriptor {
+            id: C::BeginPaintStroke,
+            label: "layer.begin_paint_stroke",
+            payload: P::BeginPaintStroke,
+            availability: A::PaintLayer,
+            undo_policy: U::Gesture,
+        },
         CommandDescriptor {
             id: C::ConfigureMaterial,
             label: "material.configure",
@@ -477,7 +554,7 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
         },
         CommandDescriptor {
             id: C::AppendStroke,
-            label: "Append UV brush samples (100000 point limit; finish and restart)",
+            label: "Append UV brush samples",
             payload: P::AppendStroke,
             availability: A::ActiveStroke,
             undo_policy: U::Gesture,

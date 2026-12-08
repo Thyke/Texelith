@@ -116,6 +116,8 @@ pub struct CaptureIdentity {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ViewState {
+    #[serde(skip)]
+    pub selected_layer: Option<crate::NodeId>,
     pub mode: ViewMode,
     pub mesh: PreviewMesh,
     pub light: Light,
@@ -130,6 +132,7 @@ pub struct ViewState {
 impl Default for ViewState {
     fn default() -> Self {
         Self {
+            selected_layer: None,
             mode: ViewMode::default(),
             mesh: PreviewMesh::default(),
             light: Light::default(),

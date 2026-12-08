@@ -43,6 +43,8 @@
 mod cache;
 mod command;
 mod graph;
+mod layers;
+pub use layers::layer_stack;
 mod material;
 mod material_cache;
 mod material_parameters;

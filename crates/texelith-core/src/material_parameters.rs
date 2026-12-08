@@ -106,7 +106,17 @@ const BANDS: ParameterSchema = ParameterSchema::FloatVector {
     default: &[1.0],
 };
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 33] = [
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 35] = [
+    MaterialParameterDescriptor {
+        id: ParameterId::LayerOpacity,
+        node_kinds: &["PaintLayer"],
+        value_schema: float(0.0, 1.0, 1.0),
+    },
+    MaterialParameterDescriptor {
+        id: ParameterId::LayerVisible,
+        node_kinds: &["PaintLayer"],
+        value_schema: ParameterSchema::Bool { default: true },
+    },
     MaterialParameterDescriptor {
         id: ParameterId::Black,
         node_kinds: &["Levels"],
@@ -353,6 +363,8 @@ macro_rules! material_parameters {
 }
 
 material_parameters! {
+    (PaintLayer, opacity, LayerOpacity, Float),
+    (PaintLayer, visible, LayerVisible, Bool),
     (HeightFromAlbedo, band_weights, BandWeights, FloatVector),
     (HeightFromAlbedo, coarse_weight, CoarseWeight, Float),
     (HeightFromAlbedo, remove_coarse, RemoveCoarse, Bool),

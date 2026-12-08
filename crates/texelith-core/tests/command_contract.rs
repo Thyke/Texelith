@@ -13,6 +13,51 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
     };
     let requests = [
         (
+            CommandRequest::AddPaintLayer {},
+            "layer.add_paint",
+            PayloadSchema::Empty,
+        ),
+        (
+            CommandRequest::RemoveLayer { node: NodeId(2) },
+            "layer.remove",
+            PayloadSchema::Layer,
+        ),
+        (
+            CommandRequest::MoveLayer {
+                node: NodeId(2),
+                index: 0,
+            },
+            "layer.move",
+            PayloadSchema::LayerMove,
+        ),
+        (
+            CommandRequest::SelectLayer { node: None },
+            "layer.select",
+            PayloadSchema::LayerSelection,
+        ),
+        (
+            CommandRequest::BeginPaintStroke {
+                node: NodeId(2),
+                stroke_id: StrokeId(6),
+                brush: Brush {
+                    radius: 0.2,
+                    hardness: 0.5,
+                    opacity: 1.0,
+                    mode: MaskMode::Replace,
+                },
+                paint: texelith_core::PaintValues {
+                    height: Some(0.5),
+                    ..Default::default()
+                },
+                sample: BrushSample {
+                    uv: [0.2; 2],
+                    pressure: 1.0,
+                },
+            },
+            "layer.begin_paint_stroke",
+            PayloadSchema::BeginPaintStroke,
+        ),
+        (
             CommandRequest::NewFromImage {
                 token: ImportToken(1),
                 source: OpaqueLocator("source-token".into()),
