@@ -69,12 +69,57 @@ impl PaintSettings {
 pub(crate) enum PaintTool {
     Brush,
     Eraser,
+    Clone,
+}
+
+pub(crate) struct CloneSettings {
+    pub mode: CloneMode,
+    pub aligned: bool,
+    pub source: Option<[f32; 2]>,
+    pub aligned_offset: Option<[f32; 2]>,
+    pub active_offset: Option<[f32; 2]>,
+}
+
+impl CloneSettings {
+    pub fn set_source(&mut self, uv: [f32; 2]) {
+        self.source = Some(uv);
+        self.aligned_offset = None;
+        self.active_offset = None;
+    }
+
+    pub fn stroke_source(&self, uv: [f32; 2]) -> Option<CloneSource> {
+        let source = self.source?;
+        let offset = self
+            .aligned_offset
+            .filter(|_| self.aligned)
+            .unwrap_or_else(|| {
+                // Opposite inclusive view edges identify the same texel on the tile.
+                std::array::from_fn(|i| (source[i] - uv[i]) % 1.0)
+            });
+        Some(CloneSource {
+            offset,
+            mode: self.mode,
+        })
+    }
+
+    pub fn marker(&self, cursor: Option<[f32; 2]>) -> Option<[f32; 2]> {
+        let offset = self
+            .active_offset
+            .or(self.aligned_offset.filter(|_| self.aligned));
+        match (cursor, offset) {
+            (Some(uv), Some(offset)) => {
+                Some(std::array::from_fn(|i| (uv[i] + offset[i]).rem_euclid(1.0)))
+            }
+            _ => self.source,
+        }
+    }
 }
 
 pub(crate) struct InspectorState {
     pub paint_tool: Option<PaintTool>,
     pub brush: Brush,
     pub paint: PaintSettings,
+    pub clone: CloneSettings,
     pub next_stroke: u64,
     pub last_uv: Option<[f32; 2]>,
     pub armed: Option<ParameterAddress>,
@@ -91,6 +136,13 @@ impl Default for InspectorState {
         Self {
             paint_tool: None,
             paint: PaintSettings::default(),
+            clone: CloneSettings {
+                mode: CloneMode::Clone,
+                aligned: true,
+                source: None,
+                aligned_offset: None,
+                active_offset: None,
+            },
             brush: Brush {
                 radius: 0.04,
                 hardness: 0.5,
@@ -112,6 +164,7 @@ impl Default for InspectorState {
 }
 impl InspectorState {
     pub fn cancel_transients(&mut self) {
+        self.clone.active_offset = None;
         self.armed = None;
         self.pending = None;
         self.submitted = false;

@@ -4,13 +4,23 @@ use crate::{
     paint_layer::{Blend, Kernels, prefix_hit, rasterized},
     paint_mask::UPLOAD_BYTES,
 };
-use std::{borrow::Cow, collections::BTreeMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 use texelith_core::{
-    Boundary, LayerBlend, MaskMode, MaterialNode, MaterialNodeParams, OutputPort, PaintStroke,
-    PaintValues, paint_stroke_digest,
+    Boundary, CacheKey, CloneMode, LayerBlend, MaskMode, MaterialNode, MaterialNodeParams,
+    OutputPort, PaintStroke, PaintValues, paint_stroke_digest,
 };
 
-type Digest = [u8; 32];
+type Digest = ([u8; 32], Option<CacheKey>);
+
+fn checkpoint_digest(strokes: &[PaintStroke], input: CacheKey) -> Result<Digest> {
+    Ok((
+        paint_stroke_digest(strokes)?,
+        strokes.iter().any(|s| s.clone.is_some()).then_some(input),
+    ))
+}
 type Slot = (NodeId, MapKind, u32, u32, bool);
 
 struct Checkpoints {
@@ -64,10 +74,13 @@ fn replay(strokes: &[PaintStroke], port: OutputPort) -> Cow<'_, [PaintStroke]> {
             .iter()
             .filter_map(|s| {
                 let paint = project(s.paint);
-                (s.erase || paint != PaintValues::default()).then(|| PaintStroke {
-                    stroke: s.stroke.clone(),
-                    paint,
-                    erase: s.erase,
+                (s.erase || s.clone.is_some() || paint != PaintValues::default()).then(|| {
+                    PaintStroke {
+                        stroke: s.stroke.clone(),
+                        paint,
+                        erase: s.erase,
+                        clone: s.clone,
+                    }
                 })
             })
             .collect(),
@@ -82,6 +95,7 @@ pub(super) fn scratch(
         strokes,
         visible,
         opacity,
+        extent: original,
         ..
     } = &node.params
     else {
@@ -95,23 +109,32 @@ pub(super) fn scratch(
     let pixels = u64::from(extent.width) * u64::from(extent.height);
     let mut peak = 0;
     let erases = strokes.iter().filter(|s| s.erase).take(2).count();
+    let radii: BTreeSet<_> = strokes
+        .iter()
+        .filter_map(|s| heal_radius(s, extent))
+        .collect();
+    let resize = *original != extent && strokes.iter().any(|s| s.clone.is_some());
     for edge in &node.inputs {
         let port = edge.source.port;
         let count = strokes
             .iter()
-            .filter(|s| channel(s.paint, port).is_some())
+            .filter(|s| s.clone.is_some() || channel(s.paint, port).is_some())
             .take(2)
             .count();
         if count == 0 {
             continue;
         }
         let output_bpp = if port == OutputPort::Albedo { 8 } else { 4 };
-        let accum_bpp = 8 * (count + erases).min(2) as u64;
+        let wide = port != OutputPort::Albedo && strokes.iter().any(|s| s.clone.is_some());
+        let accum_bpp = (if wide { 16 } else { 8 }) * (count + erases).min(2) as u64;
         // Raster: prior and next RGBA16 accumulations, mask's two f32 lanes,
         // uploads and staging, one dummy texel, blend uniform and staging.
+        let blur_textures = radii.len() as u64 + u64::from(!radii.is_empty());
+        let sample_bpp = (u64::from(resize) + blur_textures) * output_bpp;
+        let weights = if radii.is_empty() { 0 } else { 256 };
         let raster = pixels
-            .checked_mul(accum_bpp + 8 - output_bpp)
-            .and_then(|n| n.checked_add(2 * UPLOAD_BYTES + 4 + 128))
+            .checked_mul(accum_bpp + 8 - output_bpp + sample_bpp)
+            .and_then(|n| n.checked_add(2 * UPLOAD_BYTES + 4 + 128 + weights))
             .ok_or(MaterialError::Overflow)?;
         // Composite retains the completed accumulation and its prefix.
         let composite = pixels
@@ -144,6 +167,118 @@ fn submit(
     current(runtime, work)
 }
 
+// Three-sigma support is half the brush radius along the longest image axis,
+// rounded to the nearest evaluation pixel with a minimum support of one pixel.
+fn heal_radius(stroke: &PaintStroke, extent: Extent) -> Option<u32> {
+    let source = stroke.clone?;
+    (source.mode == CloneMode::Heal).then(|| {
+        (0.5 * stroke.stroke.brush.radius * extent.width.max(extent.height) as f32)
+            .round()
+            .max(1.0) as u32
+    })
+}
+
+fn sample_input(
+    runtime: &mut Runtime,
+    context: &NodeContext<'_>,
+    base: &Lease,
+    uniform: &Lease,
+    strokes: &[PaintStroke],
+) -> Result<Lease> {
+    let extent = context.extent;
+    if (base.texture().width(), base.texture().height()) == (extent.width, extent.height)
+        || !strokes.iter().any(|s| s.clone.is_some())
+    {
+        return Ok(base.clone());
+    }
+    let format = base.texture().format();
+    let resized = runtime.allocate(&[texture_desc(extent, format)])?.remove(0);
+    let kernels = runtime
+        .nodes
+        .paint_layer
+        .blend
+        .as_ref()
+        .expect("initialized layer kernels");
+    let mut encoder = runtime.device.create_command_encoder(&Default::default());
+    Blend {
+        pipeline: &kernels.resample[usize::from(context.output.port == OutputPort::Albedo)],
+        input: base.view(),
+        output: resized.view(),
+        uniform: uniform.buffer(),
+        extra: &[],
+    }
+    .encode(
+        &runtime.device,
+        &runtime.queue,
+        &mut encoder,
+        NodeUniform::new(extent, extent),
+    );
+    submit(
+        runtime,
+        context.work,
+        encoder,
+        &[base.clone(), resized.clone(), uniform.clone()],
+    )?;
+    Ok(resized)
+}
+
+fn low_input(
+    runtime: &mut Runtime,
+    context: &NodeContext<'_>,
+    base: &Lease,
+    uniform: &Lease,
+    radius: u32,
+) -> Result<Lease> {
+    let extent = context.extent;
+    let texture = texture_desc(extent, base.texture().format());
+    let leases = runtime.allocate(&[
+        texture,
+        texture,
+        AllocationDesc::Buffer { bytes: 128 },
+        AllocationDesc::Staging { bytes: 128 },
+    ])?;
+    let sigma = f64::from(radius) / 3.0;
+    let (weights, _) = crate::BlurWeights::gaussian(sigma)?;
+    runtime
+        .queue
+        .write_buffer(leases[2].buffer(), 0, bytemuck::bytes_of(&weights));
+    for (axis, input, output) in [(0, base, &leases[0]), (1, &leases[0], &leases[1])] {
+        let mut params = NodeUniform::new(extent, extent);
+        params.flags = [axis, radius, 1, 0];
+        params.parameters[0] = sigma as f32;
+        let kernels = runtime
+            .nodes
+            .paint_layer
+            .blend
+            .as_ref()
+            .expect("initialized layer kernels");
+        let mut encoder = runtime.device.create_command_encoder(&Default::default());
+        Blend {
+            pipeline: &kernels.blur[usize::from(context.output.port == OutputPort::Albedo)],
+            input: input.view(),
+            output: output.view(),
+            uniform: uniform.buffer(),
+            extra: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: leases[2].buffer().as_entire_binding(),
+            }],
+        }
+        .encode(&runtime.device, &runtime.queue, &mut encoder, params);
+        submit(
+            runtime,
+            context.work,
+            encoder,
+            &[
+                input.clone(),
+                output.clone(),
+                uniform.clone(),
+                leases[2].clone(),
+            ],
+        )?;
+    }
+    Ok(leases[1].clone())
+}
+
 fn accumulate(
     runtime: &mut Runtime,
     context: &NodeContext<'_>,
@@ -173,6 +308,13 @@ fn accumulate(
         extent,
     )?;
     scratch.push(base.clone());
+    runtime
+        .nodes
+        .paint_layer
+        .blend
+        .get_or_insert_with(|| Kernels::new(&runtime.device));
+    let sampled = sample_input(runtime, context, base, &scratch[1], strokes)?;
+    let mut lows = BTreeMap::new();
     for (i, stroke) in strokes.iter().enumerate() {
         current(runtime, context.work)?;
         let mut offset = 0;
@@ -194,37 +336,79 @@ fn accumulate(
                 break;
             }
         }
-        let next = runtime
-            .allocate(&[texture_desc(extent, wgpu::TextureFormat::Rgba16Float)])?
-            .remove(0);
+        // Preserve R32 input precision through subsequent strokes and checkpoints.
+        let wide = context.output.port != OutputPort::Albedo
+            && (stroke.clone.is_some()
+                || previous
+                    .as_ref()
+                    .is_some_and(|p| p.texture().format() == wgpu::TextureFormat::Rgba32Float));
+        let format = if wide {
+            wgpu::TextureFormat::Rgba32Float
+        } else {
+            wgpu::TextureFormat::Rgba16Float
+        };
+        let next = runtime.allocate(&[texture_desc(extent, format)])?.remove(0);
         let input = previous.as_ref().unwrap_or(base);
         let mut params = NodeUniform::new(extent, extent);
         params.flags[0] = u32::from(previous.is_some());
         params.flags[1] = u32::from(stroke.erase);
-        if !stroke.erase {
+        params.flags[3] = u32::from(wide);
+        if let Some(source) = stroke.clone {
+            params.flags[1] = match source.mode {
+                CloneMode::Clone => 2,
+                CloneMode::Heal => 3,
+            };
+            params.flags[2] = u32::from(context.output.port != OutputPort::Height);
+            params.parameters[..2].copy_from_slice(&source.offset);
+        } else if !stroke.erase {
             params.parameters[..3].copy_from_slice(
                 &channel(stroke.paint, context.output.port).expect("selected channel"),
             );
         }
+        let low = if let Some(radius) = heal_radius(stroke, extent) {
+            match lows.entry(radius) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(low_input(runtime, context, &sampled, &scratch[1], radius)?)
+                }
+            }
+        } else {
+            &sampled
+        };
         let mut encoder = runtime.device.create_command_encoder(&Default::default());
         let kernels = runtime
             .nodes
             .paint_layer
             .blend
-            .get_or_insert_with(|| Kernels::new(&runtime.device));
+            .as_ref()
+            .expect("initialized layer kernels");
         Blend {
-            pipeline: &kernels.accumulate,
+            pipeline: if wide {
+                &kernels.accumulate_scalar_clone
+            } else {
+                &kernels.accumulate
+            },
             input: input.view(),
             output: next.view(),
             uniform: scratch[1].buffer(),
-            extra: wgpu::BindGroupEntry {
-                binding: 0,
-                resource: coverage.coverage_buffer().as_entire_binding(),
-            },
+            extra: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: coverage.coverage_buffer().as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(sampled.view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(low.view()),
+                },
+            ],
         }
         .encode(&runtime.device, &runtime.queue, &mut encoder, params);
         let mut retained = scratch.clone();
-        retained.extend([input.clone(), next.clone()]);
+        retained.extend([input.clone(), next.clone(), sampled.clone(), low.clone()]);
         submit(runtime, context.work, encoder, &retained)?;
         rasterized();
         if i + 1 == strokes.len() {
@@ -271,13 +455,14 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     );
     let strokes = replay(strokes, port);
     debug_assert!(strokes.iter().any(|s| !s.erase), "unaliased paint channel");
-    let digest = paint_stroke_digest(&strokes)?;
+    let input_key = context.plan.keys[&edge.source.into()];
+    let digest = checkpoint_digest(&strokes, input_key)?;
     let cached = runtime.nodes.paint_layer.checkpoints.get(&slot);
     let full = if let Some(hit) = cached.filter(|c| c.full_digest == digest) {
         hit.full.clone()
     } else {
         let last = strokes.len() - 1;
-        let prefix_digest = paint_stroke_digest(&strokes[..last])?;
+        let prefix_digest = checkpoint_digest(&strokes[..last], input_key)?;
         let prefix = cached.and_then(|c| {
             if c.full_digest == prefix_digest {
                 Some(Some(c.full.clone()))
@@ -346,10 +531,10 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         input: base.view(),
         output: leases[0].view(),
         uniform: leases[1].buffer(),
-        extra: wgpu::BindGroupEntry {
+        extra: &[wgpu::BindGroupEntry {
             binding: 1,
             resource: wgpu::BindingResource::TextureView(full.view()),
-        },
+        }],
     }
     .encode(&runtime.device, &runtime.queue, &mut encoder, params);
     leases.extend([base, full]);

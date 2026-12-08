@@ -50,6 +50,7 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
                     ..Default::default()
                 },
                 erase: false,
+                clone: None,
                 sample: BrushSample {
                     uv: [0.2; 2],
                     pressure: 1.0,
@@ -370,6 +371,7 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
         } = &request
         {
             let mut legacy = value.clone();
+            legacy["payload"].as_object_mut().unwrap().remove("clone");
             assert_eq!(
                 legacy["payload"].as_object_mut().unwrap().remove("erase"),
                 Some(false.into())
@@ -384,6 +386,7 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
                 brush: *brush,
                 paint: Default::default(),
                 erase: true,
+                clone: None,
                 sample: *sample,
             };
             let encoded = serde_json::to_value(&erase).unwrap();
@@ -391,6 +394,19 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             assert_eq!(
                 serde_json::from_value::<CommandRequest>(encoded).unwrap(),
                 erase
+            );
+            let mut clone = erase;
+            if let CommandRequest::BeginPaintStroke { erase, clone, .. } = &mut clone {
+                *erase = false;
+                *clone = Some(texelith_core::CloneSource {
+                    offset: [-0.25, 0.5],
+                    mode: texelith_core::CloneMode::Heal,
+                });
+            }
+            assert_eq!(
+                serde_json::from_value::<CommandRequest>(serde_json::to_value(&clone).unwrap())
+                    .unwrap(),
+                clone
             );
         }
         assert_eq!(

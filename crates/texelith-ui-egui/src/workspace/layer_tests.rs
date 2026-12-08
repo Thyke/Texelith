@@ -217,6 +217,84 @@ fn empty_selection_of_channels_and_locked_maps_report_errors() {
 }
 
 #[test]
+fn clone_source_pick_alignment_and_cancel_follow_viewport_gestures() {
+    let mut c = material();
+    assert!(!c.paint_tool_enabled(PaintTool::Clone));
+    c.set_paint_tool(Some(PaintTool::Clone));
+    assert_eq!(c.active_paint_tool(), None);
+    let layer = add(&mut c);
+    c.set_paint_tool(Some(PaintTool::Clone));
+    assert!(c.inspectors.clone.aligned);
+    let history = c.session.history().undo_entries;
+    let revision = c.render_revision;
+    c.paint_at([0.5; 2], PaintPhase::Begin);
+    assert_eq!(c.message, super::labels::text("clone-source-hint"));
+    assert!(c.session.history().active_stroke.is_none());
+    assert_eq!(c.render_revision, revision);
+
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(egui::pos2(16., 16.), egui::vec2(256., 128.));
+    let pos = rect.min + egui::vec2(32., 96.);
+    for pressed in [None, Some(true), Some(false)] {
+        let mut events = vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::ALT),
+            egui::Event::PointerMoved(pos),
+        ];
+        if let Some(pressed) = pressed {
+            events.push(egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::ALT,
+            });
+        }
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                focused: true,
+                ..Default::default()
+            },
+            |ui| c.viewport_gestures(ui, rect),
+        );
+        output.textures_delta.clear();
+    }
+    assert_eq!(c.inspectors.clone.source, Some([0.125, 0.75]));
+    assert_eq!(c.render_revision, revision);
+    assert_eq!(c.session.history().undo_entries, history);
+    assert!(c.session.history().active_stroke.is_none());
+    for (index, (aligned, press, expected)) in [
+        (true, [0.625, 0.5], [-0.5, 0.25]),
+        (true, [0.25, 0.5], [-0.5, 0.25]),
+        (false, [0.625, 0.5], [-0.5, 0.25]),
+        (false, [0.25, 0.5], [-0.125, 0.25]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        c.inspectors.clone.aligned = aligned;
+        c.paint_at(press, PaintPhase::Begin);
+        assert_eq!(c.inspectors.clone.active_offset, Some(expected));
+        c.paint_at([0.5, 0.6], PaintPhase::Append);
+        c.paint_at([0.5, 0.6], PaintPhase::End);
+        let snapshot = c.session.snapshot().unwrap();
+        let stroke = layers::layer(&snapshot.graph, layer)
+            .unwrap()
+            .strokes
+            .last()
+            .unwrap();
+        assert_eq!(stroke.clone.unwrap().offset, expected);
+        assert_eq!(c.session.history().undo_entries, history + index + 1);
+    }
+    let before = c.session.snapshot().unwrap().graph;
+    c.inspectors.clone.mode = CloneMode::Heal;
+    c.paint_at([0.5, 0.5], PaintPhase::Begin);
+    c.action(UiAction::Escape);
+    c.paint_at([0.5, 0.5], PaintPhase::End);
+    assert_eq!(c.session.snapshot().unwrap().graph, before);
+    assert_eq!(c.session.history().undo_entries, history + 4);
+}
+
+#[test]
 fn eraser_requires_a_layer_and_switches_out_of_brush() {
     let mut c = material();
     assert!(!c.paint_tool_enabled(PaintTool::Eraser));

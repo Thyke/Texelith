@@ -237,8 +237,13 @@ impl Controls {
                     }
                     self.message.clear();
                     self.adapter.sync(&self.session);
-                    if self.inspectors.paint_tool == Some(crate::inspectors::PaintTool::Eraser)
-                        && self.session.view_state().selected_layer.is_none()
+                    if matches!(
+                        self.inspectors.paint_tool,
+                        Some(
+                            crate::inspectors::PaintTool::Eraser
+                                | crate::inspectors::PaintTool::Clone
+                        )
+                    ) && self.session.view_state().selected_layer.is_none()
                     {
                         self.inspectors.paint_tool = None;
                     }

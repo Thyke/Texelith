@@ -76,7 +76,22 @@ impl PaintValues {
         Ok(())
     }
 
-    pub(crate) fn validate_for_stroke(&self, erase: bool) -> Result<(), CoreError> {
+    pub(crate) fn validate_for_stroke(
+        &self,
+        erase: bool,
+        source: Option<CloneSource>,
+    ) -> Result<(), CoreError> {
+        if let Some(source) = source {
+            if erase || *self != Self::default() {
+                return Err(invalid(
+                    "clone strokes cannot erase or contain paint values",
+                ));
+            }
+            if !source.offset.iter().all(|v| v.abs() < 1.0) {
+                return Err(invalid("clone UV offset must be finite and within (-1, 1)"));
+            }
+            return Ok(());
+        }
         if !erase {
             return self.validate();
         }
@@ -87,6 +102,32 @@ impl PaintValues {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CloneMode {
+    Clone,
+    Heal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloneSource {
+    /// Source minus destination in repeat-wrapped UV space.
+    pub offset: [f32; 2],
+    pub mode: CloneMode,
+}
+
+impl CloneSource {
+    pub(crate) fn hash(self, hash: &mut blake3::Hasher) {
+        for value in self.offset {
+            hash.update(&zero(value).to_bits().to_le_bytes());
+        }
+        hash.update(&[match self.mode {
+            CloneMode::Clone => 0,
+            CloneMode::Heal => 1,
+        }]);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PaintStroke {
@@ -94,11 +135,13 @@ pub struct PaintStroke {
     pub paint: PaintValues,
     #[serde(default, skip_serializing_if = "is_false")]
     pub erase: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clone: Option<CloneSource>,
 }
 
 impl PaintStroke {
     pub fn validate(&self) -> Result<(), CoreError> {
-        self.paint.validate_for_stroke(self.erase)?;
+        self.paint.validate_for_stroke(self.erase, self.clone)?;
         self.stroke.validate_with_limit(MAX_PAINT_LAYER_POINTS)
     }
 }
@@ -234,6 +277,11 @@ pub fn paint_stroke_digest(strokes: &[PaintStroke]) -> Result<[u8; 32], CoreErro
             .ok_or_else(|| invalid("paint layer point limit exceeded"))?;
         stroke.validate()?;
         hash_geometry(&mut hash, &stroke.stroke);
+        if let Some(source) = stroke.clone {
+            hash.update(&[3]);
+            source.hash(&mut hash);
+            continue;
+        }
         if stroke.erase {
             // Paint starts with a channel presence byte (0 or 1).
             hash.update(&[2]);
