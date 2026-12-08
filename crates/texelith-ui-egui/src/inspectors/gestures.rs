@@ -13,7 +13,7 @@ impl Controls {
     pub(crate) fn paint_tool_enabled(&self, tool: PaintTool) -> bool {
         let has_layer = self.session.view_state().selected_layer.is_some();
         match tool {
-            PaintTool::Eraser => has_layer,
+            PaintTool::Eraser | PaintTool::Clone => has_layer,
             PaintTool::Brush => {
                 self.active_paint_tool() == Some(PaintTool::Brush)
                     || has_layer
@@ -26,7 +26,9 @@ impl Controls {
         }
     }
     pub(crate) fn set_paint_tool(&mut self, tool: Option<PaintTool>) {
-        if tool == Some(PaintTool::Eraser) && !self.paint_tool_enabled(PaintTool::Eraser) {
+        if matches!(tool, Some(PaintTool::Eraser | PaintTool::Clone))
+            && self.session.view_state().selected_layer.is_none()
+        {
             return;
         }
         if tool != self.inspectors.paint_tool
@@ -36,6 +38,7 @@ impl Controls {
                 stroke_id,
             }));
             self.inspectors.last_uv = None;
+            self.inspectors.clone.active_offset = None;
         }
         if tool.is_some() && self.session.view_state().tiles.count > 1 {
             let mut tiles = self.session.view_state().tiles;
@@ -65,7 +68,13 @@ impl Controls {
                 self.action(UiAction::Request(CommandRequest::CommitStroke {
                     stroke_id,
                 }));
+                if self.inspectors.clone.aligned
+                    && let Some(offset) = self.inspectors.clone.active_offset
+                {
+                    self.inspectors.clone.aligned_offset = Some(offset);
+                }
             }
+            self.inspectors.clone.active_offset = None;
             self.inspectors.last_uv = None;
             return;
         }
@@ -87,17 +96,26 @@ impl Controls {
                     return;
                 };
                 let brush = self.inspectors.brush;
+                let clone = if tool == PaintTool::Clone {
+                    let Some(source) = self.inspectors.clone.stroke_source(uv) else {
+                        self.message = crate::workspace::labels::text("clone-source-hint");
+                        return;
+                    };
+                    Some(source)
+                } else {
+                    None
+                };
                 let request = if let Some(node) = selected {
                     let Some(layer) = crate::workspace::layers::layer(&snapshot.graph, node) else {
                         return;
                     };
                     let erase = tool == PaintTool::Eraser;
-                    let paint = if erase {
+                    let paint = if erase || clone.is_some() {
                         PaintValues::default()
                     } else {
                         self.inspectors.paint.values()
                     };
-                    if !erase && paint == PaintValues::default() {
+                    if tool == PaintTool::Brush && paint == PaintValues::default() {
                         self.message = crate::workspace::labels::text("choose-paint-channel");
                         return;
                     }
@@ -108,6 +126,7 @@ impl Controls {
                         brush,
                         paint,
                         erase,
+                        clone,
                         sample,
                     }
                 } else {
@@ -136,6 +155,9 @@ impl Controls {
                     }
                 };
                 self.action(UiAction::Request(request));
+                if self.message.is_empty() {
+                    self.inspectors.clone.active_offset = clone.map(|source| source.offset);
+                }
             }
             PaintPhase::Append => {
                 if self.inspectors.last_uv == Some(uv) {
@@ -298,7 +320,16 @@ impl Controls {
             }
             return;
         }
-        if painting
+        let cloning = self.active_paint_tool() == Some(PaintTool::Clone);
+        if cloning
+            && pressed
+            && response.hovered()
+            && ui.input(|i| i.modifiers.alt)
+            && let Some(uv) = uv
+        {
+            self.inspectors.clone.set_source(uv);
+            self.message.clear();
+        } else if painting
             && let (Some(uv), Some(pos)) = (uv, position)
             && (response.hovered() || self.session.history().active_stroke.is_some())
         {
@@ -324,6 +355,18 @@ impl Controls {
         }
         if released && (painting || self.session.history().active_stroke.is_some()) {
             self.paint_at(uv.unwrap_or([0.0, 0.0]), PaintPhase::End);
+        }
+        if cloning && let Some([u, v]) = self.inspectors.clone.marker(uv) {
+            let center = rect.min + egui::vec2(u, v) * rect.size();
+            let painter = ui.painter().with_clip_rect(rect);
+            for (width, color) in [(3., egui::Color32::BLACK), (1., egui::Color32::WHITE)] {
+                for arm in [egui::vec2(5., 0.), egui::vec2(0., 5.)] {
+                    painter.line_segment(
+                        [center - arm, center + arm],
+                        egui::Stroke::new(width, color),
+                    );
+                }
+            }
         }
     }
     pub fn inspector_parameter_rects(&self, address: ParameterAddress) -> &[egui::Rect] {

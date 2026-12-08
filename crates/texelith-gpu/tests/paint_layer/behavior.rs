@@ -2,6 +2,160 @@ use super::{fixture::*, gpu::with_gpu};
 use texelith_core::*;
 use texelith_gpu::{MaterialPlan, Quality, paint_layer::diagnostics};
 
+fn clone_stamp(id: u64, mode: CloneMode) -> PaintStroke {
+    let mut stamp = color(id, [0.1, 0.5], [0.; 3]);
+    stamp.paint = PaintValues::default();
+    stamp.clone = Some(CloneSource {
+        offset: [-24. / 63., 0.],
+        mode,
+    });
+    stamp.stroke.brush.mode = MaskMode::Replace;
+    stamp.stroke.brush.opacity = 1.;
+    stamp.stroke.brush.radius = 0.16;
+    stamp.stroke.points[0].pressure = 1.;
+    stamp
+}
+
+#[test]
+fn clone_and_heal_sample_wrapped_material_inputs_on_an_odd_grid() {
+    with_gpu(|gpu| {
+        let extent = Extent::new(63, 39).unwrap();
+        let f = Fixture::with_height_field(
+            gpu,
+            extent,
+            |i| {
+                let x = i % 63;
+                let v = if x < 30 {
+                    110
+                } else {
+                    165 + 20 * (x % 2) as u8
+                };
+                [v, 200 - v / 2, v / 2, 255]
+            },
+            |i| {
+                let x = i % 63;
+                if x < 30 {
+                    -0.12567
+                } else {
+                    1.23456 + (x % 2) as f32 * 0.25
+                }
+            },
+        );
+        let kinds = [MapKind::Albedo, MapKind::Height];
+        let base = f.evaluate(f.request(&f.base, &kinds, 1, Quality::Full));
+        for (id, mode) in [(2, CloneMode::Clone), (3, CloneMode::Heal)] {
+            let stroke = clone_stamp(id, mode);
+            let coverage = crate::mask_reference::raster(
+                extent,
+                std::slice::from_ref(&stroke.stroke),
+                Boundary::Repeat,
+            );
+            let graph = f.layer(&[stroke], 1., true);
+            let result = f.evaluate(f.request(&graph, &kinds, id, Quality::Full));
+            for map in kinds {
+                let input = gpu.read(base.outputs[&map].texture());
+                let actual = gpu.read(result.outputs[&map].texture());
+                let at = |x: i32, y: i32, c: usize| {
+                    input[(y.rem_euclid(39) * 63 + x.rem_euclid(63)) as usize][c]
+                };
+                // Independent 2D Gaussian convolution, support round(63 * 0.16 / 2).
+                let low = |x, y, c| {
+                    let mut sum = 0.;
+                    let mut weights = 0.;
+                    for j in -5..=5 {
+                        for i in -5..=5 {
+                            let w =
+                                (-f64::from(i * i + j * j) / (2. * (5.0_f64 / 3.).powi(2))).exp();
+                            sum += w * at(x + i, y + j, c);
+                            weights += w;
+                        }
+                    }
+                    sum / weights
+                };
+                for (i, &alpha) in coverage.iter().enumerate() {
+                    let (x, y) = ((i % 63) as i32, (i / 63) as i32);
+                    for c in 0..if map == MapKind::Height { 1 } else { 3 } {
+                        let mut expected = input[i][c];
+                        if alpha > 0.0 {
+                            expected = at(x - 24, y, c);
+                            if mode == CloneMode::Heal {
+                                expected += low(x, y, c) - low(x - 24, y, c);
+                            }
+                            if map != MapKind::Height {
+                                expected = expected.clamp(0., 1.);
+                            }
+                        }
+                        let tolerance = if map == MapKind::Height {
+                            0.00001
+                        } else {
+                            0.001
+                        };
+                        assert!(
+                            (actual[i][c] - expected).abs() < tolerance,
+                            "{mode:?} {map:?} ({x},{y}) channel {c}: {} vs {expected}",
+                            actual[i][c]
+                        );
+                    }
+                }
+            }
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn clone_checkpoints_track_channel_inputs_and_reuse_the_drag_prefix() {
+    with_gpu(|gpu| {
+        let mut f = Fixture::new(gpu, Extent::new(63, 39).unwrap());
+        let mut lower = color(1, [0.72, 0.5], [0.; 3]);
+        lower.paint.height = Some(0.9);
+        f.base = f.layer(&[lower], 1., true);
+        let lower_id = layer_stack(&f.base)[0];
+        let render = |graph: &Graph, id| {
+            let bundle = f.evaluate(f.request(graph, &[MapKind::Height], id, Quality::Full));
+            gpu.read(bundle.outputs[&MapKind::Height].texture())
+        };
+        let mut strokes = [
+            clone_stamp(1, CloneMode::Clone),
+            clone_stamp(2, CloneMode::Heal),
+        ];
+        render(&f.layer(&strokes, 1., true), 1);
+        let before = diagnostics();
+        strokes[1].stroke.points.push(BrushSample {
+            uv: [0.105, 0.51],
+            pressure: 1.,
+        });
+        let graph = f.layer(&strokes, 1., true);
+        let original = render(&graph, 2);
+        assert_eq!(diagnostics(), (before.0 + 1, before.1 + 1));
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph,
+        });
+        s.dispatch(CommandRequest::SetParameter {
+            address: ParameterAddress {
+                node: lower_id,
+                parameter: ParameterId::LayerOpacity,
+            },
+            value: ParameterValue::Float(0.25),
+            gesture: None,
+        })
+        .unwrap();
+        let changed = s.snapshot().unwrap().graph;
+        let count = diagnostics().1;
+        let warm = render(&changed, 3);
+        assert_eq!(
+            diagnostics().1,
+            count + 2,
+            "both clone strokes must resample the changed input"
+        );
+        assert_ne!(warm, original);
+        f.clear();
+        assert_eq!(warm, render(&changed, 4));
+        f.worker.join().unwrap();
+    });
+}
+
 #[test]
 fn four_k_full_resolution_color_replay_fits_one_gib() {
     let extent = Extent::new(4096, 4096).unwrap();

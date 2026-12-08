@@ -105,7 +105,9 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
             let mut args = FluentArgs::new();
             match key.as_str() {
                 "paint-layer-name" => args.set("ordinal", 1),
-                "erasing-status" => args.set("layer", "Paint 1"),
+                "erasing-status" | "cloning-status" | "healing-status" => {
+                    args.set("layer", "Paint 1")
+                }
                 "painting-status" => {
                     args.set("layer", "Paint 1");
                     args.set("channels", "Albedo");

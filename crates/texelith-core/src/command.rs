@@ -223,6 +223,8 @@ pub enum CommandRequest {
         paint: crate::PaintValues,
         #[serde(default)]
         erase: bool,
+        #[serde(default)]
+        clone: Option<crate::CloneSource>,
         sample: BrushSample,
     },
     #[serde(rename = "project.save")]

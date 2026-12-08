@@ -23,21 +23,19 @@ pub(crate) fn rasterized() {
 
 pub(crate) struct Kernels {
     pub accumulate: wgpu::ComputePipeline,
+    pub accumulate_scalar_clone: wgpu::ComputePipeline,
     pub color: wgpu::ComputePipeline,
     pub scalar: wgpu::ComputePipeline,
+    pub resample: [wgpu::ComputePipeline; 2],
+    pub blur: [wgpu::ComputePipeline; 2],
 }
 
 impl Kernels {
     pub fn new(device: &wgpu::Device) -> Self {
-        let pipeline = |format, entry: &str, binding, ty| {
+        let pipeline = |format, entry: &str, entries: &[wgpu::BindGroupLayoutEntry]| {
             let extra = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("layer input"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty,
-                    count: None,
-                }],
+                entries,
             });
             let common = common_layout(device, format);
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -48,15 +46,23 @@ impl Kernels {
             let storage = match format {
                 wgpu::TextureFormat::R32Float => "r32float",
                 wgpu::TextureFormat::Rgba16Float => "rgba16float",
+                wgpu::TextureFormat::Rgba32Float => "rgba32float",
                 _ => unreachable!("layer storage format"),
             };
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(entry),
-                source: wgpu::ShaderSource::Wgsl(
+                source: wgpu::ShaderSource::Wgsl(if entry == "main" {
+                    include_str!("../../shaders/blur.wgsl")
+                        .replace(
+                            "texture_storage_2d<r32float",
+                            &format!("texture_storage_2d<{storage}"),
+                        )
+                        .into()
+                } else {
                     include_str!("blend.wgsl")
                         .replace("OUTPUT_FORMAT", storage)
-                        .into(),
-                ),
+                        .into()
+                }),
             });
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
@@ -72,19 +78,46 @@ impl Kernels {
             view_dimension: wgpu::TextureViewDimension::D2,
             multisampled: false,
         };
-        Self {
-            accumulate: pipeline(
-                wgpu::TextureFormat::Rgba16Float,
-                "accumulate",
+        let binding = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty,
+            count: None,
+        };
+        let buffer = |ty| wgpu::BindingType::Buffer {
+            ty,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let formats = [
+            wgpu::TextureFormat::R32Float,
+            wgpu::TextureFormat::Rgba16Float,
+        ];
+        let accumulation = [
+            binding(
                 0,
-                wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
+                buffer(wgpu::BufferBindingType::Storage { read_only: true }),
             ),
-            color: pipeline(wgpu::TextureFormat::Rgba16Float, "composite", 1, texture),
-            scalar: pipeline(wgpu::TextureFormat::R32Float, "composite", 1, texture),
+            binding(2, texture),
+            binding(3, texture),
+        ];
+        Self {
+            accumulate: pipeline(formats[1], "accumulate", &accumulation),
+            accumulate_scalar_clone: pipeline(
+                wgpu::TextureFormat::Rgba32Float,
+                "accumulate",
+                &accumulation,
+            ),
+            color: pipeline(formats[1], "composite", &[binding(1, texture)]),
+            scalar: pipeline(formats[0], "composite", &[binding(1, texture)]),
+            resample: formats.map(|format| pipeline(format, "resample", &[])),
+            blur: formats.map(|format| {
+                pipeline(
+                    format,
+                    "main",
+                    &[binding(0, buffer(wgpu::BufferBindingType::Uniform))],
+                )
+            }),
         }
     }
 }
@@ -94,7 +127,7 @@ pub(crate) struct Blend<'a> {
     pub input: &'a wgpu::TextureView,
     pub output: &'a wgpu::TextureView,
     pub uniform: &'a wgpu::Buffer,
-    pub extra: wgpu::BindGroupEntry<'a>,
+    pub extra: &'a [wgpu::BindGroupEntry<'a>],
 }
 
 impl Blend<'_> {
@@ -127,7 +160,7 @@ impl Blend<'_> {
         let extra = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("layer extra"),
             layout: &self.pipeline.get_bind_group_layout(1),
-            entries: &[self.extra],
+            entries: self.extra,
         });
         let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(self.pipeline);

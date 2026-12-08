@@ -113,6 +113,7 @@ struct StrokeGesture {
 struct StrokePaint {
     values: PaintValues,
     erase: bool,
+    clone: Option<crate::CloneSource>,
 }
 
 #[derive(Debug)]
@@ -500,6 +501,7 @@ impl Session {
                 brush,
                 paint,
                 erase,
+                clone,
                 sample,
             } => self.begin_stroke(
                 node,
@@ -509,6 +511,7 @@ impl Session {
                 Some(StrokePaint {
                     values: paint,
                     erase,
+                    clone,
                 }),
             )?,
             CommandRequest::BeginStroke {
@@ -1160,14 +1163,21 @@ impl Session {
                     stroke_digest,
                     ..
                 },
-                Some(StrokePaint { values, erase }),
+                Some(StrokePaint {
+                    values,
+                    erase,
+                    clone,
+                }),
             ) => {
-                values.validate_for_stroke(erase)?;
+                values.validate_for_stroke(erase, clone)?;
                 for port in crate::layers::CHANNELS {
+                    let clone_channel = target.has_output(port);
                     let affects_port = if erase {
-                        strokes.iter().any(|s| s.paint.channel(port).is_some())
+                        strokes.iter().any(|s| {
+                            (clone_channel && s.clone.is_some()) || s.paint.channel(port).is_some()
+                        })
                     } else {
-                        values.channel(port).is_some()
+                        (clone_channel && clone.is_some()) || values.channel(port).is_some()
                     };
                     if affects_port && self.map_view(port.map_kind())?.locked {
                         return Err(CoreError::InvalidMaterial("map is locked").into());
@@ -1297,6 +1307,7 @@ impl Session {
                 Some(StrokePaint {
                     values: diff.stroke.paint,
                     erase: diff.stroke.erase,
+                    clone: diff.stroke.clone,
                 }),
                 if redo {
                     StrokeEdit::Insert
@@ -1359,7 +1370,11 @@ impl Session {
                     stroke_digest,
                     ..
                 },
-                Some(StrokePaint { values, erase }),
+                Some(StrokePaint {
+                    values,
+                    erase,
+                    clone,
+                }),
             ) => {
                 if matches!(edit, StrokeEdit::Replace) && strokes[index].stroke == *stroke {
                     return Ok(false);
@@ -1368,6 +1383,7 @@ impl Session {
                     stroke: stroke.clone(),
                     paint: values,
                     erase,
+                    clone,
                 });
                 *stroke_digest = crate::paint_stroke_digest(strokes)?;
                 (*stroke_digest, crate::MAX_PAINT_LAYER_POINTS)

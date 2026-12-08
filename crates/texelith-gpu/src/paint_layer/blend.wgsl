@@ -9,6 +9,23 @@ struct NodeUniform {
 @group(0) @binding(2) var<uniform> u: NodeUniform;
 @group(1) @binding(0) var<storage, read> stroke: array<vec2<f32>>;
 @group(1) @binding(1) var accumulation: texture_2d<f32>;
+@group(1) @binding(2) var layer_input: texture_2d<f32>;
+@group(1) @binding(3) var low_input: texture_2d<f32>;
+
+fn wrapped_load(tex: texture_2d<f32>, p: vec2<i32>) -> vec3<f32> {
+    let size = vec2<i32>(textureDimensions(tex));
+    return textureLoad(tex, (p % size + size) % size, 0).rgb;
+}
+
+fn shifted(tex: texture_2d<f32>, pos: vec2<u32>) -> vec3<f32> {
+    let p = vec2<f32>(pos) + u.parameters.xy * vec2<f32>(u.dimensions.xy);
+    let first = vec2<i32>(floor(p));
+    let f = fract(p);
+    return mix(
+        mix(wrapped_load(tex, first), wrapped_load(tex, first + vec2<i32>(1, 0)), f.x),
+        mix(wrapped_load(tex, first + vec2<i32>(0, 1)), wrapped_load(tex, first + vec2<i32>(1, 1)), f.x),
+        f.y);
+}
 
 @compute @workgroup_size(8, 8)
 fn accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -16,13 +33,23 @@ fn accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
     var previous = vec4<f32>(0.0);
     if u.flags.x != 0u { previous = textureLoad(input, id.xy, 0); }
     let a = stroke[id.y * u.dimensions.x + id.x].x;
-    if u.flags.y != 0u {
-        textureStore(output, id.xy, quantizeToF16(previous * (1.0 - a)));
+    if u.flags.y == 1u {
+        let reduced = previous * (1.0 - a);
+        textureStore(output, id.xy, select(quantizeToF16(reduced), reduced, u.flags.w != 0u));
         return;
     }
-    let p = previous.rgb * (1.0 - a) + u.parameters.rgb * a;
+    var value = u.parameters.rgb;
+    if u.flags.y >= 2u {
+        value = shifted(layer_input, id.xy);
+        if u.flags.y == 3u {
+            value = textureLoad(low_input, id.xy, 0).rgb + (value - shifted(low_input, id.xy));
+        }
+        if u.flags.z != 0u { value = clamp(value, vec3<f32>(0.0), vec3<f32>(1.0)); }
+    }
+    let p = previous.rgb * (1.0 - a) + value * a;
     let alpha = previous.a + a * (1.0 - previous.a);
-    textureStore(output, id.xy, quantizeToF16(vec4<f32>(p, alpha)));
+    let result = vec4<f32>(p, alpha);
+    textureStore(output, id.xy, select(quantizeToF16(result), result, u.flags.w != 0u));
 }
 
 // A ColorSource can supply its canonical full texture during proxy evaluation.
@@ -48,6 +75,12 @@ fn base_at(pos: vec2<u32>) -> vec3<f32> {
         }
     }
     return anchor + delta / area;
+}
+
+@compute @workgroup_size(8, 8)
+fn resample(@builtin(global_invocation_id) id: vec3<u32>) {
+    if any(id.xy >= u.dimensions.xy) { return; }
+    textureStore(output, id.xy, vec4<f32>(base_at(id.xy), 1.0));
 }
 
 fn blend(base: vec3<f32>, paint: vec3<f32>, mode: u32) -> vec3<f32> {

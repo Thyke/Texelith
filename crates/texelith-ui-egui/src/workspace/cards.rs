@@ -106,6 +106,7 @@ impl Controls {
                 ] {
                     let tool = match icon {
                         Icon::Brush => Some(PaintTool::Brush),
+                        Icon::Clone => Some(PaintTool::Clone),
                         Icon::Eraser => Some(PaintTool::Eraser),
                         _ => None,
                     };
@@ -122,6 +123,8 @@ impl Controls {
                                     tool.is_some() && tool == active,
                                 );
                                 let response = match tool {
+                                    Some(PaintTool::Clone) => response
+                                        .on_disabled_hover_text(label("clone-needs-paint-layer")),
                                     Some(PaintTool::Eraser) => response
                                         .on_disabled_hover_text(label("eraser-needs-paint-layer")),
                                     None => response.on_disabled_hover_text(label("faz2-tooltip")),

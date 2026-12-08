@@ -7,8 +7,8 @@ use fluent_bundle::FluentArgs;
 use labels::text as label;
 use studio::Icon;
 use texelith_core::{
-    CommandRequest, Extent, Graph, LayerBlend, MapKind, MaterialNodeParams, NodeId, PaintStroke,
-    ParameterAddress, ParameterId, ParameterSchema, ParameterValue, layer_stack,
+    CloneMode, CommandRequest, Extent, Graph, LayerBlend, MapKind, MaterialNodeParams, NodeId,
+    PaintStroke, ParameterAddress, ParameterId, ParameterSchema, ParameterValue, layer_stack,
 };
 
 pub(crate) struct Layer<'a> {
@@ -129,6 +129,13 @@ impl Controls {
         let name = layer_name(layer(&snapshot.graph, node)?.ordinal);
         let mut args = FluentArgs::new();
         args.set("layer", name);
+        if tool == PaintTool::Clone {
+            let status = match self.inspectors.clone.mode {
+                CloneMode::Clone => "cloning-status",
+                CloneMode::Heal => "healing-status",
+            };
+            return Some(labels::format(status, Some(&args)));
+        }
         if tool == PaintTool::Eraser {
             return Some(labels::format("erasing-status", Some(&args)));
         }
@@ -366,7 +373,21 @@ impl Controls {
     }
 
     fn layer_brush(&mut self, ui: &mut egui::Ui, extent: Extent) {
-        let erasing = self.active_paint_tool() == Some(PaintTool::Eraser);
+        let tool = self.active_paint_tool();
+        if tool == Some(PaintTool::Clone) {
+            let settings = &mut self.inspectors.clone;
+            ui.horizontal(|ui| {
+                ui.label(label("clone-mode"));
+                ui.selectable_value(&mut settings.mode, CloneMode::Clone, label("mode-clone"));
+                ui.selectable_value(&mut settings.mode, CloneMode::Heal, label("mode-heal"));
+            });
+            if ui
+                .checkbox(&mut settings.aligned, label("clone-aligned"))
+                .changed()
+            {
+                settings.aligned_offset = None;
+            }
+        }
         let brush = &mut self.inspectors.brush;
         let mut size = diameter_px(brush.radius, extent);
         let max_size = max_diameter_px(extent);
@@ -396,7 +417,7 @@ impl Controls {
             0.0..=1.0,
             &mut responses,
         );
-        if erasing {
+        if matches!(tool, Some(PaintTool::Eraser | PaintTool::Clone)) {
             return;
         }
         ui.separator();

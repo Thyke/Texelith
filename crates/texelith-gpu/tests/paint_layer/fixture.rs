@@ -39,6 +39,15 @@ impl Fixture {
         pixel: impl Fn(usize) -> [u8; 4],
         height: f32,
     ) -> Self {
+        Self::with_height_field(gpu, extent, pixel, |_| height)
+    }
+
+    pub fn with_height_field(
+        gpu: &Gpu,
+        extent: Extent,
+        pixel: impl Fn(usize) -> [u8; 4],
+        height: impl Fn(usize) -> f32,
+    ) -> Self {
         let worker =
             GpuWorker::spawn(gpu.device.clone(), gpu.queue.clone(), GpuConfig::default()).unwrap();
         let install = |pixels: TypedSourcePixels| {
@@ -59,7 +68,9 @@ impl Fixture {
             pixels: (0..count).flat_map(pixel).collect::<Vec<_>>().into(),
             interpretation: InputInterpretation::SrgbPhoto,
         });
-        let height = install(TypedSourcePixels::HeightF32(vec![height; count].into()));
+        let height = install(TypedSourcePixels::HeightF32(
+            (0..count).map(height).collect::<Vec<_>>().into(),
+        ));
         let base = configure_material(&material_from_source(color).unwrap(), false, false).unwrap();
         let mut dto = MaterialGraphDto::from(base);
         let node = dto
@@ -180,6 +191,7 @@ pub fn color(id: u64, uv: [f32; 2], rgb: [f32; 3]) -> PaintStroke {
             ..Default::default()
         },
         erase: false,
+        clone: None,
     }
 }
 

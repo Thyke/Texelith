@@ -175,6 +175,7 @@ fn legacy_paint_strokes_keep_their_serialization_and_digest() {
     }]);
     let strokes: Vec<PaintStroke> = serde_json::from_value(legacy.clone()).unwrap();
     assert!(!strokes[0].erase);
+    assert!(strokes[0].clone.is_none());
     assert_eq!(serde_json::to_value(&strokes).unwrap(), legacy);
     assert_eq!(
         blake3::Hash::from_bytes(paint_stroke_digest(&strokes).unwrap())
@@ -190,6 +191,7 @@ fn begin(node: NodeId, id: u64, paint: PaintValues) -> CommandRequest {
         stroke_id: StrokeId(id),
         paint,
         erase: false,
+        clone: None,
         brush: brush(),
         sample: sample(0.25),
     }
@@ -201,6 +203,7 @@ fn erase(node: NodeId, id: u64, paint: PaintValues) -> CommandRequest {
         stroke_id: StrokeId(id),
         paint,
         erase: true,
+        clone: None,
         brush: brush(),
         sample: sample(0.25),
     }
@@ -211,6 +214,81 @@ fn commit(s: &mut Session, id: u64) {
         stroke_id: StrokeId(id),
     })
     .unwrap();
+}
+
+#[test]
+fn clone_updates_all_layer_outputs_and_round_trips_through_history() {
+    let mut s = session(64, InputInterpretation::SrgbPhoto);
+    let node = add(&mut s);
+    let before = graph(&s);
+    let input_keys = keys(&before);
+    let source = CloneSource {
+        offset: [-0.75, 0.125],
+        mode: CloneMode::Heal,
+    };
+    let mut request = begin(node, 1, PaintValues::default());
+    if let CommandRequest::BeginPaintStroke { clone, .. } = &mut request {
+        *clone = Some(source);
+    }
+    s.dispatch(request).unwrap();
+    commit(&mut s, 1);
+    let after = graph(&s);
+    let output_keys = keys(&after);
+    for edge in &after.material_node(node).unwrap().inputs {
+        let map = edge.source.port.map_kind();
+        assert_ne!(output_keys[&map], input_keys[&map]);
+    }
+    let json = serde_json::to_vec(&MaterialGraphDto::from(after.clone())).unwrap();
+    let restored = serde_json::from_slice::<MaterialGraphDto>(&json).unwrap();
+    assert_eq!(Graph::try_from(restored).unwrap(), after);
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), before);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), after);
+}
+
+#[test]
+fn clone_rejects_conflicting_payloads_invalid_offsets_and_locked_channels() {
+    let mut s = session(64, InputInterpretation::SrgbPhoto);
+    let node = add(&mut s);
+    let request = |paint, erase_value, offset| {
+        let mut cmd = begin(node, 1, paint);
+        if let CommandRequest::BeginPaintStroke { erase, clone, .. } = &mut cmd {
+            *erase = erase_value;
+            *clone = Some(CloneSource {
+                offset,
+                mode: CloneMode::Clone,
+            });
+        }
+        cmd
+    };
+    let empty = PaintValues::default();
+    let before = graph(&s);
+    for invalid in [
+        request(color(), false, [0.0; 2]),
+        request(empty, true, [0.0; 2]),
+        request(empty, false, [1.0, 0.0]),
+        request(empty, false, [0.0, -1.0]),
+        request(empty, false, [f32::NAN, 0.0]),
+    ] {
+        assert!(matches!(
+            s.dispatch(invalid),
+            Err(CommandError::Core(CoreError::InvalidMaterial(_)))
+        ));
+        assert_eq!(graph(&s), before);
+        assert!(s.history().active_stroke.is_none());
+    }
+    for edge in &before.material_node(node).unwrap().inputs {
+        let map = edge.source.port.map_kind();
+        s.dispatch(CommandRequest::SetLocked { map, locked: true })
+            .unwrap();
+        assert_eq!(
+            s.dispatch(request(empty, false, [0.0; 2])).unwrap_err(),
+            CommandError::Core(CoreError::InvalidMaterial("map is locked"))
+        );
+        s.dispatch(CommandRequest::SetLocked { map, locked: false })
+            .unwrap();
+    }
 }
 
 fn set(s: &mut Session, node: NodeId, parameter: ParameterId, value: ParameterValue) {
@@ -817,6 +895,7 @@ fn graph_wide_vector_budgets_are_separate() {
                     ..Default::default()
                 },
                 erase: false,
+                clone: None,
             });
             *stroke_digest = paint_stroke_digest(strokes).unwrap();
         }
