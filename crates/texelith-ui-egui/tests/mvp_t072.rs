@@ -206,7 +206,8 @@ fn ui_frame(
     events: Vec<egui::Event>,
     focused: bool,
     brush: bool,
-) {
+) -> egui::Rect {
+    let mut canvas = egui::Rect::NOTHING;
     let mut output = ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -223,12 +224,14 @@ fn ui_frame(
                 if brush {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(400.0, 240.0), egui::Sense::hover());
+                    canvas = rect;
                     c.viewport_gestures(ui, rect);
                 }
             });
         },
     );
     output.textures_delta.clear();
+    canvas
 }
 fn pointer(pos: egui::Pos2, pressed: bool) -> egui::Event {
     egui::Event::PointerButton {
@@ -287,9 +290,8 @@ fn viewport_pointer_release_outside_image_commits_and_escape_does_not_restart_he
     for _ in 0..3 {
         ui_frame(&mut c, &ctx, vec![], true, true);
     }
-    // The map chips now sit above the canvas; start inside its 400x240 fixture.
-    let maps = c.workspace_layout().maps.unwrap();
-    let start = maps.left_bottom() + egui::vec2(75., 65.);
+    let canvas = ui_frame(&mut c, &ctx, vec![], true, true);
+    let start = canvas.min + egui::vec2(75., 65.);
     let end = start + egui::vec2(100.0, 40.0);
     let before = c.session().history().undo_entries;
     ui_frame(

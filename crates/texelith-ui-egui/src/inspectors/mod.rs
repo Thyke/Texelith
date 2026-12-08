@@ -47,7 +47,7 @@ impl Default for PaintSettings {
             metallic: 0.,
             height: 0.5,
             color_on: true,
-            roughness_on: true,
+            roughness_on: false,
             metallic_on: false,
             height_on: false,
         }

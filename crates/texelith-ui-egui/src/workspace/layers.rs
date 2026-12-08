@@ -162,7 +162,7 @@ impl Controls {
         Some(labels::format("painting-status", Some(&args)))
     }
 
-    /// Returns true when the Brush section replaces the base inspector.
+    /// Returns true when a paint layer has editable properties.
     pub(crate) fn show_layers(&mut self, ui: &mut egui::Ui) -> bool {
         let snapshot = self.session.snapshot();
         let stack = snapshot
@@ -295,18 +295,9 @@ impl Controls {
         if let Some(request) = blend_picker(ui, Some((node, data.blend))).inner {
             self.action(UiAction::Request(request));
         }
-        ui.add_space(theme::SM);
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            let tool = match self.active_paint_tool() {
-                Some(PaintTool::Eraser) => "tool-eraser",
-                Some(PaintTool::Clone) => "tool-clone",
-                _ => "tool-brush",
-            };
-            theme::panel_header(ui, label(tool))
-                .default_open(true)
-                .show_unindented(ui, |ui| self.layer_brush(ui, data.extent));
-        });
+        if self.active_paint_tool() == Some(PaintTool::Clone) {
+            ui.weak(label("clone-source-hint"));
+        }
         if !self.message.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.message);
         }
@@ -395,114 +386,48 @@ impl Controls {
             self.action(UiAction::Request(CommandRequest::SelectLayer { node }));
         }
     }
-
-    fn layer_brush(&mut self, ui: &mut egui::Ui, extent: Extent) {
-        let tool = self.active_paint_tool();
-        if tool == Some(PaintTool::Clone) {
-            let settings = &mut self.inspectors.clone;
-            ui.horizontal(|ui| {
-                ui.label(label("clone-mode"));
-                for (mode, key) in [
-                    (CloneMode::Clone, "mode-clone"),
-                    (CloneMode::Heal, "mode-heal"),
-                ] {
-                    if theme::segment(ui, settings.mode == mode, label(key)).clicked() {
-                        settings.mode = mode;
-                    }
-                }
-            });
-            if ui
-                .checkbox(&mut settings.aligned, label("clone-aligned"))
-                .changed()
-            {
-                settings.aligned_offset = None;
-            }
-        }
-        let brush = &mut self.inspectors.brush;
-        let mut size = diameter_px(brush.radius, extent);
-        let max_size = max_diameter_px(extent);
-        let mut responses = Vec::new();
-        rows::uint_with_slider(
-            ui,
-            &label("brush-size-px"),
-            &mut size,
-            1..=max_size,
-            max_size > 100,
-            &mut responses,
-        );
-        if responses.iter().any(egui::Response::changed) {
-            brush.radius = radius_uv(size, extent);
-        }
-        rows::float(
-            ui,
-            &label("brush-hardness"),
-            &mut brush.hardness,
-            0.0..=1.0,
-            &mut responses,
-        );
-        rows::float(
-            ui,
-            &label("opacity"),
-            &mut brush.opacity,
-            0.0..=1.0,
-            &mut responses,
-        );
-        if matches!(tool, Some(PaintTool::Eraser | PaintTool::Clone)) {
-            return;
-        }
-        theme::separator(ui);
-        ui.label(label("paint-channels"));
-        let paint = &mut self.inspectors.paint;
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut paint.color_on, label("paint-color"));
-            ui.add_enabled_ui(paint.color_on, |ui| paint_color(ui, paint));
-        });
-        for (map, enabled, value) in [
-            (
-                MapKind::Roughness,
-                &mut paint.roughness_on,
-                &mut paint.roughness,
-            ),
-            (
-                MapKind::Metallic,
-                &mut paint.metallic_on,
-                &mut paint.metallic,
-            ),
-            (MapKind::Height, &mut paint.height_on, &mut paint.height),
-        ] {
-            rows::channel_float(
-                ui,
-                &material_ui::labels::text(material_ui::map_label(map)),
-                enabled,
-                value,
-            );
-        }
-    }
 }
 
-fn paint_color(ui: &mut egui::Ui, paint: &mut PaintSettings) {
-    let mut srgb = paint.color.map(egui::ecolor::gamma_u8_from_linear_f32);
-    if ui.color_edit_button_srgb(&mut srgb).changed() {
-        paint.color = srgb.map(egui::ecolor::linear_f32_from_gamma_u8);
-        paint.hex = format!("#{:02x}{:02x}{:02x}", srgb[0], srgb[1], srgb[2]);
-    }
-    let field = ui.add(
-        egui::TextEdit::singleline(&mut paint.hex)
-            .desired_width(72.)
-            .char_limit(7),
-    );
-    if field.changed() {
-        let hex = paint.hex.strip_prefix('#').unwrap_or(&paint.hex);
-        if hex.len() == 6
-            && hex.bytes().all(|b| b.is_ascii_hexdigit())
-            && let Ok(rgb) = u32::from_str_radix(hex, 16)
-        {
-            let [_, r, g, b] = rgb.to_be_bytes();
-            paint.color = [r, g, b].map(egui::ecolor::linear_f32_from_gamma_u8);
-        }
-    }
-    if field.lost_focus() {
-        let [r, g, b] = paint.color.map(egui::ecolor::gamma_u8_from_linear_f32);
-        paint.hex = format!("#{r:02x}{g:02x}{b:02x}");
-    }
+pub(super) fn paint_color(ui: &mut egui::Ui, paint: &mut PaintSettings) -> egui::Response {
+    let mut color = egui::Rgba::from_rgb(paint.color[0], paint.color[1], paint.color[2]).into();
+    let response = ui
+        .add(
+            egui::Button::new(" ")
+                .fill(color)
+                .min_size(egui::Vec2::splat(theme::ICON)),
+        )
+        .on_hover_text(label("paint-color"));
+    egui::Popup::menu(&response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            if egui::color_picker::color_picker_color32(
+                ui,
+                &mut color,
+                egui::color_picker::Alpha::Opaque,
+            ) {
+                let [r, g, b, _] = color.to_array();
+                paint.color = [r, g, b].map(egui::ecolor::linear_f32_from_gamma_u8);
+                paint.hex = format!("#{r:02x}{g:02x}{b:02x}");
+            }
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut paint.hex)
+                    .desired_width(72.)
+                    .char_limit(7),
+            );
+            if field.changed() {
+                let hex = paint.hex.strip_prefix('#').unwrap_or(&paint.hex);
+                if hex.len() == 6
+                    && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                    && let Ok(rgb) = u32::from_str_radix(hex, 16)
+                {
+                    let [_, r, g, b] = rgb.to_be_bytes();
+                    paint.color = [r, g, b].map(egui::ecolor::linear_f32_from_gamma_u8);
+                }
+            }
+            if field.lost_focus() {
+                let [r, g, b] = paint.color.map(egui::ecolor::gamma_u8_from_linear_f32);
+                paint.hex = format!("#{r:02x}{g:02x}{b:02x}");
+            }
+        });
+    response
 }

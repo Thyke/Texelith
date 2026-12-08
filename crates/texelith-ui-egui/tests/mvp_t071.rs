@@ -327,14 +327,28 @@ fn compact_panel_toggles_are_real_and_survive_resizing() {
     frame(&mut controls, &ctx, size, vec![]);
     assert!(controls.workspace_layout().inspector.is_some());
     assert!(controls.workspace_layout().center.unwrap().width() > 100.0);
-    let toggle = controls.workspace_layout().maps_toggle.unwrap();
-    click(&mut controls, &ctx, size, toggle);
-    frame(&mut controls, &ctx, size, vec![]);
-    assert!(controls.workspace_layout().maps.is_none());
+    let dropdown = controls.workspace_layout().maps_toggle.unwrap();
+    click(&mut controls, &ctx, size, dropdown);
+    for _ in 0..3 {
+        frame(&mut controls, &ctx, size, vec![]);
+    }
+    assert_eq!(controls.workspace_layout().cards.len(), MAPS.len());
+    let edge = controls.workspace_layout().cards[&MapKind::Edge].select;
+    click(&mut controls, &ctx, size, edge);
     for _ in 0..3 {
         frame(&mut controls, &ctx, [1440.0, 900.0], vec![]);
     }
-    assert!(controls.workspace_layout().maps.is_none());
+    assert_eq!(
+        controls
+            .session()
+            .snapshot()
+            .unwrap()
+            .graph
+            .selected_output_ref()
+            .port
+            .map_kind(),
+        MapKind::Edge
+    );
     assert!(controls.workspace_layout().inspector.is_some());
 }
 
@@ -556,7 +570,7 @@ fn application_can_attach_inspector_and_export_leaves_without_replacing_workspac
 }
 
 #[test]
-fn horizontal_map_chips_scroll_and_export_checkboxes_change_captured_channels() {
+fn compact_map_menu_and_export_checkboxes_change_captured_channels() {
     let mut c = material(InputInterpretation::SrgbPhoto);
     let ctx = egui::Context::default();
     let size = [1280., 800.];
@@ -574,37 +588,21 @@ fn horizontal_map_chips_scroll_and_export_checkboxes_change_captured_channels() 
     c.action(UiAction::Request(CommandRequest::SetWorkspace {
         mode: texelith_core::WorkspaceMode::Paint,
     }));
-    // Force a narrower canvas to exercise the last-resort horizontal scrollbar.
+    // The compact selector keeps every map reachable in the smaller viewport.
     let size = [960., 600.];
     frame(&mut c, &ctx, size, vec![]);
     for _ in 0..5 {
         frame(&mut c, &ctx, size, vec![]);
     }
-    let maps = c.workspace_layout().maps.unwrap();
-    assert!(!maps.contains_rect(c.workspace_layout().cards[&MapKind::Edge].select));
-    frame(
-        &mut c,
-        &ctx,
-        size,
-        vec![
-            egui::Event::PointerMoved(maps.center()),
-            egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-                delta: egui::vec2(-500., 0.),
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
-    for _ in 0..30 {
+    let dropdown = c.workspace_layout().maps_toggle.unwrap();
+    assert!(c.workspace_layout().maps.unwrap().contains_rect(dropdown));
+    click(&mut c, &ctx, size, dropdown);
+    for _ in 0..3 {
         frame(&mut c, &ctx, size, vec![]);
     }
+    assert_eq!(c.workspace_layout().cards.len(), MAPS.len());
     let edge = c.workspace_layout().cards[&MapKind::Edge].select;
-    assert!(
-        maps.contains_rect(edge),
-        "last chip becomes reachable through horizontal scrolling"
-    );
+    assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size.into()).contains_rect(edge));
     click(&mut c, &ctx, size, edge);
     assert_eq!(
         c.session()

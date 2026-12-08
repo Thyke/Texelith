@@ -459,32 +459,6 @@ impl Controls {
                     {
                         self.set_brush_enabled(enabled);
                     }
-                    let mut responses = Vec::new();
-                    for (key, value, range) in [
-                        (
-                            "brush-radius",
-                            &mut self.inspectors.brush.radius,
-                            0.001..=1.0,
-                        ),
-                        (
-                            "brush-hardness",
-                            &mut self.inspectors.brush.hardness,
-                            0.0..=1.0,
-                        ),
-                        (
-                            "brush-opacity",
-                            &mut self.inspectors.brush.opacity,
-                            0.0..=1.0,
-                        ),
-                    ] {
-                        crate::inspectors::rows::float(
-                            ui,
-                            &crate::inspectors::labels::text(key),
-                            value,
-                            range,
-                            &mut responses,
-                        );
-                    }
                     for (mode, key) in [
                         (texelith_core::MaskMode::Replace, "replace"),
                         (texelith_core::MaskMode::Add, "add"),

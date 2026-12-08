@@ -10,6 +10,7 @@ pub(crate) mod studio;
 mod title_bar;
 #[cfg(test)]
 mod title_bar_tests;
+mod tool_bar;
 pub(crate) use layout::Workspace;
 pub(crate) use layout::bounded_panel_contents;
 pub use layout::{Card, Layout, center_slot, export_slot, inspector_slot, source_badge, thumbnail};
@@ -65,7 +66,10 @@ impl Controls {
         root: &mut egui::Ui,
         content: impl FnOnce(&mut egui::Ui) -> R,
     ) -> R {
-        let response = center_slot(root, content);
+        let response = center_slot(root, |ui| {
+            self.viewport_controls(ui);
+            content(ui)
+        });
         self.workspace.layout.center = Some(response.response.rect);
         response.inner
     }
@@ -179,7 +183,7 @@ pub fn exercise() -> Result<usize, String> {
             || !egui::Rect::from_min_size(egui::Pos2::ZERO, size)
                 .expand(0.5 / scale)
                 .contains_rect(export)
-            || layout.cards.len() != 7
+            || !(layout.cards.len() == MAPS.len() || layout.maps_toggle.is_some())
         {
             return Err(format!("panels do not fit at {size:?} / {scale}"));
         }

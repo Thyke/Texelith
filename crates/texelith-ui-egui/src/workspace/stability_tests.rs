@@ -191,23 +191,21 @@ fn inspector_defaults_and_single_row_bars_fit_near_the_scaling_boundary() {
             let toolbar = layout.viewport_toolbar.unwrap();
             let button = layout.mode_buttons[0].unwrap();
             assert!(
-                toolbar.height() <= button.height() + 0.5,
+                toolbar.contains_rect(button)
+                    && toolbar.height() <= button.height() + 2. * (crate::theme::XS + 1.) + 0.5,
                 "one toolbar row: {size:?}, tr={turkish}, {toolbar:?}"
             );
             assert!(
                 layout.center.unwrap().expand(0.5).contains_rect(toolbar),
                 "toolbar fits: {size:?}, tr={turkish}, {toolbar:?}"
             );
-            let bar = layout.view_bar.unwrap();
+            let bar = layout.environment_pill.unwrap();
             assert!(
-                bar.top() <= layout.compare.unwrap().top()
-                    && bar.bottom() >= layout.compare.unwrap().bottom(),
-                "A/B stays in the view bar"
+                bar.contains_rect(layout.compare.unwrap()),
+                "A/B stays in its pill"
             );
-            assert!(
-                bar.height() <= 44.,
-                "one view bar row: {size:?}, tr={turkish}, {bar:?}"
-            );
+            assert!(bar.height() <= 44., "one environment row: {bar:?}");
+            assert!(!bar.intersects(layout.view_bar.unwrap()));
             let pos = layout.inspector_toggle.unwrap().center();
             for pressed in [true, false] {
                 frame(&mut c, &ctx, size, pointer(pos, pressed));
@@ -355,8 +353,13 @@ fn review_controls_fit_at_native_150_percent_without_horizontal_scrolling() {
                     card.select
                 );
             }
-            let toolbar = before.viewport_toolbar.unwrap().expand(0.5);
-            for rect in [before.heatmap.unwrap(), before.heatmap_info.unwrap()] {
+            let toolbar = before.seams_pill.unwrap().expand(0.5);
+            for rect in before
+                .seamless
+                .into_iter()
+                .chain([before.heatmap])
+                .map(Option::unwrap)
+            {
                 assert!(
                     toolbar.contains_rect(rect),
                     "{size:?}, tr={turkish}: {rect:?} outside {toolbar:?}"
@@ -405,7 +408,7 @@ fn review_controls_fit_at_native_150_percent_without_horizontal_scrolling() {
                     .contains_rect(c.workspace_layout().open_export_folder.unwrap()),
                 "completion folder link remains visible even with advanced options open"
             );
-            let pos = before.heatmap.unwrap().center();
+            let pos = c.workspace_layout().heatmap.unwrap().center();
             for pressed in [true, false] {
                 frame(&mut c, &ctx, size, pointer(pos, pressed));
             }

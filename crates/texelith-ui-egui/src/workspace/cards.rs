@@ -64,6 +64,7 @@ impl Controls {
         export: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
         use crate::workspace::studio::{self, Icon};
+        self.tool_options_bar(root);
         egui::Panel::bottom("studio-status")
             .exact_size(30.)
             .show(root, |ui| {
@@ -121,16 +122,20 @@ impl Controls {
                     });
                 });
             });
-        if self.session.view_state().workspace == texelith_core::WorkspaceMode::Paint {
-            self.show_tool_rail(root);
-        }
         let width = root.ctx().content_rect().width();
+        // egui resolves clicks against the last presented widgets before this pass.
+        // Apply the toggle before reserving the panel and laying out the viewport.
+        if self
+            .workspace
+            .inspector_toggle_id
+            .and_then(|id| root.ctx().read_response(id))
+            .is_some_and(|button| button.clicked())
+        {
+            self.workspace.inspector_open = Some(!self.workspace.inspector_is_open(width));
+        }
         let inspector_open = self.workspace.inspector_is_open(width);
-        let panel_width = if inspector_open {
-            (width * 0.26).clamp(280., 400.)
-        } else {
-            42.
-        };
+        let expanded_width = (width * 0.26).clamp(280., 400.);
+        let panel_width = if inspector_open { expanded_width } else { 42. };
         if self.workspace.last_width != Some(width) {
             let id = root.scope_id().with("material_inspector");
             root.ctx().data_mut(|data| {
@@ -139,7 +144,7 @@ impl Controls {
                     egui::containers::panel::PanelState {
                         outer_rect: egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
-                            egui::vec2((width * 0.26).clamp(280., 400.), 1.),
+                            egui::vec2(expanded_width, 1.),
                         ),
                     },
                 )
@@ -158,55 +163,24 @@ impl Controls {
         .show(root, |ui| {
             workspace::bounded_panel_contents(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = theme::XS;
-                if !inspector_open {
-                    let toggle = studio::small_button(ui, Icon::Batch, &label("inspector"), false);
-                    self.workspace.layout.inspector_toggle = Some(toggle.rect);
-                    if toggle.clicked() {
-                        self.workspace.inspector_open = Some(true);
-                    }
-                    return;
-                }
-                let toggle = ui.small_button("\u{bb}").on_hover_text(label("inspector"));
+                let toggle = if inspector_open {
+                    ui.small_button("\u{bb}").on_hover_text(label("inspector"))
+                } else {
+                    studio::small_button(ui, Icon::Batch, &label("inspector"), false)
+                };
+                self.workspace.inspector_toggle_id = Some(toggle.id);
                 self.workspace.layout.inspector_toggle = Some(toggle.rect);
-                if toggle.clicked() {
-                    self.workspace.inspector_open = Some(false);
+                if inspector_open {
+                    theme::separator(ui);
+                    self.show_mode_panel(ui, inspector, export);
                 }
-                theme::separator(ui);
-                self.show_mode_panel(ui, inspector, export);
             });
         });
         if inspector_open {
             self.workspace.layout.inspector = Some(panel.response.rect);
         }
-        if self.workspace.maps_open.unwrap_or(true) {
-            let strip = egui::Panel::top("map-channel-strip")
-                .exact_size(58.)
-                .show(root, |ui| {
-                    egui::ScrollArea::horizontal()
-                        .id_salt("map-channel-scroll")
-                        .show(ui, |ui| {
-                            ui.horizontal_top(|ui| {
-                                ui.spacing_mut().item_spacing.x = theme::XS;
-                                ui.style_mut().override_font_id =
-                                    Some(egui::FontId::proportional(if width < 1200. {
-                                        theme::SMALL
-                                    } else {
-                                        theme::BODY
-                                    }));
-                                let toggle =
-                                    ui.add(egui::Button::new(label("map-channel")).frame(false));
-                                self.workspace.layout.maps_toggle = Some(toggle.rect);
-                                if toggle.clicked() {
-                                    self.workspace.maps_open = Some(false);
-                                }
-                                let snapshot = self.session.snapshot();
-                                for map in MAPS {
-                                    self.map_card(ui, snapshot.as_ref(), map);
-                                }
-                            });
-                        });
-                });
-            self.workspace.layout.maps = Some(strip.response.rect);
+        if self.session.view_state().workspace == texelith_core::WorkspaceMode::Paint {
+            self.show_tool_rail(root);
         }
     }
 
@@ -248,11 +222,23 @@ impl Controls {
         });
     }
 
+    pub(crate) fn map_choices(&mut self, ui: &mut egui::Ui, dropdown: bool) {
+        let snapshot = self.session.snapshot();
+        for map in MAPS {
+            if dropdown {
+                ui.horizontal(|ui| self.map_card(ui, snapshot.as_ref(), map, true));
+            } else {
+                self.map_card(ui, snapshot.as_ref(), map, false);
+            }
+        }
+    }
+
     fn map_card(
         &mut self,
         ui: &mut egui::Ui,
         snapshot: Option<&texelith_core::EvaluationSnapshot>,
         map: MapKind,
+        dropdown: bool,
     ) {
         let enabled = snapshot.is_some_and(|s| material_ui::supported(s, map));
         let selected =
@@ -265,68 +251,33 @@ impl Controls {
             .copied()
             .unwrap_or_default();
         let badge = snapshot.map_or("Procedural", |s| workspace::source_badge(s, map));
-        let mut frame = egui::Frame::group(ui.style()).inner_margin(theme::XS);
-        if selected {
-            frame.fill = theme::HOVER;
-        }
-        let mut thumb = egui::Rect::NOTHING;
-        let chip = frame.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                thumb = ui
-                    .allocate_exact_size(egui::vec2(32., 32.), egui::Sense::hover())
-                    .0;
-                if let Some(preview) = self.workspace.thumbnails.get_mut(&map) {
-                    let texture = preview.texture.get_or_insert_with(|| {
-                        ui.ctx().load_texture(
-                            format!("map-card-{map:?}"),
-                            preview.image.clone(),
-                            egui::TextureOptions::LINEAR,
-                        )
-                    });
-                    ui.painter().image(
-                        texture.id(),
-                        thumb,
-                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                        egui::Color32::WHITE,
-                    );
-                } else {
-                    ui.painter()
-                        .rect_filled(thumb, 3., crate::workspace::neutral_preview(map));
-                }
-                ui.add(
-                    egui::Label::new(if selected {
-                        egui::RichText::new(text(material_ui::map_label(map)))
-                            .font(theme::semibold(ui, theme::BODY))
-                    } else {
-                        egui::RichText::new(text(material_ui::map_label(map)))
-                    })
-                    .wrap_mode(egui::TextWrapMode::Extend)
-                    .selectable(false),
-                );
-            });
+        let name = match map {
+            MapKind::Roughness => label("map-rough"),
+            MapKind::Metallic => label("map-metal"),
+            _ => text(material_ui::map_label(map)),
+        };
+        let response = ui
+            .add_enabled_ui(enabled, |ui| theme::segment(ui, selected, name))
+            .inner;
+        response.clone().on_hover_ui(|ui| {
+            ui.label(text(material_ui::map_label(map)));
+            if let Some(preview) = self.workspace.thumbnails.get_mut(&map) {
+                let texture = preview.texture.get_or_insert_with(|| {
+                    ui.ctx().load_texture(
+                        format!("map-card-{map:?}"),
+                        preview.image.clone(),
+                        egui::TextureOptions::LINEAR,
+                    )
+                });
+                ui.image((texture.id(), texture.size_vec2()));
+            }
         });
-        let response = ui.interact(
-            chip.response.rect,
-            ui.scope_id().with(("map-chip", map)),
-            egui::Sense::click(),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, enabled, material_ui::map_label(map))
-        });
-        if response.has_focus() {
-            ui.painter().rect_stroke(
-                chip.response.rect,
-                theme::RADIUS,
-                egui::Stroke::new(1., theme::TEXT),
-                egui::StrokeKind::Inside,
-            );
-        }
         if response.clicked() && enabled {
             self.action(UiAction::Request(CommandRequest::SelectMap { map }));
         }
         let mut visibility = egui::Rect::NOTHING;
         let mut lock = egui::Rect::NOTHING;
-        response.context_menu(|ui| {
+        let options = |ui: &mut egui::Ui| {
             ui.add_enabled_ui(enabled, |ui| {
                 let mut visible = state.visible;
                 let r = ui
@@ -353,12 +304,21 @@ impl Controls {
             } else {
                 "procedural"
             }));
-        });
+        };
+        if dropdown {
+            ui.menu_button("…", options)
+                .response
+                .on_hover_text(label("properties"));
+            if response.clicked() {
+                ui.close();
+            }
+        } else {
+            response.context_menu(options);
+        }
         self.workspace.layout.cards.insert(
             map,
             Card {
-                select: chip.response.rect,
-                thumbnail: thumb,
+                select: response.rect,
                 visibility,
                 lock,
                 badge,

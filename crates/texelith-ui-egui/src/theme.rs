@@ -23,8 +23,16 @@ pub(crate) const SM: f32 = 8.;
 pub(crate) const MD: f32 = 12.;
 pub(crate) const LG: f32 = 16.;
 pub(crate) const XL: f32 = 24.;
+pub(crate) const ENVIRONMENT_NAME_WIDTH: f32 = 5. * XL;
 pub(crate) const RADIUS: u8 = 6;
 const PILL_RADIUS: u8 = 10;
+const PILL_OPACITY: f32 = 0.85;
+const PILL_SHADOW: egui::epaint::Shadow = egui::epaint::Shadow {
+    offset: [0, 2],
+    blur: 8,
+    spread: 0,
+    color: Color32::from_black_alpha(65),
+};
 pub(crate) const BODY: f32 = MD;
 pub(crate) const SMALL: f32 = 11.;
 pub(crate) const TITLE: f32 = 13.;
@@ -127,11 +135,6 @@ pub(crate) fn apply(ctx: &Context) {
     });
 }
 
-pub(crate) fn panel_header(ui: &Ui, label: String) -> egui::CollapsingHeader {
-    // Keep the original label's persisted open state across the typography change.
-    panel_title(ui, section_caps(&label)).id_salt(label.as_str())
-}
-
 fn section_caps(label: &str) -> String {
     if crate::material_ui::labels::is_turkish() {
         label.replace('i', "İ").to_uppercase()
@@ -210,10 +213,11 @@ pub(crate) fn primary_button(
 /// Floating viewport controls use the same panel finish with a larger corner radius.
 pub(crate) fn pill_frame() -> Frame {
     Frame::new()
-        .fill(PANEL)
+        .fill(RAISED.gamma_multiply(PILL_OPACITY))
         .stroke(Stroke::new(1., SEPARATOR))
         .corner_radius(PILL_RADIUS)
-        .inner_margin(SM)
+        .shadow(PILL_SHADOW)
+        .inner_margin(XS)
 }
 
 pub(crate) fn separator(ui: &mut Ui) {

@@ -12,6 +12,9 @@ pub(super) enum ExportField {
 }
 
 impl Controls {
+    pub(crate) fn export_preset_label(&self) -> String {
+        preset_name(&self.export_options.preset)
+    }
     pub fn export_options(&self) -> &ExportOptions {
         &self.export_options
     }
@@ -224,7 +227,7 @@ impl Controls {
                 ui.label(label("engine-preset"));
                 egui::ComboBox::from_id_salt("export-preset")
                     .width((ui.available_width() - 8.).max(100.))
-                    .selected_text(preset_name(&self.export_options.preset))
+                    .selected_text(self.export_preset_label())
                     .show_ui(ui, |ui| {
                         for preset in BuiltinExportPresets.presets() {
                             ui.selectable_value(

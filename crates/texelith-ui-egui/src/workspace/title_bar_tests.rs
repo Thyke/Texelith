@@ -5,6 +5,8 @@ use texelith_core::{CommandId, MapKind, NormalConvention, ViewMode};
 
 #[path = "mode_tests.rs"]
 mod mode_tests;
+#[path = "tool_bar_tests.rs"]
+mod tool_bar_tests;
 
 struct Studio {
     controls: Controls,

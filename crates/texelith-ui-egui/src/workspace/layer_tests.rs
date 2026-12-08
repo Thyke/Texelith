@@ -152,6 +152,7 @@ fn brush_paints_selected_channels_live_and_commits_once() {
     assert_eq!(layer_stack(&c.session.snapshot().unwrap().graph), [node]);
     let before = c.session.history().undo_entries;
     let revision = c.render_revision;
+    c.inspectors.paint.roughness_on = true;
     c.inspectors.paint.roughness = 0.72;
     c.paint_at([0.2, 0.3], PaintPhase::Begin);
     assert!(c.render_revision > revision);
@@ -362,6 +363,8 @@ fn eraser_hides_channel_rows_and_keeps_brush_settings() {
             c.set_paint_tool(Some(PaintTool::Eraser));
         }
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            c.workspace.layout = Default::default();
+            c.tool_options_bar(ui);
             assert!(c.show_layers(ui));
         });
         output.textures_delta.clear();
@@ -372,9 +375,12 @@ fn eraser_hides_channel_rows_and_keeps_brush_settings() {
                 .iter()
                 .any(|s| text_position(&s.shape, &label).is_some())
         };
-        assert_eq!(drawn("paint-channels"), !erasing);
+        assert_eq!(
+            c.workspace.layout.channel_toggles.len(),
+            if erasing { 0 } else { 4 }
+        );
         assert_eq!(drawn("paint-color"), !erasing);
-        for key in ["brush-size-px", "brush-hardness", "opacity"] {
+        for key in ["brush-size", "brush-hardness", "opacity"] {
             assert!(drawn(key));
         }
     }

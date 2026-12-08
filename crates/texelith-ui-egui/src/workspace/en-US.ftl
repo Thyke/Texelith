@@ -133,3 +133,7 @@ erasing-status = Erasing: { $layer }
 no-paint-channels = No channels
 choose-paint-channel = Select at least one paint channel.
 export-settings = Export settings
+brush-size = Size
+brush-shortcut-hint = [ ] size · Shift+[ ] hardness
+map-rough = Rough
+map-metal = Metal

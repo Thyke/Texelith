@@ -60,28 +60,6 @@ pub(crate) fn float_range(
     });
 }
 
-/// Paint channel values share the inspector editor with a toggle in its label column.
-pub(crate) fn channel_float(ui: &mut egui::Ui, label: &str, enabled: &mut bool, value: &mut f32) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme::XS;
-        let width = ui.available_width();
-        let label_width = (width * 0.38).min(112.);
-        let name = egui::RichText::new(label);
-        let name = if *enabled { name } else { name.weak() };
-        ui.add_sized([label_width, theme::XL], egui::Checkbox::new(enabled, name));
-        ui.add_enabled_ui(*enabled, |ui| {
-            float_fields(
-                ui,
-                (width - label_width - 56. - 2. * theme::XS).max(20.),
-                value,
-                0.0..=1.0,
-                0.0..=1.0,
-                &mut Vec::new(),
-            );
-        });
-    });
-}
-
 fn float_fields(
     ui: &mut egui::Ui,
     width: f32,

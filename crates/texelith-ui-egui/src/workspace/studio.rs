@@ -1,6 +1,6 @@
 //! Original Texelith line icons, distributed under the workspace MIT license.
 //! Geometry uses stack arrays; no font, image decoding or per-frame icon allocation.
-use egui::{Color32, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Response, Sense, Stroke, Ui, Vec2, vec2};
 
 use crate::theme as tokens;
 
@@ -55,59 +55,34 @@ pub(crate) enum Icon {
     Clone,
     Eraser,
     Decal,
-}
-
-pub(crate) fn button(
-    ui: &mut Ui,
-    icon: Icon,
-    label: &str,
-    show_label: bool,
-    active: bool,
-) -> Response {
-    sized_button(ui, icon, label, show_label, active, ButtonSize::Normal)
+    Seamless,
+    FixSeams,
+    MatchEdges,
+    Heatmap,
+    View,
+    Chevron,
 }
 
 pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool) -> Response {
-    sized_button(ui, icon, label, false, active, ButtonSize::Small)
+    sized_button(ui, icon, label, active, ButtonSize::Small)
 }
 
 pub(crate) fn tool_button(ui: &mut Ui, icon: Icon, label: &str, active: bool) -> Response {
-    sized_button(ui, icon, label, false, active, ButtonSize::Tool)
+    sized_button(ui, icon, label, active, ButtonSize::Tool)
 }
 
 #[derive(Clone, Copy)]
 enum ButtonSize {
     Small,
-    Normal,
     Tool,
 }
 
-fn sized_button(
-    ui: &mut Ui,
-    icon: Icon,
-    label: &str,
-    show_label: bool,
-    active: bool,
-    kind: ButtonSize,
-) -> Response {
+fn sized_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, kind: ButtonSize) -> Response {
     let size = match kind {
         ButtonSize::Small => 22.,
-        ButtonSize::Normal => 30.,
         ButtonSize::Tool => 44.,
     };
-    let galley = show_label.then(|| {
-        ui.painter().layout_no_wrap(
-            label.to_owned(),
-            if active {
-                tokens::semibold(ui, tokens::BODY)
-            } else {
-                egui::FontId::proportional(tokens::BODY)
-            },
-            ui.visuals().text_color(),
-        )
-    });
-    let width = size + galley.as_ref().map_or(0.0, |g| g.size().x + tokens::XS);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, size), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let visuals = ui.style().interact(&response);
     let rail = matches!(kind, ButtonSize::Tool);
@@ -155,13 +130,6 @@ fn sized_button(
         ui.painter().line_segment(
             [center + vec2(-half, half), center + vec2(half, -half)],
             Stroke::new(tokens::ICON_STROKE, color),
-        );
-    }
-    if let Some(galley) = galley {
-        ui.painter().galley(
-            pos2(rect.left() + size, rect.center().y - galley.size().y / 2.),
-            galley,
-            color,
         );
     }
     response
@@ -248,6 +216,36 @@ pub(crate) fn paint_icon(ui: &Ui, icon: Icon, center: egui::Pos2, size: f32, col
                 line([2., 2.], [2., 7.]);
                 line([2., 2.], [7., 2.]);
             }
+        }
+        Icon::Chevron => {
+            line([4., 6.], [8., 10.]);
+            line([8., 10.], [12., 6.]);
+        }
+        Icon::View => {
+            box_at([1., 2.], [15., 14.]);
+            line([8., 2.], [8., 14.]);
+        }
+        Icon::Seamless => {
+            line([2., 5.], [14., 5.]);
+            line([11., 2.], [14., 5.]);
+            line([2., 11.], [14., 11.]);
+            line([2., 11.], [5., 14.]);
+        }
+        Icon::FixSeams => {
+            line([8., 1.], [8., 15.]);
+            for y in [4., 8., 12.] {
+                line([4., y + 1.], [12., y - 1.]);
+            }
+        }
+        Icon::MatchEdges => {
+            box_at([1., 3.], [6., 13.]);
+            box_at([10., 3.], [15., 13.]);
+            line([6., 8.], [10., 8.]);
+        }
+        Icon::Heatmap => {
+            box_at([1., 1.], [15., 15.]);
+            curve([[2., 11.], [7., 11.], [9., 4.], [14., 4.]]);
+            curve([[2., 14.], [9., 14.], [10., 8.], [14., 8.]]);
         }
         Icon::Eye => {
             for y in [0., 16.] {
@@ -530,7 +528,11 @@ mod tests {
                         }
                     }
                     if let Some(maps) = layout.maps {
-                        assert_eq!(layout.cards.len(), 7);
+                        if let Some(dropdown) = layout.maps_toggle {
+                            assert!(maps.contains_rect(dropdown));
+                        } else {
+                            assert_eq!(layout.cards.len(), 7);
+                        }
                         for card in layout.cards.values() {
                             assert!(
                                 card.select.top() >= maps.top()
@@ -538,7 +540,7 @@ mod tests {
                                 "{size:?} state {state}: {:?} in {maps:?}",
                                 layout.cards
                             );
-                            assert!(card.select.contains_rect(card.thumbnail));
+                            assert!(maps.contains_rect(card.select));
                         }
                     }
                 }
@@ -615,14 +617,11 @@ mod tests {
                 let maps = c.workspace.layout.maps.unwrap();
                 assert_eq!(c.workspace.layout.cards.len(), 7);
                 for card in c.workspace.layout.cards.values() {
-                    for rect in [card.thumbnail, card.select] {
-                        assert!(
-                            rect.top() >= maps.top() && rect.bottom() <= maps.bottom(),
-                            "all seven cards must fit: {rect:?} in {maps:?}, cards {:?}",
-                            c.workspace.layout.cards
-                        );
-                    }
-                    assert!(card.select.contains_rect(card.thumbnail));
+                    assert!(
+                        maps.contains_rect(card.select),
+                        "{map:?}: {:?} outside {maps:?}",
+                        card.select
+                    );
                 }
                 assert!(
                     !c.inspectors.parameter_rects.is_empty(),

@@ -37,34 +37,51 @@ fn settle(h: &mut Harness, c: &mut Controls) {
 }
 
 fn cards_are_drawn(c: &mut Controls, ctx: &egui::Context) {
-    let mut output = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1440., 1000.),
-            )),
-            ..Default::default()
-        },
-        |ui| {
-            c.show(ui);
-        },
-    );
-    output.textures_delta.clear();
-    fn uses(shape: &egui::Shape, texture: egui::TextureId) -> bool {
-        match shape {
-            egui::Shape::Mesh(mesh) => mesh.texture_id == texture,
-            egui::Shape::Vec(shapes) => shapes.iter().any(|s| uses(s, texture)),
-            _ => false,
-        }
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        style.interaction.show_tooltips_only_when_still = false;
+        style.interaction.tooltip_delay = 0.;
+        style.interaction.tooltip_grace_time = 0.;
+    });
+    fn frame(c: &mut Controls, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::FullOutput {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1440., 1000.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                c.show(ui);
+                c.show_workspace_center(ui, |_| {});
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+    for _ in 0..4 {
+        frame(c, ctx, vec![]);
     }
     for map in MAPS {
+        let pos = c.workspace.layout.cards[&map].select.center();
+        frame(c, ctx, vec![egui::Event::PointerMoved(pos)]);
+        for _ in 0..4 {
+            frame(c, ctx, vec![]);
+        }
+        let output = frame(c, ctx, vec![]);
         let texture = c.workspace.thumbnails[&map]
             .texture
             .as_ref()
             .expect("card texture")
             .id();
+        let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
         assert!(
-            output.shapes.iter().any(|s| uses(&s.shape, texture)),
+            primitives.iter().any(|clipped| {
+                matches!(&clipped.primitive, egui::epaint::Primitive::Mesh(mesh)
+                if mesh.texture_id == texture && !mesh.is_empty()
+                    && clipped.clip_rect.intersect(mesh.calc_bounds()).is_positive())
+            }),
             "{map:?} card blank"
         );
     }

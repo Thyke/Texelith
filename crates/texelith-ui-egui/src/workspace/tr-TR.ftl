@@ -133,3 +133,7 @@ erasing-status = Siliniyor: { $layer }
 no-paint-channels = Kanal seçilmedi
 choose-paint-channel = En az bir boyama kanalı seçin.
 export-settings = Dışa aktarma ayarları
+brush-size = Boyut
+brush-shortcut-hint = [ ] boyut · Shift+[ ] sertlik
+map-rough = Pürüz
+map-metal = Metal
