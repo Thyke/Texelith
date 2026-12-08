@@ -163,11 +163,44 @@ fn color() -> PaintValues {
     }
 }
 
+#[test]
+fn legacy_paint_strokes_keep_their_serialization_and_digest() {
+    let legacy = serde_json::json!([{
+        "stroke": {
+            "id": 7,
+            "brush": {"radius": 0.125, "hardness": 0.5, "opacity": 1.0, "mode": "Replace"},
+            "points": [{"uv": [0.25, 0.75], "pressure": 1.0}]
+        },
+        "paint": {"color": null, "height": null, "roughness": 0.5, "metallic": null}
+    }]);
+    let strokes: Vec<PaintStroke> = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(!strokes[0].erase);
+    assert_eq!(serde_json::to_value(&strokes).unwrap(), legacy);
+    assert_eq!(
+        blake3::Hash::from_bytes(paint_stroke_digest(&strokes).unwrap())
+            .to_hex()
+            .as_str(),
+        "3abaf0915d9b8dc3633f418157398d1cbf0edac3c05205230ba000a54a64dfc5"
+    );
+}
+
 fn begin(node: NodeId, id: u64, paint: PaintValues) -> CommandRequest {
     CommandRequest::BeginPaintStroke {
         node,
         stroke_id: StrokeId(id),
         paint,
+        erase: false,
+        brush: brush(),
+        sample: sample(0.25),
+    }
+}
+
+fn erase(node: NodeId, id: u64, paint: PaintValues) -> CommandRequest {
+    CommandRequest::BeginPaintStroke {
+        node,
+        stroke_id: StrokeId(id),
+        paint,
+        erase: true,
         brush: brush(),
         sample: sample(0.25),
     }
@@ -324,6 +357,102 @@ fn stroke_preview_commit_cancel_and_history() {
     .unwrap();
     assert_eq!(graph(&s), painted);
     assert_eq!(s.history().undo_entries, entries + 1);
+}
+
+#[test]
+fn erasing_changes_only_painted_keys_and_undo_restores_the_layer() {
+    let mut s = session(64, InputInterpretation::SrgbPhoto);
+    let base = keys(&graph(&s));
+    let node = add(&mut s);
+    s.dispatch(erase(node, 1, PaintValues::default())).unwrap();
+    commit(&mut s, 1);
+    assert_eq!(keys(&graph(&s)), base);
+    s.dispatch(CommandRequest::Undo).unwrap();
+
+    let paint = PaintValues {
+        roughness: Some(0.5),
+        ..color()
+    };
+    s.dispatch(begin(node, 2, paint)).unwrap();
+    commit(&mut s, 2);
+    let painted = graph(&s);
+    let painted_keys = keys(&painted);
+    s.dispatch(erase(node, 3, PaintValues::default())).unwrap();
+    commit(&mut s, 3);
+    let erased = graph(&s);
+    let erased_keys = keys(&erased);
+    for (map, key) in &painted_keys {
+        assert_eq!(
+            *key != erased_keys[map],
+            matches!(map, MapKind::Albedo | MapKind::Roughness),
+            "{map:?}"
+        );
+    }
+
+    let mut reversed = MaterialGraphDto::from(erased.clone());
+    let layer = reversed.graph.iter_mut().find(|n| n.id == node).unwrap();
+    let MaterialNodeParams::PaintLayer {
+        strokes,
+        stroke_digest,
+        ..
+    } = &mut layer.params
+    else {
+        panic!("expected a paint layer");
+    };
+    assert!(strokes[1].erase);
+    assert_eq!(strokes[1].paint, PaintValues::default());
+    strokes.reverse();
+    *stroke_digest = paint_stroke_digest(strokes).unwrap();
+    let reversed_keys = keys(&Graph::try_from(reversed).unwrap());
+    for map in [MapKind::Albedo, MapKind::Roughness] {
+        assert_ne!(erased_keys[&map], reversed_keys[&map]);
+    }
+
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), painted);
+    assert_eq!(keys(&graph(&s)), painted_keys);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), erased);
+}
+
+#[test]
+fn erase_rejects_paint_values_and_checks_only_the_layers_painted_maps() {
+    let mut s = session(64, InputInterpretation::SrgbPhoto);
+    let node = add(&mut s);
+    let before = s.snapshot();
+    let history = s.history();
+    assert_eq!(
+        s.dispatch(erase(node, 1, color())).unwrap_err(),
+        CommandError::Core(CoreError::InvalidMaterial(
+            "erase strokes cannot contain paint values"
+        ))
+    );
+    assert_eq!(s.snapshot(), before);
+    assert_eq!(s.history(), history);
+
+    s.dispatch(begin(node, 1, color())).unwrap();
+    commit(&mut s, 1);
+    s.dispatch(CommandRequest::SetLocked {
+        map: MapKind::Roughness,
+        locked: true,
+    })
+    .unwrap();
+    s.dispatch(erase(node, 2, PaintValues::default())).unwrap();
+    commit(&mut s, 2);
+    s.dispatch(CommandRequest::SetLocked {
+        map: MapKind::Albedo,
+        locked: true,
+    })
+    .unwrap();
+    let before = s.snapshot();
+    let history = s.history();
+    assert_eq!(
+        s.dispatch(erase(node, 3, PaintValues::default()))
+            .unwrap_err(),
+        CommandError::Core(CoreError::InvalidMaterial("map is locked"))
+    );
+    assert_eq!(s.snapshot(), before);
+    assert_eq!(s.history(), history);
 }
 
 #[test]
@@ -537,6 +666,7 @@ fn graph_wide_vector_budgets_are_separate() {
                     height: Some(0.5),
                     ..Default::default()
                 },
+                erase: false,
             });
             *stroke_digest = paint_stroke_digest(strokes).unwrap();
         }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::inspectors::PaintTool;
 use crate::workspace::{self, Card, labels::text as label};
 
 // Keep the measured 350-point Export section when the inspector can also show 260 points of content.
@@ -103,37 +104,37 @@ impl Controls {
                     (Icon::Eraser, "tool-eraser"),
                     (Icon::Decal, "tool-decal"),
                 ] {
-                    let brush = matches!(icon, Icon::Brush);
-                    let can_paint = brush
-                        && (self.inspectors.painting
-                            || self.session.view_state().selected_layer.is_some()
-                            || self.session.snapshot().is_some_and(|s| {
-                                s.graph
-                                    .material_outputs()
-                                    .is_some_and(|maps| maps.contains_key(&MapKind::Mask))
-                            }));
-                    ui.add_enabled_ui(can_paint, |ui| {
-                        let response = egui::Frame::new().inner_margin(6.).show(ui, |ui| {
+                    let tool = match icon {
+                        Icon::Brush => Some(PaintTool::Brush),
+                        Icon::Eraser => Some(PaintTool::Eraser),
+                        _ => None,
+                    };
+                    let active = self.active_paint_tool();
+                    let enabled = tool.is_some_and(|tool| self.paint_tool_enabled(tool));
+                    ui.add_enabled_ui(enabled, |ui| {
+                        egui::Frame::new().inner_margin(6.).show(ui, |ui| {
                             ui.set_min_size(egui::vec2(54., 65.));
                             ui.vertical_centered(|ui| {
-                                if studio::tool_button(
+                                let response = studio::tool_button(
                                     ui,
                                     icon,
                                     &label(key),
-                                    brush && self.inspectors.painting,
-                                )
-                                .clicked()
+                                    tool.is_some() && tool == active,
+                                );
+                                let response = match tool {
+                                    Some(PaintTool::Eraser) => response
+                                        .on_disabled_hover_text(label("eraser-needs-paint-layer")),
+                                    None => response.on_disabled_hover_text(label("faz2-tooltip")),
+                                    Some(PaintTool::Brush) => response,
+                                };
+                                if response.clicked()
+                                    && let Some(tool) = tool
                                 {
-                                    self.set_brush_enabled(!self.inspectors.painting);
+                                    self.set_paint_tool((active != Some(tool)).then_some(tool));
                                 }
                                 ui.small(label(key));
                             });
                         });
-                        if !brush {
-                            response
-                                .response
-                                .on_disabled_hover_text(label("faz2-tooltip"));
-                        }
                     });
                     ui.separator();
                 }

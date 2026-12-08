@@ -65,8 +65,14 @@ impl PaintSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PaintTool {
+    Brush,
+    Eraser,
+}
+
 pub(crate) struct InspectorState {
-    pub painting: bool,
+    pub paint_tool: Option<PaintTool>,
     pub brush: Brush,
     pub paint: PaintSettings,
     pub next_stroke: u64,
@@ -83,7 +89,7 @@ pub(crate) struct InspectorState {
 impl Default for InspectorState {
     fn default() -> Self {
         Self {
-            painting: false,
+            paint_tool: None,
             paint: PaintSettings::default(),
             brush: Brush {
                 radius: 0.04,

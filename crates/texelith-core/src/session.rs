@@ -106,7 +106,13 @@ struct StrokeGesture {
     index: usize,
     before_digest: [u8; 32],
     builder: StrokeBuilder,
-    paint: Option<PaintValues>,
+    paint: Option<StrokePaint>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct StrokePaint {
+    values: PaintValues,
+    erase: bool,
 }
 
 #[derive(Debug)]
@@ -493,8 +499,18 @@ impl Session {
                 stroke_id,
                 brush,
                 paint,
+                erase,
                 sample,
-            } => self.begin_stroke(node, stroke_id, brush, sample, Some(paint))?,
+            } => self.begin_stroke(
+                node,
+                stroke_id,
+                brush,
+                sample,
+                Some(StrokePaint {
+                    values: paint,
+                    erase,
+                }),
+            )?,
             CommandRequest::BeginStroke {
                 node,
                 stroke_id,
@@ -1128,7 +1144,7 @@ impl Session {
         id: StrokeId,
         brush: Brush,
         sample: BrushSample,
-        paint: Option<PaintValues>,
+        paint: Option<StrokePaint>,
     ) -> Result<bool, CommandError> {
         if self.gesture.is_some() || self.stroke.is_some() {
             return Err(CommandError::GestureAlreadyActive);
@@ -1144,11 +1160,16 @@ impl Session {
                     stroke_digest,
                     ..
                 },
-                Some(values),
+                Some(StrokePaint { values, erase }),
             ) => {
-                values.validate()?;
+                values.validate_for_stroke(erase)?;
                 for port in crate::layers::CHANNELS {
-                    if values.channel(port).is_some() && self.map_view(port.map_kind())?.locked {
+                    let affects_port = if erase {
+                        strokes.iter().any(|s| s.paint.channel(port).is_some())
+                    } else {
+                        values.channel(port).is_some()
+                    };
+                    if affects_port && self.map_view(port.map_kind())?.locked {
                         return Err(CoreError::InvalidMaterial("map is locked").into());
                     }
                 }
@@ -1273,7 +1294,10 @@ impl Session {
                 diff.node,
                 diff.index,
                 &diff.stroke.stroke,
-                Some(diff.stroke.paint),
+                Some(StrokePaint {
+                    values: diff.stroke.paint,
+                    erase: diff.stroke.erase,
+                }),
                 if redo {
                     StrokeEdit::Insert
                 } else {
@@ -1318,7 +1342,7 @@ impl Session {
         node: NodeId,
         index: usize,
         stroke: &BrushStroke,
-        paint: Option<PaintValues>,
+        paint: Option<StrokePaint>,
         edit: StrokeEdit,
         expected_digest: Option<[u8; 32]>,
     ) -> Result<bool, CommandError> {
@@ -1335,7 +1359,7 @@ impl Session {
                     stroke_digest,
                     ..
                 },
-                Some(values),
+                Some(StrokePaint { values, erase }),
             ) => {
                 if matches!(edit, StrokeEdit::Replace) && strokes[index].stroke == *stroke {
                     return Ok(false);
@@ -1343,6 +1367,7 @@ impl Session {
                 edit.apply(strokes, index, || PaintStroke {
                     stroke: stroke.clone(),
                     paint: values,
+                    erase,
                 });
                 *stroke_digest = crate::paint_stroke_digest(strokes)?;
                 (*stroke_digest, crate::MAX_PAINT_LAYER_POINTS)

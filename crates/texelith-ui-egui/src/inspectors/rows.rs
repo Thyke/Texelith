@@ -117,9 +117,26 @@ pub(crate) fn uint(
     range: RangeInclusive<u32>,
     responses: &mut Vec<egui::Response>,
 ) {
+    uint_with_slider(ui, label, value, range, false, responses);
+}
+
+pub(crate) fn uint_with_slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut u32,
+    range: RangeInclusive<u32>,
+    logarithmic: bool,
+    responses: &mut Vec<egui::Response>,
+) {
     row(ui, label, |ui, width| {
         ui.spacing_mut().slider_width = width;
-        responses.push(ui.add(egui::Slider::new(value, range.clone()).show_value(false)));
+        responses.push(
+            ui.add(
+                egui::Slider::new(value, range.clone())
+                    .show_value(false)
+                    .logarithmic(logarithmic),
+            ),
+        );
         responses.push(numeric(
             ui,
             egui::DragValue::new(value).range(range).fixed_decimals(0),

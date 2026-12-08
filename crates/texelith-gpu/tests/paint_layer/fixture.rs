@@ -159,32 +159,47 @@ pub fn color(id: u64, uv: [f32; 2], rgb: [f32; 3]) -> PaintStroke {
             color: Some(rgb),
             ..Default::default()
         },
+        erase: false,
     }
 }
 
 pub fn reference(extent: Extent, strokes: &[PaintStroke], opacity: f32) -> Vec<[f64; 4]> {
-    reference_over(extent, strokes, opacity, |_| [1.0, 0.0, 1.0, 1.0])
+    reference_over(extent, strokes, opacity, MapKind::Albedo, |_| {
+        [1.0, 0.0, 1.0, 1.0]
+    })
 }
 
 pub fn reference_over(
     extent: Extent,
     strokes: &[PaintStroke],
     opacity: f32,
+    map: MapKind,
     base: impl Fn(usize) -> [f64; 4],
 ) -> Vec<[f64; 4]> {
     let mut accumulation = vec![[0.0; 4]; (extent.width * extent.height) as usize];
     for stroke in strokes {
-        let Some(rgb) = stroke.paint.color else {
-            continue;
+        let values = match map {
+            MapKind::Albedo => stroke.paint.color,
+            MapKind::Roughness => stroke.paint.roughness.map(|value| [value, 0.0, 0.0]),
+            _ => panic!("unsupported reference map"),
         };
+        if !stroke.erase && values.is_none() {
+            continue;
+        }
         let mut brush = stroke.stroke.clone();
         brush.brush.mode = MaskMode::Replace;
         let alphas = mask_reference::raster(extent, &[brush], Boundary::Repeat);
         for (pa, a) in accumulation.iter_mut().zip(alphas) {
-            for c in 0..3 {
-                pa[c] = pa[c] * (1.0 - a) + f64::from(rgb[c]) * a;
+            if let Some(rgb) = values {
+                for c in 0..3 {
+                    pa[c] = pa[c] * (1.0 - a) + f64::from(rgb[c]) * a;
+                }
+                pa[3] += (1.0 - pa[3]) * a;
+            } else {
+                for component in pa {
+                    *component *= 1.0 - a;
+                }
             }
-            pa[3] += (1.0 - pa[3]) * a;
         }
     }
     for (i, pa) in accumulation.iter_mut().enumerate() {

@@ -16,6 +16,10 @@ fn accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
     var previous = vec4<f32>(0.0);
     if u.flags.x != 0u { previous = textureLoad(input, id.xy, 0); }
     let a = stroke[id.y * u.dimensions.x + id.x].x;
+    if u.flags.y != 0u {
+        textureStore(output, id.xy, quantizeToF16(previous * (1.0 - a)));
+        return;
+    }
     let p = previous.rgb * (1.0 - a) + u.parameters.rgb * a;
     let alpha = previous.a + a * (1.0 - previous.a);
     textureStore(output, id.xy, quantizeToF16(vec4<f32>(p, alpha)));

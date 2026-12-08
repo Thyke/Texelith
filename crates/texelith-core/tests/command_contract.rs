@@ -49,6 +49,7 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
                     height: Some(0.5),
                     ..Default::default()
                 },
+                erase: false,
                 sample: BrushSample {
                     uv: [0.2; 2],
                     pressure: 1.0,
@@ -360,6 +361,38 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
         assert!(!matching[0].label.is_empty());
         let value = serde_json::to_value(&request).unwrap();
         assert_eq!(value["id"], stable_id);
+        if let CommandRequest::BeginPaintStroke {
+            node,
+            stroke_id,
+            brush,
+            sample,
+            ..
+        } = &request
+        {
+            let mut legacy = value.clone();
+            assert_eq!(
+                legacy["payload"].as_object_mut().unwrap().remove("erase"),
+                Some(false.into())
+            );
+            assert_eq!(
+                serde_json::from_value::<CommandRequest>(legacy).unwrap(),
+                request
+            );
+            let erase = CommandRequest::BeginPaintStroke {
+                node: *node,
+                stroke_id: *stroke_id,
+                brush: *brush,
+                paint: Default::default(),
+                erase: true,
+                sample: *sample,
+            };
+            let encoded = serde_json::to_value(&erase).unwrap();
+            assert_eq!(encoded["payload"]["erase"], true);
+            assert_eq!(
+                serde_json::from_value::<CommandRequest>(encoded).unwrap(),
+                erase
+            );
+        }
         assert_eq!(
             serde_json::from_value::<CommandRequest>(value).unwrap(),
             request

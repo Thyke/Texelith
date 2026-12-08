@@ -64,9 +64,10 @@ fn replay(strokes: &[PaintStroke], port: OutputPort) -> Cow<'_, [PaintStroke]> {
             .iter()
             .filter_map(|s| {
                 let paint = project(s.paint);
-                (paint != PaintValues::default()).then(|| PaintStroke {
+                (s.erase || paint != PaintValues::default()).then(|| PaintStroke {
                     stroke: s.stroke.clone(),
                     paint,
+                    erase: s.erase,
                 })
             })
             .collect(),
@@ -93,6 +94,7 @@ pub(super) fn scratch(
     // The planner already charges the final output throughout both phases.
     let pixels = u64::from(extent.width) * u64::from(extent.height);
     let mut peak = 0;
+    let erases = strokes.iter().filter(|s| s.erase).take(2).count();
     for edge in &node.inputs {
         let port = edge.source.port;
         let count = strokes
@@ -104,7 +106,7 @@ pub(super) fn scratch(
             continue;
         }
         let output_bpp = if port == OutputPort::Albedo { 8 } else { 4 };
-        let accum_bpp = 8 * count as u64;
+        let accum_bpp = 8 * (count + erases).min(2) as u64;
         // Raster: prior and next RGBA16 accumulations, mask's two f32 lanes,
         // uploads and staging, one dummy texel, blend uniform and staging.
         let raster = pixels
@@ -198,9 +200,12 @@ fn accumulate(
         let input = previous.as_ref().unwrap_or(base);
         let mut params = NodeUniform::new(extent, extent);
         params.flags[0] = u32::from(previous.is_some());
-        params.parameters[..3].copy_from_slice(
-            &channel(stroke.paint, context.output.port).expect("selected channel"),
-        );
+        params.flags[1] = u32::from(stroke.erase);
+        if !stroke.erase {
+            params.parameters[..3].copy_from_slice(
+                &channel(stroke.paint, context.output.port).expect("selected channel"),
+            );
+        }
         let mut encoder = runtime.device.create_command_encoder(&Default::default());
         let kernels = runtime
             .nodes
@@ -264,6 +269,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         *boundary == Boundary::Repeat,
     );
     let strokes = replay(strokes, port);
+    debug_assert!(strokes.iter().any(|s| !s.erase), "unaliased paint channel");
     let digest = paint_stroke_digest(&strokes)?;
     let cached = runtime.nodes.paint_layer.checkpoints.get(&slot);
     let full = if let Some(hit) = cached.filter(|c| c.full_digest == digest) {

@@ -237,6 +237,11 @@ impl Controls {
                     }
                     self.message.clear();
                     self.adapter.sync(&self.session);
+                    if self.inspectors.paint_tool == Some(crate::inspectors::PaintTool::Eraser)
+                        && self.session.view_state().selected_layer.is_none()
+                    {
+                        self.inspectors.paint_tool = None;
+                    }
                     if render {
                         self.render_revision = self
                             .render_revision
@@ -367,7 +372,7 @@ impl Controls {
         }
         self.workspace.clear_thumbnails();
         self.inspectors.cancel_transients();
-        self.inspectors.painting = false;
+        self.inspectors.paint_tool = None;
         self.adapter.sync(&self.session);
         // Decode can finish while a pointer still owns an old-document slider.
         // Keep that pointer from creating fresh edits in the replacement history.

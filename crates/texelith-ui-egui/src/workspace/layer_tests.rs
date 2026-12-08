@@ -1,5 +1,9 @@
 use super::{layers, studio};
-use crate::{command_adapter::UiAction, controls::Controls, inspectors::PaintPhase};
+use crate::{
+    command_adapter::UiAction,
+    controls::Controls,
+    inspectors::{PaintPhase, PaintTool},
+};
 use texelith_core::*;
 
 fn material() -> Controls {
@@ -26,7 +30,7 @@ fn material() -> Controls {
 fn add(c: &mut Controls) -> NodeId {
     c.add_paint_layer();
     assert!(c.message.is_empty(), "{}", c.message);
-    assert!(c.inspectors.painting);
+    assert_eq!(c.active_paint_tool(), Some(PaintTool::Brush));
     c.session.view_state().selected_layer.unwrap()
 }
 
@@ -115,6 +119,93 @@ fn empty_selection_of_channels_and_locked_maps_report_errors() {
     c.paint_at([0.1, 0.2], PaintPhase::Begin);
     assert!(c.message.contains("locked"), "{}", c.message);
     assert!(c.session.history().active_stroke.is_none());
+}
+
+#[test]
+fn eraser_requires_a_layer_and_switches_out_of_brush() {
+    let mut c = material();
+    assert!(!c.paint_tool_enabled(PaintTool::Eraser));
+    c.set_paint_tool(Some(PaintTool::Eraser));
+    assert_eq!(c.active_paint_tool(), None);
+    add(&mut c);
+    assert!(c.paint_tool_enabled(PaintTool::Eraser));
+    c.set_paint_tool(Some(PaintTool::Eraser));
+    assert_eq!(c.active_paint_tool(), Some(PaintTool::Eraser));
+    c.set_brush_enabled(true);
+    assert_eq!(c.active_paint_tool(), Some(PaintTool::Brush));
+    c.set_paint_tool(Some(PaintTool::Eraser));
+    c.action(UiAction::Request(CommandRequest::SelectLayer {
+        node: None,
+    }));
+    assert!(!c.paint_tool_enabled(PaintTool::Eraser));
+    assert_eq!(c.active_paint_tool(), None);
+}
+
+#[test]
+fn eraser_previews_and_commits_once_and_escape_cancels() {
+    let mut c = material();
+    let node = add(&mut c);
+    c.paint_at([0.2, 0.3], PaintPhase::Begin);
+    c.paint_at([0.5, 0.3], PaintPhase::Append);
+    c.paint_at([0.5, 0.3], PaintPhase::End);
+    let before = c.session.history().undo_entries;
+    let revision = c.render_revision;
+    c.inspectors.paint.color_on = false;
+    c.inspectors.paint.roughness_on = false;
+    c.set_paint_tool(Some(PaintTool::Eraser));
+    c.paint_at([0.2, 0.3], PaintPhase::Begin);
+    c.paint_at([0.5, 0.3], PaintPhase::Append);
+    assert!(c.message.is_empty(), "{}", c.message);
+    assert!(c.render_revision > revision);
+    assert_eq!(c.session.history().undo_entries, before);
+    let during = c.session.snapshot().unwrap();
+    let strokes = layers::layer(&during.graph, node).unwrap().strokes;
+    assert_eq!(strokes.len(), 2);
+    assert!(strokes[1].erase && strokes[1].stroke.points.len() > 1);
+    assert_eq!(strokes[1].paint, PaintValues::default());
+    c.paint_at([0.5, 0.3], PaintPhase::End);
+    assert_eq!(c.session.history().undo_entries, before + 1);
+
+    c.paint_at([0.3, 0.3], PaintPhase::Begin);
+    c.paint_at([0.4, 0.3], PaintPhase::Append);
+    assert!(c.session.history().active_stroke.is_some());
+    c.action(UiAction::Escape);
+    c.paint_at([0.4, 0.3], PaintPhase::End);
+    assert_eq!(c.session.history().undo_entries, before + 1);
+    assert_eq!(c.session.snapshot().unwrap().graph, during.graph);
+}
+
+#[test]
+fn eraser_hides_channel_rows_and_keeps_brush_settings() {
+    fn contains(shape: &egui::epaint::Shape, label: &str) -> bool {
+        match shape {
+            egui::epaint::Shape::Text(text) => text.galley.text() == label,
+            egui::epaint::Shape::Vec(shapes) => shapes.iter().any(|s| contains(s, label)),
+            _ => false,
+        }
+    }
+    let mut c = material();
+    add(&mut c);
+    let ctx = egui::Context::default();
+    studio::theme(&ctx);
+    for erasing in [false, true] {
+        if erasing {
+            c.set_paint_tool(Some(PaintTool::Eraser));
+        }
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert!(c.show_layers(ui));
+        });
+        output.textures_delta.clear();
+        let drawn = |key| {
+            let label = super::labels::text(key);
+            output.shapes.iter().any(|s| contains(&s.shape, &label))
+        };
+        assert_eq!(drawn("paint-channels"), !erasing);
+        assert_eq!(drawn("paint-color"), !erasing);
+        for key in ["brush-size-px", "brush-hardness", "opacity"] {
+            assert!(drawn(key));
+        }
+    }
 }
 
 #[test]
@@ -215,11 +306,14 @@ fn brush_diameter_round_trips_for_square_and_npot_sources() {
             height: 311,
         },
     ] {
-        for size in [1., 48., 131.] {
+        let max = extent.width.max(extent.height) * 2;
+        for size in [1, 48, 131, max - 1, max] {
             let radius = layers::radius_uv(size, extent);
-            assert!((radius - size / 2. / extent.width.max(extent.height) as f32).abs() < 1e-6);
-            assert!((layers::diameter_px(radius, extent) - size).abs() < 1e-4);
+            assert!((radius - size as f32 / max as f32).abs() < 1e-6);
+            assert_eq!(layers::diameter_px(radius, extent), size);
         }
+        assert_eq!(layers::diameter_px(87.57 / max as f32, extent), 88);
+        assert_eq!(layers::diameter_px(87.43 / max as f32, extent), 87);
     }
 }
 

@@ -75,6 +75,16 @@ impl PaintValues {
         }
         Ok(())
     }
+
+    pub(crate) fn validate_for_stroke(&self, erase: bool) -> Result<(), CoreError> {
+        if !erase {
+            return self.validate();
+        }
+        if *self != Self::default() {
+            return Err(invalid("erase strokes cannot contain paint values"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -82,13 +92,19 @@ impl PaintValues {
 pub struct PaintStroke {
     pub stroke: BrushStroke,
     pub paint: PaintValues,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub erase: bool,
 }
 
 impl PaintStroke {
     pub fn validate(&self) -> Result<(), CoreError> {
-        self.paint.validate()?;
+        self.paint.validate_for_stroke(self.erase)?;
         self.stroke.validate_with_limit(MAX_PAINT_LAYER_POINTS)
     }
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 fn invalid(message: &'static str) -> CoreError {
@@ -218,6 +234,11 @@ pub fn paint_stroke_digest(strokes: &[PaintStroke]) -> Result<[u8; 32], CoreErro
             .ok_or_else(|| invalid("paint layer point limit exceeded"))?;
         stroke.validate()?;
         hash_geometry(&mut hash, &stroke.stroke);
+        if stroke.erase {
+            // Paint starts with a channel presence byte (0 or 1).
+            hash.update(&[2]);
+            continue;
+        }
         for port in crate::layers::CHANNELS {
             let channel = stroke.paint.channel(port);
             hash.update(&[u8::from(channel.is_some())]);

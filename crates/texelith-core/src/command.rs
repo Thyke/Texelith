@@ -219,6 +219,8 @@ pub enum CommandRequest {
         stroke_id: StrokeId,
         brush: Brush,
         paint: crate::PaintValues,
+        #[serde(default)]
+        erase: bool,
         sample: BrushSample,
     },
     #[serde(rename = "project.save")]

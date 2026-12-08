@@ -25,7 +25,9 @@ pub fn material_node_cache_key(
     } = &node.params
         && (!visible
             || *opacity == 0.0
-            || !strokes.iter().any(|s| s.paint.channel(output).is_some()))
+            || !strokes
+                .iter()
+                .any(|s| !s.erase && s.paint.channel(output).is_some()))
     {
         return Ok(inputs[channel_index(node, output)]);
     }
@@ -116,7 +118,11 @@ fn encode(
         float_bytes(&mut bytes, *opacity);
         let mut geometry = blake3::Hasher::new();
         for stroke in strokes {
-            if let Some(values) = stroke.paint.channel(output) {
+            if stroke.erase {
+                crate::stroke::hash_geometry(&mut geometry, &stroke.stroke);
+                // This bit pattern cannot be a validated paint value.
+                geometry.update(&u32::MAX.to_le_bytes());
+            } else if let Some(values) = stroke.paint.channel(output) {
                 crate::stroke::hash_geometry(&mut geometry, &stroke.stroke);
                 for value in values {
                     let bits = if *value == 0.0 { 0 } else { value.to_bits() };

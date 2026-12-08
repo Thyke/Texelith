@@ -52,7 +52,7 @@ impl Controls {
                                 Icon::Pan,
                                 &label("pan"),
                                 false,
-                                !self.inspectors.painting,
+                                self.active_paint_tool().is_none(),
                             )
                             .clicked()
                             {

@@ -1,7 +1,7 @@
 use super::{labels, studio};
 use crate::command_adapter::UiAction;
 use crate::controls::Controls;
-use crate::inspectors::{PaintSettings, rows};
+use crate::inspectors::{PaintSettings, PaintTool, rows};
 use crate::material_ui;
 use fluent_bundle::FluentArgs;
 use labels::text as label;
@@ -46,12 +46,17 @@ fn layer_name(ordinal: u32) -> String {
     labels::format("paint-layer-name", Some(&args))
 }
 
-pub(super) fn diameter_px(radius: f32, extent: Extent) -> f32 {
-    radius * (2. * extent.width.max(extent.height) as f32)
+pub(super) fn diameter_px(radius: f32, extent: Extent) -> u32 {
+    let max = max_diameter_px(extent);
+    (radius * max as f32).round().clamp(1., max as f32) as u32
 }
 
-pub(super) fn radius_uv(diameter: f32, extent: Extent) -> f32 {
-    diameter / (2. * extent.width.max(extent.height) as f32)
+pub(super) fn radius_uv(diameter: u32, extent: Extent) -> f32 {
+    diameter as f32 / max_diameter_px(extent) as f32
+}
+
+fn max_diameter_px(extent: Extent) -> u32 {
+    2 * extent.width.max(extent.height)
 }
 
 impl Controls {
@@ -63,12 +68,15 @@ impl Controls {
     }
 
     pub(crate) fn paint_status(&self) -> Option<String> {
-        if !self.inspectors.painting {
-            return None;
-        }
+        let tool = self.active_paint_tool()?;
         let node = self.session.view_state().selected_layer?;
         let snapshot = self.session.snapshot()?;
         let name = layer_name(layer(&snapshot.graph, node)?.ordinal);
+        let mut args = FluentArgs::new();
+        args.set("layer", name);
+        if tool == PaintTool::Eraser {
+            return Some(labels::format("erasing-status", Some(&args)));
+        }
         let paint = self.inspectors.paint.values();
         let channels: Vec<_> = [
             (MapKind::Albedo, paint.color.is_some()),
@@ -80,8 +88,6 @@ impl Controls {
         .filter(|(_, enabled)| *enabled)
         .map(|(map, _)| material_ui::labels::text(material_ui::map_label(map)))
         .collect();
-        let mut args = FluentArgs::new();
-        args.set("layer", name);
         args.set(
             "channels",
             if channels.is_empty() {
@@ -310,16 +316,17 @@ impl Controls {
     }
 
     fn layer_brush(&mut self, ui: &mut egui::Ui, extent: Extent) {
+        let erasing = self.active_paint_tool() == Some(PaintTool::Eraser);
         let brush = &mut self.inspectors.brush;
         let mut size = diameter_px(brush.radius, extent);
-        let max_size = diameter_px(1., extent);
+        let max_size = max_diameter_px(extent);
         let mut responses = Vec::new();
-        rows::float_range(
+        rows::uint_with_slider(
             ui,
             &label("brush-size-px"),
             &mut size,
-            1.0..=max_size,
-            1.0..=max_size,
+            1..=max_size,
+            max_size > 100,
             &mut responses,
         );
         if responses.iter().any(egui::Response::changed) {
@@ -339,6 +346,9 @@ impl Controls {
             0.0..=1.0,
             &mut responses,
         );
+        if erasing {
+            return;
+        }
         ui.separator();
         ui.label(label("paint-channels"));
         let paint = &mut self.inspectors.paint;

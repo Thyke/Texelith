@@ -105,6 +105,64 @@ fn normal_blend_order_opacity_and_drag_match_reference_and_cold_replay() {
 }
 
 #[test]
+fn erase_restores_both_channels_and_reuses_the_checkpoint_during_drag() {
+    with_gpu(|gpu| {
+        let f = Fixture::new(gpu, Extent::new(67, 39).unwrap());
+        let kinds = [MapKind::Albedo, MapKind::Roughness];
+        let render = |graph: &Graph, id| {
+            let result = f.evaluate(f.request(graph, &kinds, id, Quality::Full));
+            kinds.map(|kind| gpu.read(result.outputs[&kind].texture()))
+        };
+        let base = render(&f.base, 1);
+        let mut paint = color(1, [0.5; 2], [0.0, 1.0, 0.0]);
+        paint.paint.roughness = Some(0.125);
+        let painted = render(&f.layer(std::slice::from_ref(&paint), 1.0, true), 2);
+
+        let mut erase = paint.clone();
+        erase.stroke.id = StrokeId(2);
+        erase.stroke.points[0].pressure = 1.0;
+        erase.stroke.brush.opacity = 0.5;
+        erase.paint = PaintValues::default();
+        erase.erase = true;
+        let mut strokes = [paint, erase.clone()];
+        let center = (f.extent.height / 2 * f.extent.width + f.extent.width / 2) as usize;
+        let partial = render(&f.layer(&strokes, 1.0, true), 3);
+        for (i, kind) in kinds.into_iter().enumerate() {
+            assert_ne!(base[i][center], painted[i][center]);
+            let half = std::array::from_fn(|c| (painted[i][center][c] + base[i][center][c]) * 0.5);
+            compare(&partial[i][center..=center], &[half]);
+            compare(
+                &partial[i],
+                &reference_over(f.extent, &strokes, 1.0, kind, |pixel| base[i][pixel]),
+            );
+        }
+
+        let before = diagnostics();
+        strokes[1].stroke.points.push(BrushSample {
+            uv: [0.53, 0.5],
+            pressure: 1.0,
+        });
+        let drag_graph = f.layer(&strokes, 1.0, true);
+        let dragged = render(&drag_graph, 4);
+        assert_eq!(diagnostics(), (before.0 + 2, before.1 + 2));
+        f.clear();
+        assert_eq!(dragged, render(&drag_graph, 5));
+
+        erase.stroke.brush.opacity = 1.0;
+        strokes[1] = erase;
+        let full = render(&f.layer(&strokes, 1.0, true), 6);
+        for (i, kind) in kinds.into_iter().enumerate() {
+            compare(&full[i], &base[i]);
+            compare(
+                &full[i],
+                &reference_over(f.extent, &strokes, 1.0, kind, |pixel| base[i][pixel]),
+            );
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
 fn aliases_preserve_height_texture_and_normal_key_and_height_paint_changes_normals() {
     with_gpu(|gpu| {
         let f = Fixture::new(gpu, Extent::new(64, 64).unwrap());
@@ -174,7 +232,7 @@ fn proxy_and_full_rasterize_at_requested_extent_and_all_scalar_channels_composit
             let base_rgb = gpu.read(base.outputs[&MapKind::Albedo].texture());
             compare(
                 &gpu.read(texture),
-                &reference_over(e, &strokes, 1.0, |i| base_rgb[i]),
+                &reference_over(e, &strokes, 1.0, MapKind::Albedo, |i| base_rgb[i]),
             );
             let center = ((e.height / 2) * e.width + e.width / 2) as usize;
             for (kind, v) in [(MapKind::Roughness, 0.75), (MapKind::Metallic, 0.125)] {
