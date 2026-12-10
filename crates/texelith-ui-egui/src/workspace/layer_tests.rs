@@ -37,6 +37,164 @@ fn add(c: &mut Controls) -> NodeId {
     c.session.view_state().selected_layer.unwrap()
 }
 
+pub(super) fn complete_test_decal(c: &mut Controls, hash: u8) -> NodeId {
+    let Some(Effect::LoadDecalImage { token, .. }) = c
+        .take_effects()
+        .into_iter()
+        .find(|effect| matches!(effect, Effect::LoadDecalImage { .. }))
+    else {
+        panic!("expected decal image load");
+    };
+    c.complete_decal_import(
+        token,
+        SourceDescriptor {
+            content_hash: [hash; 32],
+            extent: Extent::new(48, 32).unwrap(),
+            interpretation: InputInterpretation::SrgbPhoto,
+        },
+    )
+    .unwrap();
+    c.session.view_state().selected_layer.unwrap()
+}
+
+#[test]
+fn decal_gizmo_moves_scales_rotates_and_cancels_with_one_undo_per_drag() {
+    use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
+    let mut c = material();
+    c.request_decal_image("stamp.png".into(), None);
+    let node = complete_test_decal(&mut c, 34);
+    let ctx = egui::Context::default();
+    let rect = Rect::from_min_size(Pos2::new(80., 80.), vec2(400., 400.));
+    let history = c.session.history().undo_entries;
+    let draw = |c: &mut Controls, modifiers, mut events: Vec<Event>| {
+        events.insert(0, Event::ModifiersChanged(modifiers));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(560., 560.))),
+                events,
+                focused: true,
+                ..Default::default()
+            },
+            |ui| {
+                c.global_input(ui.ctx());
+                c.viewport_gestures(ui, rect);
+            },
+        );
+        output.textures_delta.clear();
+    };
+    let numbers = |c: &Controls| {
+        let s = c.session.snapshot().unwrap();
+        let d = layers::decal(&s.graph, node).unwrap();
+        (d.center, d.size, d.rotation)
+    };
+    let button = |pos, pressed, modifiers| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    let start = |c: &mut Controls, from, modifiers| {
+        draw(c, modifiers, vec![Event::PointerMoved(from)]);
+        draw(c, modifiers, vec![button(from, true, modifiers)]);
+        assert!(c.session.history().active_gesture.is_some());
+    };
+    let finish = |c: &mut Controls, to, modifiers| {
+        draw(c, modifiers, vec![Event::PointerMoved(to)]);
+        draw(c, modifiers, vec![button(to, false, modifiers)]);
+        assert_eq!(c.session.history().undo_entries, history + 1);
+        assert!(c.session.history().active_gesture.is_none());
+    };
+    let (center, size, angle) = numbers(&c);
+    let center_at = rect.center();
+    let corner = center_at + rect.size() * egui::Vec2::from(size) / 2.;
+    let none = Modifiers::NONE;
+    start(&mut c, center_at, none);
+    finish(&mut c, center_at + vec2(40., -24.), none);
+    let (moved, _, _) = numbers(&c);
+    assert!((moved[0] - center[0] - 0.10).abs() < 1e-5);
+    assert!((moved[1] - center[1] + 0.06).abs() < 1e-5);
+    c.action(UiAction::UndoShortcut);
+    assert_eq!(numbers(&c), (center, size, angle));
+
+    let ratio = size[0] / size[1];
+    let shift = Modifiers {
+        shift: true,
+        ..none
+    };
+    for modifiers in [none, shift, Modifiers { alt: true, ..none }] {
+        start(&mut c, corner, modifiers);
+        finish(&mut c, corner + vec2(32., 0.), modifiers);
+        let (new_center, resized, _) = numbers(&c);
+        assert_eq!(
+            (resized[0] / resized[1] - ratio).abs() > 1e-4,
+            modifiers.shift
+        );
+        for axis in 0..2 {
+            let expected = if modifiers.alt {
+                center[axis]
+            } else {
+                center[axis] + (resized[axis] - size[axis]) / 2.
+            };
+            assert!((new_center[axis] - expected).abs() < 1e-5);
+        }
+        c.action(UiAction::UndoShortcut);
+    }
+
+    let radius = rect.height() * size[1] / 2. + 24.;
+    let rotate = center_at - vec2(0., radius);
+    let radians = 24_f32.to_radians();
+    start(&mut c, rotate, shift);
+    finish(
+        &mut c,
+        center_at + vec2(radians.sin(), -radians.cos()) * radius,
+        shift,
+    );
+    assert!((numbers(&c).2.to_degrees() - 30.).abs() < 1e-4);
+    c.action(UiAction::UndoShortcut);
+
+    start(&mut c, center_at, none);
+    let to = center_at + vec2(40., 40.);
+    draw(&mut c, none, vec![Event::PointerMoved(to)]);
+    assert_ne!(numbers(&c).0, center);
+    draw(
+        &mut c,
+        none,
+        vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: none,
+        }],
+    );
+    draw(&mut c, none, vec![button(to, false, none)]);
+    assert_eq!(numbers(&c), (center, size, angle));
+    assert_eq!(c.session.history().undo_entries, history);
+
+    let mut tiles = Tiles {
+        count: 2,
+        ..Default::default()
+    };
+    c.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
+    let tiled_center = rect.min + rect.size() * vec2(0.25, 0.75);
+    start(&mut c, tiled_center, none);
+    finish(&mut c, tiled_center + vec2(120., 0.), none);
+    assert!((numbers(&c).0[0] - center[0] - 0.6).abs() < 1e-5);
+    c.action(UiAction::UndoShortcut);
+
+    tiles.random_rotation = true;
+    c.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
+    draw(&mut c, none, vec![Event::PointerMoved(tiled_center)]);
+    draw(&mut c, none, vec![button(tiled_center, true, none)]);
+    assert!(c.session.history().active_gesture.is_none());
+    draw(&mut c, none, vec![button(tiled_center, false, none)]);
+    assert_eq!(numbers(&c), (center, size, angle));
+    assert_eq!(
+        c.paint_status(),
+        Some(super::labels::text("transform-random-rotation"))
+    );
+}
+
 fn frame(c: &mut Controls, ctx: &egui::Context, size: egui::Vec2, events: Vec<egui::Event>) {
     let mut output = ctx.run_ui(
         egui::RawInput {

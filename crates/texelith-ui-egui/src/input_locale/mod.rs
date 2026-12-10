@@ -76,6 +76,7 @@ pub(crate) fn shortcut_with_physical_key(
         Key::B => return Some(InputAction::SelectPaintTool(PaintTool::Brush)),
         Key::E => return Some(InputAction::SelectPaintTool(PaintTool::Eraser)),
         Key::S => return Some(InputAction::SelectPaintTool(PaintTool::Clone)),
+        Key::V => return Some(InputAction::SelectPaintTool(PaintTool::Transform)),
         Key::Tab => return Some(InputAction::ToggleInterface),
         _ => {}
     }

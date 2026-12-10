@@ -142,6 +142,16 @@ impl Controls {
             self.projects.document_id += 1;
         }
     }
+
+    pub(crate) fn project_source_path(
+        &self,
+        source: &SourceDescriptor,
+    ) -> Option<&std::path::Path> {
+        self.projects
+            .source_paths
+            .get(&source_key(source.content_hash, source.interpretation))
+            .map(PathBuf::as_path)
+    }
     pub fn project_path(&self) -> Option<&std::path::Path> {
         self.projects.path.as_deref()
     }

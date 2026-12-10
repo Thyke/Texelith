@@ -10,51 +10,50 @@ impl Controls {
             .exact_size(80.)
             .resizable(false)
             .show(root, |ui| {
-                for (icon, key) in [
-                    (Icon::Brush, "tool-brush"),
-                    (Icon::Clone, "tool-clone"),
-                    (Icon::Eraser, "tool-eraser"),
-                    (Icon::Decal, "tool-decal"),
+                for (icon, tool, key, shortcut) in [
+                    (
+                        Icon::Brush,
+                        PaintTool::Brush,
+                        "tool-brush",
+                        "tool-brush-shortcut",
+                    ),
+                    (
+                        Icon::Clone,
+                        PaintTool::Clone,
+                        "tool-clone",
+                        "tool-clone-shortcut",
+                    ),
+                    (
+                        Icon::Eraser,
+                        PaintTool::Eraser,
+                        "tool-eraser",
+                        "tool-eraser-shortcut",
+                    ),
+                    (
+                        Icon::Transform,
+                        PaintTool::Transform,
+                        "tool-transform",
+                        "tool-transform-shortcut",
+                    ),
                 ] {
-                    let tool = match icon {
-                        Icon::Brush => Some(PaintTool::Brush),
-                        Icon::Clone => Some(PaintTool::Clone),
-                        Icon::Eraser => Some(PaintTool::Eraser),
-                        _ => None,
-                    };
-                    let active = self.active_paint_tool();
-                    let enabled = tool.is_some_and(|tool| self.paint_tool_enabled(tool));
+                    let active = self.active_paint_tool() == Some(tool);
+                    let enabled = self.paint_tool_enabled(tool);
                     ui.add_enabled_ui(enabled, |ui| {
                         egui::Frame::new().inner_margin(theme::XS).show(ui, |ui| {
                             ui.set_min_size(egui::vec2(54., 65.));
                             ui.vertical_centered(|ui| {
-                                let tooltip = label(match tool {
-                                    Some(PaintTool::Brush) => "tool-brush-shortcut",
-                                    Some(PaintTool::Clone) => "tool-clone-shortcut",
-                                    Some(PaintTool::Eraser) => "tool-eraser-shortcut",
-                                    None => key,
-                                });
-                                let response = studio::tool_button(
-                                    ui,
-                                    icon,
-                                    &tooltip,
-                                    tool.is_some() && tool == active,
-                                );
-                                let missing_layer = |key| format!("{tooltip}\n{}", label(key));
-                                let response = match tool {
-                                    Some(PaintTool::Clone) => response.on_disabled_hover_text(
-                                        missing_layer("clone-needs-paint-layer"),
-                                    ),
-                                    Some(PaintTool::Eraser) => response.on_disabled_hover_text(
-                                        missing_layer("eraser-needs-paint-layer"),
-                                    ),
-                                    None => response.on_disabled_hover_text(label("faz2-tooltip")),
-                                    Some(PaintTool::Brush) => response,
+                                let tooltip = label(shortcut);
+                                let response = studio::tool_button(ui, icon, &tooltip, active);
+                                let response = if let Some(hint) = self.paint_tool_hint(tool) {
+                                    response.on_disabled_hover_text(format!(
+                                        "{tooltip}\n{}",
+                                        label(hint)
+                                    ))
+                                } else {
+                                    response
                                 };
-                                if response.clicked()
-                                    && let Some(tool) = tool
-                                {
-                                    self.set_paint_tool((active != Some(tool)).then_some(tool));
+                                if response.clicked() {
+                                    self.set_paint_tool((!active).then_some(tool));
                                 }
                                 ui.small(label(key));
                             });

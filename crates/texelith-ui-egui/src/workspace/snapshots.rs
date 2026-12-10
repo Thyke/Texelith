@@ -168,7 +168,12 @@ impl Driver {
         let requested_size = config.studio_snapshot_size;
         let map_states = 4 + crate::material_ui::MAPS.len();
         let states = if material {
-            map_states + if config.readme_snapshots { 8 } else { 1 }
+            map_states
+                + if config.readme_snapshots {
+                    8 + usize::from(config.snapshot_decal.is_some())
+                } else {
+                    1
+                }
         } else {
             1
         };
@@ -188,10 +193,15 @@ impl Driver {
         let [width, height] =
             requested_size.unwrap_or([[1600, 1000], [1280, 800], [960, 600]][self.stage / states]);
         let state = self.stage % states;
-        let review = config.readme_snapshots && state >= map_states + 4;
+        let decal = config
+            .snapshot_decal
+            .as_ref()
+            .filter(|_| state == map_states + 8);
+        let review = config.readme_snapshots && state >= map_states + 4 && decal.is_none();
         let paint = material
             && ((!config.readme_snapshots && state == map_states)
-                || (review && state == map_states + 6));
+                || (review && state == map_states + 6)
+                || decal.is_some());
         // Fixed-size review captures specify physical pixels, including at 150% DPI.
         let scale = if requested_size.is_some() {
             ctx.pixels_per_point()
@@ -219,6 +229,7 @@ impl Driver {
             if material {
                 match state {
                     0..=3 => ["2d", "3d", "split", "export-options"][state],
+                    _ if decal.is_some() => "workspace-decal",
                     _ if review => [
                         "workspace-generate",
                         "workspace-tile",
@@ -319,7 +330,9 @@ impl Driver {
                 }
                 if paint {
                     c.add_paint_layer();
-                    if config.readme_snapshots {
+                    if let Some(path) = decal {
+                        c.request_decal_image(path.clone(), None);
+                    } else if config.readme_snapshots {
                         paint_moss(c);
                     }
                 } else if state >= 11 && !review {
@@ -338,7 +351,7 @@ impl Driver {
                     }));
                 }
                 c.action(UiAction::Request(CommandRequest::SelectMap {
-                    map: if review && paint {
+                    map: if (review && paint) || decal.is_some() {
                         MapKind::Albedo
                     } else if review {
                         MapKind::Normal
@@ -370,7 +383,8 @@ impl Driver {
                 self.started = None;
                 self.requested = false;
             }
-        } else if (!material || (settled && c.map_thumbnails_current()))
+        } else if (decal.is_none() || c.selected_decal())
+            && (!material || (settled && c.map_thumbnails_current()))
             && self.started.unwrap().elapsed() > Duration::from_millis(800)
         {
             let captures = captures.clone();

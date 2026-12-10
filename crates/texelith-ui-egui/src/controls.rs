@@ -62,7 +62,7 @@ pub struct Controls {
     paths: std::collections::HashMap<String, std::path::PathBuf>,
     next_path: u64,
     linear_height: bool,
-    scripted: bool,
+    pub(crate) scripted: bool,
     pub(crate) render_revision: u64,
     pub(crate) render_quality: texelith_gpu::Quality,
     #[cfg(test)]
@@ -189,6 +189,13 @@ impl Controls {
         let previous = self.adapter.clone();
         let active_address = previous.active_address();
         for request in self.adapter.handle(action) {
+            let previous_layer = self.session.view_state().selected_layer;
+            let entering_paint = matches!(
+                request,
+                CommandRequest::SetWorkspace {
+                    mode: texelith_core::WorkspaceMode::Paint
+                }
+            );
             if matches!(request, CommandRequest::BatchCancel {}) && self.batch_status.busy {
                 self.batch_cancel_requested = true;
                 continue;
@@ -254,15 +261,17 @@ impl Controls {
                     }
                     self.message.clear();
                     self.adapter.sync(&self.session);
-                    if matches!(
-                        self.inspectors.paint_tool,
-                        Some(
-                            crate::inspectors::PaintTool::Eraser
-                                | crate::inspectors::PaintTool::Clone
-                        )
-                    ) && self.session.view_state().selected_layer.is_none()
+                    if previous_layer != self.session.view_state().selected_layer || entering_paint
                     {
-                        self.inspectors.paint_tool = None;
+                        if self.selected_decal() {
+                            self.set_paint_tool(Some(crate::inspectors::PaintTool::Transform));
+                        } else if self
+                            .inspectors
+                            .paint_tool
+                            .is_some_and(|tool| !self.paint_tool_enabled(tool))
+                        {
+                            self.set_paint_tool(None);
+                        }
                     }
                     if render {
                         self.render_revision = self
@@ -310,6 +319,33 @@ impl Controls {
             token: ImportToken(self.next_import),
             source,
         }));
+    }
+    pub(crate) fn request_decal_image(
+        &mut self,
+        path: std::path::PathBuf,
+        replace: Option<texelith_core::NodeId>,
+    ) {
+        self.next_import = self
+            .next_import
+            .checked_add(1)
+            .expect("import IDs exhausted");
+        let token = ImportToken(self.next_import);
+        let source = self.locator(path);
+        let request = match replace {
+            Some(node) => CommandRequest::ReplaceDecalImage {
+                node,
+                token,
+                source: source.clone(),
+            },
+            None => CommandRequest::AddDecalLayer {
+                token,
+                source: source.clone(),
+            },
+        };
+        self.action(UiAction::Request(request));
+        if self.batch_interactive_import != Some(token) {
+            self.take_path(source);
+        }
     }
     pub fn save_png(&mut self, path: std::path::PathBuf, map: MapKind) {
         if self.native_files.enabled
@@ -412,6 +448,7 @@ impl Controls {
         token: ImportToken,
         source: SourceDescriptor,
     ) -> Result<(), String> {
+        let previous_layer = self.session.view_state().selected_layer;
         let outcome = self
             .session
             .complete_decal_import(token, source.clone())
@@ -424,6 +461,9 @@ impl Controls {
             self.adapter.sync(&self.session);
             self.render_revision += 1;
             self.render_quality = texelith_gpu::Quality::Full;
+            if self.session.view_state().selected_layer != previous_layer {
+                self.set_paint_tool(Some(crate::inspectors::PaintTool::Transform));
+            }
         }
         Ok(())
     }

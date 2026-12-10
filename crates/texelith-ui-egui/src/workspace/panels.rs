@@ -134,12 +134,12 @@ impl Controls {
             ui.separator();
             ui.heading(text(material_ui::map_label(selected.port.map_kind())));
             if let Some(node) = snapshot.graph.material_nodes().iter().find(|node| {
-                matches!(
-                    node.params,
-                    MaterialNodeParams::ColorSource(_)
-                        | MaterialNodeParams::HeightSource(_)
-                        | MaterialNodeParams::NormalSource { .. }
-                )
+                crate::workspace::layers::photo_source(&node.params).is_some()
+                    || matches!(
+                        node.params,
+                        MaterialNodeParams::HeightSource(_)
+                            | MaterialNodeParams::NormalSource { .. }
+                    )
             }) {
                 let source_label = match node.params {
                     MaterialNodeParams::ColorSource(_) => "Source: sRGB photo",

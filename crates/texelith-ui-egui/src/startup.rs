@@ -29,12 +29,31 @@ mod readme_tests {
             assert!(Config::parse(invalid.into_iter().map(str::to_owned)).is_err());
         }
     }
+
+    #[test]
+    fn decal_snapshot_requires_the_readme_capture_path() {
+        let bare = ["--snapshot-decal", "stamp.png"];
+        assert!(Config::parse(bare.map(str::to_owned)).is_err());
+        let args = [
+            "--readme-snapshots",
+            "--input",
+            "photo.jpg",
+            "--ui-snapshot",
+            "captures",
+            "--snapshot-decal",
+            "stamp.png",
+        ];
+        let config = Config::parse(args.map(str::to_owned)).unwrap();
+        assert_eq!(config.snapshot_decal, Some("stamp.png".into()));
+        assert_eq!(config.studio_snapshot_size, Some([1920, 1080]));
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     pub studio_resize_smoke: bool,
     pub readme_snapshots: bool,
+    pub snapshot_decal: Option<PathBuf>,
     pub studio_snapshots: bool,
     pub studio_snapshot_size: Option<[u32; 2]>,
     pub debug_layers: bool,
@@ -76,6 +95,7 @@ impl Default for Config {
         Self {
             studio_resize_smoke: false,
             readme_snapshots: false,
+            snapshot_decal: None,
             studio_snapshots: false,
             studio_snapshot_size: None,
             debug_layers: false,
@@ -216,6 +236,10 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1920, 1080]);
                 }
+                "--snapshot-decal" => {
+                    config.snapshot_decal =
+                        Some(args.next().ok_or("missing decal image path")?.into());
+                }
                 "--studio-snapshot-size" => {
                     config.studio_snapshot_size =
                         Some(
@@ -265,6 +289,9 @@ impl Config {
         config.backends()?;
         if config.studio_resize_smoke && !config.readme_snapshots {
             return Err("--studio-resize-smoke requires --readme-snapshots".into());
+        }
+        if config.snapshot_decal.is_some() && !config.readme_snapshots {
+            return Err("--snapshot-decal requires --readme-snapshots".into());
         }
         if config.readme_snapshots
             && (config.input.is_none()

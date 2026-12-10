@@ -12,28 +12,35 @@ impl Controls {
             .filter(|tool| self.paint_tool_enabled(*tool))
     }
     pub(crate) fn paint_tool_enabled(&self, tool: PaintTool) -> bool {
-        if self.session.view_state().workspace != WorkspaceMode::Paint {
-            return false;
-        }
-        let has_layer = self.session.view_state().selected_layer.is_some();
+        self.session.view_state().workspace == WorkspaceMode::Paint
+            && self.paint_tool_hint(tool).is_none()
+    }
+
+    pub(crate) fn paint_tool_hint(&self, tool: PaintTool) -> Option<&'static str> {
+        let selected = self.session.view_state().selected_layer.is_some();
+        let decal = selected && self.selected_decal();
         match tool {
-            PaintTool::Eraser | PaintTool::Clone => has_layer,
-            // Entering Paint already requires an open document.
-            PaintTool::Brush => true,
+            PaintTool::Transform => (!decal).then_some("transform-needs-decal"),
+            _ if decal => Some("paint-tools-need-paint-layer"),
+            PaintTool::Eraser => (!selected).then_some("eraser-needs-paint-layer"),
+            PaintTool::Clone => (!selected).then_some("clone-needs-paint-layer"),
+            PaintTool::Brush => None,
         }
     }
 
+    pub(crate) fn selected_decal(&self) -> bool {
+        let Some(node) = self.session.view_state().selected_layer else {
+            return false;
+        };
+        self.session
+            .snapshot()
+            .is_some_and(|s| layers::decal(&s.graph, node).is_some())
+    }
+
     pub(crate) fn select_paint_tool_shortcut(&mut self, tool: PaintTool) {
-        if self.session.view_state().selected_layer.is_none() {
-            let hint = match tool {
-                PaintTool::Eraser => Some("eraser-needs-paint-layer"),
-                PaintTool::Clone => Some("clone-needs-paint-layer"),
-                PaintTool::Brush => None,
-            };
-            if let Some(hint) = hint {
-                self.message = labels::text(hint);
-                return;
-            }
+        if let Some(hint) = self.paint_tool_hint(tool) {
+            self.message = labels::text(hint);
+            return;
         }
         let history = self.session.history();
         if self.session.snapshot().is_none()
@@ -54,7 +61,7 @@ impl Controls {
     }
 
     pub(crate) fn adjust_brush(&mut self, increase: bool, hardness: bool) {
-        if self.active_paint_tool().is_none() {
+        if matches!(self.active_paint_tool(), None | Some(PaintTool::Transform)) {
             return;
         }
         if hardness {
@@ -104,7 +111,11 @@ impl Controls {
             self.inspectors.last_uv = None;
             self.inspectors.clone.active_offset = None;
         }
-        if tool.is_some() && self.session.view_state().tiles.count > 1 {
+        if matches!(
+            tool,
+            Some(PaintTool::Brush | PaintTool::Eraser | PaintTool::Clone)
+        ) && self.session.view_state().tiles.count > 1
+        {
             let mut tiles = self.session.view_state().tiles;
             tiles.count = 1;
             self.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
@@ -146,6 +157,9 @@ impl Controls {
         let Some(tool) = self.active_paint_tool() else {
             return;
         };
+        if tool == PaintTool::Transform {
+            return;
+        }
         if selected.is_none() && self.selected_locked() {
             return;
         }
@@ -328,6 +342,10 @@ impl Controls {
     }
     pub fn viewport_gestures(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         self.inspectors.viewport = Some(rect);
+        if self.active_paint_tool() == Some(PaintTool::Transform) {
+            self.decal_viewport_gestures(ui, rect);
+            return;
+        }
         let response = ui.interact(
             rect.intersect(ui.clip_rect()),
             ui.scope_id().with("source-brush"),

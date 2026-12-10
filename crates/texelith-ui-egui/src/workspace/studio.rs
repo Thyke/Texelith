@@ -54,7 +54,7 @@ pub(crate) enum Icon {
     Brush,
     Clone,
     Eraser,
-    Decal,
+    Transform,
     Seamless,
     FixSeams,
     MatchEdges,
@@ -167,13 +167,20 @@ pub(crate) fn paint_icon(ui: &Ui, icon: Icon, center: egui::Pos2, size: f32, col
         );
     };
     match icon {
-        Icon::Image | Icon::Decal => {
+        Icon::Image => {
             box_at([0., 1.], [16., 15.]);
             line([1., 13.], [6., 8.]);
             line([6., 8.], [10., 12.]);
             line([10., 12.], [14., 7.]);
             ui.painter()
                 .circle_filled(point([5., 5.]), 1.5 * scale, stroke.color);
+        }
+        Icon::Transform => {
+            box_at([2., 2.], [14., 14.]);
+            for [x, y] in [[2., 2.], [14., 2.], [14., 14.], [2., 14.]] {
+                let handle = egui::Rect::from_center_size(point([x, y]), Vec2::splat(4. * scale));
+                ui.painter().rect_filled(handle, 0., color);
+            }
         }
         Icon::Folder => {
             box_at([0., 4.], [16., 15.]);

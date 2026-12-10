@@ -22,6 +22,10 @@ pub struct Layout {
     pub view_bar: Option<egui::Rect>,
     pub heatmap: Option<egui::Rect>,
     pub tool_options: Option<egui::Rect>,
+    #[cfg(test)]
+    pub(crate) decal_fields: BTreeMap<u8, egui::Rect>,
+    #[cfg(test)]
+    pub(crate) decal_options: Vec<egui::Rect>,
     pub tool_tiles: Option<[egui::Rect; 3]>,
     pub tool_heatmap: Option<egui::Rect>,
     pub brush_sliders: [Option<egui::Rect>; 3],
@@ -45,6 +49,10 @@ pub struct Layout {
     pub map_properties: Option<egui::Rect>,
     pub tile_tools: Option<egui::Rect>,
     pub layer_list_area: Option<egui::Rect>,
+    #[cfg(test)]
+    pub(crate) add_layer: Option<egui::Rect>,
+    #[cfg(test)]
+    pub(crate) replace_decal: Option<egui::Rect>,
     #[cfg(test)]
     pub(crate) layer_rows: BTreeMap<Option<texelith_core::NodeId>, egui::Rect>,
     #[cfg(test)]
@@ -81,6 +89,8 @@ pub(crate) struct Thumbnail {
 #[derive(Default)]
 pub(crate) struct Workspace {
     pub layout: Layout,
+    #[cfg(test)]
+    pub decal_picker_path: Option<std::path::PathBuf>,
     pub interface_hidden: bool,
     pub last_title_press: Option<(f64, egui::Pos2)>,
     pub maps_open: Option<bool>,

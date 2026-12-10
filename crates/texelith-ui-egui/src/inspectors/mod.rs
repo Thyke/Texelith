@@ -1,4 +1,5 @@
 //! Procedural inspector state; all document changes go through Controls::action.
+pub(crate) mod decal_gizmo;
 pub(crate) mod key_controls;
 pub mod labels;
 pub(crate) mod rows;
@@ -70,6 +71,7 @@ pub enum PaintTool {
     Brush,
     Eraser,
     Clone,
+    Transform,
 }
 
 pub(crate) struct CloneSettings {
@@ -117,6 +119,7 @@ impl CloneSettings {
 
 pub(crate) struct InspectorState {
     pub paint_tool: Option<PaintTool>,
+    pub decal_drag: Option<decal_gizmo::Drag>,
     pub brush: Brush,
     pub paint: PaintSettings,
     pub clone: CloneSettings,
@@ -135,6 +138,7 @@ impl Default for InspectorState {
     fn default() -> Self {
         Self {
             paint_tool: None,
+            decal_drag: None,
             paint: PaintSettings::default(),
             clone: CloneSettings {
                 mode: CloneMode::Clone,
@@ -164,6 +168,7 @@ impl Default for InspectorState {
 }
 impl InspectorState {
     pub fn cancel_transients(&mut self) {
+        self.decal_drag = None;
         self.clone.active_offset = None;
         self.armed = None;
         self.pending = None;

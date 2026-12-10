@@ -1,6 +1,130 @@
 use super::*;
 use crate::inspectors::{PaintPhase, PaintTool};
-use texelith_core::{PaintValues, WorkspaceMode};
+use texelith_core::{PaintValues, ParameterAddress, ParameterId, ParameterValue, WorkspaceMode};
+
+fn select_test_decal(studio: &mut Studio) -> texelith_core::NodeId {
+    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio
+        .controls
+        .request_decal_image("stamp.png".into(), None);
+    crate::workspace::layer_tests::complete_test_decal(&mut studio.controls, 47)
+}
+
+#[test]
+fn decal_add_and_replace_buttons_use_the_picked_image_and_keep_the_layer_selected() {
+    let mut studio = Studio::new([1920., 1080.], 1.);
+    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.settle();
+    studio.controls.workspace.decal_picker_path = Some("emblem.png".into());
+    studio.click(studio.layout().add_layer.unwrap().center());
+    let popup = studio.settle();
+    studio.click(workspace_item(&popup, "decal-layer-type"));
+    let node = crate::workspace::layer_tests::complete_test_decal(&mut studio.controls, 51);
+    studio.settle();
+    assert_eq!(
+        studio.controls.active_paint_tool(),
+        Some(PaintTool::Transform)
+    );
+    assert!(studio.layout().layer_rows.contains_key(&Some(node)));
+    assert_eq!(
+        studio.controls.session.view_state().selected_layer,
+        Some(node)
+    );
+    let before = studio.controls.session.snapshot().unwrap();
+    let state = layers::decal(&before.graph, node).unwrap();
+    assert_eq!(state.image.extent, Extent::new(48, 32).unwrap());
+    assert_eq!(
+        studio.controls.project_source_path(state.image),
+        Some(std::path::Path::new("emblem.png"))
+    );
+
+    studio.controls.workspace.decal_picker_path = Some("replacement.jpg".into());
+    studio.click(studio.layout().replace_decal.unwrap().center());
+    assert_eq!(
+        crate::workspace::layer_tests::complete_test_decal(&mut studio.controls, 52),
+        node
+    );
+    let after = studio.controls.session.snapshot().unwrap();
+    let replacement = layers::decal(&after.graph, node).unwrap();
+    assert_eq!(replacement.image.content_hash, [52; 32]);
+    assert_eq!(
+        studio.controls.project_source_path(replacement.image),
+        Some(std::path::Path::new("replacement.jpg"))
+    );
+    assert_eq!(texelith_core::layer_stack(&after.graph), [node]);
+}
+
+#[test]
+fn decal_width_field_typing_and_drag_each_create_one_undo_entry() {
+    let mut studio = Studio::new([1920., 1080.], 1.);
+    let node = select_test_decal(&mut studio);
+    let width = |s: &Studio| {
+        let snap = s.controls.session.snapshot().unwrap();
+        layers::decal(&snap.graph, node).unwrap().size[0]
+    };
+    let original = width(&studio);
+    let history = studio.controls.session.history().undo_entries;
+    studio.settle();
+    let field = studio.layout().decal_fields[&(ParameterId::DecalWidth as u8)].center();
+    studio.click(field);
+    studio.settle();
+    studio.frame(vec![Event::Text("42".into())]);
+    studio.key(Key::Enter, Modifiers::NONE);
+    assert!((width(&studio) * 64. - 42.).abs() < 1e-4);
+    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(width(&studio), original);
+
+    studio.settle();
+    studio.press(field, true);
+    let to = field + egui::vec2(16., 0.);
+    studio.frame(vec![Event::PointerMoved(to)]);
+    studio.press(to, false);
+    assert!(width(&studio) > original);
+    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(width(&studio), original);
+}
+
+#[test]
+fn decal_toolbar_fits_both_locales_at_compact_and_full_width() {
+    for turkish in [false, true] {
+        crate::material_ui::labels::set_turkish(turkish);
+        for size in [[960., 600.], [1920., 1080.]] {
+            let mut studio = Studio::new(size, 1.);
+            let node = select_test_decal(&mut studio);
+            for parameter in [
+                ParameterId::DecalRoughnessEnabled,
+                ParameterId::DecalMetallicEnabled,
+                ParameterId::DecalHeightEnabled,
+            ] {
+                studio.controls.action(UiAction::Change {
+                    address: ParameterAddress { node, parameter },
+                    value: ParameterValue::Bool(true),
+                });
+            }
+            studio.settle();
+            let layout = studio.layout();
+            let bar = layout.tool_options.unwrap();
+            assert!(bar.bottom() <= layout.center.unwrap().top());
+            assert_eq!(layout.decal_fields.len(), 8);
+            assert_eq!(layout.decal_options.len(), 10);
+            for (index, rect) in layout.decal_options.iter().enumerate() {
+                assert!(
+                    bar.contains_rect(*rect),
+                    "{size:?}, Turkish {turkish}: {rect:?} outside {bar:?}"
+                );
+                assert!(
+                    layout.decal_options[..index]
+                        .iter()
+                        .all(|other| !rect.intersects(*other)),
+                    "{size:?}, Turkish {turkish}"
+                );
+            }
+        }
+    }
+    crate::material_ui::labels::set_turkish(false);
+}
 
 #[test]
 fn tool_options_follow_tool_and_channel_toggles_feed_the_next_stroke() {
