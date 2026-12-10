@@ -13,6 +13,7 @@ compare = Karşılaştır
 assets = Model / HDRI
 mesh-path = Yerel .gltf / .glb / .obj
 load-mesh = Model yükle
+load-model = Model yükle…
 hdr-path = Yerel .hdr / .exr
 load-hdr = HDRI yükle
 sky = Prosedürel gökyüzü

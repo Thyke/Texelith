@@ -177,6 +177,24 @@ impl Controls {
             },
         );
         self.workspace.layout.environment_pill = Some(env);
+        if three_d {
+            let (pos, pivot) = if compact_bottom {
+                (
+                    env.left_top() - egui::vec2(0., theme::XS),
+                    Align2::LEFT_BOTTOM,
+                )
+            } else {
+                (
+                    env.left_bottom() - egui::vec2(theme::XS, 0.),
+                    Align2::RIGHT_BOTTOM,
+                )
+            };
+            let mesh = pill(ui, "mesh", pos, pivot, |ui| self.mesh_controls(ui));
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("mesh-pill", mesh);
+        }
     }
 
     fn seam_buttons(&mut self, ui: &mut Ui) {
@@ -354,5 +372,65 @@ impl Controls {
             light.on_hover_text(text("light"));
         }
         self.viewport_compare(ui);
+    }
+
+    fn mesh_controls(&mut self, ui: &mut Ui) {
+        let current = self.session.view_state().mesh.clone();
+        let name = BUILTIN_MESHES
+            .iter()
+            .find(|(mesh, _)| *mesh == current)
+            .map(|(_, key)| text(key))
+            .unwrap_or_else(|| {
+                if self.preview.imported_mesh_name.is_empty() {
+                    text("custom")
+                } else {
+                    self.preview.imported_mesh_name.clone()
+                }
+            });
+        let slot = egui::vec2(
+            theme::ENVIRONMENT_NAME_WIDTH,
+            ui.text_style_height(&egui::TextStyle::Button),
+        );
+        let title = name
+            .as_str()
+            .atom_size(slot)
+            .atom_max_size(slot)
+            .atom_align(Align2::LEFT_CENTER);
+        let menu = ui.menu_button((title, icon_atom(Icon::Chevron)), |ui| {
+            for (mesh, key) in BUILTIN_MESHES {
+                let response = ui.selectable_label(mesh == current, text(key));
+                self.workspace
+                    .layout
+                    .viewport_buttons
+                    .insert(key, response.rect);
+                if response.clicked() {
+                    self.select_preview_mesh(mesh);
+                    ui.close();
+                }
+            }
+            if let Some(mesh) = self.preview.imported_mesh.clone()
+                && ui
+                    .selectable_label(mesh == current, &self.preview.imported_mesh_name)
+                    .clicked()
+            {
+                self.select_preview_mesh(mesh);
+                ui.close();
+            }
+            ui.separator();
+            let load = ui.button(text("load-model"));
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("load-model", load.rect);
+            if load.clicked() {
+                self.browse_preview_asset(true);
+                ui.close();
+            }
+        });
+        self.workspace
+            .layout
+            .viewport_buttons
+            .insert("mesh", menu.response.rect);
+        menu.response.on_hover_text(name);
     }
 }

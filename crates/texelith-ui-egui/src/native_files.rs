@@ -98,6 +98,14 @@ impl Controls {
     }
 
     pub(crate) fn browse_preview_asset(&mut self, mesh: bool) {
+        #[cfg(test)]
+        if !self.native_files.enabled {
+            self.workspace.requested_mesh_picker = mesh;
+            if let Some(path) = self.workspace.preview_picker_path.take() {
+                self.set_preview_asset_path(mesh, path);
+            }
+            return;
+        }
         if !self.native_files.enabled {
             return;
         }
@@ -112,15 +120,19 @@ impl Controls {
                 .add_filter("HDR / EXR", &["hdr", "exr"])
         };
         if let Some(path) = dialog.pick_file() {
-            let label = path.to_string_lossy().into_owned();
-            self.preview.pending = Some(if mesh {
-                self.preview.mesh_path = label;
-                crate::compare::assets::Load::Mesh(path)
-            } else {
-                self.preview.hdr_path = label;
-                crate::compare::assets::Load::Hdr(path)
-            });
+            self.set_preview_asset_path(mesh, path);
         }
+    }
+
+    fn set_preview_asset_path(&mut self, mesh: bool, path: std::path::PathBuf) {
+        let label = path.to_string_lossy().into_owned();
+        self.preview.pending = Some(if mesh {
+            self.preview.mesh_path = label;
+            crate::compare::assets::Load::Mesh(path)
+        } else {
+            self.preview.hdr_path = label;
+            crate::compare::assets::Load::Hdr(path)
+        });
     }
 
     pub(crate) fn confirm_material_export(&mut self) {

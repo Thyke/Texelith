@@ -162,8 +162,24 @@ impl Controls {
                 self.input.batch = paths;
                 self.input.feedback = Some("batch-offer");
             }
-            DropIntent::Environment(_) => self.input.feedback = Some("environment-pending"),
-            DropIntent::Mesh(_) => self.input.feedback = Some("mesh-pending"),
+            DropIntent::Environment(path) => {
+                self.preview.hdr_path = path.to_string_lossy().into_owned();
+                self.preview.pending = Some(crate::compare::assets::Load::Hdr(path));
+                self.input.feedback = Some("environment-loading");
+            }
+            DropIntent::Mesh(path) => {
+                self.preview.mesh_path = path.to_string_lossy().into_owned();
+                self.preview.pending = Some(crate::compare::assets::Load::Mesh(path));
+                if self.session.view_state().mode == texelith_core::ViewMode::TwoD {
+                    self.preview.split_view = true;
+                    self.preview.fit_pending = true;
+                    self.preview.revision += 1;
+                    self.action(UiAction::Request(CommandRequest::SetMode {
+                        mode: texelith_core::ViewMode::ThreeD,
+                    }));
+                }
+                self.input.feedback = Some("mesh-loading");
+            }
         }
     }
 

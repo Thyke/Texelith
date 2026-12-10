@@ -91,6 +91,10 @@ pub(crate) struct Workspace {
     pub layout: Layout,
     #[cfg(test)]
     pub decal_picker_path: Option<std::path::PathBuf>,
+    #[cfg(test)]
+    pub preview_picker_path: Option<std::path::PathBuf>,
+    #[cfg(test)]
+    pub requested_mesh_picker: bool,
     pub interface_hidden: bool,
     pub last_title_press: Option<(f64, egui::Pos2)>,
     pub maps_open: Option<bool>,

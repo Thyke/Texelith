@@ -438,6 +438,14 @@ fn hidden_preview_neutrals_are_semantic_and_set_export_is_explicitly_pending() {
 #[test]
 fn export_bar_routes_png_button_and_pending_set_export_has_no_effect() {
     let mut controls = material(InputInterpretation::SrgbPhoto);
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    controls.export_options_mut().destination = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("export-test-{}-{nonce}", std::process::id()));
     controls.action(UiAction::Request(CommandRequest::SetWorkspace {
         mode: texelith_core::WorkspaceMode::Export,
     }));

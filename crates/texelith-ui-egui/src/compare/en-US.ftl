@@ -13,6 +13,7 @@ compare = Compare
 assets = Mesh / HDRI
 mesh-path = Local .gltf / .glb / .obj
 load-mesh = Load mesh
+load-model = Load model…
 hdr-path = Local .hdr / .exr
 load-hdr = Load HDRI
 sky = Procedural sky

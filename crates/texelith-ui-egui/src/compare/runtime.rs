@@ -52,6 +52,7 @@ pub(crate) struct Viewport {
     assets: Assets,
     asset_id: u64,
     waiting_asset: bool,
+    loading_mesh_name: Option<String>,
     custom: Option<Arc<MeshData>>,
     environment: Arc<ibl::Environment>,
     environment_name: String,
@@ -92,6 +93,7 @@ impl Viewport {
             assets: Assets::new(),
             asset_id: 0,
             waiting_asset: false,
+            loading_mesh_name: None,
             custom: None,
             environment: Arc::new(ibl::Environment::procedural()),
             environment_name: super::labels::text("sky"),
@@ -150,8 +152,18 @@ impl Viewport {
     pub fn tick_assets(&mut self, c: &mut Controls) {
         if let Some(load) = c.preview.pending.take() {
             let id = self.asset_id + 1;
+            let mesh_name = match &load {
+                Load::Mesh(path) => Some(
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                _ => None,
+            };
             match self.assets.request(id, load) {
                 Ok(()) => {
+                    self.loading_mesh_name = mesh_name;
                     self.asset_id = id;
                     self.waiting_asset = true;
                     self.status = "Loading viewport asset; previous frame retained".into();
@@ -167,6 +179,8 @@ impl Viewport {
             match result {
                 Ok(Loaded::Mesh(mesh)) => {
                     self.custom = Some(mesh);
+                    c.preview.imported_mesh_name =
+                        self.loading_mesh_name.take().unwrap_or_default();
                     let mesh = PreviewMesh::Custom(OpaqueLocator(format!("mesh-{id}")));
                     c.preview.imported_mesh = Some(mesh.clone());
                     c.action(UiAction::Request(CommandRequest::SetMesh { mesh }));

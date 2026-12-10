@@ -192,6 +192,14 @@ fn real_shared_gpu_export_contract() {
 #[test]
 fn export_bar_click_captures_selected_options_and_keeps_legacy_save_available() {
     let mut c = material();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    c.export_options_mut().destination = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("export-test-{}-{nonce}", std::process::id()));
     c.export_options_mut().preset = "unity-hdrp-v1".into();
     c.export_options_mut().size = SizePolicy::Resize {
         width: 32,
