@@ -55,6 +55,7 @@ impl LayerBlend {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InputPort {
+    LayerChannel(OutputPort),
     DecalImage,
     Color,
     Height,
@@ -213,6 +214,20 @@ pub enum MaterialNodeParams {
         feather: f32,
         mask_mode: MaskMode,
     },
+    MaterialLayer {
+        ordinal: u32,
+        opacity: f32,
+        visible: bool,
+        extent: Extent,
+        #[serde(default = "default_true")]
+        height_blend: bool,
+        #[serde(default)]
+        offset: f32,
+        #[serde(default = "default_softness")]
+        softness: f32,
+        #[serde(default)]
+        cover_from_above: bool,
+    },
     DecalLayer {
         ordinal: u32,
         opacity: f32,
@@ -223,7 +238,7 @@ pub enum MaterialNodeParams {
         center: [f32; 2],
         size: [f32; 2],
         rotation: f32,
-        #[serde(default = "default_wrap")]
+        #[serde(default = "default_true")]
         wrap: bool,
         roughness: Option<f32>,
         metallic: Option<f32>,
@@ -264,7 +279,11 @@ pub enum MaterialNodeParams {
     },
 }
 
-fn default_wrap() -> bool {
+fn default_softness() -> f32 {
+    0.25
+}
+
+fn default_true() -> bool {
     true
 }
 
@@ -457,6 +476,22 @@ impl MaterialNodeParams {
                 range(*threshold, 0.0, 1.0)?;
                 range(*feather, 0.0, f32::MAX)
             }
+            Self::MaterialLayer {
+                ordinal,
+                opacity,
+                extent,
+                offset,
+                softness,
+                ..
+            } => {
+                if *ordinal == 0 {
+                    return Err(invalid("material layer ordinals start at one"));
+                }
+                extent.validate()?;
+                range(*opacity, 0.0, 1.0)?;
+                range(*offset, -1.0, 1.0)?;
+                range(*softness, 0.0, 1.0)
+            }
             Self::DecalLayer {
                 ordinal,
                 opacity,
@@ -563,6 +598,7 @@ impl MaterialNodeParams {
             | Self::NormalSource { source, .. } => Some(source.extent),
             Self::PaintMask { extent, .. }
             | Self::PaintLayer { extent, .. }
+            | Self::MaterialLayer { extent, .. }
             | Self::DecalLayer { extent, .. } => Some(*extent),
             _ => None,
         }
@@ -597,7 +633,7 @@ impl MaterialNode {
 
     pub fn primary_output(&self) -> OutputPort {
         match &self.params {
-            MaterialNodeParams::PaintLayer { .. } | MaterialNodeParams::DecalLayer { .. } => self
+            _ if crate::layers::is_layer(self) => self
                 .inputs
                 .first()
                 .map_or(OutputPort::Albedo, |edge| edge.source.port),
@@ -626,7 +662,7 @@ impl MaterialNode {
             return self
                 .inputs
                 .iter()
-                .any(|edge| edge.port != InputPort::DecalImage && edge.source.port == port);
+                .any(|edge| Some(edge.port) == port.input_port() && edge.source.port == port);
         }
         self.primary_output() == port
             || (matches!(self.params, MaterialNodeParams::Curvature { .. })
@@ -639,6 +675,30 @@ impl MaterialNode {
         self.params.validate()?;
         use MaterialNodeParams as P;
         let (required, optional_mask) = match self.params {
+            P::MaterialLayer { .. } => {
+                let (stack, material) = self.inputs.split_at(self.inputs.len().saturating_sub(4));
+                let mut channels = stack.iter().peekable();
+                for port in crate::layers::CHANNELS {
+                    let present = channels.next_if(|edge| {
+                        Some(edge.port) == port.input_port() && edge.source.port == port
+                    });
+                    if port == OutputPort::Height && present.is_none() {
+                        return Err(invalid("material layers require stack height"));
+                    }
+                }
+                if channels.next().is_some()
+                    || material.len() != 4
+                    || !material
+                        .iter()
+                        .zip(crate::layers::CHANNELS)
+                        .all(|(edge, port)| {
+                            edge.port == InputPort::LayerChannel(port) && edge.source.port == port
+                        })
+                {
+                    return Err(invalid("incorrect material layer channels or order"));
+                }
+                return Ok(());
+            }
             P::DecalLayer {
                 roughness,
                 metallic,
@@ -808,7 +868,10 @@ impl MaterialGraphDto {
             let node = &self.graph[index];
             let mut extent = node.params.source_extent();
             for input in &node.inputs {
-                if input.port == InputPort::DecalImage {
+                if matches!(
+                    input.port,
+                    InputPort::DecalImage | InputPort::LayerChannel(_)
+                ) {
                     continue;
                 }
                 let parent =
@@ -1071,83 +1134,170 @@ pub fn material_from_source(source: SourceDescriptor) -> Result<Graph, CoreError
     material_from_source_with_defaults(source, false)
 }
 
+fn edge(source: OutputRef) -> InputEdge {
+    InputEdge {
+        port: source.port.input_port().expect("factory semantic input"),
+        source,
+    }
+}
+
+struct MaterialBuilder {
+    first: NodeId,
+    nodes: Vec<MaterialNode>,
+    outputs: MaterialOutputs,
+}
+
+impl MaterialBuilder {
+    fn new(first: NodeId) -> Self {
+        Self {
+            first,
+            nodes: Vec::new(),
+            outputs: MaterialOutputs::new(),
+        }
+    }
+
+    fn add(
+        &mut self,
+        params: MaterialNodeParams,
+        inputs: Vec<InputEdge>,
+        ports: &[OutputPort],
+    ) -> OutputRef {
+        let id = NodeId(self.first.0 + self.nodes.len() as u64);
+        self.nodes.push(MaterialNode { id, inputs, params });
+        for &port in ports {
+            self.outputs
+                .insert(port.map_kind(), OutputRef { node: id, port });
+        }
+        OutputRef {
+            node: id,
+            port: ports[0],
+        }
+    }
+}
+
+fn photo_height(
+    builder: &mut MaterialBuilder,
+    source: SourceDescriptor,
+    photo_defaults: bool,
+    seamless: bool,
+) -> (OutputRef, OutputRef) {
+    let color = builder.add(
+        MaterialNodeParams::ColorSource(source),
+        vec![],
+        &[OutputPort::Albedo],
+    );
+    let albedo = builder.add(
+        MaterialNodeParams::Seamless {
+            method: SeamlessMethod::OffsetBlend { overlap: 0.25 },
+            boundary: Boundary::Repeat,
+        },
+        vec![edge(color)],
+        &[OutputPort::Albedo],
+    );
+    let albedo = if seamless {
+        albedo
+    } else {
+        builder.outputs.insert(MapKind::Albedo, color);
+        color
+    };
+    let height = builder.add(
+        MaterialNodeParams::HeightFromAlbedo {
+            // Suppress pixel grain, retaining the Gaussian shape bands.
+            band_weights: if photo_defaults {
+                vec![0.0, 0.5, 1.0]
+            } else {
+                vec![1.0]
+            },
+            coarse_weight: 1.0,
+            remove_coarse: false,
+            boundary: Boundary::Repeat,
+        },
+        vec![edge(albedo)],
+        &[OutputPort::Height],
+    );
+    let height = if photo_defaults {
+        builder.add(
+            MaterialNodeParams::NormalizeHeight {},
+            vec![edge(height)],
+            &[OutputPort::Height],
+        )
+    } else {
+        height
+    };
+    (albedo, height)
+}
+
+fn photo_surface(builder: &mut MaterialBuilder, albedo: OutputRef, photo_defaults: bool) {
+    builder.add(
+        MaterialNodeParams::Roughness {
+            curve: if photo_defaults {
+                vec![[0.0, 0.8], [0.25, 0.6], [1.0, 0.45]]
+            } else {
+                vec![[0.0, 0.0], [1.0, 1.0]]
+            },
+            base: if photo_defaults { 0.65 } else { 0.5 },
+            invert: false,
+        },
+        vec![edge(albedo)],
+        &[OutputPort::Roughness],
+    );
+    builder.add(
+        MaterialNodeParams::Metallic {
+            picked_color: [0.5; 3],
+            radius: 0.25,
+            threshold: 0.5,
+            feather: 0.1,
+            // With the defined absent-mask value of one, subtraction is
+            // exactly zero for every photo. Metal must be explicitly enabled.
+            mask_mode: if photo_defaults {
+                MaskMode::Subtract
+            } else {
+                MaskMode::Replace
+            },
+        },
+        vec![edge(albedo)],
+        &[OutputPort::Metallic],
+    );
+}
+
+/// The caller reserves six consecutive IDs for the generated photo branch.
+pub(crate) fn layer_photo(
+    first: NodeId,
+    source: SourceDescriptor,
+    seamless: bool,
+) -> (Vec<MaterialNode>, Vec<InputEdge>) {
+    let mut builder = MaterialBuilder::new(first);
+    let (albedo, _) = photo_height(&mut builder, source, true, seamless);
+    photo_surface(&mut builder, albedo, true);
+    let inputs = crate::layers::CHANNELS
+        .into_iter()
+        .map(|port| InputEdge {
+            port: InputPort::LayerChannel(port),
+            source: builder.outputs[&port.map_kind()],
+        })
+        .collect();
+    (builder.nodes, inputs)
+}
+
 fn material_from_source_with_defaults(
     source: SourceDescriptor,
     photo_defaults: bool,
 ) -> Result<Graph, CoreError> {
     source.extent.validate()?;
     let interpretation = source.interpretation;
-    let mut nodes = Vec::new();
-    let mut outputs = MaterialOutputs::new();
-    let mut add = |params, inputs: Vec<InputEdge>, ports: &[OutputPort]| {
-        let id = NodeId(nodes.len() as u64 + 1);
-        nodes.push(MaterialNode { id, inputs, params });
-        for port in ports {
-            outputs.insert(
-                port.map_kind(),
-                OutputRef {
-                    node: id,
-                    port: *port,
-                },
-            );
-        }
-        OutputRef {
-            node: id,
-            port: ports[0],
-        }
-    };
-    let edge = |source: OutputRef| InputEdge {
-        port: source.port.input_port().expect("factory semantic input"),
-        source,
-    };
+    let mut builder = MaterialBuilder::new(NodeId(1));
     let (height, imported_normal, albedo) = match interpretation {
         InputInterpretation::SrgbPhoto => {
-            let color = add(
-                MaterialNodeParams::ColorSource(source),
-                vec![],
-                &[OutputPort::Albedo],
-            );
-            let albedo = add(
-                MaterialNodeParams::Seamless {
-                    method: SeamlessMethod::OffsetBlend { overlap: 0.25 },
-                    boundary: Boundary::Repeat,
-                },
-                vec![edge(color)],
-                &[OutputPort::Albedo],
-            );
-            let height = add(
-                MaterialNodeParams::HeightFromAlbedo {
-                    // Suppress pixel grain, retaining the Gaussian shape bands.
-                    band_weights: if photo_defaults {
-                        vec![0.0, 0.5, 1.0]
-                    } else {
-                        vec![1.0]
-                    },
-                    coarse_weight: 1.0,
-                    remove_coarse: false,
-                    boundary: Boundary::Repeat,
-                },
-                vec![edge(albedo)],
-                &[OutputPort::Height],
-            );
-            let height = if photo_defaults {
-                add(
-                    MaterialNodeParams::NormalizeHeight {},
-                    vec![edge(height)],
-                    &[OutputPort::Height],
-                )
-            } else {
-                height
-            };
+            let (albedo, height) = photo_height(&mut builder, source, photo_defaults, true);
             (height, None, Some(albedo))
         }
         InputInterpretation::LinearHeight => {
-            let height = add(
+            let height = builder.add(
                 MaterialNodeParams::HeightSource(source),
                 vec![],
                 &[OutputPort::Height],
             );
-            let height = add(
+            let height = builder.add(
                 MaterialNodeParams::Seamless {
                     method: SeamlessMethod::OffsetBlend { overlap: 0.25 },
                     boundary: Boundary::Repeat,
@@ -1158,7 +1308,7 @@ fn material_from_source_with_defaults(
             (height, None, None)
         }
         InputInterpretation::LinearNormal => {
-            let normal = add(
+            let normal = builder.add(
                 MaterialNodeParams::NormalSource {
                     source,
                     convention: NormalConvention::OpenGl,
@@ -1166,7 +1316,7 @@ fn material_from_source_with_defaults(
                 vec![],
                 &[OutputPort::Normal],
             );
-            let height = add(
+            let height = builder.add(
                 MaterialNodeParams::HeightFromNormal {
                     boundary: Boundary::Repeat,
                     v_cycles: 8,
@@ -1185,7 +1335,7 @@ fn material_from_source_with_defaults(
     let normal = if let Some(normal) = imported_normal {
         normal
     } else {
-        add(
+        builder.add(
             MaterialNodeParams::NormalFromHeight {
                 // Derivatives are in UV units, so photo relief needs a small scale.
                 strength: if photo_defaults && albedo.is_some() {
@@ -1206,7 +1356,7 @@ fn material_from_source_with_defaults(
             &[OutputPort::Normal],
         )
     };
-    add(
+    builder.add(
         MaterialNodeParams::HorizonAo {
             directions: 8,
             steps: 8,
@@ -1217,7 +1367,7 @@ fn material_from_source_with_defaults(
         vec![edge(height)],
         &[OutputPort::Ao],
     );
-    add(
+    builder.add(
         MaterialNodeParams::Curvature {
             edge_scale: 1.0,
             cavity_scale: 1.0,
@@ -1227,41 +1377,12 @@ fn material_from_source_with_defaults(
         &[OutputPort::Curvature, OutputPort::Edge, OutputPort::Cavity],
     );
     if let Some(albedo) = albedo {
-        add(
-            MaterialNodeParams::Roughness {
-                curve: if photo_defaults {
-                    vec![[0.0, 0.8], [0.25, 0.6], [1.0, 0.45]]
-                } else {
-                    vec![[0.0, 0.0], [1.0, 1.0]]
-                },
-                base: if photo_defaults { 0.65 } else { 0.5 },
-                invert: false,
-            },
-            vec![edge(albedo)],
-            &[OutputPort::Roughness],
-        );
-        add(
-            MaterialNodeParams::Metallic {
-                picked_color: [0.5; 3],
-                radius: 0.25,
-                threshold: 0.5,
-                feather: 0.1,
-                // With the defined absent-mask value of one, subtraction is
-                // exactly zero for every photo. Metal must be explicitly enabled.
-                mask_mode: if photo_defaults {
-                    MaskMode::Subtract
-                } else {
-                    MaskMode::Replace
-                },
-            },
-            vec![edge(albedo)],
-            &[OutputPort::Metallic],
-        );
+        photo_surface(&mut builder, albedo, photo_defaults);
     }
     Graph::try_from(MaterialGraphDto {
         schema_version: MATERIAL_GRAPH_SCHEMA_VERSION,
-        graph: nodes,
-        outputs,
+        graph: builder.nodes,
+        outputs: builder.outputs,
         selected_output: normal,
     })
 }
@@ -1309,7 +1430,18 @@ pub fn configure_material(
         .node(dto.selected_output.node)
         .filter(|n| crate::layers::is_layer(n))
         .map(|_| dto.selected_output);
-    let layers = crate::layers::detach(&mut dto);
+    let mut layers = crate::layers::detach(&mut dto);
+    let layer_surfaces: Vec<_> = layers
+        .iter()
+        .flat_map(|layer| &layer.inputs)
+        .filter(|edge| {
+            matches!(
+                edge.port,
+                InputPort::LayerChannel(OutputPort::Roughness | OutputPort::Metallic)
+            )
+        })
+        .map(|edge| edge.source.node)
+        .collect();
     let stages: Vec<_> = dto
         .graph
         .iter()
@@ -1336,6 +1468,13 @@ pub fn configure_material(
                 }
             }
         }
+        for edge in layers.iter_mut().flat_map(|layer| &mut layer.inputs) {
+            if matches!(edge.port, InputPort::LayerChannel(_))
+                && (edge.source == stage || edge.source == original)
+            {
+                edge.source = target;
+            }
+        }
         for output in dto.outputs.values_mut() {
             if *output == stage || *output == original {
                 *output = target;
@@ -1347,10 +1486,12 @@ pub fn configure_material(
     }
     let mask = dto.outputs.get(&MapKind::Mask).copied();
     for node in &mut dto.graph {
-        if matches!(
-            node.params,
-            MaterialNodeParams::Roughness { .. } | MaterialNodeParams::Metallic { .. }
-        ) {
+        if !layer_surfaces.contains(&node.id)
+            && matches!(
+                node.params,
+                MaterialNodeParams::Roughness { .. } | MaterialNodeParams::Metallic { .. }
+            )
+        {
             node.inputs.retain(|edge| edge.port != InputPort::Mask);
             if painted_mask {
                 node.inputs.push(InputEdge {

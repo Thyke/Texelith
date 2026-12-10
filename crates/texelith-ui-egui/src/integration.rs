@@ -197,6 +197,7 @@ impl Integration {
             let decal = matches!(effect, Effect::LoadDecalImage { .. });
             match effect {
                 Effect::Export { .. }
+                | Effect::LoadLayerPhoto { .. }
                 | Effect::SaveProject { .. }
                 | Effect::CancelExport { .. }
                 | Effect::SaveExportPreset { .. } => {}

@@ -16,6 +16,10 @@ pub use view::*;
 pub enum CommandId {
     #[serde(rename = "layer.add_paint")]
     AddPaintLayer,
+    #[serde(rename = "layer.add_material")]
+    AddMaterialLayer,
+    #[serde(rename = "layer.replace_material_photo")]
+    ReplaceMaterialPhoto,
     #[serde(rename = "layer.add_decal")]
     AddDecalLayer,
     #[serde(rename = "layer.replace_decal_image")]
@@ -110,6 +114,8 @@ impl CommandId {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::AddPaintLayer => "layer.add_paint",
+            Self::AddMaterialLayer => "layer.add_material",
+            Self::ReplaceMaterialPhoto => "layer.replace_material_photo",
             Self::AddDecalLayer => "layer.add_decal",
             Self::ReplaceDecalImage => "layer.replace_decal_image",
             Self::RemoveLayer => "layer.remove",
@@ -218,6 +224,17 @@ impl ParameterValue {
 pub enum CommandRequest {
     #[serde(rename = "layer.add_paint")]
     AddPaintLayer {},
+    #[serde(rename = "layer.add_material")]
+    AddMaterialLayer {
+        token: ImportToken,
+        source: OpaqueLocator,
+    },
+    #[serde(rename = "layer.replace_material_photo")]
+    ReplaceMaterialPhoto {
+        node: NodeId,
+        token: ImportToken,
+        source: OpaqueLocator,
+    },
     #[serde(rename = "layer.add_decal")]
     AddDecalLayer {
         token: ImportToken,
@@ -359,6 +376,8 @@ impl CommandRequest {
             Self::SaveProject { .. } => CommandId::SaveProject,
             Self::SaveProjectAs { .. } => CommandId::SaveProjectAs,
             Self::AddPaintLayer { .. } => CommandId::AddPaintLayer,
+            Self::AddMaterialLayer { .. } => CommandId::AddMaterialLayer,
+            Self::ReplaceMaterialPhoto { .. } => CommandId::ReplaceMaterialPhoto,
             Self::AddDecalLayer { .. } => CommandId::AddDecalLayer,
             Self::ReplaceDecalImage { .. } => CommandId::ReplaceDecalImage,
             Self::RemoveLayer { .. } => CommandId::RemoveLayer,
@@ -455,6 +474,8 @@ pub enum AvailabilityRequirement {
     PaintMask,
     Layer,
     DecalLayer,
+    StackHeight,
+    MaterialLayer,
     PaintLayer,
     ActiveStroke,
     UndoHistory,
@@ -486,7 +507,21 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
     use CommandId as C;
     use PayloadSchema as P;
     use UndoPolicy as U;
-    static DESCRIPTORS: [CommandDescriptor; 45] = [
+    static DESCRIPTORS: [CommandDescriptor; 47] = [
+        CommandDescriptor {
+            id: C::AddMaterialLayer,
+            label: "layer.add_material",
+            payload: P::Import,
+            availability: A::StackHeight,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::ReplaceMaterialPhoto,
+            label: "layer.replace_material_photo",
+            payload: P::LayerImport,
+            availability: A::MaterialLayer,
+            undo_policy: U::LayerDiff,
+        },
         CommandDescriptor {
             id: C::AddDecalLayer,
             label: "layer.add_decal",
@@ -833,6 +868,10 @@ pub enum Effect {
     Export {
         plan: ExportPlan,
         capture: Box<ExportCapture>,
+    },
+    LoadLayerPhoto {
+        token: ImportToken,
+        source: OpaqueLocator,
     },
     LoadDecalImage {
         token: ImportToken,

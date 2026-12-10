@@ -31,7 +31,7 @@ enum HistoryDiff {
     },
     Parameter(ParameterDiff),
     Parameters(Vec<ParameterDiff>),
-    DecalImage {
+    LayerImage {
         node: NodeId,
         before: SourceDescriptor,
         after: SourceDescriptor,
@@ -40,7 +40,7 @@ enum HistoryDiff {
     PaintStroke(StrokeDiff<PaintStroke>),
     Layer {
         layer: MaterialNode,
-        image: Option<Box<MaterialNode>>,
+        owned: Vec<MaterialNode>,
         before: Option<usize>,
         after: Option<usize>,
     },
@@ -64,17 +64,32 @@ impl HistoryDiff {
                 Self::MaterialOptions { .. } => 0,
                 Self::Parameter(diff) => diff.byte_count() - size_of::<ParameterDiff>(),
                 Self::Parameters(diffs) => diffs.iter().map(ParameterDiff::byte_count).sum(),
-                Self::DecalImage { .. } => 0,
+                Self::LayerImage { .. } => 0,
                 Self::Stroke(diff) => diff.stroke.points.len() * size_of::<BrushSample>(),
                 Self::PaintStroke(diff) => {
                     diff.stroke.stroke.points.len() * size_of::<BrushSample>()
                 }
-                Self::Layer { layer, image, .. } => {
+                Self::Layer { layer, owned, .. } => {
                     let strokes = match &layer.params {
                         MaterialNodeParams::PaintLayer { strokes, .. } => strokes.as_slice(),
                         _ => &[],
                     };
-                    usize::from(image.is_some()) * size_of::<MaterialNode>()
+                    owned
+                        .iter()
+                        .map(|n| {
+                            size_of::<MaterialNode>()
+                                + n.inputs.len() * size_of::<crate::InputEdge>()
+                                + match &n.params {
+                                    MaterialNodeParams::HeightFromAlbedo {
+                                        band_weights, ..
+                                    } => band_weights.len() * size_of::<f32>(),
+                                    MaterialNodeParams::Roughness { curve, .. } => {
+                                        curve.len() * size_of::<[f32; 2]>()
+                                    }
+                                    _ => 0,
+                                }
+                        })
+                        .sum::<usize>()
                         + layer.inputs.len() * size_of::<crate::InputEdge>()
                         + std::mem::size_of_val(strokes)
                         + strokes
@@ -152,7 +167,12 @@ impl Gesture {
 
 fn groups_parameters(node: Option<&MaterialNode>) -> bool {
     // Later layer kinds can opt in here after their parameters support grouped replay.
-    node.is_some_and(|node| matches!(node.params, MaterialNodeParams::DecalLayer { .. }))
+    node.is_some_and(|node| {
+        matches!(
+            node.params,
+            MaterialNodeParams::DecalLayer { .. } | MaterialNodeParams::MaterialLayer { .. }
+        )
+    })
 }
 
 fn history_address(mut address: ParameterAddress) -> ParameterAddress {
@@ -177,8 +197,25 @@ fn restore_address(mut address: ParameterAddress, value: &ParameterValue) -> Par
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ImportPurpose {
     Document,
+    Layer {
+        kind: PhotoKind,
+        replace: Option<NodeId>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PhotoKind {
     Decal,
-    ReplaceDecal(NodeId),
+    Material,
+}
+
+impl PhotoKind {
+    fn image(self, graph: &Graph, layer: NodeId) -> Result<(NodeId, &SourceDescriptor), CoreError> {
+        match self {
+            Self::Decal => crate::layers::decal_image(graph, layer),
+            Self::Material => crate::layers::material_image(graph, layer),
+        }
+    }
 }
 
 /// Authoritative document state, with no native I/O, pixels, or execution resources.
@@ -411,6 +448,12 @@ impl Session {
             CommandId::CommitGesture | CommandId::CancelGesture => self.gesture.is_some(),
             CommandId::AddPaintLayer | CommandId::AddDecalLayer => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.is_material()),
+            CommandId::AddMaterialLayer => self.gesture.is_none() && self.stroke.is_none()
+                && self.document.as_ref().and_then(|d| d.graph.material_outputs())
+                    .is_some_and(|outputs| outputs.contains_key(&MapKind::Height)),
+            CommandId::ReplaceMaterialPhoto => self.gesture.is_none() && self.stroke.is_none()
+                && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter()
+                    .any(|n| matches!(n.params, MaterialNodeParams::MaterialLayer { .. }))),
             CommandId::ReplaceDecalImage => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter()
                     .any(|node| matches!(node.params, MaterialNodeParams::DecalLayer { .. }))),
@@ -545,12 +588,11 @@ impl Session {
                 changed
             }
             CommandRequest::AddDecalLayer { token, source } => {
-                if !self.enabled(CommandId::AddDecalLayer) {
-                    return Err(CommandError::Disabled(CommandId::AddDecalLayer));
-                }
-                self.pending_import = Some((token, ImportPurpose::Decal));
-                self.pending_project_open = None;
-                effects.push(Effect::LoadDecalImage { token, source });
+                effects.push(self.request_layer_photo(PhotoKind::Decal, None, token, source)?);
+                false
+            }
+            CommandRequest::AddMaterialLayer { token, source } => {
+                effects.push(self.request_layer_photo(PhotoKind::Material, None, token, source)?);
                 false
             }
             CommandRequest::ReplaceDecalImage {
@@ -558,13 +600,25 @@ impl Session {
                 token,
                 source,
             } => {
-                if self.gesture.is_some() || self.stroke.is_some() {
-                    return Err(CommandError::Disabled(CommandId::ReplaceDecalImage));
-                }
-                crate::layers::decal_image(&self.require_document()?.graph, node)?;
-                self.pending_import = Some((token, ImportPurpose::ReplaceDecal(node)));
-                self.pending_project_open = None;
-                effects.push(Effect::LoadDecalImage { token, source });
+                effects.push(self.request_layer_photo(
+                    PhotoKind::Decal,
+                    Some(node),
+                    token,
+                    source,
+                )?);
+                false
+            }
+            CommandRequest::ReplaceMaterialPhoto {
+                node,
+                token,
+                source,
+            } => {
+                effects.push(self.request_layer_photo(
+                    PhotoKind::Material,
+                    Some(node),
+                    token,
+                    source,
+                )?);
                 false
             }
             CommandRequest::AddPaintLayer {} => {
@@ -572,7 +626,7 @@ impl Session {
                 let layer = crate::layers::new_layer(graph)?;
                 let id = layer.id;
                 let index = crate::layer_stack(graph).len();
-                self.edit_layer(layer, None, None, Some(index))?;
+                self.edit_layer(layer, Vec::new(), None, Some(index))?;
                 self.view.selected_layer = Some(id);
                 true
             }
@@ -590,7 +644,17 @@ impl Session {
                 let layer = graph.material_node(node).expect("stack node");
                 self.edit_layer(
                     layer.clone(),
-                    crate::layers::decal_source(graph, layer),
+                    if to.is_none() {
+                        crate::layers::owned_nodes(
+                            graph.material.as_ref().expect("material stack"),
+                            layer,
+                        )?
+                        .into_iter()
+                        .map(|id| graph.material_node(id).expect("owned node").clone())
+                        .collect()
+                    } else {
+                        Vec::new()
+                    },
                     Some(index),
                     to,
                 )?
@@ -994,28 +1058,79 @@ impl Session {
         Ok(self.outcome(Vec::new(), true))
     }
 
+    fn request_layer_photo(
+        &mut self,
+        kind: PhotoKind,
+        replace: Option<NodeId>,
+        token: ImportToken,
+        source: crate::OpaqueLocator,
+    ) -> Result<Effect, CommandError> {
+        let command = match (kind, replace) {
+            (PhotoKind::Decal, None) => CommandId::AddDecalLayer,
+            (PhotoKind::Material, None) => CommandId::AddMaterialLayer,
+            (PhotoKind::Decal, Some(_)) => CommandId::ReplaceDecalImage,
+            (PhotoKind::Material, Some(_)) => CommandId::ReplaceMaterialPhoto,
+        };
+        if self.gesture.is_some() || self.stroke.is_some() {
+            return Err(CommandError::Disabled(command));
+        }
+        if let Some(node) = replace {
+            kind.image(&self.require_document()?.graph, node)?;
+        } else if !self.enabled(command) {
+            return Err(CommandError::Disabled(command));
+        }
+        self.pending_import = Some((token, ImportPurpose::Layer { kind, replace }));
+        self.pending_project_open = None;
+        Ok(match kind {
+            PhotoKind::Decal => Effect::LoadDecalImage { token, source },
+            PhotoKind::Material => Effect::LoadLayerPhoto { token, source },
+        })
+    }
+
     /// Complete a layer import after the host has decoded and retained its linked image.
     pub fn complete_decal_import(
         &mut self,
         token: ImportToken,
         descriptor: SourceDescriptor,
     ) -> Result<CommandOutcome, CommandError> {
-        let purpose = match self.pending_import {
-            Some((pending, purpose)) if token == pending && purpose != ImportPurpose::Document => {
-                purpose
-            }
+        self.complete_layer_photo(token, descriptor, PhotoKind::Decal)
+    }
+
+    /// Add a material layer or replace its photo, according to the pending request.
+    pub fn complete_layer_material_import(
+        &mut self,
+        token: ImportToken,
+        descriptor: SourceDescriptor,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.complete_layer_photo(token, descriptor, PhotoKind::Material)
+    }
+
+    fn complete_layer_photo(
+        &mut self,
+        token: ImportToken,
+        descriptor: SourceDescriptor,
+        kind: PhotoKind,
+    ) -> Result<CommandOutcome, CommandError> {
+        let replace = match self.pending_import {
+            Some((
+                pending,
+                ImportPurpose::Layer {
+                    kind: expected,
+                    replace,
+                },
+            )) if pending == token && expected == kind => replace,
             _ => return Err(CommandError::StaleImport(token)),
         };
         let graph = &self.require_document()?.graph;
-        let changed = if let ImportPurpose::ReplaceDecal(node) = purpose {
+        let changed = if let Some(node) = replace {
             if self.gesture.is_some() || self.stroke.is_some() {
                 return Err(CommandError::GestureAlreadyActive);
             }
-            let (node, before) = crate::layers::decal_image(graph, node)?;
+            let (node, before) = kind.image(graph, node)?;
             if *before == descriptor {
                 false
             } else {
-                let diff = HistoryDiff::DecalImage {
+                let diff = HistoryDiff::LayerImage {
                     node,
                     before: before.clone(),
                     after: descriptor,
@@ -1031,9 +1146,15 @@ impl Session {
                 .selected_layer
                 .and_then(|id| stack.iter().position(|n| *n == id))
                 .map_or(stack.len(), |i| i + 1);
-            let (layer, image) = crate::layers::new_decal(graph, descriptor)?;
+            let (layer, owned) = match kind {
+                PhotoKind::Decal => {
+                    let (layer, image) = crate::layers::new_decal(graph, descriptor)?;
+                    (layer, vec![image])
+                }
+                PhotoKind::Material => crate::layers::new_material(graph, descriptor)?,
+            };
             let id = layer.id;
-            self.edit_layer(layer, Some(image), None, Some(index))?;
+            self.edit_layer(layer, owned, None, Some(index))?;
             self.view.selected_layer = Some(id);
             true
         };
@@ -1291,7 +1412,7 @@ impl Session {
     fn edit_layer(
         &mut self,
         layer: MaterialNode,
-        image: Option<MaterialNode>,
+        owned: Vec<MaterialNode>,
         before: Option<usize>,
         after: Option<usize>,
     ) -> Result<bool, CommandError> {
@@ -1303,7 +1424,7 @@ impl Session {
         }
         let diff = HistoryDiff::Layer {
             layer,
-            image: image.map(Box::new),
+            owned,
             before,
             after,
         };
@@ -1518,13 +1639,13 @@ impl Session {
                 self.document = Some(EvaluationSnapshot { generation, graph });
                 Ok(true)
             }
-            HistoryDiff::DecalImage {
+            HistoryDiff::LayerImage {
                 node,
                 before,
                 after,
             } => {
                 let descriptor = if redo { after } else { before }.clone();
-                let graph = crate::layers::replace_decal_source(
+                let graph = crate::layers::replace_layer_source(
                     &self.require_document()?.graph,
                     *node,
                     descriptor,
@@ -1571,7 +1692,7 @@ impl Session {
             ),
             HistoryDiff::Layer {
                 layer,
-                image,
+                owned,
                 before,
                 after,
             } => {
@@ -1584,15 +1705,21 @@ impl Session {
                     &self.require_document()?.graph,
                     self.export_settings.as_ref(),
                     layer,
-                    image.as_deref(),
+                    owned,
                     from,
                     to,
                 )?;
                 let generation = self.next_generation()?;
                 self.document = Some(EvaluationSnapshot { generation, graph });
                 self.export_settings = settings;
-                if to.is_none() && self.view.selected_layer == Some(layer.id) {
-                    self.view.selected_layer = None;
+                if to.is_none() {
+                    if self.view.selected_layer == Some(layer.id) {
+                        self.view.selected_layer = None;
+                    }
+                    if matches!(self.pending_import, Some((_, ImportPurpose::Layer { replace: Some(id), .. })) if id == layer.id)
+                    {
+                        self.pending_import = None;
+                    }
                 }
                 Ok(true)
             }

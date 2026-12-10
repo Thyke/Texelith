@@ -207,6 +207,10 @@ impl NodeParams {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParameterId {
+    HeightBlend,
+    HeightOffset,
+    HeightSoftness,
+    CoverFromAbove,
     LayerOpacity,
     LayerVisible,
     LayerBlend,

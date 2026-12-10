@@ -290,6 +290,7 @@ impl MaterialIntegration {
                 }
                 Effect::CancelExport { .. }
                 | Effect::SaveExportPreset { .. }
+                | Effect::LoadLayerPhoto { .. }
                 | Effect::SaveProject { .. } => {}
                 Effect::Export { .. } => {
                     self.status =

@@ -66,6 +66,23 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
     };
     let requests = [
         (
+            CommandRequest::AddMaterialLayer {
+                token: ImportToken(4),
+                source: OpaqueLocator("layer-photo".into()),
+            },
+            "layer.add_material",
+            PayloadSchema::Import,
+        ),
+        (
+            CommandRequest::ReplaceMaterialPhoto {
+                node: NodeId(2),
+                token: ImportToken(5),
+                source: OpaqueLocator("replacement-photo".into()),
+            },
+            "layer.replace_material_photo",
+            PayloadSchema::LayerImport,
+        ),
+        (
             CommandRequest::AddDecalLayer {
                 token: ImportToken(2),
                 source: OpaqueLocator("decal-token".into()),
@@ -524,6 +541,10 @@ fn json_routing_rejects_unknown_ids_mismatched_payloads_and_unknown_fields() {
 #[test]
 fn effect_dtos_roundtrip_opaque_tokens_without_native_services() {
     let effects = [
+        Effect::LoadLayerPhoto {
+            token: ImportToken(901),
+            source: OpaqueLocator("opaque:layer".into()),
+        },
         Effect::LoadImage {
             token: ImportToken(900),
             source: OpaqueLocator("opaque:input/ü".into()),

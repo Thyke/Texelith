@@ -125,7 +125,28 @@ const fn decal(id: ParameterId, value_schema: ParameterSchema) -> MaterialParame
     }
 }
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 48] = [
+const fn material_layer(
+    id: ParameterId,
+    value_schema: ParameterSchema,
+) -> MaterialParameterDescriptor {
+    MaterialParameterDescriptor {
+        id,
+        node_kinds: &["MaterialLayer"],
+        value_schema,
+    }
+}
+
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 52] = [
+    material_layer(
+        ParameterId::HeightBlend,
+        ParameterSchema::Bool { default: true },
+    ),
+    material_layer(ParameterId::HeightOffset, float(-1.0, 1.0, 0.0)),
+    material_layer(ParameterId::HeightSoftness, float(0.0, 1.0, 0.25)),
+    material_layer(
+        ParameterId::CoverFromAbove,
+        ParameterSchema::Bool { default: false },
+    ),
     decal(ParameterId::DecalCenterX, float(-f32::MAX, f32::MAX, 0.5)),
     decal(ParameterId::DecalCenterY, float(-f32::MAX, f32::MAX, 0.5)),
     decal(ParameterId::DecalWidth, DECAL_SIZE),
@@ -155,12 +176,12 @@ pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 48] = [
     decal(ParameterId::DecalHeightValue, float(0.0, 1.0, 0.5)),
     MaterialParameterDescriptor {
         id: ParameterId::LayerOpacity,
-        node_kinds: &["PaintLayer", "DecalLayer"],
+        node_kinds: &["PaintLayer", "DecalLayer", "MaterialLayer"],
         value_schema: float(0.0, 1.0, 1.0),
     },
     MaterialParameterDescriptor {
         id: ParameterId::LayerVisible,
-        node_kinds: &["PaintLayer", "DecalLayer"],
+        node_kinds: &["PaintLayer", "DecalLayer", "MaterialLayer"],
         value_schema: ParameterSchema::Bool { default: true },
     },
     MaterialParameterDescriptor {
@@ -448,6 +469,12 @@ material_parameters! {
     (metallic, DecalMetallicEnabled, DecalMetallicValue, 0.0),
     (height, DecalHeightEnabled, DecalHeightValue, 0.5);
     fields:
+    (MaterialLayer, height_blend, HeightBlend, Bool),
+    (MaterialLayer, offset, HeightOffset, Float),
+    (MaterialLayer, softness, HeightSoftness, Float),
+    (MaterialLayer, cover_from_above, CoverFromAbove, Bool),
+    (MaterialLayer, opacity, LayerOpacity, Float),
+    (MaterialLayer, visible, LayerVisible, Bool),
     (DecalLayer, center[0], DecalCenterX, Float),
     (DecalLayer, center[1], DecalCenterY, Float),
     (DecalLayer, size[0], DecalWidth, Float),
