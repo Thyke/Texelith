@@ -32,6 +32,7 @@ pub(crate) fn paint_logo(ui: &Ui, rect: egui::Rect) {
 #[allow(dead_code)] // Shared original icon vocabulary; menus currently use text.
 pub(crate) enum Icon {
     Image,
+    Layers,
     Folder,
     Save,
     Undo,
@@ -167,6 +168,16 @@ pub(crate) fn paint_icon(ui: &Ui, icon: Icon, center: egui::Pos2, size: f32, col
         );
     };
     match icon {
+        Icon::Layers => {
+            let top = [[0., 5.], [8., 1.], [16., 5.], [8., 9.], [0., 5.]];
+            for pair in top.windows(2) {
+                line(pair[0], pair[1]);
+            }
+            for y in [8., 11.] {
+                line([0., y], [8., y + 4.]);
+                line([8., y + 4.], [16., y]);
+            }
+        }
         Icon::Image => {
             box_at([0., 1.], [16., 15.]);
             line([1., 13.], [6., 8.]);

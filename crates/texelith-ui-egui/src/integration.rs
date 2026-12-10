@@ -1,6 +1,6 @@
 use crate::{
     command_adapter::UiAction,
-    controls::Controls,
+    controls::{Controls, LayerPhotoKind},
     io_worker::{IoRequest, IoResult, IoWorker},
     routing::RenderRouting,
 };
@@ -81,10 +81,10 @@ pub(crate) struct Integration {
     current: Option<Registered>,
     seen_revision: u64,
     latest_import: Option<ImportToken>,
-    loading_decal: bool,
+    loading_layer_photo: Option<LayerPhotoKind>,
     pending_load: Option<IoRequest>,
     decoded: Option<(ImportToken, SourceUpload)>,
-    pending_decal: Option<(ImportToken, SourceDescriptor)>,
+    pending_layer_photo: Option<(LayerPhotoKind, ImportToken, SourceDescriptor)>,
     // Keep the immutable source allocation shared with upload requests.
     source: Option<SourceUpload>,
     source_ready: bool,
@@ -126,10 +126,10 @@ impl Integration {
             current: None,
             seen_revision: 0,
             latest_import: None,
-            loading_decal: false,
+            loading_layer_photo: None,
             pending_load: None,
             decoded: None,
-            pending_decal: None,
+            pending_layer_photo: None,
             source: None,
             source_ready: false,
             uploading: false,
@@ -159,7 +159,7 @@ impl Integration {
         if let Some(exports) = &mut self.exports {
             if let Some(batch) = &mut self.batch
                 && !controls.project_has_uploads()
-                && self.pending_decal.is_none()
+                && self.pending_layer_photo.is_none()
                 && !self.uploading
                 && !self
                     .material
@@ -194,10 +194,9 @@ impl Integration {
         self.io.generation.store(generation, Ordering::Release);
         let mut saves = Vec::new();
         for effect in controls.take_effects() {
-            let decal = matches!(effect, Effect::LoadDecalImage { .. });
+            let layer_photo = LayerPhotoKind::from_effect(&effect);
             match effect {
                 Effect::Export { .. }
-                | Effect::LoadLayerPhoto { .. }
                 | Effect::SaveProject { .. }
                 | Effect::CancelExport { .. }
                 | Effect::SaveExportPreset { .. } => {}
@@ -207,16 +206,18 @@ impl Integration {
                     self.pending_load = None;
                     self.decoded = None;
                 }
-                Effect::LoadImage { token, source } | Effect::LoadDecalImage { token, source } => {
+                Effect::LoadImage { token, source }
+                | Effect::LoadDecalImage { token, source }
+                | Effect::LoadLayerPhoto { token, source } => {
                     self.latest_import = Some(token);
-                    self.loading_decal = decal;
+                    self.loading_layer_photo = layer_photo;
                     self.decoded = None;
                     self.pending_load = None;
                     if let Some(path) = controls.take_path(source) {
                         self.pending_load = Some(IoRequest::Load {
                             token,
                             path,
-                            interpretation: if decal {
+                            interpretation: if layer_photo.is_some() {
                                 InputInterpretation::SrgbPhoto
                             } else {
                                 controls.interpretation()
@@ -295,13 +296,13 @@ impl Integration {
                 }
                 WorkerEvent::SourceReady { content_hash }
                     if self
-                        .pending_decal
+                        .pending_layer_photo
                         .as_ref()
-                        .is_some_and(|(_, source)| source.content_hash == content_hash) =>
+                        .is_some_and(|(_, _, source)| source.content_hash == content_hash) =>
                 {
-                    let (token, source) = self.pending_decal.take().unwrap();
+                    let (kind, token, source) = self.pending_layer_photo.take().unwrap();
                     if self.latest_import == Some(token) {
-                        match controls.complete_decal_import(token, source) {
+                        match controls.complete_layer_photo(kind, token, source) {
                             Ok(()) => {
                                 self.latest_import = None;
                                 self.load_status.clear();
@@ -327,8 +328,8 @@ impl Integration {
                 other if controls.project_upload_pending() => {
                     controls.fail_project_upload(format!("{other:?}"));
                 }
-                other if self.pending_decal.is_some() => {
-                    let (token, _) = self.pending_decal.take().unwrap();
+                other if self.pending_layer_photo.is_some() => {
+                    let (_, token, _) = self.pending_layer_photo.take().unwrap();
                     self.fail_load(controls, token, format!("{other:?}"));
                 }
                 other => self.error = Some(format!("GPU: {other:?}")),
@@ -339,11 +340,11 @@ impl Integration {
             return;
         }
         if !self.uploading
-            && self.pending_decal.is_none()
+            && self.pending_layer_photo.is_none()
             && !controls.project_upload_pending()
             && let Some((token, upload)) = self.decoded.take()
         {
-            if self.loading_decal {
+            if let Some(kind) = self.loading_layer_photo {
                 let descriptor = upload.descriptor.clone();
                 match self.gpu.install_typed_source(TypedSourceUpload {
                     pixels: TypedSourcePixels::Rgba8 {
@@ -353,8 +354,9 @@ impl Integration {
                     descriptor: descriptor.clone(),
                 }) {
                     Ok(()) => {
-                        self.pending_decal = Some((token, descriptor));
-                        self.load_status = "Uploading decal… previous result retained".into();
+                        self.pending_layer_photo = Some((kind, token, descriptor));
+                        self.load_status =
+                            "Preparing source on GPU… previous result retained".into();
                     }
                     Err(error) if error.0 == "source upload Busy" => {
                         self.decoded = Some((token, upload));
@@ -387,7 +389,7 @@ impl Integration {
                 }
             }
         }
-        if self.latest_import.is_none() && !self.uploading && self.pending_decal.is_none() {
+        if self.latest_import.is_none() && !self.uploading && self.pending_layer_photo.is_none() {
             controls.start_project_upload(&self.gpu);
         }
         if self.source_ready

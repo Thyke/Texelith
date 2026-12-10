@@ -31,9 +31,10 @@ mod readme_tests {
     }
 
     #[test]
-    fn decal_snapshot_requires_the_readme_capture_path() {
-        let bare = ["--snapshot-decal", "stamp.png"];
-        assert!(Config::parse(bare.map(str::to_owned)).is_err());
+    fn material_layer_and_decal_snapshots_require_the_readme_capture_path() {
+        for flag in ["--snapshot-decal", "--snapshot-material"] {
+            assert!(Config::parse([flag, "photo.png"].map(str::to_owned)).is_err());
+        }
         let args = [
             "--readme-snapshots",
             "--input",
@@ -42,9 +43,12 @@ mod readme_tests {
             "captures",
             "--snapshot-decal",
             "stamp.png",
+            "--snapshot-material",
+            "rock.jpg",
         ];
         let config = Config::parse(args.map(str::to_owned)).unwrap();
         assert_eq!(config.snapshot_decal, Some("stamp.png".into()));
+        assert_eq!(config.snapshot_material, Some("rock.jpg".into()));
         assert_eq!(config.studio_snapshot_size, Some([1920, 1080]));
     }
 }
@@ -54,6 +58,7 @@ pub struct Config {
     pub studio_resize_smoke: bool,
     pub readme_snapshots: bool,
     pub snapshot_decal: Option<PathBuf>,
+    pub snapshot_material: Option<PathBuf>,
     pub studio_snapshots: bool,
     pub studio_snapshot_size: Option<[u32; 2]>,
     pub debug_layers: bool,
@@ -96,6 +101,7 @@ impl Default for Config {
             studio_resize_smoke: false,
             readme_snapshots: false,
             snapshot_decal: None,
+            snapshot_material: None,
             studio_snapshots: false,
             studio_snapshot_size: None,
             debug_layers: false,
@@ -240,6 +246,10 @@ impl Config {
                     config.snapshot_decal =
                         Some(args.next().ok_or("missing decal image path")?.into());
                 }
+                "--snapshot-material" => {
+                    config.snapshot_material =
+                        Some(args.next().ok_or("missing material photo path")?.into());
+                }
                 "--studio-snapshot-size" => {
                     config.studio_snapshot_size =
                         Some(
@@ -292,6 +302,9 @@ impl Config {
         }
         if config.snapshot_decal.is_some() && !config.readme_snapshots {
             return Err("--snapshot-decal requires --readme-snapshots".into());
+        }
+        if config.snapshot_material.is_some() && !config.readme_snapshots {
+            return Err("--snapshot-material requires --readme-snapshots".into());
         }
         if config.readme_snapshots
             && (config.input.is_none()

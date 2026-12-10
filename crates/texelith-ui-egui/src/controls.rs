@@ -23,6 +23,22 @@ mod export_controls;
 mod native_files;
 pub(crate) use native_files::default_export_folder;
 
+#[derive(Clone, Copy)]
+pub(crate) enum LayerPhotoKind {
+    Decal,
+    Material,
+}
+
+impl LayerPhotoKind {
+    pub(crate) fn from_effect(effect: &Effect) -> Option<Self> {
+        match effect {
+            Effect::LoadDecalImage { .. } => Some(Self::Decal),
+            Effect::LoadLayerPhoto { .. } => Some(Self::Material),
+            _ => None,
+        }
+    }
+}
+
 pub struct Controls {
     pub(crate) native_files: native_files::State,
     pub(crate) projects: crate::project_batch::State,
@@ -244,6 +260,7 @@ impl Controls {
                     for effect in outcome.effects {
                         match &effect {
                             Effect::LoadImage { token, source }
+                            | Effect::LoadLayerPhoto { token, source }
                             | Effect::LoadDecalImage { token, source } => {
                                 self.batch_interactive_import = Some(*token);
                                 let path = self.paths.get(&source.0).cloned();
@@ -320,8 +337,9 @@ impl Controls {
             source,
         }));
     }
-    pub(crate) fn request_decal_image(
+    pub(crate) fn request_layer_photo(
         &mut self,
+        kind: LayerPhotoKind,
         path: std::path::PathBuf,
         replace: Option<texelith_core::NodeId>,
     ) {
@@ -331,13 +349,22 @@ impl Controls {
             .expect("import IDs exhausted");
         let token = ImportToken(self.next_import);
         let source = self.locator(path);
-        let request = match replace {
-            Some(node) => CommandRequest::ReplaceDecalImage {
+        let request = match (kind, replace) {
+            (LayerPhotoKind::Decal, Some(node)) => CommandRequest::ReplaceDecalImage {
                 node,
                 token,
                 source: source.clone(),
             },
-            None => CommandRequest::AddDecalLayer {
+            (LayerPhotoKind::Decal, None) => CommandRequest::AddDecalLayer {
+                token,
+                source: source.clone(),
+            },
+            (LayerPhotoKind::Material, Some(node)) => CommandRequest::ReplaceMaterialPhoto {
+                node,
+                token,
+                source: source.clone(),
+            },
+            (LayerPhotoKind::Material, None) => CommandRequest::AddMaterialLayer {
                 token,
                 source: source.clone(),
             },
@@ -443,16 +470,20 @@ impl Controls {
         self.diagnostic = false;
         Ok(())
     }
-    pub(crate) fn complete_decal_import(
+    pub(crate) fn complete_layer_photo(
         &mut self,
+        kind: LayerPhotoKind,
         token: ImportToken,
         source: SourceDescriptor,
     ) -> Result<(), String> {
         let previous_layer = self.session.view_state().selected_layer;
-        let outcome = self
-            .session
-            .complete_decal_import(token, source.clone())
-            .map_err(|e| e.to_string())?;
+        let outcome = match kind {
+            LayerPhotoKind::Decal => self.session.complete_decal_import(token, source.clone()),
+            LayerPhotoKind::Material => self
+                .session
+                .complete_layer_material_import(token, source.clone()),
+        }
+        .map_err(|e| e.to_string())?;
         self.commit_project_source(token, &source, false);
         if self.batch_interactive_import == Some(token) {
             self.batch_interactive_import = None;
@@ -462,7 +493,10 @@ impl Controls {
             self.render_revision += 1;
             self.render_quality = texelith_gpu::Quality::Full;
             if self.session.view_state().selected_layer != previous_layer {
-                self.set_paint_tool(Some(crate::inspectors::PaintTool::Transform));
+                self.set_paint_tool(match kind {
+                    LayerPhotoKind::Decal => Some(crate::inspectors::PaintTool::Transform),
+                    LayerPhotoKind::Material => None,
+                });
             }
         }
         Ok(())

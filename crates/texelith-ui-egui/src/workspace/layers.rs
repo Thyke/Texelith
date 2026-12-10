@@ -1,6 +1,6 @@
 use super::{labels, studio};
 use crate::command_adapter::UiAction;
-use crate::controls::Controls;
+use crate::controls::{Controls, LayerPhotoKind};
 use crate::inspectors::{PaintSettings, PaintTool, rows};
 use crate::material_ui;
 use crate::theme;
@@ -8,9 +8,9 @@ use fluent_bundle::FluentArgs;
 use labels::text as label;
 use studio::Icon;
 use texelith_core::{
-    CloneMode, CommandRequest, Extent, Graph, InputPort, LayerBlend, MapKind, MaterialNodeParams,
-    NodeId, OutputPort, PaintStroke, ParameterAddress, ParameterId, ParameterSchema,
-    ParameterValue, SourceDescriptor, layer_stack,
+    CloneMode, CommandId, CommandRequest, Extent, Graph, InputPort, LayerBlend, MapKind,
+    MaterialNodeParams, NodeId, OutputPort, PaintStroke, ParameterAddress, ParameterId,
+    ParameterSchema, ParameterValue, SourceDescriptor, layer_stack,
 };
 
 const PAINT_CHANNELS: [(OutputPort, &str); 4] = [
@@ -141,6 +141,65 @@ pub(crate) fn decal(graph: &Graph, node: NodeId) -> Option<Decal<'_>> {
     })
 }
 
+pub(crate) struct MaterialLayer<'a> {
+    pub ordinal: u32,
+    pub opacity: f32,
+    pub visible: bool,
+    pub height_blend: bool,
+    pub offset: f32,
+    pub softness: f32,
+    pub cover_from_above: bool,
+    pub photo: &'a SourceDescriptor,
+}
+
+pub(crate) fn material_layer(graph: &Graph, node: NodeId) -> Option<MaterialLayer<'_>> {
+    let node = graph.material_node(node)?;
+    let MaterialNodeParams::MaterialLayer {
+        ordinal,
+        opacity,
+        visible,
+        height_blend,
+        offset,
+        softness,
+        cover_from_above,
+        ..
+    } = &node.params
+    else {
+        return None;
+    };
+    let edge = node
+        .inputs
+        .iter()
+        .find(|edge| edge.port == InputPort::LayerChannel(OutputPort::Albedo))?;
+    let albedo = graph.material_node(edge.source.node)?;
+    // Core validates this edge as the color source or its seamless stage.
+    let photo = photo_source(&albedo.params).or_else(|| {
+        let input = albedo.inputs.first()?;
+        photo_source(&graph.material_node(input.source.node)?.params)
+    })?;
+    Some(MaterialLayer {
+        ordinal: *ordinal,
+        opacity: *opacity,
+        visible: *visible,
+        height_blend: *height_blend,
+        offset: *offset,
+        softness: *softness,
+        cover_from_above: *cover_from_above,
+        photo,
+    })
+}
+
+impl Controls {
+    pub(crate) fn selected_material_layer(&self) -> bool {
+        let Some(node) = self.session.view_state().selected_layer else {
+            return false;
+        };
+        self.session
+            .snapshot()
+            .is_some_and(|s| material_layer(&s.graph, node).is_some())
+    }
+}
+
 pub(crate) fn decal_float_range(parameter: ParameterId) -> std::ops::RangeInclusive<f32> {
     let ParameterSchema::Float {
         min,
@@ -155,22 +214,16 @@ pub(crate) fn decal_float_range(parameter: ParameterId) -> std::ops::RangeInclus
     min..=max
 }
 
-fn layer_name(ordinal: u32, decal: bool) -> String {
+fn layer_name(ordinal: u32, key: &str) -> String {
     let mut args = FluentArgs::new();
     args.set("ordinal", ordinal);
-    labels::format(
-        if decal {
-            "decal-layer-name"
-        } else {
-            "paint-layer-name"
-        },
-        Some(&args),
-    )
+    labels::format(key, Some(&args))
 }
 
 enum LayerRow<'a> {
     Paint(Layer<'a>),
     Decal(Decal<'a>),
+    Material(MaterialLayer<'a>),
 }
 
 impl<'a> LayerRow<'a> {
@@ -178,12 +231,32 @@ impl<'a> LayerRow<'a> {
         layer(graph, id)
             .map(Self::Paint)
             .or_else(|| decal(graph, id).map(Self::Decal))
+            .or_else(|| material_layer(graph, id).map(Self::Material))
     }
 
-    fn metadata(&self) -> (u32, f32, bool, LayerBlend) {
+    fn metadata(&self) -> (&'static str, u32, f32, bool, Option<Icon>) {
         match self {
-            Self::Paint(data) => (data.ordinal, data.opacity, data.visible, data.blend),
-            Self::Decal(data) => (data.ordinal, data.opacity, data.visible, data.blend),
+            Self::Paint(data) => (
+                "paint-layer-name",
+                data.ordinal,
+                data.opacity,
+                data.visible,
+                None,
+            ),
+            Self::Decal(data) => (
+                "decal-layer-name",
+                data.ordinal,
+                data.opacity,
+                data.visible,
+                Some(Icon::Image),
+            ),
+            Self::Material(data) => (
+                "material-layer-name",
+                data.ordinal,
+                data.opacity,
+                data.visible,
+                Some(Icon::Layers),
+            ),
         }
     }
 }
@@ -254,19 +327,22 @@ pub(crate) fn max_diameter_px(extent: Extent) -> u32 {
 }
 
 impl Controls {
-    fn browse_decal_image(&mut self, replace: Option<NodeId>) {
+    fn browse_layer_photo(&mut self, kind: LayerPhotoKind, replace: Option<NodeId>) {
         #[cfg(test)]
-        if let Some(path) = self.workspace.decal_picker_path.take() {
-            self.request_decal_image(path, replace);
+        if let Some(path) = self.workspace.layer_photo_picker_path.take() {
+            self.request_layer_photo(kind, path, replace);
             return;
         }
         if self.native_files.enabled
             && let Some(path) = rfd::FileDialog::new()
-                .set_title(label("decal-picker"))
+                .set_title(label(match kind {
+                    LayerPhotoKind::Decal => "decal-picker",
+                    LayerPhotoKind::Material => "material-photo-picker",
+                }))
                 .add_filter("PNG / JPEG", &["png", "jpg", "jpeg"])
                 .pick_file()
         {
-            self.request_decal_image(path, replace);
+            self.request_layer_photo(kind, path, replace);
         }
     }
 
@@ -288,13 +364,13 @@ impl Controls {
             }
             args.set(
                 "layer",
-                layer_name(decal(&snapshot.graph, node)?.ordinal, true),
+                layer_name(decal(&snapshot.graph, node)?.ordinal, "decal-layer-name"),
             );
             return Some(labels::format("transform-status", Some(&args)));
         }
         args.set(
             "layer",
-            layer_name(layer(&snapshot.graph, node)?.ordinal, false),
+            layer_name(layer(&snapshot.graph, node)?.ordinal, "paint-layer-name"),
         );
         if tool == PaintTool::Clone {
             let status = match self.inspectors.clone.mode {
@@ -349,7 +425,32 @@ impl Controls {
                         }
                         if ui.button(label("decal-layer-type")).clicked() {
                             ui.close();
-                            self.browse_decal_image(None);
+                            self.browse_layer_photo(LayerPhotoKind::Decal, None);
+                        }
+                        let available = self.session.availability().iter().any(|command| {
+                            command.id == CommandId::AddMaterialLayer && command.enabled
+                        });
+                        let material = ui.add_enabled(
+                            available,
+                            egui::Button::new(label("material-layer-type")),
+                        );
+                        let has_height = snapshot.as_ref().is_some_and(|s| {
+                            s.graph
+                                .material_outputs()
+                                .is_some_and(|outputs| outputs.contains_key(&MapKind::Height))
+                        });
+                        let material = if has_height {
+                            material.on_disabled_hover_text(label("material-layer-finish-edit"))
+                        } else {
+                            material.on_disabled_hover_text(label("material-layer-needs-height"))
+                        };
+                        #[cfg(test)]
+                        {
+                            self.workspace.layout.add_material_enabled = material.enabled();
+                        }
+                        if material.clicked() {
+                            ui.close();
+                            self.browse_layer_photo(LayerPhotoKind::Material, None);
                         }
                     });
                 #[cfg(test)]
@@ -459,31 +560,33 @@ impl Controls {
             return false;
         };
         self.inspectors.parameter_rects.clear();
-        let (_, mut opacity, _, blend) = data.metadata();
-        let mut responses = Vec::new();
-        ui.push_id(("opacity", node), |ui| {
-            rows::float(
-                ui,
-                &label("opacity"),
-                &mut opacity,
-                0.0..=1.0,
-                &mut responses,
-            );
-        });
-        self.apply_parameter_responses(
+        let (_, _, opacity, _, _) = data.metadata();
+        self.layer_slider(
             ui,
             ParameterAddress {
                 node,
                 parameter: ParameterId::LayerOpacity,
             },
-            ParameterValue::Float(opacity),
-            &responses,
+            "opacity",
+            opacity,
+            0.0..=1.0,
         );
-        if let Some(request) = blend_picker(ui, Some((node, blend))).inner {
+        let blend = match &data {
+            LayerRow::Paint(paint) => Some(paint.blend),
+            LayerRow::Decal(decal) => Some(decal.blend),
+            LayerRow::Material(_) => None,
+        };
+        if let Some(blend) = blend
+            && let Some(request) = blend_picker(ui, Some((node, blend))).inner
+        {
             self.action(UiAction::Request(request));
         }
-        if let LayerRow::Decal(decal) = data {
-            self.decal_image_properties(ui, node, decal.image);
+        match data {
+            LayerRow::Paint(_) => {}
+            LayerRow::Decal(decal) => {
+                self.layer_photo_properties(ui, node, LayerPhotoKind::Decal, decal.image);
+            }
+            LayerRow::Material(material) => self.material_layer_properties(ui, node, material),
         }
         if self.active_paint_tool() == Some(PaintTool::Clone) {
             ui.weak(label("clone-source-hint"));
@@ -494,10 +597,122 @@ impl Controls {
         true
     }
 
-    fn decal_image_properties(
+    fn layer_slider(
+        &mut self,
+        ui: &mut egui::Ui,
+        address: ParameterAddress,
+        key: &str,
+        mut value: f32,
+        range: std::ops::RangeInclusive<f32>,
+    ) {
+        let mut responses = Vec::new();
+        ui.push_id((address.node, key), |ui| {
+            rows::float(ui, &label(key), &mut value, range, &mut responses);
+        });
+        #[cfg(test)]
+        if address.parameter == ParameterId::HeightOffset
+            || address.parameter == ParameterId::HeightSoftness
+        {
+            self.workspace
+                .layout
+                .height_slider_enabled
+                .push(responses.iter().all(egui::Response::enabled));
+        }
+        self.apply_parameter_responses(ui, address, ParameterValue::Float(value), &responses);
+    }
+
+    fn material_layer_properties(
         &mut self,
         ui: &mut egui::Ui,
         node: NodeId,
+        material: MaterialLayer<'_>,
+    ) {
+        let height_blend = ui
+            .horizontal(|ui| {
+                let text = label("material-height-blend");
+                ui.label(&text);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    height_blend_switch(ui, &text, material.height_blend)
+                })
+                .inner
+            })
+            .inner;
+        #[cfg(test)]
+        {
+            self.workspace.layout.height_blend = Some(height_blend.rect);
+        }
+        if height_blend.clicked() {
+            self.action(UiAction::Change {
+                address: ParameterAddress {
+                    node,
+                    parameter: ParameterId::HeightBlend,
+                },
+                value: ParameterValue::Bool(!material.height_blend),
+            });
+        }
+        ui.add_enabled_ui(material.height_blend, |ui| {
+            for (parameter, key, value, range) in [
+                (
+                    ParameterId::HeightOffset,
+                    "material-height-offset",
+                    material.offset,
+                    -1.0..=1.0,
+                ),
+                (
+                    ParameterId::HeightSoftness,
+                    "material-height-softness",
+                    material.softness,
+                    0.0..=1.0,
+                ),
+            ] {
+                self.layer_slider(ui, ParameterAddress { node, parameter }, key, value, range);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            let width = ui.available_width() / 2.;
+            for (cover, key) in [
+                (false, "material-fill-from-below"),
+                (true, "material-cover-from-above"),
+            ] {
+                let selected = cover == material.cover_from_above;
+                let text = egui::RichText::new(label(key)).color(if selected {
+                    theme::ON_ACCENT
+                } else {
+                    theme::TEXT
+                });
+                let button = egui::Button::selectable(selected, text)
+                    .frame_when_inactive(true)
+                    .fill(if selected {
+                        theme::ACCENT
+                    } else {
+                        theme::RAISED
+                    });
+                let response = ui.add_sized([width, theme::XL], button);
+                #[cfg(test)]
+                {
+                    self.workspace.layout.height_directions[usize::from(cover)] =
+                        Some(response.rect);
+                }
+                if response.clicked() && !selected {
+                    self.action(UiAction::Change {
+                        address: ParameterAddress {
+                            node,
+                            parameter: ParameterId::CoverFromAbove,
+                        },
+                        value: ParameterValue::Bool(cover),
+                    });
+                }
+            }
+        });
+        self.layer_photo_properties(ui, node, LayerPhotoKind::Material, material.photo);
+    }
+
+    fn layer_photo_properties(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        kind: LayerPhotoKind,
         image: &SourceDescriptor,
     ) {
         theme::separator(ui);
@@ -505,19 +720,25 @@ impl Controls {
             .project_source_path(image)
             .and_then(std::path::Path::file_name)
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| label("decal-image-unknown"));
+            .unwrap_or_else(|| label("layer-photo-unknown"));
         let mut args = FluentArgs::new();
         args.set("filename", filename);
-        let image_label = labels::format("decal-image", Some(&args));
+        let image_label = labels::format(
+            match kind {
+                LayerPhotoKind::Decal => "decal-image",
+                LayerPhotoKind::Material => "material-photo",
+            },
+            Some(&args),
+        );
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let response = ui.button(label("decal-replace"));
+                let response = ui.button(label("layer-photo-replace"));
                 #[cfg(test)]
                 {
-                    self.workspace.layout.replace_decal = Some(response.rect);
+                    self.workspace.layout.replace_layer_photo = Some(response.rect);
                 }
                 if response.clicked() {
-                    self.browse_decal_image(Some(node));
+                    self.browse_layer_photo(kind, Some(node));
                 }
                 ui.add_sized(
                     [ui.available_width(), theme::XL],
@@ -537,17 +758,16 @@ impl Controls {
         base_visible: bool,
     ) -> egui::Response {
         let node = layer.map(|(node, _)| node);
-        let is_decal = matches!(layer, Some((_, LayerRow::Decal(_))));
-        let (name, visible, opacity) = layer.map_or_else(
-            || (label("base-layer"), base_visible, 1.),
+        let (name, visible, opacity, icon) = layer.map_or_else(
+            || (label("base-layer"), base_visible, 1., None),
             |(_, data)| {
-                let (ordinal, opacity, visible, _) = data.metadata();
-                (layer_name(ordinal, is_decal), visible, opacity)
+                let (key, ordinal, opacity, visible, icon) = data.metadata();
+                (layer_name(ordinal, key), visible, opacity, icon)
             },
         );
         let channels = layer.and_then(|(_, data)| match data {
             LayerRow::Paint(paint) => Some(paint.painted_channels()),
-            LayerRow::Decal(_) => None,
+            LayerRow::Decal(_) | LayerRow::Material(_) => None,
         });
         let selected = self.session.view_state().selected_layer == node;
         let mut frame = egui::Frame::group(ui.style()).inner_margin(theme::XS);
@@ -588,10 +808,10 @@ impl Controls {
                         }
                     }
                 }
-                if is_decal {
-                    let (icon, _) = ui
+                if let Some(icon) = icon {
+                    let (rect, _) = ui
                         .allocate_exact_size(egui::Vec2::splat(theme::ICON), egui::Sense::hover());
-                    studio::paint_icon(ui, Icon::Image, icon.center(), theme::ICON, theme::TEXT);
+                    studio::paint_icon(ui, icon, rect.center(), theme::ICON, theme::TEXT);
                 }
                 if let Some(channels) = channels {
                     ui.vertical(|ui| {
@@ -679,6 +899,27 @@ impl Controls {
             .insert(node, row.response.rect);
         row.response
     }
+}
+
+fn height_blend_switch(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(34., 20.), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, active, label));
+    let visuals = ui.style().interact(&response);
+    let fill = if active {
+        theme::ACCENT
+    } else {
+        visuals.bg_fill
+    };
+    ui.painter()
+        .rect(rect, 10, fill, visuals.bg_stroke, egui::StrokeKind::Inside);
+    let x = if active {
+        rect.right() - 10.
+    } else {
+        rect.left() + 10.
+    };
+    ui.painter()
+        .circle_filled(egui::pos2(x, rect.center().y), 7., theme::TEXT);
+    response
 }
 
 struct LayerDrag {

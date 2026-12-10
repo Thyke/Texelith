@@ -1,5 +1,5 @@
 use super::{ImportKind, presenter};
-use crate::controls::Controls;
+use crate::controls::{Controls, LayerPhotoKind};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use std::{
     path::PathBuf,
@@ -25,7 +25,7 @@ struct PendingUpload {
     token: ImportToken,
     source: SourceDescriptor,
     convention: NormalConvention,
-    decal: bool,
+    layer_photo: Option<LayerPhotoKind>,
 }
 enum Work {
     Load {
@@ -146,7 +146,7 @@ pub(crate) struct MaterialIntegration {
     source_hash: Option<[u8; 32]>,
     pending_upload: Option<PendingUpload>,
     latest_import: Option<ImportToken>,
-    loading_decal: bool,
+    loading_layer_photo: Option<LayerPhotoKind>,
     pending_load: Option<Work>,
     decoded: Option<(ImportToken, TypedSourceUpload)>,
     convention: NormalConvention,
@@ -201,7 +201,7 @@ impl MaterialIntegration {
             source_hash: None,
             pending_upload: None,
             latest_import: None,
-            loading_decal: false,
+            loading_layer_photo: None,
             pending_load: None,
             decoded: None,
             convention: NormalConvention::OpenGl,
@@ -239,18 +239,20 @@ impl MaterialIntegration {
             self.active = None;
         }
         for effect in c.take_effects() {
-            let decal = matches!(effect, Effect::LoadDecalImage { .. });
+            let layer_photo = LayerPhotoKind::from_effect(&effect);
             match effect {
-                Effect::LoadImage { token, source } | Effect::LoadDecalImage { token, source } => {
+                Effect::LoadImage { token, source }
+                | Effect::LoadDecalImage { token, source }
+                | Effect::LoadLayerPhoto { token, source } => {
                     self.latest_import = Some(token);
-                    self.loading_decal = decal;
+                    self.loading_layer_photo = layer_photo;
                     self.pending_load = None;
                     self.decoded = None;
                     if let Some(path) = c.take_path(source) {
                         self.pending_load = Some(Work::Load {
                             token,
                             path,
-                            kind: if decal {
+                            kind: if layer_photo.is_some() {
                                 ImportKind::Photo
                             } else {
                                 c.import_kind
@@ -290,7 +292,6 @@ impl MaterialIntegration {
                 }
                 Effect::CancelExport { .. }
                 | Effect::SaveExportPreset { .. }
-                | Effect::LoadLayerPhoto { .. }
                 | Effect::SaveProject { .. } => {}
                 Effect::Export { .. } => {
                     self.status =
@@ -389,8 +390,8 @@ impl MaterialIntegration {
                 {
                     let pending = self.pending_upload.take().unwrap();
                     if self.latest_import == Some(pending.token) {
-                        let result = if pending.decal {
-                            c.complete_decal_import(pending.token, pending.source)
+                        let result = if let Some(kind) = pending.layer_photo {
+                            c.complete_layer_photo(kind, pending.token, pending.source)
                         } else {
                             c.complete_typed_import(
                                 pending.token,
@@ -400,7 +401,7 @@ impl MaterialIntegration {
                         };
                         match result {
                             Ok(()) => {
-                                if !pending.decal {
+                                if pending.layer_photo.is_none() {
                                     self.source_hash = Some(content_hash);
                                 }
                                 self.ready = true;
@@ -601,7 +602,7 @@ impl MaterialIntegration {
                         token,
                         source: upload.descriptor,
                         convention: self.convention,
-                        decal: self.loading_decal,
+                        layer_photo: self.loading_layer_photo,
                     });
                     self.status = "Uploading... previous material retained".into();
                 }
@@ -619,6 +620,9 @@ impl MaterialIntegration {
             self.latest_import = None;
             if c.fail_import(token) {
                 self.status = format!("Import failed: {error}. Previous material retained.");
+                if matches!(self.loading_layer_photo, Some(LayerPhotoKind::Material)) {
+                    c.message.clone_from(&self.status);
+                }
             }
         }
     }

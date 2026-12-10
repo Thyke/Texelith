@@ -52,7 +52,15 @@ pub struct Layout {
     #[cfg(test)]
     pub(crate) add_layer: Option<egui::Rect>,
     #[cfg(test)]
-    pub(crate) replace_decal: Option<egui::Rect>,
+    pub(crate) replace_layer_photo: Option<egui::Rect>,
+    #[cfg(test)]
+    pub(crate) add_material_enabled: bool,
+    #[cfg(test)]
+    pub(crate) height_blend: Option<egui::Rect>,
+    #[cfg(test)]
+    pub(crate) height_directions: [Option<egui::Rect>; 2],
+    #[cfg(test)]
+    pub(crate) height_slider_enabled: Vec<bool>,
     #[cfg(test)]
     pub(crate) layer_rows: BTreeMap<Option<texelith_core::NodeId>, egui::Rect>,
     #[cfg(test)]
@@ -90,7 +98,7 @@ pub(crate) struct Thumbnail {
 pub(crate) struct Workspace {
     pub layout: Layout,
     #[cfg(test)]
-    pub decal_picker_path: Option<std::path::PathBuf>,
+    pub layer_photo_picker_path: Option<std::path::PathBuf>,
     #[cfg(test)]
     pub preview_picker_path: Option<std::path::PathBuf>,
     #[cfg(test)]

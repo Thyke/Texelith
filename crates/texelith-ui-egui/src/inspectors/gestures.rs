@@ -17,6 +17,9 @@ impl Controls {
     }
 
     pub(crate) fn paint_tool_hint(&self, tool: PaintTool) -> Option<&'static str> {
+        if self.selected_material_layer() {
+            return Some("material-layer-tools-disabled");
+        }
         let selected = self.session.view_state().selected_layer.is_some();
         let decal = selected && self.selected_decal();
         match tool {

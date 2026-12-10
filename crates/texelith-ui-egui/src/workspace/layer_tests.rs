@@ -1,7 +1,7 @@
 use super::{layers, studio};
 use crate::{
     command_adapter::UiAction,
-    controls::Controls,
+    controls::{Controls, LayerPhotoKind},
     inspectors::{PaintPhase, PaintTool},
 };
 use texelith_core::*;
@@ -45,7 +45,8 @@ pub(super) fn complete_test_decal(c: &mut Controls, hash: u8) -> NodeId {
     else {
         panic!("expected decal image load");
     };
-    c.complete_decal_import(
+    c.complete_layer_photo(
+        LayerPhotoKind::Decal,
         token,
         SourceDescriptor {
             content_hash: [hash; 32],
@@ -61,7 +62,7 @@ pub(super) fn complete_test_decal(c: &mut Controls, hash: u8) -> NodeId {
 fn decal_gizmo_moves_scales_rotates_and_cancels_with_one_undo_per_drag() {
     use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
     let mut c = material();
-    c.request_decal_image("stamp.png".into(), None);
+    c.request_layer_photo(LayerPhotoKind::Decal, "stamp.png".into(), None);
     let node = complete_test_decal(&mut c, 34);
     let ctx = egui::Context::default();
     let rect = Rect::from_min_size(Pos2::new(80., 80.), vec2(400., 400.));

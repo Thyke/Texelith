@@ -1,7 +1,7 @@
 //! Native Layer Studio matrix. Run once empty and once with --input.
 use crate::{
     command_adapter::UiAction,
-    controls::Controls,
+    controls::{Controls, LayerPhotoKind},
     inspectors::{PaintPhase, PaintSettings},
     material_ui::snapshots::Captures,
 };
@@ -171,6 +171,7 @@ impl Driver {
             map_states
                 + if config.readme_snapshots {
                     8 + usize::from(config.snapshot_decal.is_some())
+                        + usize::from(config.snapshot_material.is_some())
                 } else {
                     1
                 }
@@ -197,11 +198,16 @@ impl Driver {
             .snapshot_decal
             .as_ref()
             .filter(|_| state == map_states + 8);
-        let review = config.readme_snapshots && state >= map_states + 4 && decal.is_none();
+        let material_photo = config
+            .snapshot_material
+            .as_ref()
+            .filter(|_| state == map_states + 8 + usize::from(config.snapshot_decal.is_some()));
+        let layer_photo = decal.is_some() || material_photo.is_some();
+        let review = config.readme_snapshots && state >= map_states + 4 && !layer_photo;
         let paint = material
             && ((!config.readme_snapshots && state == map_states)
                 || (review && state == map_states + 6)
-                || decal.is_some());
+                || layer_photo);
         // Fixed-size review captures specify physical pixels, including at 150% DPI.
         let scale = if requested_size.is_some() {
             ctx.pixels_per_point()
@@ -230,6 +236,7 @@ impl Driver {
                 match state {
                     0..=3 => ["2d", "3d", "split", "export-options"][state],
                     _ if decal.is_some() => "workspace-decal",
+                    _ if material_photo.is_some() => "workspace-material",
                     _ if review => [
                         "workspace-generate",
                         "workspace-tile",
@@ -329,11 +336,15 @@ impl Driver {
                     }));
                 }
                 if paint {
-                    c.add_paint_layer();
-                    if let Some(path) = decal {
-                        c.request_decal_image(path.clone(), None);
-                    } else if config.readme_snapshots {
-                        paint_moss(c);
+                    if let Some(path) = material_photo {
+                        c.request_layer_photo(LayerPhotoKind::Material, path.clone(), None);
+                    } else {
+                        c.add_paint_layer();
+                        if let Some(path) = decal {
+                            c.request_layer_photo(LayerPhotoKind::Decal, path.clone(), None);
+                        } else if config.readme_snapshots {
+                            paint_moss(c);
+                        }
                     }
                 } else if state >= 11 && !review {
                     c.action(UiAction::Request(CommandRequest::ConfigureMaterial {
@@ -351,7 +362,7 @@ impl Driver {
                     }));
                 }
                 c.action(UiAction::Request(CommandRequest::SelectMap {
-                    map: if (review && paint) || decal.is_some() {
+                    map: if (review && paint) || layer_photo {
                         MapKind::Albedo
                     } else if review {
                         MapKind::Normal
@@ -384,6 +395,7 @@ impl Driver {
                 self.requested = false;
             }
         } else if (decal.is_none() || c.selected_decal())
+            && (material_photo.is_none() || c.selected_material_layer())
             && (!material || (settled && c.map_thumbnails_current()))
             && self.started.unwrap().elapsed() > Duration::from_millis(800)
         {

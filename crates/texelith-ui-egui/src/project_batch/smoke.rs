@@ -265,9 +265,9 @@ pub fn run(config: &Config) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod decal_tests {
+mod layer_photo_tests {
     use super::*;
-    use crate::material_ui::MaterialIntegration;
+    use crate::{controls::LayerPhotoKind, material_ui::MaterialIntegration};
     use std::{fs, path::Path};
     use texelith_io::{
         encoders::{PngChannels, PngColorIntent, encode_png8},
@@ -308,27 +308,13 @@ mod decal_tests {
         }
     }
 
-    fn import_decal(c: &mut Controls, path: PathBuf) {
-        c.next_import += 1;
-        let token = ImportToken(c.next_import);
-        let source = c.locator(path);
-        c.action(UiAction::Request(CommandRequest::AddDecalLayer {
-            token,
-            source,
-        }));
-    }
-
     fn project(path: &Path) -> ProjectFile {
         read_project(&fs::read(path).unwrap())
             .unwrap()
             .into_document()
     }
 
-    #[test]
-    fn fresh_decal_import_saves_reopens_rebases_and_relinks() {
-        if crate::gpu_availability::skip_if_no_gpu() {
-            return;
-        }
+    fn project_device() -> (Arc<wgpu::Device>, Arc<wgpu::Queue>) {
         let backends = if cfg!(windows) {
             wgpu::Backends::DX12
         } else {
@@ -343,8 +329,15 @@ mod decal_tests {
             .unwrap();
         let (device, queue) =
             crate::material_ui::block_on(adapter.request_device(&Default::default())).unwrap();
-        let device = Arc::new(device);
-        let queue = Arc::new(queue);
+        (Arc::new(device), Arc::new(queue))
+    }
+
+    #[test]
+    fn fresh_decal_import_saves_reopens_rebases_and_relinks() {
+        if crate::gpu_availability::skip_if_no_gpu() {
+            return;
+        }
+        let (device, queue) = project_device();
         let fresh_gpu = || {
             Arc::new(GpuWorker::spawn(device.clone(), queue.clone(), Default::default()).unwrap())
         };
@@ -380,7 +373,7 @@ mod decal_tests {
         }));
         until(&mut runtime, &mut c, |r, _| r.publications > 0);
         let publications = runtime.publications;
-        import_decal(&mut c, decal.clone());
+        c.request_layer_photo(LayerPhotoKind::Decal, decal.clone(), None);
         until(&mut runtime, &mut c, |r, c| {
             c.session().view_state().selected_layer.is_some() && r.publications > publications
         });
@@ -388,7 +381,7 @@ mod decal_tests {
         let snapshot = c.session().snapshot().unwrap();
 
         let history = c.session().history();
-        import_decal(&mut c, bad);
+        c.request_layer_photo(LayerPhotoKind::Decal, bad, None);
         until(&mut runtime, &mut c, |r, _| {
             r.status.contains("Import failed")
         });
@@ -479,6 +472,102 @@ mod decal_tests {
         assert!(capture.sources.contains(&replaced_source));
         assert!(!capture.sources.contains(&decal_source));
         assert!(reopened.session().is_dirty());
+        drop(runtime);
+        gpu.close();
+        gpu.join().unwrap();
+    }
+
+    #[test]
+    fn material_layer_real_photo_installs_and_first_save_reopens_both_sources() {
+        if crate::gpu_availability::skip_if_no_gpu() {
+            return;
+        }
+        let (device, queue) = project_device();
+        let fresh_gpu = || {
+            Arc::new(GpuWorker::spawn(device.clone(), queue.clone(), Default::default()).unwrap())
+        };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/evidence/T-226")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir_all(&root).unwrap();
+        let input = root.join("base.png");
+        let photo = root.join("layer.png");
+        let bad = root.join("bad.png");
+        let input_source = write_rgba(&input, [23, 80, 128, 255]);
+        let photo_source = write_rgba(&photo, [120, 50, 16, 255]);
+        fs::write(&bad, b"bad png").unwrap();
+
+        let mut c = Controls::new_material();
+        c.preview.split_view = false;
+        let gpu = fresh_gpu();
+        let mut runtime =
+            MaterialIntegration::new(gpu.clone(), device.clone(), queue.clone()).unwrap();
+        c.open_image(input);
+        until(&mut runtime, &mut c, |r, _| r.publications > 0);
+        let base = c.session().snapshot().unwrap();
+        let history = c.session().history();
+        c.request_layer_photo(LayerPhotoKind::Material, bad, None);
+        until(&mut runtime, &mut c, |_, c| {
+            c.message.contains("Import failed")
+        });
+        assert_eq!(c.session().snapshot(), Some(base));
+        assert_eq!(c.session().history(), history);
+        assert!(c.session().view_state().selected_layer.is_none());
+
+        let publications = runtime.publications;
+        c.request_layer_photo(LayerPhotoKind::Material, photo.clone(), None);
+        until(&mut runtime, &mut c, |r, c| {
+            c.selected_material_layer() && r.publications > publications
+        });
+        let layer = c.session().view_state().selected_layer.unwrap();
+        let snapshot = c.session().snapshot().unwrap();
+        assert_eq!(c.project_source_path(&photo_source), Some(photo.as_path()));
+        assert_eq!(texelith_core::layer_stack(&snapshot.graph), [layer]);
+
+        let path = root.join("first.texelith.json");
+        c.save_project_to(path.clone(), false).unwrap();
+        until(&mut runtime, &mut c, |_, c| !c.project_busy());
+        let saved = project(&path);
+        assert_eq!(saved.assets.len(), 2);
+        for (source, filename) in [(&input_source, "base.png"), (&photo_source, "layer.png")] {
+            assert!(saved.assets.iter().any(|asset| {
+                asset.decoded_hash == source.content_hash
+                    && asset.interpretation == source.interpretation
+                    && asset.relative_path == filename
+            }));
+        }
+        drop(runtime);
+        gpu.close();
+        gpu.join().unwrap();
+
+        let mut reopened = Controls::new_material();
+        reopened.preview.split_view = false;
+        let gpu = fresh_gpu();
+        let mut runtime = MaterialIntegration::new(gpu.clone(), device, queue).unwrap();
+        reopened.open_project_path(path);
+        until(&mut runtime, &mut reopened, |r, _| r.publications > 0);
+        let opened = reopened.session().snapshot().unwrap();
+        assert_eq!(opened.graph, snapshot.graph);
+        assert_eq!(reopened.session().project_assets(), saved.assets.as_slice());
+        assert_eq!(
+            SavedView::from(reopened.session().view_state().clone()),
+            saved.view
+        );
+        let capture = ExportCapture::new(
+            &opened,
+            reopened.session().document_revision(),
+            reopened.session().export_settings().unwrap(),
+        )
+        .unwrap();
+        assert!(capture.sources.contains(&input_source));
+        assert!(capture.sources.contains(&photo_source));
         drop(runtime);
         gpu.close();
         gpu.join().unwrap();

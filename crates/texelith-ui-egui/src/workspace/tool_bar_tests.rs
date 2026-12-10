@@ -1,12 +1,15 @@
 use super::*;
-use crate::inspectors::{PaintPhase, PaintTool};
+use crate::{
+    controls::LayerPhotoKind,
+    inspectors::{PaintPhase, PaintTool},
+};
 use texelith_core::{PaintValues, ParameterAddress, ParameterId, ParameterValue, WorkspaceMode};
 
 fn select_test_decal(studio: &mut Studio) -> texelith_core::NodeId {
     studio.click(studio.layout().workspace_tabs[2].unwrap().center());
     studio
         .controls
-        .request_decal_image("stamp.png".into(), None);
+        .request_layer_photo(LayerPhotoKind::Decal, "stamp.png".into(), None);
     crate::workspace::layer_tests::complete_test_decal(&mut studio.controls, 47)
 }
 
@@ -15,7 +18,7 @@ fn decal_add_and_replace_buttons_use_the_picked_image_and_keep_the_layer_selecte
     let mut studio = Studio::new([1920., 1080.], 1.);
     studio.click(studio.layout().workspace_tabs[2].unwrap().center());
     studio.settle();
-    studio.controls.workspace.decal_picker_path = Some("emblem.png".into());
+    studio.controls.workspace.layer_photo_picker_path = Some("emblem.png".into());
     studio.click(studio.layout().add_layer.unwrap().center());
     let popup = studio.settle();
     studio.click(workspace_item(&popup, "decal-layer-type"));
@@ -38,8 +41,8 @@ fn decal_add_and_replace_buttons_use_the_picked_image_and_keep_the_layer_selecte
         Some(std::path::Path::new("emblem.png"))
     );
 
-    studio.controls.workspace.decal_picker_path = Some("replacement.jpg".into());
-    studio.click(studio.layout().replace_decal.unwrap().center());
+    studio.controls.workspace.layer_photo_picker_path = Some("replacement.jpg".into());
+    studio.click(studio.layout().replace_layer_photo.unwrap().center());
     assert_eq!(
         crate::workspace::layer_tests::complete_test_decal(&mut studio.controls, 52),
         node
@@ -52,6 +55,216 @@ fn decal_add_and_replace_buttons_use_the_picked_image_and_keep_the_layer_selecte
         Some(std::path::Path::new("replacement.jpg"))
     );
     assert_eq!(texelith_core::layer_stack(&after.graph), [node]);
+}
+
+fn complete_test_material(studio: &mut Studio, hash: u8) -> texelith_core::NodeId {
+    let [effect]: [Effect; 1] = studio
+        .controls
+        .take_effects()
+        .try_into()
+        .expect("expected one material photo load");
+    let Effect::LoadLayerPhoto { token, source } = effect else {
+        panic!("expected material photo load");
+    };
+    assert!(studio.controls.take_path(source).is_some());
+    studio
+        .controls
+        .complete_layer_photo(
+            LayerPhotoKind::Material,
+            token,
+            SourceDescriptor {
+                content_hash: [hash; 32],
+                extent: Extent::new(48, 32).unwrap(),
+                interpretation: InputInterpretation::SrgbPhoto,
+            },
+        )
+        .unwrap();
+    studio.controls.session.view_state().selected_layer.unwrap()
+}
+
+#[test]
+fn material_layer_menu_adds_above_paint_and_replace_keeps_the_layer_selected() {
+    let mut studio = Studio::new([1920., 1080.], 1.);
+    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.controls.add_paint_layer();
+    let paint = studio.controls.session.view_state().selected_layer.unwrap();
+    assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
+    studio.settle();
+    studio.controls.workspace.layer_photo_picker_path = Some("rock.jpg".into());
+    studio.click(studio.layout().add_layer.unwrap().center());
+    let popup = studio.settle();
+    assert!(studio.layout().add_material_enabled);
+    studio.click(workspace_item(&popup, "material-layer-type"));
+    let node = complete_test_material(&mut studio, 55);
+    studio.settle();
+    assert!(studio.layout().layer_rows.contains_key(&Some(node)));
+    let before = studio.controls.session.snapshot().unwrap();
+    assert_eq!(texelith_core::layer_stack(&before.graph), [paint, node]);
+    assert_eq!(studio.controls.inspectors.paint_tool, None);
+    for tool in [
+        PaintTool::Brush,
+        PaintTool::Eraser,
+        PaintTool::Clone,
+        PaintTool::Transform,
+    ] {
+        assert!(!studio.controls.paint_tool_enabled(tool));
+        assert_eq!(
+            studio.controls.paint_tool_hint(tool),
+            Some("material-layer-tools-disabled")
+        );
+    }
+    let state = layers::material_layer(&before.graph, node).unwrap();
+    assert_eq!(
+        studio.controls.project_source_path(state.photo),
+        Some(std::path::Path::new("rock.jpg"))
+    );
+
+    studio
+        .controls
+        .action(UiAction::Request(CommandRequest::SelectLayer {
+            node: Some(paint),
+        }));
+    studio.controls.set_paint_tool(Some(PaintTool::Brush));
+    studio.settle();
+    let row = studio.layout().layer_rows[&Some(node)];
+    studio.click(row.center());
+    assert_eq!(
+        studio.controls.session.view_state().selected_layer,
+        Some(node)
+    );
+    assert_eq!(studio.controls.inspectors.paint_tool, None);
+    studio.settle();
+
+    studio.controls.workspace.layer_photo_picker_path = Some("moss.png".into());
+    studio.click(studio.layout().replace_layer_photo.unwrap().center());
+    let history = studio.controls.session.history().undo_entries;
+    assert_eq!(complete_test_material(&mut studio, 56), node);
+    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
+    let after = studio.controls.session.snapshot().unwrap();
+    assert_eq!(texelith_core::layer_stack(&after.graph), [paint, node]);
+    let replacement = layers::material_layer(&after.graph, node).unwrap();
+    assert_eq!(replacement.photo.content_hash, [56; 32]);
+    assert_eq!(
+        studio.controls.project_source_path(replacement.photo),
+        Some(std::path::Path::new("moss.png"))
+    );
+}
+
+#[test]
+fn material_layer_menu_disables_import_without_height() {
+    let mut studio = Studio::new([1920., 1080.], 1.);
+    // The legacy fixture has a document but no named material outputs.
+    studio.controls = Controls::new(true);
+    studio.controls.material_mode = true;
+    studio.settle();
+    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.settle();
+    studio.controls.workspace.layer_photo_picker_path = Some("rock.jpg".into());
+    studio.click(studio.layout().add_layer.unwrap().center());
+    let popup = studio.settle();
+    assert!(!studio.layout().add_material_enabled);
+    studio.click(workspace_item(&popup, "material-layer-type"));
+    assert!(studio.controls.take_effects().is_empty());
+    assert!(studio.controls.workspace.layer_photo_picker_path.is_some());
+}
+
+fn select_test_material(studio: &mut Studio) -> texelith_core::NodeId {
+    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio
+        .controls
+        .request_layer_photo(LayerPhotoKind::Material, "rock.jpg".into(), None);
+    let node = complete_test_material(studio, 55);
+    studio.settle();
+    node
+}
+
+#[test]
+fn material_layer_height_properties_use_one_undo_step_per_edit() {
+    let mut studio = Studio::new([1920., 1080.], 1.);
+    let node = select_test_material(&mut studio);
+    let values = |studio: &Studio| {
+        let snapshot = studio.controls.session.snapshot().unwrap();
+        let data = layers::material_layer(&snapshot.graph, node).unwrap();
+        (
+            data.offset,
+            data.softness,
+            data.height_blend,
+            data.cover_from_above,
+        )
+    };
+    let history = studio.controls.session.history().undo_entries;
+    assert_eq!(values(&studio), (0., 0.25, true, false));
+    assert_eq!(studio.layout().height_slider_enabled, [true, true]);
+    let offset = studio.controls.inspector_parameter_rects(ParameterAddress {
+        node,
+        parameter: ParameterId::HeightOffset,
+    })[0];
+    let from = offset.center();
+    let to = egui::pos2(offset.right() - 4., from.y);
+    studio.press(from, true);
+    studio.frame(vec![Event::PointerMoved(from.lerp(to, 0.5))]);
+    studio.frame(vec![Event::PointerMoved(to)]);
+    studio.press(to, false);
+    assert!(values(&studio).0 > 0.5);
+    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(values(&studio).0, 0.);
+
+    studio.click(studio.layout().height_blend.unwrap().center());
+    studio.settle();
+    assert!(!values(&studio).2);
+    assert_eq!(studio.layout().height_slider_enabled, [false, false]);
+    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
+    studio.click(to);
+    assert_eq!(values(&studio).0, 0.);
+    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
+
+    studio.click(studio.layout().height_directions[1].unwrap().center());
+    assert!(values(&studio).3);
+    assert_eq!(studio.controls.session.history().undo_entries, history + 2);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert!(!values(&studio).3);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert!(values(&studio).2);
+}
+
+#[test]
+fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
+    for turkish in [false, true] {
+        crate::material_ui::labels::set_turkish(turkish);
+        for size in [[960., 600.], [1920., 1080.]] {
+            let mut studio = Studio::new(size, 1.);
+            let node = select_test_material(&mut studio);
+            let layout = studio.layout();
+            let area = layout.layer_list_area.unwrap();
+            let parameters = [
+                ParameterId::LayerOpacity,
+                ParameterId::HeightOffset,
+                ParameterId::HeightSoftness,
+            ];
+            for rect in [
+                layout.height_blend,
+                layout.height_directions[0],
+                layout.height_directions[1],
+                layout.replace_layer_photo,
+            ]
+            .map(Option::unwrap)
+            .into_iter()
+            .chain(parameters.into_iter().flat_map(|parameter| {
+                let rects = studio
+                    .controls
+                    .inspector_parameter_rects(ParameterAddress { node, parameter });
+                assert_eq!(rects.len(), 2);
+                rects.iter().copied()
+            })) {
+                assert!(
+                    area.contains_rect(rect),
+                    "{size:?}, Turkish {turkish}: {rect:?} outside {area:?}"
+                );
+            }
+        }
+    }
+    crate::material_ui::labels::set_turkish(false);
 }
 
 #[test]

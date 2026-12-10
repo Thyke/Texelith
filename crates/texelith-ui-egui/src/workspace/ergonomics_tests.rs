@@ -170,9 +170,11 @@ fn decal_shortcut_and_selection_gate_paint_tools() {
         studio.controls.message,
         labels::text("transform-needs-decal")
     );
-    studio
-        .controls
-        .request_decal_image("stamp.png".into(), None);
+    studio.controls.request_layer_photo(
+        crate::controls::LayerPhotoKind::Decal,
+        "stamp.png".into(),
+        None,
+    );
     let decal = super::super::layer_tests::complete_test_decal(&mut studio.controls, 55);
     assert_eq!(
         studio.controls.active_paint_tool(),
