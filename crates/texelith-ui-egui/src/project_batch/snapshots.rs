@@ -37,7 +37,7 @@ impl Driver {
                 c.projects.batch_manifest = "Exports/Stone/batch.texelith-job.json".into();
             }
             if self.stage == 3 {
-                let Some(source) = c.projects.assets.values().next().cloned() else {
+                let Some(source) = c.projects.source_paths.values().min() else {
                     return false;
                 };
                 c.open_project_path(source.parent().unwrap().join("material.texelith.json"));

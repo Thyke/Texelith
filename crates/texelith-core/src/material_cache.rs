@@ -31,6 +31,27 @@ pub fn material_node_cache_key(
     {
         return Ok(inputs[channel_index(node, output)]);
     }
+    if let MaterialNodeParams::MaterialLayer {
+        visible, opacity, ..
+    } = &node.params
+        && (!visible || *opacity == 0.0)
+    {
+        return Ok(inputs[channel_index(node, output)]);
+    }
+    if let MaterialNodeParams::DecalLayer {
+        visible,
+        opacity,
+        roughness,
+        metallic,
+        height,
+        ..
+    } = &node.params
+    {
+        let value = decal_value(output, *roughness, *metallic, *height);
+        if !visible || *opacity == 0.0 || (output != OutputPort::Albedo && value.is_none()) {
+            return Ok(inputs[channel_index(node, output)]);
+        }
+    }
     let bytes = encode(node, output, inputs, extent, source_extent, revisions);
     Ok(CacheKey(*blake3::hash(&bytes).as_bytes()))
 }
@@ -79,10 +100,24 @@ fn validate_inputs(
     Ok(())
 }
 
+fn decal_value(
+    output: OutputPort,
+    roughness: Option<f32>,
+    metallic: Option<f32>,
+    height: Option<f32>,
+) -> Option<f32> {
+    match output {
+        OutputPort::Roughness => roughness,
+        OutputPort::Metallic => metallic,
+        OutputPort::Height => height,
+        _ => None,
+    }
+}
+
 fn channel_index(node: &MaterialNode, output: OutputPort) -> usize {
     node.inputs
         .iter()
-        .position(|e| e.source.port == output)
+        .position(|e| Some(e.port) == output.input_port())
         .expect("validated layer channel")
 }
 
@@ -149,6 +184,82 @@ fn encode(
         }
         return bytes;
     }
+    if let MaterialNodeParams::DecalLayer {
+        extent: tile,
+        center,
+        size,
+        rotation,
+        wrap,
+        visible,
+        opacity,
+        blend,
+        roughness,
+        metallic,
+        height,
+        ..
+    } = &node.params
+    {
+        bytes.extend_from_slice(&inputs[channel_index(node, output)].0);
+        for (edge, key) in node.inputs.iter().zip(inputs) {
+            if matches!(edge.port, InputPort::DecalImage | InputPort::Mask) {
+                bytes.extend_from_slice(&key.0);
+            }
+        }
+        extent_bytes(&mut bytes, *tile);
+        floats(&mut bytes, center);
+        floats(&mut bytes, size);
+        float_bytes(&mut bytes, crate::material::normalized_rotation(*rotation));
+        bytes.extend([u8::from(*wrap), u8::from(*visible)]);
+        float_bytes(&mut bytes, *opacity);
+        bytes.push(match blend {
+            LayerBlend::Normal => 0,
+            LayerBlend::Multiply => 1,
+            LayerBlend::Screen => 2,
+            LayerBlend::Overlay => 3,
+            LayerBlend::Add => 4,
+        });
+        if let Some(value) = decal_value(output, *roughness, *metallic, *height) {
+            float_bytes(&mut bytes, value);
+        }
+        extent_bytes(&mut bytes, extent);
+        extent_bytes(&mut bytes, source_extent);
+        return bytes;
+    }
+    if let MaterialNodeParams::MaterialLayer {
+        extent: tile,
+        height_blend,
+        offset,
+        softness,
+        cover_from_above,
+        opacity,
+        visible,
+        ..
+    } = &node.params
+    {
+        bytes.extend([u8::from(*visible), u8::from(*height_blend)]);
+        float_bytes(&mut bytes, *opacity);
+        if *height_blend {
+            float_bytes(&mut bytes, *offset);
+            float_bytes(&mut bytes, *softness);
+            bytes.push(u8::from(*cover_from_above));
+        }
+        // Fixed semantic order, independent of which channels the base exposes.
+        bytes.extend_from_slice(&inputs[channel_index(node, output)].0);
+        if *height_blend && output != OutputPort::Height {
+            bytes.extend_from_slice(&inputs[channel_index(node, OutputPort::Height)].0);
+        }
+        for (edge, key) in node.inputs.iter().zip(inputs) {
+            if edge.port == InputPort::Mask
+                || matches!(edge.port, InputPort::LayerChannel(port) if *height_blend || port == output)
+            {
+                bytes.extend_from_slice(&key.0);
+            }
+        }
+        extent_bytes(&mut bytes, *tile);
+        extent_bytes(&mut bytes, extent);
+        extent_bytes(&mut bytes, source_extent);
+        return bytes;
+    }
     parameters(&mut bytes, &node.params);
     u32_bytes(&mut bytes, inputs.len() as u32);
     for (edge, key) in node.inputs.iter().zip(inputs) {
@@ -159,6 +270,8 @@ fn encode(
             InputPort::Mask => 3,
             InputPort::Roughness => 4,
             InputPort::Metallic => 5,
+            InputPort::DecalImage => 6,
+            InputPort::LayerChannel(_) => unreachable!("material layers encode channels above"),
         });
         bytes.push(output_tag(edge.source.port));
         bytes.extend_from_slice(&key.0);
@@ -187,6 +300,9 @@ fn node_tag(params: &MaterialNodeParams) -> u8 {
         MaterialNodeParams::Seamless { .. } => 14,
         MaterialNodeParams::NormalizeHeight {} => 15,
         MaterialNodeParams::PaintLayer { .. } => 16,
+        MaterialNodeParams::DecalLayer { .. } => 17,
+        MaterialNodeParams::MaterialLayer { .. } => 18,
+        MaterialNodeParams::SmartMask { .. } => 19,
     }
 }
 
@@ -289,7 +405,34 @@ fn seamless(bytes: &mut Vec<u8>, value: &SeamlessMethod) {
 
 fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams) {
     match params {
-        MaterialNodeParams::PaintLayer { .. } => unreachable!("layer parameters are per output"),
+        MaterialNodeParams::SmartMask {
+            source,
+            detail,
+            invert,
+            low,
+            high,
+            breakup,
+            noise_scale,
+            seed,
+        } => {
+            use crate::MaskSource;
+            bytes.push(match source {
+                MaskSource::Edges => 0,
+                MaskSource::Cavities => 1,
+                MaskSource::AmbientOcclusion => 2,
+                MaskSource::Height => 3,
+                MaskSource::Noise => 4,
+            });
+            bytes.push(u8::from(*invert));
+            floats(bytes, &[*low, *high, *breakup, *detail]);
+            u32_bytes(bytes, *noise_scale);
+            u32_bytes(bytes, *seed);
+        }
+        MaterialNodeParams::PaintLayer { .. }
+        | MaterialNodeParams::DecalLayer { .. }
+        | MaterialNodeParams::MaterialLayer { .. } => {
+            unreachable!("layer parameters are per output")
+        }
         MaterialNodeParams::NormalizeHeight {} => {}
         MaterialNodeParams::LegacySource(value)
         | MaterialNodeParams::ColorSource(value)

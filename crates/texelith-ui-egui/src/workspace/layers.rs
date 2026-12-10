@@ -1,6 +1,6 @@
 use super::{labels, studio};
 use crate::command_adapter::UiAction;
-use crate::controls::Controls;
+use crate::controls::{Controls, LayerPhotoKind};
 use crate::inspectors::{PaintSettings, PaintTool, rows};
 use crate::material_ui;
 use crate::theme;
@@ -8,9 +8,9 @@ use fluent_bundle::FluentArgs;
 use labels::text as label;
 use studio::Icon;
 use texelith_core::{
-    CloneMode, CommandRequest, Extent, Graph, LayerBlend, MapKind, MaterialNodeParams, NodeId,
-    OutputPort, PaintStroke, ParameterAddress, ParameterId, ParameterSchema, ParameterValue,
-    layer_stack,
+    CloneMode, CommandId, CommandRequest, Extent, Graph, InputPort, LayerBlend, MapKind,
+    MaskSource, MaterialNodeParams, NodeId, OutputPort, OutputRef, PaintStroke, ParameterAddress,
+    ParameterId, ParameterSchema, ParameterValue, SourceDescriptor, layer_stack,
 };
 
 const PAINT_CHANNELS: [(OutputPort, &str); 4] = [
@@ -80,10 +80,241 @@ pub(crate) fn layer(graph: &Graph, node: NodeId) -> Option<Layer<'_>> {
     })
 }
 
-fn layer_name(ordinal: u32) -> String {
+#[derive(Clone, Copy)]
+pub(crate) struct Decal<'a> {
+    pub ordinal: u32,
+    pub opacity: f32,
+    pub visible: bool,
+    pub blend: LayerBlend,
+    pub extent: Extent,
+    pub center: [f32; 2],
+    pub size: [f32; 2],
+    pub rotation: f32,
+    pub wrap: bool,
+    pub channels: [Option<f32>; 3],
+    pub image: &'a SourceDescriptor,
+}
+
+pub(crate) fn photo_source(params: &MaterialNodeParams) -> Option<&SourceDescriptor> {
+    match params {
+        MaterialNodeParams::ColorSource(source) => Some(source),
+        _ => None,
+    }
+}
+
+pub(crate) fn layer_mask(graph: &Graph, layer: NodeId) -> Option<OutputRef> {
+    graph
+        .material_node(layer)?
+        .inputs
+        .iter()
+        .find(|edge| edge.port == InputPort::Mask)
+        .map(|edge| edge.source)
+}
+
+pub(super) struct SmartMask {
+    pub(super) source: MaskSource,
+    detail: f32,
+    invert: bool,
+    low: f32,
+    high: f32,
+    breakup: f32,
+    noise_scale: u32,
+    seed: u32,
+}
+
+pub(super) fn smart_mask(graph: &Graph, output: OutputRef) -> Option<SmartMask> {
+    let MaterialNodeParams::SmartMask {
+        source,
+        detail,
+        invert,
+        low,
+        high,
+        breakup,
+        noise_scale,
+        seed,
+    } = graph.material_node(output.node)?.params
+    else {
+        return None;
+    };
+    Some(SmartMask {
+        source,
+        detail,
+        invert,
+        low,
+        high,
+        breakup,
+        noise_scale,
+        seed,
+    })
+}
+
+fn mask_source_label(source: MaskSource) -> &'static str {
+    match source {
+        MaskSource::Edges => "mask-edges",
+        MaskSource::Cavities => "mask-cavities",
+        MaskSource::AmbientOcclusion => "mask-ambient-occlusion",
+        MaskSource::Height => "mask-height",
+        MaskSource::Noise => "mask-noise",
+    }
+}
+
+pub(crate) fn decal(graph: &Graph, node: NodeId) -> Option<Decal<'_>> {
+    let node = graph.material_node(node)?;
+    let MaterialNodeParams::DecalLayer {
+        ordinal,
+        opacity,
+        visible,
+        blend,
+        extent,
+        center,
+        size,
+        rotation,
+        wrap,
+        roughness,
+        metallic,
+        height,
+    } = &node.params
+    else {
+        return None;
+    };
+    let edge = node
+        .inputs
+        .iter()
+        .find(|edge| edge.port == InputPort::DecalImage)?;
+    let image = photo_source(&graph.material_node(edge.source.node)?.params)?;
+    Some(Decal {
+        ordinal: *ordinal,
+        opacity: *opacity,
+        visible: *visible,
+        blend: *blend,
+        extent: *extent,
+        center: *center,
+        size: *size,
+        rotation: *rotation,
+        wrap: *wrap,
+        channels: [*roughness, *metallic, *height],
+        image,
+    })
+}
+
+pub(crate) struct MaterialLayer<'a> {
+    pub ordinal: u32,
+    pub opacity: f32,
+    pub visible: bool,
+    pub height_blend: bool,
+    pub offset: f32,
+    pub softness: f32,
+    pub cover_from_above: bool,
+    pub photo: &'a SourceDescriptor,
+}
+
+pub(crate) fn material_layer(graph: &Graph, node: NodeId) -> Option<MaterialLayer<'_>> {
+    let node = graph.material_node(node)?;
+    let MaterialNodeParams::MaterialLayer {
+        ordinal,
+        opacity,
+        visible,
+        height_blend,
+        offset,
+        softness,
+        cover_from_above,
+        ..
+    } = &node.params
+    else {
+        return None;
+    };
+    let edge = node
+        .inputs
+        .iter()
+        .find(|edge| edge.port == InputPort::LayerChannel(OutputPort::Albedo))?;
+    let albedo = graph.material_node(edge.source.node)?;
+    // Core validates this edge as the color source or its seamless stage.
+    let photo = photo_source(&albedo.params).or_else(|| {
+        let input = albedo.inputs.first()?;
+        photo_source(&graph.material_node(input.source.node)?.params)
+    })?;
+    Some(MaterialLayer {
+        ordinal: *ordinal,
+        opacity: *opacity,
+        visible: *visible,
+        height_blend: *height_blend,
+        offset: *offset,
+        softness: *softness,
+        cover_from_above: *cover_from_above,
+        photo,
+    })
+}
+
+impl Controls {
+    pub(crate) fn selected_material_layer(&self) -> bool {
+        let Some(node) = self.session.view_state().selected_layer else {
+            return false;
+        };
+        self.session
+            .snapshot()
+            .is_some_and(|s| material_layer(&s.graph, node).is_some())
+    }
+}
+
+pub(crate) fn decal_float_range(parameter: ParameterId) -> std::ops::RangeInclusive<f32> {
+    let ParameterSchema::Float {
+        min,
+        max,
+        min_exclusive,
+        ..
+    } = parameter.material_descriptor().value_schema
+    else {
+        unreachable!("decal numeric control requires a float parameter");
+    };
+    let min = if min_exclusive { min.next_up() } else { min };
+    min..=max
+}
+
+fn layer_name(ordinal: u32, key: &str) -> String {
     let mut args = FluentArgs::new();
     args.set("ordinal", ordinal);
-    labels::format("paint-layer-name", Some(&args))
+    labels::format(key, Some(&args))
+}
+
+enum LayerRow<'a> {
+    Paint(Layer<'a>),
+    Decal(Decal<'a>),
+    Material(MaterialLayer<'a>),
+}
+
+impl<'a> LayerRow<'a> {
+    fn read(graph: &'a Graph, id: NodeId) -> Option<Self> {
+        layer(graph, id)
+            .map(Self::Paint)
+            .or_else(|| decal(graph, id).map(Self::Decal))
+            .or_else(|| material_layer(graph, id).map(Self::Material))
+    }
+
+    fn metadata(&self) -> (&'static str, u32, f32, bool, Option<Icon>) {
+        match self {
+            Self::Paint(data) => (
+                "paint-layer-name",
+                data.ordinal,
+                data.opacity,
+                data.visible,
+                None,
+            ),
+            Self::Decal(data) => (
+                "decal-layer-name",
+                data.ordinal,
+                data.opacity,
+                data.visible,
+                Some(Icon::Image),
+            ),
+            Self::Material(data) => (
+                "material-layer-name",
+                data.ordinal,
+                data.opacity,
+                data.visible,
+                Some(Icon::Layers),
+            ),
+        }
+    }
 }
 
 fn blend_label(blend: LayerBlend) -> String {
@@ -152,6 +383,25 @@ pub(crate) fn max_diameter_px(extent: Extent) -> u32 {
 }
 
 impl Controls {
+    fn browse_layer_photo(&mut self, kind: LayerPhotoKind, replace: Option<NodeId>) {
+        #[cfg(test)]
+        if let Some(path) = self.workspace.layer_photo_picker_path.take() {
+            self.request_layer_photo(kind, path, replace);
+            return;
+        }
+        if self.native_files.enabled
+            && let Some(path) = rfd::FileDialog::new()
+                .set_title(label(match kind {
+                    LayerPhotoKind::Decal => "decal-picker",
+                    LayerPhotoKind::Material => "material-photo-picker",
+                }))
+                .add_filter("PNG / JPEG", &["png", "jpg", "jpeg"])
+                .pick_file()
+        {
+            self.request_layer_photo(kind, path, replace);
+        }
+    }
+
     pub(crate) fn add_paint_layer(&mut self) {
         self.action(UiAction::Request(CommandRequest::AddPaintLayer {}));
         if self.message.is_empty() {
@@ -163,9 +413,21 @@ impl Controls {
         let tool = self.active_paint_tool()?;
         let node = self.session.view_state().selected_layer?;
         let snapshot = self.session.snapshot()?;
-        let name = layer_name(layer(&snapshot.graph, node)?.ordinal);
         let mut args = FluentArgs::new();
-        args.set("layer", name);
+        if tool == PaintTool::Transform {
+            if self.session.view_state().tiles.random_rotation {
+                return Some(label("transform-random-rotation"));
+            }
+            args.set(
+                "layer",
+                layer_name(decal(&snapshot.graph, node)?.ordinal, "decal-layer-name"),
+            );
+            return Some(labels::format("transform-status", Some(&args)));
+        }
+        args.set(
+            "layer",
+            layer_name(layer(&snapshot.graph, node)?.ordinal, "paint-layer-name"),
+        );
         if tool == PaintTool::Clone {
             let status = match self.inspectors.clone.mode {
                 CloneMode::Clone => "cloning-status",
@@ -198,7 +460,7 @@ impl Controls {
         Some(labels::format("painting-status", Some(&args)))
     }
 
-    /// Returns true when a paint layer has editable properties.
+    /// Returns true when the selected layer has editable properties.
     pub(crate) fn show_layers(&mut self, ui: &mut egui::Ui) -> bool {
         let snapshot = self.session.snapshot();
         let stack = snapshot
@@ -209,7 +471,7 @@ impl Controls {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = theme::XS;
             ui.add_enabled_ui(snapshot.is_some(), |ui| {
-                egui::ComboBox::from_id_salt("add-layer")
+                let menu = egui::ComboBox::from_id_salt("add-layer")
                     .width(90.)
                     .selected_text(format!("+ {}", label("add-layer")))
                     .show_ui(ui, |ui| {
@@ -217,7 +479,42 @@ impl Controls {
                             self.add_paint_layer();
                             ui.close();
                         }
+                        if ui.button(label("decal-layer-type")).clicked() {
+                            ui.close();
+                            self.browse_layer_photo(LayerPhotoKind::Decal, None);
+                        }
+                        let available = self.session.availability().iter().any(|command| {
+                            command.id == CommandId::AddMaterialLayer && command.enabled
+                        });
+                        let material = ui.add_enabled(
+                            available,
+                            egui::Button::new(label("material-layer-type")),
+                        );
+                        let has_height = snapshot.as_ref().is_some_and(|s| {
+                            s.graph
+                                .material_outputs()
+                                .is_some_and(|outputs| outputs.contains_key(&MapKind::Height))
+                        });
+                        let material = if has_height {
+                            material.on_disabled_hover_text(label("material-layer-finish-edit"))
+                        } else {
+                            material.on_disabled_hover_text(label("material-layer-needs-height"))
+                        };
+                        #[cfg(test)]
+                        {
+                            self.workspace.layout.add_material_enabled = material.enabled();
+                        }
+                        if material.clicked() {
+                            ui.close();
+                            self.browse_layer_photo(LayerPhotoKind::Material, None);
+                        }
                     });
+                #[cfg(test)]
+                {
+                    self.workspace.layout.add_layer = Some(menu.response.rect);
+                }
+                #[cfg(not(test))]
+                let _ = menu;
             });
             for (icon, key) in [
                 (Icon::Duplicate, "duplicate-layer"),
@@ -276,7 +573,7 @@ impl Controls {
             return false;
         };
         for (index, &node) in stack.iter().enumerate().rev() {
-            if let Some(data) = layer(&snapshot.graph, node) {
+            if let Some(data) = LayerRow::read(&snapshot.graph, node) {
                 let row = self.layer_row(ui, Some((node, &data)), false);
                 if let Some(source) = row.dnd_hover_payload::<LayerDrag>()
                     && source.node != node
@@ -297,7 +594,7 @@ impl Controls {
                 }
             }
         }
-        let map = snapshot.graph.selected_output_ref().port.map_kind();
+        let map = self.map_under_mask(snapshot.graph.selected_output_ref());
         let state = self
             .session
             .view_state()
@@ -312,35 +609,44 @@ impl Controls {
             .session
             .view_state()
             .selected_layer
-            .and_then(|id| layer(&snapshot.graph, id).map(|data| (id, data)))
+            .and_then(|id| LayerRow::read(&snapshot.graph, id).map(|data| (id, data)))
         else {
             blend_picker(ui, None);
             self.paint_tools(ui);
             return false;
         };
         self.inspectors.parameter_rects.clear();
-        let mut opacity = data.opacity;
-        let mut responses = Vec::new();
-        ui.push_id(("opacity", node), |ui| {
-            rows::float(
-                ui,
-                &label("opacity"),
-                &mut opacity,
-                0.0..=1.0,
-                &mut responses,
-            );
-        });
-        self.apply_parameter_responses(
+        let (_, _, opacity, _, _) = data.metadata();
+        self.layer_slider(
             ui,
             ParameterAddress {
                 node,
                 parameter: ParameterId::LayerOpacity,
             },
-            ParameterValue::Float(opacity),
-            &responses,
+            "opacity",
+            opacity,
+            0.0..=1.0,
         );
-        if let Some(request) = blend_picker(ui, Some((node, data.blend))).inner {
+        let blend = match &data {
+            LayerRow::Paint(paint) => Some(paint.blend),
+            LayerRow::Decal(decal) => Some(decal.blend),
+            LayerRow::Material(_) => None,
+        };
+        if let Some(blend) = blend
+            && let Some(request) = blend_picker(ui, Some((node, blend))).inner
+        {
             self.action(UiAction::Request(request));
+        }
+        let supports_mask = !matches!(data, LayerRow::Paint(_));
+        match data {
+            LayerRow::Paint(_) => {}
+            LayerRow::Decal(decal) => {
+                self.layer_photo_properties(ui, node, LayerPhotoKind::Decal, decal.image);
+            }
+            LayerRow::Material(material) => self.material_layer_properties(ui, node, material),
+        }
+        if supports_mask {
+            self.mask_properties(ui, &snapshot.graph, node);
         }
         if self.active_paint_tool() == Some(PaintTool::Clone) {
             ui.weak(label("clone-source-hint"));
@@ -351,18 +657,345 @@ impl Controls {
         true
     }
 
+    fn layer_slider(
+        &mut self,
+        ui: &mut egui::Ui,
+        address: ParameterAddress,
+        key: &str,
+        mut value: f32,
+        range: std::ops::RangeInclusive<f32>,
+    ) {
+        let mut responses = Vec::new();
+        ui.push_id((address.node, key), |ui| {
+            rows::float(ui, &label(key), &mut value, range.clone(), &mut responses);
+        });
+        value = value.clamp(*range.start(), *range.end());
+        #[cfg(test)]
+        if address.parameter == ParameterId::HeightOffset
+            || address.parameter == ParameterId::HeightSoftness
+        {
+            self.workspace
+                .layout
+                .height_slider_enabled
+                .push(responses.iter().all(egui::Response::enabled));
+        }
+        self.apply_parameter_responses(ui, address, ParameterValue::Float(value), &responses);
+    }
+
+    fn mask_properties(&mut self, ui: &mut egui::Ui, graph: &Graph, layer: NodeId) {
+        theme::separator(ui);
+        theme::section_label(ui, label("mask-section"));
+        let Some(output) = layer_mask(graph, layer) else {
+            if ui.button(label("mask-add")).clicked() {
+                self.action(UiAction::Request(CommandRequest::AddMask { node: layer }));
+            }
+            return;
+        };
+        let Some(SmartMask {
+            source,
+            detail,
+            invert,
+            low,
+            high,
+            breakup,
+            mut noise_scale,
+            seed,
+        }) = smart_mask(graph, output)
+        else {
+            return;
+        };
+
+        let has_height = graph.material_node(layer).is_some_and(|owner| {
+            owner
+                .inputs
+                .iter()
+                .any(|edge| edge.port == InputPort::Height)
+        });
+        let source_response = ui
+            .horizontal(|ui| {
+                ui.label(label("mask-source"));
+                egui::ComboBox::from_id_salt((layer, "mask-source"))
+                    .width(ui.available_width())
+                    .truncate()
+                    .selected_text(label(mask_source_label(source)))
+                    .show_ui(ui, |ui| {
+                        for choice in [
+                            MaskSource::Edges,
+                            MaskSource::Cavities,
+                            MaskSource::AmbientOcclusion,
+                            MaskSource::Height,
+                            MaskSource::Noise,
+                        ] {
+                            let response = ui
+                                .add_enabled_ui(has_height || choice == MaskSource::Noise, |ui| {
+                                    ui.selectable_label(
+                                        choice == source,
+                                        label(mask_source_label(choice)),
+                                    )
+                                })
+                                .inner
+                                .on_disabled_hover_text(label("mask-needs-height"));
+                            if response.clicked() && choice != source {
+                                self.action(UiAction::Request(CommandRequest::SetMaskSource {
+                                    node: layer,
+                                    source: choice,
+                                }));
+                            }
+                        }
+                    })
+                    .response
+            })
+            .inner;
+        let address = |parameter| ParameterAddress {
+            node: output.node,
+            parameter,
+        };
+        ui.add_enabled_ui(
+            matches!(
+                source,
+                MaskSource::Edges | MaskSource::Cavities | MaskSource::AmbientOcclusion
+            ),
+            |ui| {
+                self.layer_slider(
+                    ui,
+                    address(ParameterId::MaskDetail),
+                    "mask-detail",
+                    detail,
+                    0.0..=1.0,
+                );
+            },
+        );
+        let invert_response = ui
+            .horizontal(|ui| {
+                let text = label("mask-invert");
+                ui.label(&text);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    layer_switch(ui, &text, invert)
+                })
+                .inner
+            })
+            .inner;
+        if invert_response.clicked() {
+            self.action(UiAction::Change {
+                address: address(ParameterId::Invert),
+                value: ParameterValue::Bool(!invert),
+            });
+        }
+
+        ui.label(label("mask-range"));
+        for (parameter, key, value, range) in [
+            (
+                ParameterId::MaskLow,
+                "mask-low",
+                low,
+                0.0..=high.next_down(),
+            ),
+            (
+                ParameterId::MaskHigh,
+                "mask-high",
+                high,
+                low.next_up()..=1.0,
+            ),
+            (ParameterId::MaskBreakup, "mask-breakup", breakup, 0.0..=1.0),
+        ] {
+            self.layer_slider(ui, address(parameter), key, value, range);
+        }
+        let mut responses = Vec::new();
+        ui.push_id((layer, "mask-noise-scale"), |ui| {
+            rows::uint(
+                ui,
+                &label("mask-noise-scale"),
+                &mut noise_scale,
+                1..=64,
+                &mut responses,
+            );
+        });
+        self.apply_parameter_responses(
+            ui,
+            address(ParameterId::MaskNoiseScale),
+            ParameterValue::UInt(noise_scale),
+            &responses,
+        );
+
+        let seed_response = ui.small_button(label("mask-new-seed"));
+        if seed_response.clicked() {
+            use std::hash::BuildHasher as _;
+            let mut new_seed = std::hash::RandomState::new().hash_one(seed) as u32;
+            if new_seed == seed {
+                new_seed = seed.wrapping_add(1);
+            }
+            self.action(UiAction::Change {
+                address: address(ParameterId::MaskSeed),
+                value: ParameterValue::UInt(new_seed),
+            });
+        }
+        let remove_response = ui.button(label("mask-remove"));
+        if remove_response.clicked() {
+            self.action(UiAction::Request(CommandRequest::RemoveMask {
+                node: layer,
+            }));
+        }
+        #[cfg(test)]
+        {
+            self.workspace.layout.mask_controls = Some([
+                source_response.rect,
+                invert_response.rect,
+                seed_response.rect,
+                remove_response.rect,
+            ]);
+        }
+        #[cfg(not(test))]
+        let _ = source_response;
+    }
+
+    fn material_layer_properties(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        material: MaterialLayer<'_>,
+    ) {
+        let height_blend = ui
+            .horizontal(|ui| {
+                let text = label("material-height-blend");
+                ui.label(&text);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    layer_switch(ui, &text, material.height_blend)
+                })
+                .inner
+            })
+            .inner;
+        #[cfg(test)]
+        {
+            self.workspace.layout.height_blend = Some(height_blend.rect);
+        }
+        if height_blend.clicked() {
+            self.action(UiAction::Change {
+                address: ParameterAddress {
+                    node,
+                    parameter: ParameterId::HeightBlend,
+                },
+                value: ParameterValue::Bool(!material.height_blend),
+            });
+        }
+        ui.add_enabled_ui(material.height_blend, |ui| {
+            for (parameter, key, value, range) in [
+                (
+                    ParameterId::HeightOffset,
+                    "material-height-offset",
+                    material.offset,
+                    -1.0..=1.0,
+                ),
+                (
+                    ParameterId::HeightSoftness,
+                    "material-height-softness",
+                    material.softness,
+                    0.0..=1.0,
+                ),
+            ] {
+                self.layer_slider(ui, ParameterAddress { node, parameter }, key, value, range);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            let width = ui.available_width() / 2.;
+            for (cover, key) in [
+                (false, "material-fill-from-below"),
+                (true, "material-cover-from-above"),
+            ] {
+                let selected = cover == material.cover_from_above;
+                let text = egui::RichText::new(label(key)).color(if selected {
+                    theme::ON_ACCENT
+                } else {
+                    theme::TEXT
+                });
+                let button = egui::Button::selectable(selected, text)
+                    .frame_when_inactive(true)
+                    .fill(if selected {
+                        theme::ACCENT
+                    } else {
+                        theme::RAISED
+                    });
+                let response = ui.add_sized([width, theme::XL], button);
+                #[cfg(test)]
+                {
+                    self.workspace.layout.height_directions[usize::from(cover)] =
+                        Some(response.rect);
+                }
+                if response.clicked() && !selected {
+                    self.action(UiAction::Change {
+                        address: ParameterAddress {
+                            node,
+                            parameter: ParameterId::CoverFromAbove,
+                        },
+                        value: ParameterValue::Bool(cover),
+                    });
+                }
+            }
+        });
+        self.layer_photo_properties(ui, node, LayerPhotoKind::Material, material.photo);
+    }
+
+    fn layer_photo_properties(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        kind: LayerPhotoKind,
+        image: &SourceDescriptor,
+    ) {
+        theme::separator(ui);
+        let filename = self
+            .project_source_path(image)
+            .and_then(std::path::Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| label("layer-photo-unknown"));
+        let mut args = FluentArgs::new();
+        args.set("filename", filename);
+        let image_label = labels::format(
+            match kind {
+                LayerPhotoKind::Decal => "decal-image",
+                LayerPhotoKind::Material => "material-photo",
+            },
+            Some(&args),
+        );
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let response = ui.button(label("layer-photo-replace"));
+                #[cfg(test)]
+                {
+                    self.workspace.layout.replace_layer_photo = Some(response.rect);
+                }
+                if response.clicked() {
+                    self.browse_layer_photo(kind, Some(node));
+                }
+                ui.add_sized(
+                    [ui.available_width(), theme::XL],
+                    egui::Label::new(&image_label)
+                        .truncate()
+                        .halign(egui::Align::Min),
+                )
+                .on_hover_text(image_label);
+            });
+        });
+    }
+
     fn layer_row(
         &mut self,
         ui: &mut egui::Ui,
-        paint: Option<(NodeId, &Layer<'_>)>,
+        layer: Option<(NodeId, &LayerRow<'_>)>,
         base_visible: bool,
     ) -> egui::Response {
-        let node = paint.map(|(node, _)| node);
-        let (name, visible, opacity) = paint.map_or_else(
-            || (label("base-layer"), base_visible, 1.),
-            |(_, data)| (layer_name(data.ordinal), data.visible, data.opacity),
+        let node = layer.map(|(node, _)| node);
+        let (name, visible, opacity, icon) = layer.map_or_else(
+            || (label("base-layer"), base_visible, 1., None),
+            |(_, data)| {
+                let (key, ordinal, opacity, visible, icon) = data.metadata();
+                (layer_name(ordinal, key), visible, opacity, icon)
+            },
         );
-        let channels = paint.map(|(_, data)| data.painted_channels());
+        let channels = layer.and_then(|(_, data)| match data {
+            LayerRow::Paint(paint) => Some(paint.painted_channels()),
+            LayerRow::Decal(_) | LayerRow::Material(_) => None,
+        });
         let selected = self.session.view_state().selected_layer == node;
         let mut frame = egui::Frame::group(ui.style()).inner_margin(theme::XS);
         if selected {
@@ -383,7 +1016,7 @@ impl Controls {
                         });
                     } else if let Some(s) = self.session.snapshot() {
                         self.action(UiAction::Request(CommandRequest::SetVisible {
-                            map: s.graph.selected_output_ref().port.map_kind(),
+                            map: self.map_under_mask(s.graph.selected_output_ref()),
                             visible: !visible,
                         }));
                     }
@@ -401,6 +1034,11 @@ impl Controls {
                             );
                         }
                     }
+                }
+                if let Some(icon) = icon {
+                    let (rect, _) = ui
+                        .allocate_exact_size(egui::Vec2::splat(theme::ICON), egui::Sense::hover());
+                    studio::paint_icon(ui, icon, rect.center(), theme::ICON, theme::TEXT);
                 }
                 if let Some(channels) = channels {
                     ui.vertical(|ui| {
@@ -488,6 +1126,27 @@ impl Controls {
             .insert(node, row.response.rect);
         row.response
     }
+}
+
+fn layer_switch(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(34., 20.), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, active, label));
+    let visuals = ui.style().interact(&response);
+    let fill = if active {
+        theme::ACCENT
+    } else {
+        visuals.bg_fill
+    };
+    ui.painter()
+        .rect(rect, 10, fill, visuals.bg_stroke, egui::StrokeKind::Inside);
+    let x = if active {
+        rect.right() - 10.
+    } else {
+        rect.left() + 10.
+    };
+    ui.painter()
+        .circle_filled(egui::pos2(x, rect.center().y), 7., theme::TEXT);
+    response
 }
 
 struct LayerDrag {

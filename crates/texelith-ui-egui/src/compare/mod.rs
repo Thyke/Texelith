@@ -117,6 +117,7 @@ pub(crate) struct UiState {
     pub zoom: f32,
     pub pan: egui::Vec2,
     pub mesh_path: String,
+    pub imported_mesh_name: String,
     pub imported_mesh: Option<texelith_core::PreviewMesh>,
     pub hdr_path: String,
     pub exposure: f32,
@@ -140,6 +141,7 @@ impl Default for UiState {
             zoom: 100.,
             pan: egui::Vec2::ZERO,
             mesh_path: String::new(),
+            imported_mesh_name: String::new(),
             imported_mesh: None,
             hdr_path: String::new(),
             exposure: 0.,
@@ -161,7 +163,8 @@ impl Default for UiState {
 
 pub(crate) fn active(c: &crate::controls::Controls) -> bool {
     let v = c.session().view_state();
-    v.mode == texelith_core::ViewMode::ThreeD
+    c.mask_view_active()
+        || v.mode == texelith_core::ViewMode::ThreeD
         || (c.preview.compare_enabled && v.capture_a.is_some())
         || v.tiles.random_rotation
         // The CPU-presented map already supports tiled diagnostic overlays;

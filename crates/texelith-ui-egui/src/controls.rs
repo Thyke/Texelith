@@ -1,7 +1,8 @@
 use crate::command_adapter::{ActionOrigin, CommandAdapter, UiAction};
 use texelith_core::{
-    CommandId, CommandRequest, Effect, Extent, ImportToken, InputInterpretation, MapKind, NodeKind,
-    OpaqueLocator, ParameterAddress, ParameterId, ParameterValue, Session, SourceDescriptor,
+    CommandId, CommandRequest, Effect, EvaluationSnapshot, Extent, ImportToken,
+    InputInterpretation, MapKind, NodeKind, OpaqueLocator, OutputRef, ParameterAddress,
+    ParameterId, ParameterValue, Session, SourceDescriptor,
 };
 
 #[path = "input_locale/runtime.rs"]
@@ -23,6 +24,22 @@ mod export_controls;
 mod native_files;
 pub(crate) use native_files::default_export_folder;
 
+#[derive(Clone, Copy)]
+pub(crate) enum LayerPhotoKind {
+    Decal,
+    Material,
+}
+
+impl LayerPhotoKind {
+    pub(crate) fn from_effect(effect: &Effect) -> Option<Self> {
+        match effect {
+            Effect::LoadDecalImage { .. } => Some(Self::Decal),
+            Effect::LoadLayerPhoto { .. } => Some(Self::Material),
+            _ => None,
+        }
+    }
+}
+
 pub struct Controls {
     pub(crate) native_files: native_files::State,
     pub(crate) projects: crate::project_batch::State,
@@ -39,6 +56,7 @@ pub struct Controls {
     reveal_export_field: Option<export_controls::ExportField>,
     export_native_options: std::collections::VecDeque<crate::export_jobs::ExportOptions>,
     pub(crate) preview: crate::compare::UiState,
+    mask_view: Option<(OutputRef, MapKind)>,
     pub(crate) input: crate::input_locale::InputState,
     pub(crate) inspectors: crate::inspectors::InspectorState,
     pub(crate) workspace: crate::workspace::Workspace,
@@ -62,7 +80,7 @@ pub struct Controls {
     paths: std::collections::HashMap<String, std::path::PathBuf>,
     next_path: u64,
     linear_height: bool,
-    scripted: bool,
+    pub(crate) scripted: bool,
     pub(crate) render_revision: u64,
     pub(crate) render_quality: texelith_gpu::Quality,
     #[cfg(test)]
@@ -87,6 +105,7 @@ impl Controls {
             reveal_export_field: None,
             export_native_options: Default::default(),
             preview: Default::default(),
+            mask_view: None,
             input: Default::default(),
             inspectors: Default::default(),
             workspace: Default::default(),
@@ -167,6 +186,82 @@ impl Controls {
     pub fn session(&self) -> &Session {
         &self.session
     }
+
+    pub(crate) fn mask_view_active(&self) -> bool {
+        self.mask_view.is_some() && self.session.view_state().selected_layer.is_some()
+    }
+
+    pub(crate) fn map_under_mask(&self, output: OutputRef) -> MapKind {
+        self.mask_view
+            .filter(|(mask, _)| *mask == output)
+            .map_or_else(|| output.port.map_kind(), |(_, map)| map)
+    }
+
+    pub(crate) fn reset_mask_view(&mut self) {
+        self.mask_view = None;
+    }
+
+    pub(crate) fn project_snapshot(&self) -> Option<EvaluationSnapshot> {
+        let snapshot = self.session.snapshot()?;
+        let Some((mask, map)) = self.mask_view else {
+            return Some(snapshot);
+        };
+        if snapshot.graph.selected_output_ref() != mask {
+            return Some(snapshot);
+        }
+        // The layer selection is transient. Save the named map beneath the mask view.
+        let mut project = Session::from_snapshot(snapshot);
+        project
+            .dispatch(CommandRequest::SelectMap { map })
+            .ok()
+            .and_then(|outcome| outcome.snapshot)
+            .or_else(|| project.snapshot())
+    }
+
+    pub(crate) fn select_mask_view(&mut self, output: OutputRef) {
+        let Some(snapshot) = self.session.snapshot() else {
+            return;
+        };
+        let previous = snapshot.graph.selected_output_ref();
+        if previous == output {
+            return;
+        }
+        self.action(UiAction::Request(CommandRequest::SelectOutput {
+            output: output.node,
+        }));
+        if self.message.is_empty() {
+            self.mask_view = Some((output, previous.port.map_kind()));
+        }
+    }
+
+    fn restore_map_if_mask_view_ended(&mut self) {
+        let Some((output, previous_map)) = self.mask_view else {
+            return;
+        };
+        let Some(snapshot) = self.session.snapshot() else {
+            self.mask_view = None;
+            return;
+        };
+        let graph = &snapshot.graph;
+        let selected_mask = self
+            .session
+            .view_state()
+            .selected_layer
+            .and_then(|layer| crate::workspace::layers::layer_mask(graph, layer));
+        if selected_mask == Some(output) && graph.selected_output_ref() == output {
+            return;
+        }
+        self.mask_view = None;
+        if graph
+            .material_outputs()
+            .is_some_and(|maps| maps.contains_key(&previous_map))
+        {
+            self.action(UiAction::Request(CommandRequest::SelectMap {
+                map: previous_map,
+            }));
+        }
+    }
+
     pub fn action(&mut self, action: UiAction) {
         if let UiAction::Request(CommandRequest::SetWorkspace { mode }) = &action
             && *mode != self.session.view_state().workspace
@@ -189,6 +284,13 @@ impl Controls {
         let previous = self.adapter.clone();
         let active_address = previous.active_address();
         for request in self.adapter.handle(action) {
+            let previous_layer = self.session.view_state().selected_layer;
+            let entering_paint = matches!(
+                request,
+                CommandRequest::SetWorkspace {
+                    mode: texelith_core::WorkspaceMode::Paint
+                }
+            );
             if matches!(request, CommandRequest::BatchCancel {}) && self.batch_status.busy {
                 self.batch_cancel_requested = true;
                 continue;
@@ -198,6 +300,17 @@ impl Controls {
                 CommandRequest::BatchStart {}
                     | CommandRequest::BatchCancel {}
                     | CommandRequest::BatchRetryFailed {}
+            );
+            let selecting_output = matches!(request, CommandRequest::SelectMap { .. })
+                || matches!(request, CommandRequest::SelectOutput { output }
+                    if self.mask_view.is_some_and(|(mask, _)| mask.node != output));
+            let changes_mask_ownership = matches!(
+                request,
+                CommandRequest::RemoveMask { .. }
+                    | CommandRequest::RemoveLayer { .. }
+                    | CommandRequest::ConfigureMaterial { .. }
+                    | CommandRequest::Undo
+                    | CommandRequest::Redo
             );
             let render = matches!(
                 request,
@@ -211,6 +324,9 @@ impl Controls {
                     | CommandRequest::SelectMap { .. }
                     | CommandRequest::ConfigureMaterial { .. }
                     | CommandRequest::AddPaintLayer {}
+                    | CommandRequest::AddMask { .. }
+                    | CommandRequest::RemoveMask { .. }
+                    | CommandRequest::SetMaskSource { .. }
                     | CommandRequest::RemoveLayer { .. }
                     | CommandRequest::MoveLayer { .. }
                     | CommandRequest::BeginPaintStroke { .. }
@@ -235,8 +351,15 @@ impl Controls {
                         self.preview.compare_enabled = true;
                     }
                     for effect in outcome.effects {
-                        if let Effect::LoadImage { token, .. } = &effect {
-                            self.batch_interactive_import = Some(*token);
+                        match &effect {
+                            Effect::LoadImage { token, source }
+                            | Effect::LoadLayerPhoto { token, source }
+                            | Effect::LoadDecalImage { token, source } => {
+                                self.batch_interactive_import = Some(*token);
+                                let path = self.paths.get(&source.0).cloned();
+                                self.remember_project_source(*token, path);
+                            }
+                            _ => {}
                         }
                         if matches!(effect, Effect::Export { .. }) {
                             self.export_native_options
@@ -248,15 +371,17 @@ impl Controls {
                     }
                     self.message.clear();
                     self.adapter.sync(&self.session);
-                    if matches!(
-                        self.inspectors.paint_tool,
-                        Some(
-                            crate::inspectors::PaintTool::Eraser
-                                | crate::inspectors::PaintTool::Clone
-                        )
-                    ) && self.session.view_state().selected_layer.is_none()
-                    {
-                        self.inspectors.paint_tool = None;
+                    let layer_changed = previous_layer != self.session.view_state().selected_layer;
+                    if layer_changed || entering_paint {
+                        if self.selected_decal() {
+                            self.set_paint_tool(Some(crate::inspectors::PaintTool::Transform));
+                        } else if self
+                            .inspectors
+                            .paint_tool
+                            .is_some_and(|tool| !self.paint_tool_enabled(tool))
+                        {
+                            self.set_paint_tool(None);
+                        }
                     }
                     if render {
                         self.render_revision = self
@@ -275,6 +400,11 @@ impl Controls {
                         // A command can end the transaction while egui still owns
                         // the pointer. Ignore that slider through its release frame.
                         self.suppressed_slider = active_address;
+                    }
+                    if selecting_output {
+                        self.mask_view = None;
+                    } else if layer_changed || changes_mask_ownership {
+                        self.restore_map_if_mask_view_ended();
                     }
                 }
                 Err(error) => {
@@ -299,12 +429,48 @@ impl Controls {
             .next_import
             .checked_add(1)
             .expect("import IDs exhausted");
-        self.remember_project_source(ImportToken(self.next_import), path.clone());
         let source = self.locator(path);
         self.action(UiAction::Request(CommandRequest::NewFromImage {
             token: ImportToken(self.next_import),
             source,
         }));
+    }
+    pub(crate) fn request_layer_photo(
+        &mut self,
+        kind: LayerPhotoKind,
+        path: std::path::PathBuf,
+        replace: Option<texelith_core::NodeId>,
+    ) {
+        self.next_import = self
+            .next_import
+            .checked_add(1)
+            .expect("import IDs exhausted");
+        let token = ImportToken(self.next_import);
+        let source = self.locator(path);
+        let request = match (kind, replace) {
+            (LayerPhotoKind::Decal, Some(node)) => CommandRequest::ReplaceDecalImage {
+                node,
+                token,
+                source: source.clone(),
+            },
+            (LayerPhotoKind::Decal, None) => CommandRequest::AddDecalLayer {
+                token,
+                source: source.clone(),
+            },
+            (LayerPhotoKind::Material, Some(node)) => CommandRequest::ReplaceMaterialPhoto {
+                node,
+                token,
+                source: source.clone(),
+            },
+            (LayerPhotoKind::Material, None) => CommandRequest::AddMaterialLayer {
+                token,
+                source: source.clone(),
+            },
+        };
+        self.action(UiAction::Request(request));
+        if self.batch_interactive_import != Some(token) {
+            self.take_path(source);
+        }
     }
     pub fn save_png(&mut self, path: std::path::PathBuf, map: MapKind) {
         if self.native_files.enabled
@@ -365,11 +531,12 @@ impl Controls {
         };
         if self.material_mode {
             self.session
-                .complete_material_import_with_convention(token, source, convention)
+                .complete_material_import_with_convention(token, source.clone(), convention)
         } else {
-            self.session.complete_import(token, source)
+            self.session.complete_import(token, source.clone())
         }
         .map_err(|e| e.to_string())?;
+        self.reset_mask_view();
         if self.material_mode {
             self.preview.compare_enabled = false;
             self.action(UiAction::Request(CommandRequest::SetMode {
@@ -382,7 +549,7 @@ impl Controls {
                 ),
             }));
         }
-        self.commit_project_source(token);
+        self.commit_project_source(token, &source, true);
         if self.batch_interactive_import == Some(token) {
             self.batch_interactive_import = None;
         }
@@ -402,11 +569,45 @@ impl Controls {
         self.diagnostic = false;
         Ok(())
     }
-    pub fn fail_import(&mut self, token: ImportToken) {
-        let _ = self.session.fail_import(token);
+    pub(crate) fn complete_layer_photo(
+        &mut self,
+        kind: LayerPhotoKind,
+        token: ImportToken,
+        source: SourceDescriptor,
+    ) -> Result<(), String> {
+        let previous_layer = self.session.view_state().selected_layer;
+        let outcome = match kind {
+            LayerPhotoKind::Decal => self.session.complete_decal_import(token, source.clone()),
+            LayerPhotoKind::Material => self
+                .session
+                .complete_layer_material_import(token, source.clone()),
+        }
+        .map_err(|e| e.to_string())?;
+        self.commit_project_source(token, &source, false);
         if self.batch_interactive_import == Some(token) {
             self.batch_interactive_import = None;
         }
+        if outcome.snapshot.is_some() {
+            self.adapter.sync(&self.session);
+            self.render_revision += 1;
+            self.render_quality = texelith_gpu::Quality::Full;
+            if self.session.view_state().selected_layer != previous_layer {
+                self.restore_map_if_mask_view_ended();
+                self.set_paint_tool(match kind {
+                    LayerPhotoKind::Decal => Some(crate::inspectors::PaintTool::Transform),
+                    LayerPhotoKind::Material => None,
+                });
+            }
+        }
+        Ok(())
+    }
+    pub fn fail_import(&mut self, token: ImportToken) -> bool {
+        let failed = self.session.fail_import(token).is_ok();
+        self.discard_project_source(token);
+        if self.batch_interactive_import == Some(token) {
+            self.batch_interactive_import = None;
+        }
+        failed
     }
     fn invoke(&mut self, id: CommandId, origin: ActionOrigin) {
         if self.material_mode {

@@ -1,7 +1,7 @@
 //! Native Layer Studio matrix. Run once empty and once with --input.
 use crate::{
     command_adapter::UiAction,
-    controls::Controls,
+    controls::{Controls, LayerPhotoKind},
     inspectors::{PaintPhase, PaintSettings},
     material_ui::snapshots::Captures,
 };
@@ -168,7 +168,14 @@ impl Driver {
         let requested_size = config.studio_snapshot_size;
         let map_states = 4 + crate::material_ui::MAPS.len();
         let states = if material {
-            map_states + if config.readme_snapshots { 8 } else { 1 }
+            map_states
+                + if config.readme_snapshots {
+                    8 + usize::from(config.snapshot_decal.is_some())
+                        + usize::from(config.snapshot_material.is_some())
+                        + 2 * usize::from(config.snapshot_mask)
+                } else {
+                    1
+                }
         } else {
             1
         };
@@ -188,10 +195,26 @@ impl Driver {
         let [width, height] =
             requested_size.unwrap_or([[1600, 1000], [1280, 800], [960, 600]][self.stage / states]);
         let state = self.stage % states;
-        let review = config.readme_snapshots && state >= map_states + 4;
+        let decal = config
+            .snapshot_decal
+            .as_ref()
+            .filter(|_| state == map_states + 8);
+        let material_stage = map_states + 8 + usize::from(config.snapshot_decal.is_some());
+        let material_photo = config
+            .snapshot_material
+            .as_ref()
+            .filter(|_| state == material_stage);
+        let mask_properties = config.snapshot_mask && state == material_stage + 1;
+        let mask_view = config.snapshot_mask && state == material_stage + 2;
+        let mask_stage = mask_properties || mask_view;
+        let layer_photo = decal.is_some() || material_photo.is_some();
+        let review =
+            config.readme_snapshots && state >= map_states + 4 && !layer_photo && !mask_stage;
         let paint = material
             && ((!config.readme_snapshots && state == map_states)
-                || (review && state == map_states + 6));
+                || (review && state == map_states + 6)
+                || layer_photo
+                || mask_stage);
         // Fixed-size review captures specify physical pixels, including at 150% DPI.
         let scale = if requested_size.is_some() {
             ctx.pixels_per_point()
@@ -219,6 +242,10 @@ impl Driver {
             if material {
                 match state {
                     0..=3 => ["2d", "3d", "split", "export-options"][state],
+                    _ if decal.is_some() => "workspace-decal",
+                    _ if material_photo.is_some() => "workspace-material",
+                    _ if mask_properties => "workspace-mask",
+                    _ if mask_view => "workspace-maskview",
                     _ if review => [
                         "workspace-generate",
                         "workspace-tile",
@@ -317,10 +344,46 @@ impl Driver {
                         tiles: Tiles::default(),
                     }));
                 }
-                if paint {
-                    c.add_paint_layer();
-                    if config.readme_snapshots {
-                        paint_moss(c);
+                if mask_stage {
+                    let layer = c
+                        .session()
+                        .view_state()
+                        .selected_layer
+                        .expect("snapshot material layer");
+                    if mask_properties {
+                        c.action(UiAction::Request(CommandRequest::AddMask { node: layer }));
+                        if let Some(source) = config.snapshot_mask_source {
+                            c.action(UiAction::Request(CommandRequest::SetMaskSource {
+                                node: layer,
+                                source,
+                            }));
+                        }
+                    }
+                    let snapshot = c.session().snapshot().expect("snapshot document");
+                    let output = super::layers::layer_mask(&snapshot.graph, layer)
+                        .expect("snapshot layer mask");
+                    if mask_properties && let Some(breakup) = config.snapshot_mask_breakup {
+                        c.action(UiAction::Change {
+                            address: ParameterAddress {
+                                node: output.node,
+                                parameter: ParameterId::MaskBreakup,
+                            },
+                            value: ParameterValue::Float(breakup),
+                        });
+                    }
+                    if mask_view {
+                        c.select_mask_view(output);
+                    }
+                } else if paint {
+                    if let Some(path) = material_photo {
+                        c.request_layer_photo(LayerPhotoKind::Material, path.clone(), None);
+                    } else {
+                        c.add_paint_layer();
+                        if let Some(path) = decal {
+                            c.request_layer_photo(LayerPhotoKind::Decal, path.clone(), None);
+                        } else if config.readme_snapshots {
+                            paint_moss(c);
+                        }
                     }
                 } else if state >= 11 && !review {
                     c.action(UiAction::Request(CommandRequest::ConfigureMaterial {
@@ -337,19 +400,21 @@ impl Driver {
                         enabled: state <= 12,
                     }));
                 }
-                c.action(UiAction::Request(CommandRequest::SelectMap {
-                    map: if review && paint {
-                        MapKind::Albedo
-                    } else if review {
-                        MapKind::Normal
-                    } else if state >= 11 {
-                        MapKind::Albedo
-                    } else if state < 4 {
-                        texelith_core::MapKind::Normal
-                    } else {
-                        crate::material_ui::MAPS[state - 4]
-                    },
-                }));
+                if !mask_view {
+                    c.action(UiAction::Request(CommandRequest::SelectMap {
+                        map: if (review && paint) || layer_photo || mask_properties {
+                            MapKind::Albedo
+                        } else if review {
+                            MapKind::Normal
+                        } else if state >= 11 {
+                            MapKind::Albedo
+                        } else if state < 4 {
+                            texelith_core::MapKind::Normal
+                        } else {
+                            crate::material_ui::MAPS[state - 4]
+                        },
+                    }));
+                }
                 c.action(UiAction::Request(CommandRequest::SetMode {
                     mode: if review || paint || matches!(state, 1..=3) {
                         ViewMode::ThreeD
@@ -362,7 +427,11 @@ impl Driver {
         } else if self.requested {
             if captures.lock().unwrap().contains_key(&name) {
                 self.last_capture_at = Some(Instant::now());
-                if paint && let Some(node) = c.session().view_state().selected_layer {
+                let keep_layer = config.snapshot_mask && (material_photo.is_some() || mask_stage);
+                if paint
+                    && !keep_layer
+                    && let Some(node) = c.session().view_state().selected_layer
+                {
                     c.action(UiAction::Request(CommandRequest::RemoveLayer { node }));
                     c.set_brush_enabled(false);
                 }
@@ -370,7 +439,9 @@ impl Driver {
                 self.started = None;
                 self.requested = false;
             }
-        } else if (!material || (settled && c.map_thumbnails_current()))
+        } else if (decal.is_none() || c.selected_decal())
+            && (material_photo.is_none() || c.selected_material_layer())
+            && (!material || (settled && c.map_thumbnails_current()))
             && self.started.unwrap().elapsed() > Duration::from_millis(800)
         {
             let captures = captures.clone();

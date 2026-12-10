@@ -223,8 +223,8 @@ pub fn run(config: &Config) -> Result<(), String> {
         checks.push("project-open-effect-explicit-unavailable-retains-document".into());
         for (paths, expected) in [
             (vec!["a.png", "b.jpg"], "batch-offer"),
-            (vec!["studio.hdr"], "environment-pending"),
-            (vec!["mesh.glb"], "mesh-pending"),
+            (vec!["studio.hdr"], "environment-loading"),
+            (vec!["mesh.glb"], "mesh-loading"),
             (vec!["bad.txt"], "drop-unsupported"),
         ] {
             c.drop_paths(paths.into_iter().map(Into::into).collect());

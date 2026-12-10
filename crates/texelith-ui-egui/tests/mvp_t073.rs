@@ -198,13 +198,13 @@ fn dirty_replacement_cancel_save_pending_and_discard_preserve_the_right_state() 
 }
 
 #[test]
-fn pending_handlers_never_report_success_or_replace_document() {
+fn drop_handlers_report_progress_without_replacing_document() {
     let mut c = material();
     let revision = c.session().document_revision();
     for (paths, key) in [
         (vec!["a.png", "b.jpg"], "batch-offer"),
-        (vec!["studio.hdr"], "environment-pending"),
-        (vec!["mesh.glb"], "mesh-pending"),
+        (vec!["studio.hdr"], "environment-loading"),
+        (vec!["mesh.glb"], "mesh-loading"),
         (vec!["wrong.txt"], "drop-unsupported"),
     ] {
         c.drop_paths(paths.into_iter().map(PathBuf::from).collect());

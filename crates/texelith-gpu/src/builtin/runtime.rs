@@ -1,12 +1,14 @@
 use super::*;
 use crate::{
-    MaterialError,
+    MaterialError, NodeUniform,
     builtin::{is_color_source, source_descriptor},
+    executor::common_layout,
 };
 use texelith_core::{Boundary, MaterialNode, MaterialNodeParams as P};
 #[derive(Default)]
 pub(super) struct State {
     normal_proxy: Option<crate::poisson_solver::normal_proxy::Kernel>,
+    layer_color: Option<wgpu::ComputePipeline>,
 }
 impl State {
     pub(super) fn evict(&mut self) -> bool {
@@ -59,6 +61,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             .find(|(s, _, _)| s == source)
             .ok_or_else(|| GpuError("requested source hash is not installed".into()))?;
         let upload = upload.clone();
+        if extent != source_extent && context.plan.layer_photos.contains(&node.id) {
+            return layer_color(runtime, context, upload);
+        }
         let conversion = match &node.params {
             P::LegacySource(_) => Some(Pass::Source(source.interpretation)),
             P::HeightSource(_) if upload.texture().format() == wgpu::TextureFormat::R32Float => {
@@ -141,6 +146,71 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             _ => unreachable!("registered parameters"),
         }
     })
+}
+
+fn layer_color(runtime: &mut Runtime, context: &NodeContext<'_>, input: Lease) -> Result<Lease> {
+    paint_layer::current(runtime, context.work)?;
+    let extent = context.extent;
+    let format = wgpu::TextureFormat::Rgba16Float;
+    let mut leases = runtime.allocate(&[
+        texture_desc(extent, format),
+        AllocationDesc::Buffer { bytes: 64 },
+        AllocationDesc::Staging { bytes: 64 },
+    ])?;
+    let device = &runtime.device;
+    let label = Some("material layer photo resample");
+    let pipeline = runtime.nodes.builtin.layer_color.get_or_insert_with(|| {
+        let common = common_layout(device, format);
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label,
+            bind_group_layouts: &[Some(&common)],
+            immediate_size: 0,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label,
+            source: wgpu::ShaderSource::Wgsl(include_str!("../typed_source.wgsl").into()),
+        });
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label,
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("layer_color"),
+            compilation_options: Default::default(),
+            cache: None,
+        })
+    });
+    let common = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(input.view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(leases[0].view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: leases[1].buffer().as_entire_binding(),
+            },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &common, &[]);
+        pass.dispatch_workgroups(extent.width.div_ceil(8), extent.height.div_ceil(8), 1);
+    }
+    let uniform = NodeUniform::new(extent, context.source_extent);
+    runtime
+        .queue
+        .write_buffer(leases[1].buffer(), 0, bytemuck::bytes_of(&uniform));
+    leases.push(input);
+    paint_layer::submit(runtime, context.work, encoder, &leases)?;
+    Ok(leases.remove(0))
 }
 
 // T-050: fused source decoding/restriction; all backing and bindings stay in the

@@ -175,8 +175,8 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
             return Err(CoreError::InvalidMaterial("invalid project asset"));
         }
     }
-    let graph = Graph::try_from(dto.graph.clone())?;
-    for node in &dto.graph.graph {
+    let graph = Graph::try_from(dto.graph)?;
+    for node in graph.material_nodes() {
         let source = match &node.params {
             crate::MaterialNodeParams::LegacySource(source)
             | crate::MaterialNodeParams::ColorSource(source)
@@ -191,7 +191,7 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
             return Err(CoreError::InvalidMaterial("missing matching source asset"));
         }
     }
-    dto.graph.graph.sort_by_key(|node| node.id);
+    dto.graph = graph.clone().into();
     dto.assets.sort_by_key(|asset| asset.id);
     validate_export_for_graph(&dto.export, &graph)?;
     let v = &dto.view;

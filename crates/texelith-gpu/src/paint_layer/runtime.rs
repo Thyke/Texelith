@@ -146,7 +146,7 @@ pub(super) fn scratch(
     Ok(peak)
 }
 
-fn current(runtime: &Runtime, work: &Work) -> Result<()> {
+pub(super) fn current(runtime: &Runtime, work: &Work) -> Result<()> {
     if runtime.current(work) {
         Ok(())
     } else {
@@ -154,7 +154,7 @@ fn current(runtime: &Runtime, work: &Work) -> Result<()> {
     }
 }
 
-fn submit(
+pub(super) fn submit(
     runtime: &mut Runtime,
     work: &Work,
     encoder: wgpu::CommandEncoder,
@@ -498,6 +498,19 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         );
         full
     };
+    composite(runtime, context, base, full, *opacity, *blend)
+}
+
+pub(super) fn composite(
+    runtime: &mut Runtime,
+    context: &NodeContext<'_>,
+    base: Lease,
+    accumulation: Lease,
+    opacity: f32,
+    blend: LayerBlend,
+) -> Result<Lease> {
+    let extent = context.extent;
+    let port = context.output.port;
     let format = base.texture().format();
     let mut leases = runtime.allocate(&[
         texture_desc(extent, format),
@@ -508,10 +521,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         .nodes
         .paint_layer
         .blend
-        .as_ref()
-        .expect("completed accumulation");
+        .get_or_insert_with(|| Kernels::new(&runtime.device));
     let mut params = NodeUniform::new(extent, extent);
-    params.parameters[0] = *opacity;
+    params.parameters[0] = opacity;
     // Composite flags match the mode tags in blend.wgsl.
     params.flags[0] = match blend {
         LayerBlend::Normal => 0,
@@ -533,11 +545,11 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         uniform: leases[1].buffer(),
         extra: &[wgpu::BindGroupEntry {
             binding: 1,
-            resource: wgpu::BindingResource::TextureView(full.view()),
+            resource: wgpu::BindingResource::TextureView(accumulation.view()),
         }],
     }
     .encode(&runtime.device, &runtime.queue, &mut encoder, params);
-    leases.extend([base, full]);
+    leases.extend([base, accumulation]);
     submit(runtime, context.work, encoder, &leases)?;
     Ok(leases.remove(0))
 }

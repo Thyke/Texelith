@@ -7,6 +7,15 @@ use texelith_core::{PreviewMesh, ViewMode};
 #[path = "overlay.rs"]
 mod overlay;
 
+const BUILTIN_MESHES: [(PreviewMesh, &str); 6] = [
+    (PreviewMesh::PreviewBall, "preview-ball"),
+    (PreviewMesh::RoundedCube, "rounded-cube"),
+    (PreviewMesh::Plane, "plane"),
+    (PreviewMesh::Cube, "cube"),
+    (PreviewMesh::Sphere, "sphere"),
+    (PreviewMesh::Cylinder, "cylinder"),
+];
+
 impl Controls {
     pub(crate) fn viewport_header(&mut self, ui: &mut egui::Ui) {
         for (index, (mode, label, split)) in [
@@ -212,14 +221,7 @@ impl Controls {
                         _ => "custom",
                     }))
                     .show_ui(ui, |ui| {
-                        for (m, label) in [
-                            (PreviewMesh::PreviewBall, "preview-ball"),
-                            (PreviewMesh::RoundedCube, "rounded-cube"),
-                            (PreviewMesh::Plane, "plane"),
-                            (PreviewMesh::Cube, "cube"),
-                            (PreviewMesh::Sphere, "sphere"),
-                            (PreviewMesh::Cylinder, "cylinder"),
-                        ] {
+                        for (m, label) in BUILTIN_MESHES {
                             ui.selectable_value(&mut mesh, m, text(label));
                         }
                         if let Some(imported) = &self.preview.imported_mesh {
@@ -227,8 +229,7 @@ impl Controls {
                         }
                     });
                 if mesh != view.mesh {
-                    self.action(UiAction::Request(CommandRequest::SetMesh { mesh }));
-                    self.reset_viewport_camera();
+                    self.select_preview_mesh(mesh);
                 }
                 let mut pom = view.pom;
                 let changed = ui.checkbox(&mut pom.enabled, "POM").changed();
@@ -402,6 +403,10 @@ impl Controls {
             }
             self.action(UiAction::Request(CommandRequest::SetCamera { camera }));
         }
+    }
+    fn select_preview_mesh(&mut self, mesh: PreviewMesh) {
+        self.action(UiAction::Request(CommandRequest::SetMesh { mesh }));
+        self.reset_viewport_camera();
     }
     fn reset_viewport_camera(&mut self) {
         let camera =

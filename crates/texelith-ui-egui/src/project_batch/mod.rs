@@ -5,11 +5,19 @@ pub(crate) mod snapshots;
 mod worker;
 use crate::{command_adapter::UiAction, controls::Controls, input_locale::labels::text};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
+    mem::{Discriminant, discriminant},
     path::PathBuf,
 };
 use texelith_core::*;
 use texelith_gpu::TypedSourceUpload;
+
+type SourceKey = ([u8; 32], Discriminant<InputInterpretation>);
+type SourcePaths = HashMap<SourceKey, PathBuf>;
+
+fn source_key(hash: [u8; 32], interpretation: InputInterpretation) -> SourceKey {
+    (hash, discriminant(&interpretation))
+}
 
 #[derive(Clone, Debug)]
 pub struct AssetIssue {
@@ -58,9 +66,9 @@ pub(crate) struct State {
     inflight: usize,
     latest: Option<ProjectOpenToken>,
     opened: Option<Opened>,
-    uploading: Option<[u8; 32]>,
+    uploading: Option<(ProjectOpenToken, [u8; 32])>,
     pub path: Option<PathBuf>,
-    assets: BTreeMap<AssetId, PathBuf>,
+    source_paths: SourcePaths,
     pub feedback: String,
     pub save_picker: bool,
     pub save_path: String,
@@ -90,12 +98,34 @@ impl Controls {
     pub(crate) fn project_upload_pending(&self) -> bool {
         self.projects.uploading.is_some()
     }
-    pub(crate) fn remember_project_source(&mut self, token: ImportToken, path: PathBuf) {
-        self.projects.pending_source = Some((token, path));
-        self.projects.latest = None;
-        self.projects.opened = None;
+    pub(crate) fn project_has_uploads(&self) -> bool {
+        self.project_upload_pending()
+            || self
+                .projects
+                .opened
+                .as_ref()
+                .is_some_and(|opened| !opened.uploads.is_empty())
     }
-    pub(crate) fn commit_project_source(&mut self, token: ImportToken) {
+    pub(crate) fn remember_project_source(&mut self, token: ImportToken, path: Option<PathBuf>) {
+        self.cancel_project_open();
+        self.projects.pending_source = path.map(|path| (token, path));
+    }
+    pub(crate) fn discard_project_source(&mut self, token: ImportToken) {
+        if self
+            .projects
+            .pending_source
+            .as_ref()
+            .is_some_and(|(id, _)| *id == token)
+        {
+            self.projects.pending_source = None;
+        }
+    }
+    pub(crate) fn commit_project_source(
+        &mut self,
+        token: ImportToken,
+        source: &SourceDescriptor,
+        new_document: bool,
+    ) {
         if self
             .projects
             .pending_source
@@ -103,10 +133,24 @@ impl Controls {
             .is_some_and(|(t, _)| *t == token)
         {
             let (_, path) = self.projects.pending_source.take().unwrap();
-            self.projects.assets = [(1, path)].into();
+            self.projects
+                .source_paths
+                .insert(source_key(source.content_hash, source.interpretation), path);
+        }
+        if new_document {
             self.projects.path = None;
             self.projects.document_id += 1;
         }
+    }
+
+    pub(crate) fn project_source_path(
+        &self,
+        source: &SourceDescriptor,
+    ) -> Option<&std::path::Path> {
+        self.projects
+            .source_paths
+            .get(&source_key(source.content_hash, source.interpretation))
+            .map(PathBuf::as_path)
     }
     pub fn project_path(&self) -> Option<&std::path::Path> {
         self.projects.path.as_deref()
@@ -120,6 +164,7 @@ impl Controls {
     pub fn project_busy(&self) -> bool {
         self.projects.inflight > 0
             || !self.projects.pending.is_empty()
+            || self.project_upload_pending()
             || self
                 .projects
                 .opened
@@ -156,7 +201,6 @@ impl Controls {
             let _ = self.session.fail_project_open(token);
         }
         self.projects.opened = None;
-        self.projects.uploading = None;
         self.projects
             .pending
             .retain(|t| !matches!(t, worker::Task::Open { .. }));
@@ -204,7 +248,8 @@ impl Controls {
             Effect::OpenProject { token, source } => {
                 self.projects.latest = Some(token);
                 self.projects.opened = None;
-                self.projects.uploading = None;
+                self.projects.pending_source = None;
+                self.batch_interactive_import = None;
                 self.projects
                     .pending
                     .retain(|t| !matches!(t, worker::Task::Open { .. }));
@@ -227,8 +272,7 @@ impl Controls {
                     .take_path(destination)
                     .ok_or_else(|| text("project-invalid-path"))?;
                 let snapshot = self
-                    .session
-                    .snapshot()
+                    .project_snapshot()
                     .ok_or_else(|| text("export-no-material"))?;
                 let document = ProjectFile {
                     format: "texelith.project".into(),
@@ -246,7 +290,7 @@ impl Controls {
                     path,
                     old: self.projects.path.clone(),
                     document: Box::new(document),
-                    assets: self.projects.assets.clone(),
+                    source_paths: self.projects.source_paths.clone(),
                     revision: self.session.document_revision(),
                     view_revision: self.session.view_revision(),
                 })?;
@@ -311,6 +355,7 @@ impl Controls {
                             let clean = self
                                 .session
                                 .mark_project_saved(saved.revision, saved.view_revision);
+                            self.session.set_project_assets(saved.assets);
                             self.projects.path = Some(saved.path);
                             self.projects.feedback = saved.warning.unwrap_or_else(|| {
                                 text(if clean {
@@ -338,21 +383,53 @@ impl Controls {
             return None;
         }
         let upload = opened.uploads.pop_front()?;
-        self.projects.uploading = Some(upload.descriptor.content_hash);
+        self.projects.uploading = Some((opened.token, upload.descriptor.content_hash));
         Some(upload)
     }
+    pub(crate) fn start_project_upload(&mut self, gpu: &texelith_gpu::GpuWorker) {
+        let Some(upload) = self.take_project_upload() else {
+            return;
+        };
+        match gpu.install_typed_source(upload.clone()) {
+            Ok(()) => {}
+            Err(error) if error.0 == "source upload Busy" => {
+                self.projects.uploading = None;
+                self.projects
+                    .opened
+                    .as_mut()
+                    .unwrap()
+                    .uploads
+                    .push_front(upload);
+            }
+            Err(error) => self.fail_project_upload(error.to_string()),
+        }
+    }
     pub fn ack_project_upload(&mut self, hash: [u8; 32]) -> bool {
-        if self.projects.uploading != Some(hash) {
+        let Some((token, expected)) = self.projects.uploading else {
+            return false;
+        };
+        if hash != expected {
             return false;
         }
         self.projects.uploading = None;
-        let Some(opened) = &self.projects.opened else {
-            return false;
+        let Some(opened) = self.projects.opened.as_ref().filter(|o| o.token == token) else {
+            return true;
         };
         if !opened.uploads.is_empty() {
             return true;
         }
         let opened = self.projects.opened.take().unwrap();
+        let source_paths = opened
+            .document
+            .assets
+            .iter()
+            .map(|asset| {
+                (
+                    source_key(asset.decoded_hash, asset.interpretation),
+                    opened.assets[&asset.id].clone(),
+                )
+            })
+            .collect::<Vec<_>>();
         let result = validate_project(opened.document)
             .map_err(|e| e.to_string())
             .and_then(|p| {
@@ -362,8 +439,9 @@ impl Controls {
             });
         match result {
             Ok(_) => {
+                self.reset_mask_view();
                 self.projects.path = Some(opened.path);
-                self.projects.assets = opened.assets;
+                self.projects.source_paths.extend(source_paths);
                 self.projects.latest = None;
                 self.projects.document_id += 1;
                 self.input.feedback = None;
@@ -390,8 +468,12 @@ impl Controls {
         true
     }
     pub fn fail_project_upload(&mut self, error: String) {
-        self.cancel_project_open();
-        self.projects.feedback = error;
+        if let Some((token, _)) = self.projects.uploading.take()
+            && self.projects.latest == Some(token)
+        {
+            self.cancel_project_open();
+            self.projects.feedback = error;
+        }
     }
     pub fn resolve_project_asset(&mut self, choice: AssetChoice) -> Result<(), String> {
         if matches!(choice, AssetChoice::Cancel) {

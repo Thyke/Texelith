@@ -2,7 +2,7 @@
 use crate::theme;
 use std::ops::RangeInclusive;
 
-fn numeric(ui: &mut egui::Ui, value: egui::DragValue<'_>) -> egui::Response {
+pub(crate) fn numeric(ui: &mut egui::Ui, value: egui::DragValue<'_>) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(56., theme::XL), egui::Sense::hover());
     // add_sized is only a size hint to DragValue's button. Isolate its allocation
     // and clip long numbers in both button and text-edit mode instead of growing the row.

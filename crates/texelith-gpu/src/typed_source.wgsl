@@ -24,3 +24,36 @@ fn normal(@builtin(global_invocation_id) id: vec3<u32>) {
     n = normalize(n);
     textureStore(output, id.xy, vec4<f32>(n, 1.0));
 }
+
+fn photo_texel(p: vec2<i32>) -> vec3<f32> {
+    let size = vec2<i32>(u.dimensions.zw);
+    let wrapped = (p % size + size) % size;
+    return linear(textureLoad(input, wrapped, 0).rgb);
+}
+
+fn photo_bilinear(p: vec2<f32>) -> vec3<f32> {
+    let first = vec2<i32>(floor(p));
+    let f = fract(p);
+    return mix(
+        mix(photo_texel(first), photo_texel(first + vec2<i32>(1, 0)), f.x),
+        mix(photo_texel(first + vec2<i32>(0, 1)), photo_texel(first + 1), f.x),
+        f.y);
+}
+
+@compute @workgroup_size(8, 8)
+fn layer_color(@builtin(global_invocation_id) id: vec3<u32>) {
+    if any(id.xy >= u.dimensions.xy) { return; }
+    let footprint = vec2<f32>(u.dimensions.zw) / vec2<f32>(u.dimensions.xy);
+    let center = (vec2<f32>(id.xy) + 0.5) * footprint - 0.5;
+    // Use the decal's bounded midpoint grid. An enlarged axis has one tap at its center.
+    let taps = vec2<u32>(clamp(ceil(footprint), vec2<f32>(1.0), vec2<f32>(8.0)));
+    var sum = vec3<f32>(0.0);
+    for (var y = 0u; y < taps.y; y++) {
+        for (var x = 0u; x < taps.x; x++) {
+            let offset = (vec2<f32>(f32(x), f32(y)) + 0.5) / vec2<f32>(taps) - 0.5;
+            sum += photo_bilinear(center + offset * footprint);
+        }
+    }
+    let rgb = sum / f32(taps.x * taps.y);
+    textureStore(output, id.xy, quantizeToF16(vec4<f32>(rgb, 1.0)));
+}

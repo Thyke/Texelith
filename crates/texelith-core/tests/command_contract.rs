@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use texelith_core::{
     Brush, BrushSample, CommandId, CommandRequest, Effect, GestureId, ImportToken,
-    MATERIAL_PARAMETER_DESCRIPTORS, MapKind, MaskMode, NodeId, OpaqueLocator, ParameterAddress,
-    ParameterId, ParameterValue, PayloadSchema, StrokeId, command_descriptors,
+    MATERIAL_PARAMETER_DESCRIPTORS, MapKind, MaskMode, MaskSource, NodeId, OpaqueLocator,
+    ParameterAddress, ParameterId, ParameterValue, PayloadSchema, StrokeId, command_descriptors,
 };
 
 #[test]
@@ -65,6 +65,58 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
         parameter: ParameterId::Gamma,
     };
     let requests = [
+        (
+            CommandRequest::AddMask { node: NodeId(2) },
+            "layer.add_mask",
+            PayloadSchema::Layer,
+        ),
+        (
+            CommandRequest::RemoveMask { node: NodeId(2) },
+            "layer.remove_mask",
+            PayloadSchema::Layer,
+        ),
+        (
+            CommandRequest::SetMaskSource {
+                node: NodeId(2),
+                source: MaskSource::Height,
+            },
+            "layer.set_mask_source",
+            PayloadSchema::MaskSource,
+        ),
+        (
+            CommandRequest::AddMaterialLayer {
+                token: ImportToken(4),
+                source: OpaqueLocator("layer-photo".into()),
+            },
+            "layer.add_material",
+            PayloadSchema::Import,
+        ),
+        (
+            CommandRequest::ReplaceMaterialPhoto {
+                node: NodeId(2),
+                token: ImportToken(5),
+                source: OpaqueLocator("replacement-photo".into()),
+            },
+            "layer.replace_material_photo",
+            PayloadSchema::LayerImport,
+        ),
+        (
+            CommandRequest::AddDecalLayer {
+                token: ImportToken(2),
+                source: OpaqueLocator("decal-token".into()),
+            },
+            "layer.add_decal",
+            PayloadSchema::Import,
+        ),
+        (
+            CommandRequest::ReplaceDecalImage {
+                node: NodeId(2),
+                token: ImportToken(3),
+                source: OpaqueLocator("replacement-decal-token".into()),
+            },
+            "layer.replace_decal_image",
+            PayloadSchema::LayerImport,
+        ),
         (
             CommandRequest::AddPaintLayer {},
             "layer.add_paint",
@@ -507,6 +559,10 @@ fn json_routing_rejects_unknown_ids_mismatched_payloads_and_unknown_fields() {
 #[test]
 fn effect_dtos_roundtrip_opaque_tokens_without_native_services() {
     let effects = [
+        Effect::LoadLayerPhoto {
+            token: ImportToken(901),
+            source: OpaqueLocator("opaque:layer".into()),
+        },
         Effect::LoadImage {
             token: ImportToken(900),
             source: OpaqueLocator("opaque:input/ü".into()),

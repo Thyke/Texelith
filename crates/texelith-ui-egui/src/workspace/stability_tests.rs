@@ -70,6 +70,83 @@ fn pointer(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
     ]
 }
 
+#[test]
+fn mesh_pill_selects_and_loads_models_without_overlapping_bottom_controls() {
+    for turkish in [false, true] {
+        crate::material_ui::labels::set_turkish(turkish);
+        for size in [[960., 600.], [1920., 1080.]] {
+            for (mode, split) in [
+                (ViewMode::TwoD, false),
+                (ViewMode::ThreeD, false),
+                (ViewMode::ThreeD, true),
+            ] {
+                let mut c = material(mode, split);
+                let ctx = egui::Context::default();
+                theme(&ctx);
+                for _ in 0..5 {
+                    frame(&mut c, &ctx, size, vec![]);
+                }
+                let layout = c.workspace_layout();
+                let mesh = layout.viewport_buttons.get("mesh-pill").copied();
+                assert_eq!(mesh.is_some(), mode == ViewMode::ThreeD);
+                if let Some(mesh) = mesh {
+                    assert!(!mesh.intersects(layout.environment_pill.unwrap()));
+                    assert!(!mesh.intersects(layout.view_bar.unwrap()));
+                    assert!(!mesh.intersects(layout.compare.unwrap()));
+                    let pos = layout.viewport_buttons["mesh"].center();
+                    for pressed in [true, false] {
+                        frame(&mut c, &ctx, size, pointer(pos, pressed));
+                    }
+                    frame(&mut c, &ctx, size, vec![]);
+                    let pos = c.workspace_layout().viewport_buttons["plane"].center();
+                    for pressed in [true, false] {
+                        frame(&mut c, &ctx, size, pointer(pos, pressed));
+                    }
+                    assert_eq!(c.session.view_state().mesh, PreviewMesh::Plane);
+                    assert_eq!(
+                        c.session.view_state().camera,
+                        crate::compare::frame_camera(&PreviewMesh::Plane, c.preview.aspect)
+                    );
+                    let pos = c.workspace_layout().viewport_buttons["mesh"].center();
+                    for pressed in [true, false] {
+                        frame(&mut c, &ctx, size, pointer(pos, pressed));
+                    }
+                    frame(&mut c, &ctx, size, vec![]);
+                    c.workspace.preview_picker_path = Some("picked.glb".into());
+                    let pos = c.workspace_layout().viewport_buttons["load-model"].center();
+                    for pressed in [true, false] {
+                        frame(&mut c, &ctx, size, pointer(pos, pressed));
+                    }
+                    assert!(c.workspace.requested_mesh_picker);
+                    assert!(
+                        matches!(&c.preview.pending, Some(crate::compare::assets::Load::Mesh(path)) if path == std::path::Path::new("picked.glb"))
+                    );
+                }
+            }
+        }
+    }
+    crate::material_ui::labels::set_turkish(false);
+}
+
+#[test]
+fn dropped_viewport_assets_start_loading() {
+    let mut c = material(ViewMode::TwoD, false);
+    c.drop_paths(vec!["mesh.glb".into()]);
+    assert!(
+        matches!(&c.preview.pending, Some(crate::compare::assets::Load::Mesh(path)) if path == std::path::Path::new("mesh.glb"))
+    );
+    assert_eq!(c.preview.mesh_path, "mesh.glb");
+    assert_eq!(c.session.view_state().mode, ViewMode::ThreeD);
+    assert!(c.preview.split_view);
+    assert_eq!(c.input_feedback_key(), Some("mesh-loading"));
+    c.drop_paths(vec!["studio.hdr".into()]);
+    assert!(
+        matches!(&c.preview.pending, Some(crate::compare::assets::Load::Hdr(path)) if path == std::path::Path::new("studio.hdr"))
+    );
+    assert_eq!(c.preview.hdr_path, "studio.hdr");
+    assert_eq!(c.input_feedback_key(), Some("environment-loading"));
+}
+
 fn strength(c: &Controls) -> (ParameterAddress, f32) {
     let (address, _) = c
         .inspectors

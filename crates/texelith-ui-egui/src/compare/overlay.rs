@@ -1,9 +1,11 @@
 use super::*;
 use crate::workspace::{
     labels::text as label,
+    layers::layer_mask,
     studio::{self, Icon},
 };
 use egui::{Align2, AtomExt as _, Pos2, Rect, Ui};
+use texelith_core::OutputRef;
 
 fn icon_atom(icon: Icon) -> egui::Atom<'static> {
     egui::Atom::paint(egui::Vec2::splat(theme::ICON), move |ui, args| {
@@ -101,6 +103,11 @@ impl Controls {
             cursor = tiles.right_top() + egui::vec2(theme::XS, 0.);
         }
         if self.workspace.maps_open.unwrap_or(true) {
+            let snapshot = self.session.snapshot();
+            let selected = snapshot.as_ref().map(|s| s.graph.selected_output_ref());
+            let mask = snapshot
+                .as_ref()
+                .and_then(|s| layer_mask(&s.graph, self.session.view_state().selected_layer?));
             let dropdown = bounds.width() < theme::XL * 34.;
             let map_width = if dropdown {
                 theme::XL * 4.
@@ -123,20 +130,32 @@ impl Controls {
             let id = if dropdown { "map-menu" } else { "map-strip" };
             let maps = pill(ui, id, cursor, Align2::LEFT_TOP, |ui| {
                 if dropdown {
-                    let name = self.session.snapshot().map_or_else(
+                    let name = selected.map_or_else(
                         || label("maps"),
-                        |s| {
-                            crate::material_ui::labels::text(crate::material_ui::map_label(
-                                s.graph.selected_output_ref().port.map_kind(),
-                            ))
+                        |output| {
+                            if Some(output) == mask {
+                                text("mask-view")
+                            } else {
+                                crate::material_ui::labels::text(crate::material_ui::map_label(
+                                    output.port.map_kind(),
+                                ))
+                            }
                         },
                     );
                     let menu = ui.menu_button((name, icon_atom(Icon::Chevron)), |ui| {
-                        self.map_choices(ui, true)
+                        self.map_choices(ui, snapshot.as_ref(), true);
+                        if let Some(output) = mask
+                            && self.mask_view_choice(ui, output, selected == mask)
+                        {
+                            ui.close();
+                        }
                     });
                     self.workspace.layout.maps_toggle = Some(menu.response.rect);
                 } else {
-                    self.map_choices(ui, false);
+                    self.map_choices(ui, snapshot.as_ref(), false);
+                    if let Some(output) = mask {
+                        self.mask_view_choice(ui, output, selected == mask);
+                    }
                 }
             });
             self.workspace.layout.maps = Some(maps);
@@ -177,6 +196,37 @@ impl Controls {
             },
         );
         self.workspace.layout.environment_pill = Some(env);
+        if three_d {
+            let (pos, pivot) = if compact_bottom {
+                (
+                    env.left_top() - egui::vec2(0., theme::XS),
+                    Align2::LEFT_BOTTOM,
+                )
+            } else {
+                (
+                    env.left_bottom() - egui::vec2(theme::XS, 0.),
+                    Align2::RIGHT_BOTTOM,
+                )
+            };
+            let mesh = pill(ui, "mesh", pos, pivot, |ui| self.mesh_controls(ui));
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("mesh-pill", mesh);
+        }
+    }
+
+    fn mask_view_choice(&mut self, ui: &mut Ui, output: OutputRef, selected: bool) -> bool {
+        let response = theme::segment(ui, selected, text("mask-view"));
+        #[cfg(test)]
+        {
+            self.workspace.layout.mask_view = Some(response.rect);
+        }
+        let clicked = response.clicked();
+        if clicked {
+            self.select_mask_view(output);
+        }
+        clicked
     }
 
     fn seam_buttons(&mut self, ui: &mut Ui) {
@@ -354,5 +404,65 @@ impl Controls {
             light.on_hover_text(text("light"));
         }
         self.viewport_compare(ui);
+    }
+
+    fn mesh_controls(&mut self, ui: &mut Ui) {
+        let current = self.session.view_state().mesh.clone();
+        let name = BUILTIN_MESHES
+            .iter()
+            .find(|(mesh, _)| *mesh == current)
+            .map(|(_, key)| text(key))
+            .unwrap_or_else(|| {
+                if self.preview.imported_mesh_name.is_empty() {
+                    text("custom")
+                } else {
+                    self.preview.imported_mesh_name.clone()
+                }
+            });
+        let slot = egui::vec2(
+            theme::ENVIRONMENT_NAME_WIDTH,
+            ui.text_style_height(&egui::TextStyle::Button),
+        );
+        let title = name
+            .as_str()
+            .atom_size(slot)
+            .atom_max_size(slot)
+            .atom_align(Align2::LEFT_CENTER);
+        let menu = ui.menu_button((title, icon_atom(Icon::Chevron)), |ui| {
+            for (mesh, key) in BUILTIN_MESHES {
+                let response = ui.selectable_label(mesh == current, text(key));
+                self.workspace
+                    .layout
+                    .viewport_buttons
+                    .insert(key, response.rect);
+                if response.clicked() {
+                    self.select_preview_mesh(mesh);
+                    ui.close();
+                }
+            }
+            if let Some(mesh) = self.preview.imported_mesh.clone()
+                && ui
+                    .selectable_label(mesh == current, &self.preview.imported_mesh_name)
+                    .clicked()
+            {
+                self.select_preview_mesh(mesh);
+                ui.close();
+            }
+            ui.separator();
+            let load = ui.button(text("load-model"));
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("load-model", load.rect);
+            if load.clicked() {
+                self.browse_preview_asset(true);
+                ui.close();
+            }
+        });
+        self.workspace
+            .layout
+            .viewport_buttons
+            .insert("mesh", menu.response.rect);
+        menu.response.on_hover_text(name);
     }
 }

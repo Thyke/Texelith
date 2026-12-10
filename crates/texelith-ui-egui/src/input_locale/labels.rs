@@ -104,7 +104,11 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
         for key in &keys {
             let mut args = FluentArgs::new();
             match key.as_str() {
-                "paint-layer-name" => args.set("ordinal", 1),
+                "paint-layer-name" | "decal-layer-name" | "material-layer-name" => {
+                    args.set("ordinal", 1)
+                }
+                "decal-image" | "material-photo" => args.set("filename", "layer.png"),
+                "transform-status" => args.set("layer", "Decal 1"),
                 "erasing-status" | "cloning-status" | "healing-status" => {
                     args.set("layer", "Paint 1")
                 }
@@ -135,6 +139,10 @@ pub fn validate_catalogs() -> Result<(), String> {
         (
             include_str!("../material_ui/en-US.ftl"),
             include_str!("../material_ui/tr-TR.ftl"),
+        ),
+        (
+            include_str!("../compare/en-US.ftl"),
+            include_str!("../compare/tr-TR.ftl"),
         ),
     ] {
         check_coverage(en, tr)?;

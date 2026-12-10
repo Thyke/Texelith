@@ -1,4 +1,5 @@
 use std::{ffi::OsString, path::PathBuf, sync::Arc};
+use texelith_core::MaskSource;
 
 use crate::platform;
 
@@ -29,12 +30,77 @@ mod readme_tests {
             assert!(Config::parse(invalid.into_iter().map(str::to_owned)).is_err());
         }
     }
+
+    #[test]
+    fn material_layer_and_decal_snapshots_require_the_readme_capture_path() {
+        for flag in ["--snapshot-decal", "--snapshot-material"] {
+            assert!(Config::parse([flag, "photo.png"].map(str::to_owned)).is_err());
+        }
+        let args = [
+            "--readme-snapshots",
+            "--input",
+            "photo.jpg",
+            "--ui-snapshot",
+            "captures",
+            "--snapshot-decal",
+            "stamp.png",
+            "--snapshot-material",
+            "rock.jpg",
+        ];
+        let config = Config::parse(args.map(str::to_owned)).unwrap();
+        assert_eq!(config.snapshot_decal, Some("stamp.png".into()));
+        assert_eq!(config.snapshot_material, Some("rock.jpg".into()));
+        assert_eq!(config.studio_snapshot_size, Some([1920, 1080]));
+    }
+
+    #[test]
+    fn mask_snapshots_require_the_material_stage() {
+        let args = [
+            "--readme-snapshots",
+            "--input",
+            "photo.jpg",
+            "--ui-snapshot",
+            "captures",
+            "--snapshot-mask",
+        ];
+        assert_eq!(
+            Config::parse(args.map(str::to_owned)).unwrap_err(),
+            "--snapshot-mask requires --snapshot-material"
+        );
+        let with_material = [args.as_slice(), &["--snapshot-material", "rock.jpg"]].concat();
+        let defaults = Config::parse(with_material.iter().copied().map(str::to_owned)).unwrap();
+        assert!(defaults.snapshot_mask);
+        assert_eq!(defaults.snapshot_mask_source, None);
+        assert_eq!(defaults.snapshot_mask_breakup, None);
+
+        let options = [
+            with_material.as_slice(),
+            &[
+                "--snapshot-mask-source",
+                "ao",
+                "--snapshot-mask-breakup",
+                "0.3",
+            ],
+        ]
+        .concat();
+        let config = Config::parse(options.into_iter().map(str::to_owned)).unwrap();
+        assert_eq!(
+            config.snapshot_mask_source,
+            Some(texelith_core::MaskSource::AmbientOcclusion)
+        );
+        assert_eq!(config.snapshot_mask_breakup, Some(0.3));
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub studio_resize_smoke: bool,
     pub readme_snapshots: bool,
+    pub snapshot_decal: Option<PathBuf>,
+    pub snapshot_material: Option<PathBuf>,
+    pub snapshot_mask: bool,
+    pub snapshot_mask_source: Option<MaskSource>,
+    pub snapshot_mask_breakup: Option<f32>,
     pub studio_snapshots: bool,
     pub studio_snapshot_size: Option<[u32; 2]>,
     pub debug_layers: bool,
@@ -76,6 +142,11 @@ impl Default for Config {
         Self {
             studio_resize_smoke: false,
             readme_snapshots: false,
+            snapshot_decal: None,
+            snapshot_material: None,
+            snapshot_mask: false,
+            snapshot_mask_source: None,
+            snapshot_mask_breakup: None,
             studio_snapshots: false,
             studio_snapshot_size: None,
             debug_layers: false,
@@ -216,6 +287,40 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1920, 1080]);
                 }
+                "--snapshot-decal" => {
+                    config.snapshot_decal =
+                        Some(args.next().ok_or("missing decal image path")?.into());
+                }
+                "--snapshot-material" => {
+                    config.snapshot_material =
+                        Some(args.next().ok_or("missing material photo path")?.into());
+                }
+                "--snapshot-mask" => config.snapshot_mask = true,
+                "--snapshot-mask-source" => {
+                    let source = match next_text(&mut args, "--snapshot-mask-source")?.as_str() {
+                        "edges" => MaskSource::Edges,
+                        "cavities" => MaskSource::Cavities,
+                        "ao" => MaskSource::AmbientOcclusion,
+                        "height" => MaskSource::Height,
+                        _ => {
+                            return Err(
+                                "--snapshot-mask-source must be edges, cavities, ao or height"
+                                    .into(),
+                            );
+                        }
+                    };
+                    config.snapshot_mask_source = Some(source);
+                }
+                "--snapshot-mask-breakup" => {
+                    let invalid = "--snapshot-mask-breakup must be a number in 0..=1";
+                    let value = next_text(&mut args, "--snapshot-mask-breakup")?
+                        .parse::<f32>()
+                        .map_err(|_| invalid)?;
+                    if !(0.0..=1.0).contains(&value) {
+                        return Err(invalid.into());
+                    }
+                    config.snapshot_mask_breakup = Some(value);
+                }
                 "--studio-snapshot-size" => {
                     config.studio_snapshot_size =
                         Some(
@@ -265,6 +370,20 @@ impl Config {
         config.backends()?;
         if config.studio_resize_smoke && !config.readme_snapshots {
             return Err("--studio-resize-smoke requires --readme-snapshots".into());
+        }
+        if config.snapshot_decal.is_some() && !config.readme_snapshots {
+            return Err("--snapshot-decal requires --readme-snapshots".into());
+        }
+        if config.snapshot_material.is_some() && !config.readme_snapshots {
+            return Err("--snapshot-material requires --readme-snapshots".into());
+        }
+        if config.snapshot_mask && config.snapshot_material.is_none() {
+            return Err("--snapshot-mask requires --snapshot-material".into());
+        }
+        if !config.snapshot_mask
+            && (config.snapshot_mask_source.is_some() || config.snapshot_mask_breakup.is_some())
+        {
+            return Err("mask snapshot options require --snapshot-mask".into());
         }
         if config.readme_snapshots
             && (config.input.is_none()

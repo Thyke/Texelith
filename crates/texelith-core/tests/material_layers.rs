@@ -1,0 +1,603 @@
+use texelith_core::*;
+
+const CHANNELS: [OutputPort; 4] = [
+    OutputPort::Albedo,
+    OutputPort::Height,
+    OutputPort::Roughness,
+    OutputPort::Metallic,
+];
+
+fn photo(hash: u8) -> SourceDescriptor {
+    SourceDescriptor {
+        content_hash: [hash; 32],
+        extent: Extent::new(40 * u32::from(hash), 20).unwrap(),
+        interpretation: InputInterpretation::SrgbPhoto,
+    }
+}
+
+fn session(interpretation: InputInterpretation) -> Session {
+    let source = SourceDescriptor {
+        interpretation,
+        ..photo(1)
+    };
+    Session::from_snapshot(EvaluationSnapshot {
+        graph: demo_material_from_source(source).unwrap(),
+        generation: 1,
+    })
+}
+
+fn graph(s: &Session) -> Graph {
+    s.snapshot().unwrap().graph
+}
+
+fn request(s: &mut Session, token: ImportToken) {
+    let source = OpaqueLocator("layer.png".into());
+    let outcome = s
+        .dispatch(CommandRequest::AddMaterialLayer {
+            token,
+            source: source.clone(),
+        })
+        .unwrap();
+    assert_eq!(outcome.effects, [Effect::LoadLayerPhoto { token, source }]);
+    assert!(outcome.snapshot.is_none());
+}
+
+fn add(s: &mut Session, hash: u8) -> NodeId {
+    let token = ImportToken(u64::from(hash));
+    request(s, token);
+    s.complete_layer_material_import(token, photo(hash))
+        .unwrap();
+    s.view_state().selected_layer.unwrap()
+}
+
+fn set(
+    node: NodeId,
+    parameter: ParameterId,
+    value: ParameterValue,
+    gesture: Option<GestureId>,
+) -> CommandRequest {
+    CommandRequest::SetParameter {
+        address: ParameterAddress { node, parameter },
+        value,
+        gesture,
+    }
+}
+
+fn plan(graph: &Graph) -> ExportPlan {
+    BuiltinExportPresets
+        .find("unreal-v1", 1)
+        .unwrap()
+        .bind(graph, &[])
+        .unwrap()
+}
+
+fn sub(layer: &MaterialNode, port: OutputPort) -> OutputRef {
+    layer
+        .inputs
+        .iter()
+        .find(|e| e.port == InputPort::LayerChannel(port))
+        .unwrap()
+        .source
+}
+
+#[test]
+fn photo_import_preserves_base_ids_and_generates_the_same_private_pipeline() {
+    use MaterialNodeParams as P;
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let base = graph(&s);
+    let named = base.material_outputs().unwrap();
+    for (port, id) in [
+        (OutputPort::Albedo, 2),
+        (OutputPort::Height, 4),
+        (OutputPort::Normal, 5),
+        (OutputPort::Ao, 6),
+        (OutputPort::Curvature, 7),
+        (OutputPort::Edge, 7),
+        (OutputPort::Cavity, 7),
+        (OutputPort::Roughness, 8),
+        (OutputPort::Metallic, 9),
+        (OutputPort::Mask, 10),
+    ] {
+        assert_eq!(
+            named[&port.map_kind()],
+            OutputRef {
+                node: NodeId(id),
+                port
+            }
+        );
+    }
+    assert_eq!(base.selected_output_ref(), named[&MapKind::Normal]);
+    assert_eq!(base.material_nodes().len(), 10);
+    for (child, parent) in [
+        (2, 1),
+        (3, 2),
+        (4, 3),
+        (5, 4),
+        (6, 4),
+        (7, 5),
+        (8, 2),
+        (9, 2),
+    ] {
+        let parent = base.material_node(NodeId(parent)).unwrap();
+        assert_eq!(
+            base.material_node(NodeId(child)).unwrap().inputs,
+            [InputEdge {
+                port: parent.primary_output().input_port().unwrap(),
+                source: OutputRef {
+                    node: parent.id,
+                    port: parent.primary_output()
+                },
+            }]
+        );
+    }
+    let id = add(&mut s, 2);
+    let g = graph(&s);
+    let layer = g.material_node(id).unwrap();
+    assert_eq!(
+        layer.params,
+        P::MaterialLayer {
+            ordinal: 1,
+            extent: photo(1).extent,
+            opacity: 1.0,
+            visible: true,
+            height_blend: true,
+            offset: 0.0,
+            softness: 0.25,
+            cover_from_above: false
+        }
+    );
+    assert_eq!(layer.inputs.len(), 8);
+    for (i, port) in CHANNELS.into_iter().enumerate() {
+        assert_eq!(layer.inputs[i].source, named[&port.map_kind()]);
+        assert_eq!(layer.inputs[i].port, port.input_port().unwrap());
+        let generated = g.material_node(sub(layer, port).node).unwrap();
+        assert_eq!(
+            generated.params,
+            base.material_node(named[&port.map_kind()].node)
+                .unwrap()
+                .params
+        );
+    }
+    let albedo = sub(layer, OutputPort::Albedo);
+    let parent = |out: OutputRef| g.material_node(out.node).unwrap().inputs[0].source;
+    assert_eq!(
+        g.material_node(parent(albedo).node).unwrap().params,
+        P::ColorSource(photo(2))
+    );
+    let bands = parent(sub(layer, OutputPort::Height));
+    assert_eq!(
+        g.material_node(bands.node).unwrap().params,
+        base.material_node(NodeId(3)).unwrap().params
+    );
+    assert_eq!(parent(bands), albedo);
+    for port in [OutputPort::Roughness, OutputPort::Metallic] {
+        assert_eq!(parent(sub(layer, port)), albedo);
+    }
+    assert_eq!(
+        g.material_node(NodeId(5)).unwrap().inputs[0].source.node,
+        id
+    );
+    let recipe = instantiate_recipe(&g, photo(5)).unwrap();
+    assert_eq!(
+        recipe.material_node(NodeId(1)).unwrap().params,
+        P::ColorSource(photo(5))
+    );
+    assert_eq!(
+        recipe.material_node(parent(albedo).node).unwrap().params,
+        P::ColorSource(photo(2))
+    );
+}
+
+#[test]
+fn add_move_remove_and_replay_restore_the_complete_mixed_stack() {
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    s.dispatch(CommandRequest::AddPaintLayer {}).unwrap();
+    let paint = s.view_state().selected_layer.unwrap();
+    s.dispatch(CommandRequest::AddDecalLayer {
+        token: ImportToken(1),
+        source: OpaqueLocator("decal".into()),
+    })
+    .unwrap();
+    s.complete_decal_import(ImportToken(1), photo(3)).unwrap();
+    let decal = s.view_state().selected_layer.unwrap();
+    s.dispatch(CommandRequest::SelectLayer { node: Some(paint) })
+        .unwrap();
+    let before = graph(&s);
+    s.dispatch(CommandRequest::SetExportSettings {
+        settings: plan(&before),
+    })
+    .unwrap();
+    let id = add(&mut s, 2);
+    let added = graph(&s);
+    assert_eq!(layer_stack(&added), [paint, id, decal]);
+    assert_eq!(
+        added.material_nodes().len(),
+        before.material_nodes().len() + 7
+    );
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), before);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), added);
+    s.dispatch(CommandRequest::MoveLayer { node: id, index: 2 })
+        .unwrap();
+    let moved = graph(&s);
+    assert_eq!(layer_stack(&moved), [paint, decal, id]);
+    assert_eq!(s.export_settings().unwrap(), &plan(&moved));
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), added);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), moved);
+    s.dispatch(CommandRequest::RemoveLayer { node: id })
+        .unwrap();
+    assert_eq!(graph(&s), before);
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), moved);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), before);
+}
+
+#[test]
+fn stale_failed_and_wrong_purpose_completions_preserve_history() {
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let before = s.snapshot();
+    let history = s.history();
+    request(&mut s, ImportToken(2));
+    request(&mut s, ImportToken(3));
+    assert!(
+        s.complete_layer_material_import(ImportToken(2), photo(2))
+            .is_err()
+    );
+    assert!(
+        s.complete_material_import(ImportToken(3), photo(2))
+            .is_err()
+    );
+    assert!(s.complete_decal_import(ImportToken(3), photo(2)).is_err());
+    let invalid = SourceDescriptor {
+        interpretation: InputInterpretation::LinearHeight,
+        ..photo(2)
+    };
+    assert!(
+        s.complete_layer_material_import(ImportToken(3), invalid)
+            .is_err()
+    );
+    s.fail_import(ImportToken(3)).unwrap();
+    assert!(
+        s.complete_layer_material_import(ImportToken(3), photo(2))
+            .is_err()
+    );
+    assert_eq!(s.snapshot(), before);
+    assert_eq!(s.history(), history);
+    let id = add(&mut s, 2);
+    let token = ImportToken(4);
+    s.dispatch(CommandRequest::ReplaceMaterialPhoto {
+        node: id,
+        token,
+        source: OpaqueLocator("new".into()),
+    })
+    .unwrap();
+    s.dispatch(CommandRequest::RemoveLayer { node: id })
+        .unwrap();
+    s.dispatch(CommandRequest::Undo).unwrap();
+    let restored = s.snapshot();
+    assert_eq!(
+        s.complete_layer_material_import(token, photo(3))
+            .unwrap_err(),
+        CommandError::StaleImport(token)
+    );
+    assert_eq!(s.snapshot(), restored);
+}
+
+#[test]
+fn ranged_parameters_group_and_replacement_preserves_edits_and_ids() {
+    use ParameterId::*;
+    use ParameterValue::{Bool, Float};
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let id = add(&mut s, 2);
+    let before = graph(&s);
+    for (p, value) in [
+        (HeightOffset, -1.1),
+        (HeightOffset, 1.1),
+        (HeightSoftness, -0.1),
+        (HeightSoftness, 1.1),
+        (HeightOffset, f32::NAN),
+        (LayerOpacity, 1.1),
+    ] {
+        assert!(s.dispatch(set(id, p, Float(value), None)).is_err());
+    }
+    let gesture = GestureId(5);
+    s.dispatch(CommandRequest::BeginGesture {
+        gesture,
+        address: ParameterAddress {
+            node: id,
+            parameter: HeightOffset,
+        },
+    })
+    .unwrap();
+    for (p, v) in [
+        (HeightOffset, Float(-1.0)),
+        (HeightSoftness, Float(1.0)),
+        (CoverFromAbove, Bool(true)),
+    ] {
+        s.dispatch(set(id, p, v, Some(gesture))).unwrap();
+    }
+    s.dispatch(CommandRequest::CommitGesture { gesture })
+        .unwrap();
+    let edited = graph(&s);
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), before);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), edited);
+    let token = ImportToken(4);
+    let source = OpaqueLocator("replacement".into());
+    let outcome = s
+        .dispatch(CommandRequest::ReplaceMaterialPhoto {
+            node: id,
+            token,
+            source: source.clone(),
+        })
+        .unwrap();
+    assert_eq!(outcome.effects, [Effect::LoadLayerPhoto { token, source }]);
+    s.complete_layer_material_import(token, photo(4)).unwrap();
+    let mut expected = MaterialGraphDto::from(edited.clone());
+    let old = MaterialNodeParams::ColorSource(photo(2));
+    expected
+        .graph
+        .iter_mut()
+        .find(|n| n.params == old)
+        .unwrap()
+        .params = MaterialNodeParams::ColorSource(photo(4));
+    assert_eq!(graph(&s), Graph::try_from(expected).unwrap());
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), edited);
+}
+
+fn key(node: &MaterialNode, port: OutputPort, inputs: &[CacheKey]) -> CacheKey {
+    let extent = photo(1).extent;
+    material_node_cache_key(node, port, inputs, extent, extent, CacheRevisions::CURRENT).unwrap()
+}
+
+#[test]
+fn channel_keys_follow_the_weight_and_alias_bypassed_inputs() {
+    use ParameterId::*;
+    use ParameterValue::{Bool, Float};
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let id = add(&mut s, 2);
+    let g = graph(&s);
+    let node = g.material_node(id).unwrap();
+    let inputs: Vec<_> = (0..8).map(|i| CacheKey([i; 32])).collect();
+    for (parameter, value) in [
+        (HeightOffset, Float(0.3)),
+        (HeightSoftness, Float(0.8)),
+        (CoverFromAbove, Bool(true)),
+    ] {
+        s.dispatch(set(id, parameter, value, None)).unwrap();
+        let current = graph(&s);
+        for port in CHANNELS {
+            assert_ne!(
+                key(current.material_node(id).unwrap(), port, &inputs),
+                key(node, port, &inputs)
+            );
+        }
+        s.dispatch(CommandRequest::Undo).unwrap();
+    }
+    for (parameter, value) in [(LayerOpacity, Float(0.0)), (LayerVisible, Bool(false))] {
+        s.dispatch(set(id, parameter, value, None)).unwrap();
+        let current = graph(&s);
+        for (i, port) in CHANNELS.into_iter().enumerate() {
+            assert_eq!(
+                key(current.material_node(id).unwrap(), port, &inputs),
+                inputs[i]
+            );
+        }
+        s.dispatch(CommandRequest::Undo).unwrap();
+    }
+    s.dispatch(set(id, HeightBlend, Bool(false), None)).unwrap();
+    let off = graph(&s);
+    for (i, port) in CHANNELS.into_iter().enumerate() {
+        for changed in 0..8 {
+            let mut modified = inputs.clone();
+            modified[changed] = CacheKey([99; 32]);
+            assert_eq!(
+                key(node, port, &inputs) != key(node, port, &modified),
+                changed == i || changed == 1 || changed >= 4
+            );
+            let off = off.material_node(id).unwrap();
+            assert_eq!(
+                key(off, port, &inputs) != key(off, port, &modified),
+                changed == i || changed == i + 4
+            );
+        }
+    }
+}
+
+#[test]
+fn height_only_stack_blends_height_and_requires_it_even_when_blending_is_off() {
+    let mut s = session(InputInterpretation::LinearHeight);
+    let id = add(&mut s, 2);
+    let g = graph(&s);
+    let layer = g.material_node(id).unwrap();
+    assert_eq!(layer.inputs.len(), 5);
+    for port in CHANNELS {
+        assert_eq!(layer.has_output(port), port == OutputPort::Height);
+        assert_eq!(sub(layer, port).port, port);
+    }
+    let inputs = [CacheKey([1; 32]); 5];
+    let blended = key(layer, OutputPort::Height, &inputs);
+    assert_ne!(blended, inputs[0]);
+    s.dispatch(set(
+        id,
+        ParameterId::HeightBlend,
+        ParameterValue::Bool(false),
+        None,
+    ))
+    .unwrap();
+    assert_ne!(
+        key(
+            graph(&s).material_node(id).unwrap(),
+            OutputPort::Height,
+            &inputs
+        ),
+        blended
+    );
+    let mut dto = MaterialGraphDto::from(graph(&session(InputInterpretation::SrgbPhoto)));
+    dto.outputs.remove(&MapKind::Height);
+    let mut no_height = Session::from_snapshot(EvaluationSnapshot {
+        generation: 1,
+        graph: Graph::try_from(dto).unwrap(),
+    });
+    assert!(
+        !no_height
+            .availability()
+            .iter()
+            .find(|a| a.id == CommandId::AddMaterialLayer)
+            .unwrap()
+            .enabled
+    );
+    assert!(
+        no_height
+            .dispatch(CommandRequest::AddMaterialLayer {
+                token: ImportToken(1),
+                source: OpaqueLocator("photo".into())
+            })
+            .is_err()
+    );
+}
+
+#[test]
+fn seamless_bypass_keeps_owned_nodes_and_follows_the_global_switch() {
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    s.dispatch(CommandRequest::ConfigureMaterial {
+        seamless: false,
+        painted_mask: true,
+    })
+    .unwrap();
+    let id = add(&mut s, 2);
+    let off = graph(&s);
+    let albedo = sub(off.material_node(id).unwrap(), OutputPort::Albedo);
+    assert_eq!(
+        off.material_node(albedo.node).unwrap().params,
+        MaterialNodeParams::ColorSource(photo(2))
+    );
+    let on = configure_material(&off, true, true).unwrap();
+    let layer = on.material_node(id).unwrap();
+    let stage = on
+        .material_node(sub(layer, OutputPort::Albedo).node)
+        .unwrap();
+    assert!(matches!(stage.params, MaterialNodeParams::Seamless { .. }));
+    assert_eq!(stage.inputs[0].source, albedo);
+    for port in [OutputPort::Roughness, OutputPort::Metallic] {
+        let surface = on.material_node(sub(layer, port).node).unwrap();
+        assert_eq!(surface.inputs.len(), 1);
+        assert_eq!(surface.inputs[0].source.node, stage.id);
+    }
+    assert_eq!(configure_material(&on, false, true).unwrap(), off);
+    s.dispatch(CommandRequest::RemoveLayer { node: id })
+        .unwrap();
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), off);
+}
+
+#[test]
+fn rejects_shared_external_and_exported_sub_materials() {
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let first = add(&mut s, 2);
+    let second = add(&mut s, 3);
+    let g = graph(&s);
+    assert!(matches!(
+        g.material_node(second).unwrap().params,
+        MaterialNodeParams::MaterialLayer { ordinal: 2, .. }
+    ));
+    let layer = g.material_node(first).unwrap();
+    let private = sub(layer, OutputPort::Height);
+    let mut dto = MaterialGraphDto::from(g.clone());
+    dto.graph
+        .iter_mut()
+        .find(|n| n.id == second)
+        .unwrap()
+        .inputs[4..]
+        .clone_from_slice(&layer.inputs[4..]);
+    assert!(Graph::try_from(dto).is_err());
+    let mut dto = MaterialGraphDto::from(g.clone());
+    dto.graph.push(MaterialNode {
+        id: NodeId(100),
+        params: MaterialNodeParams::NormalizeHeight {},
+        inputs: vec![InputEdge {
+            port: InputPort::Height,
+            source: private,
+        }],
+    });
+    assert!(Graph::try_from(dto).is_err());
+    let mut output = plan(&g);
+    let roughness = sub(layer, OutputPort::Roughness);
+    let reference = output
+        .outputs
+        .iter_mut()
+        .flat_map(|o| &mut o.channels)
+        .find_map(|c| match &mut c.source {
+            ChannelSource::Map(r, _) if r.port == OutputPort::Roughness => Some(r),
+            _ => None,
+        })
+        .unwrap();
+    *reference = roughness;
+    assert_eq!(
+        validate_export_for_graph(&output, &g),
+        Err(CoreError::InvalidMaterial(
+            "cannot export private material layer nodes"
+        ))
+    );
+}
+
+#[test]
+fn linked_project_reopens_with_both_assets_and_exports_the_stack() {
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    add(&mut s, 2);
+    let g = graph(&s);
+    let file = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: 1,
+        export: plan(&g),
+        assets: [1u8, 2]
+            .map(|id| AssetRef {
+                id: u64::from(id),
+                relative_path: format!("photo-{id}.png"),
+                decoded_hash: photo(id).content_hash,
+                interpretation: InputInterpretation::SrgbPhoto,
+            })
+            .to_vec(),
+        graph: g.clone().into(),
+        view: s.view_state().clone().into(),
+    };
+    let mut json = serde_json::to_value(&file).unwrap();
+    for node in json["graph"]["graph"].as_array_mut().unwrap() {
+        if let Some(source) = node["params"].get("ColorSource") {
+            assert_eq!(source.as_object().unwrap().len(), 3);
+            assert_eq!(source["content_hash"].as_array().unwrap().len(), 32);
+        }
+        if let Some(layer) = node["params"].get_mut("MaterialLayer") {
+            for field in ["height_blend", "offset", "softness", "cover_from_above"] {
+                layer.as_object_mut().unwrap().remove(field).unwrap();
+            }
+        }
+    }
+    let bytes = serde_json::to_string(&json).unwrap();
+    assert!(!bytes.contains("pixels") && !bytes.contains("rgba8"));
+    let mut opened = Session::new();
+    let token = ProjectOpenToken(1);
+    opened.begin_project_open(token).unwrap();
+    opened
+        .complete_project_open(
+            token,
+            validate_project(serde_json::from_str(&bytes).unwrap()).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(graph(&opened), g);
+    assert_eq!(opened.project_assets(), file.assets);
+    let outcome = opened.dispatch(CommandRequest::RequestExport {}).unwrap();
+    let [Effect::Export { capture, .. }] = outcome.effects.as_slice() else {
+        panic!("expected export capture")
+    };
+    assert!(capture.sources.contains(&photo(1)) && capture.sources.contains(&photo(2)));
+    let mut missing = file;
+    missing.assets.pop();
+    assert!(validate_project(missing).is_err());
+}

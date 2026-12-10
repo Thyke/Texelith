@@ -14,8 +14,22 @@ pub use view::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CommandId {
+    #[serde(rename = "layer.add_mask")]
+    AddMask,
+    #[serde(rename = "layer.remove_mask")]
+    RemoveMask,
+    #[serde(rename = "layer.set_mask_source")]
+    SetMaskSource,
     #[serde(rename = "layer.add_paint")]
     AddPaintLayer,
+    #[serde(rename = "layer.add_material")]
+    AddMaterialLayer,
+    #[serde(rename = "layer.replace_material_photo")]
+    ReplaceMaterialPhoto,
+    #[serde(rename = "layer.add_decal")]
+    AddDecalLayer,
+    #[serde(rename = "layer.replace_decal_image")]
+    ReplaceDecalImage,
     #[serde(rename = "layer.remove")]
     RemoveLayer,
     #[serde(rename = "layer.move")]
@@ -106,6 +120,13 @@ impl CommandId {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::AddPaintLayer => "layer.add_paint",
+            Self::AddMask => "layer.add_mask",
+            Self::RemoveMask => "layer.remove_mask",
+            Self::SetMaskSource => "layer.set_mask_source",
+            Self::AddMaterialLayer => "layer.add_material",
+            Self::ReplaceMaterialPhoto => "layer.replace_material_photo",
+            Self::AddDecalLayer => "layer.add_decal",
+            Self::ReplaceDecalImage => "layer.replace_decal_image",
             Self::RemoveLayer => "layer.remove",
             Self::MoveLayer => "layer.move",
             Self::SelectLayer => "layer.select",
@@ -210,8 +231,39 @@ impl ParameterValue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "id", content = "payload", deny_unknown_fields)]
 pub enum CommandRequest {
+    #[serde(rename = "layer.add_mask")]
+    AddMask { node: NodeId },
+    #[serde(rename = "layer.remove_mask")]
+    RemoveMask { node: NodeId },
+    #[serde(rename = "layer.set_mask_source")]
+    SetMaskSource {
+        node: NodeId,
+        source: crate::MaskSource,
+    },
     #[serde(rename = "layer.add_paint")]
     AddPaintLayer {},
+    #[serde(rename = "layer.add_material")]
+    AddMaterialLayer {
+        token: ImportToken,
+        source: OpaqueLocator,
+    },
+    #[serde(rename = "layer.replace_material_photo")]
+    ReplaceMaterialPhoto {
+        node: NodeId,
+        token: ImportToken,
+        source: OpaqueLocator,
+    },
+    #[serde(rename = "layer.add_decal")]
+    AddDecalLayer {
+        token: ImportToken,
+        source: OpaqueLocator,
+    },
+    #[serde(rename = "layer.replace_decal_image")]
+    ReplaceDecalImage {
+        node: NodeId,
+        token: ImportToken,
+        source: OpaqueLocator,
+    },
     #[serde(rename = "layer.remove")]
     RemoveLayer { node: NodeId },
     #[serde(rename = "layer.move")]
@@ -342,6 +394,13 @@ impl CommandRequest {
             Self::SaveProject { .. } => CommandId::SaveProject,
             Self::SaveProjectAs { .. } => CommandId::SaveProjectAs,
             Self::AddPaintLayer { .. } => CommandId::AddPaintLayer,
+            Self::AddMask { .. } => CommandId::AddMask,
+            Self::RemoveMask { .. } => CommandId::RemoveMask,
+            Self::SetMaskSource { .. } => CommandId::SetMaskSource,
+            Self::AddMaterialLayer { .. } => CommandId::AddMaterialLayer,
+            Self::ReplaceMaterialPhoto { .. } => CommandId::ReplaceMaterialPhoto,
+            Self::AddDecalLayer { .. } => CommandId::AddDecalLayer,
+            Self::ReplaceDecalImage { .. } => CommandId::ReplaceDecalImage,
             Self::RemoveLayer { .. } => CommandId::RemoveLayer,
             Self::MoveLayer { .. } => CommandId::MoveLayer,
             Self::SelectLayer { .. } => CommandId::SelectLayer,
@@ -389,6 +448,7 @@ impl CommandRequest {
 /// Coupled constraints such as the levels interval are validated by node DTOs.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum PayloadSchema {
+    MaskSource,
     Layer,
     LayerMove,
     LayerSelection,
@@ -396,6 +456,7 @@ pub enum PayloadSchema {
     MaterialOptions,
     Toggle,
     Import,
+    LayerImport,
     ProjectOpen,
     ProjectSave,
     Parameter {
@@ -428,11 +489,17 @@ pub enum PayloadSchema {
 /// Static prerequisites, not a claim that a command is currently enabled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AvailabilityRequirement {
+    UnmaskedLayer,
+    MaskedLayer,
     Always,
     Document,
     NoActiveGesture,
     ActiveGesture,
     PaintMask,
+    Layer,
+    DecalLayer,
+    StackHeight,
+    MaterialLayer,
     PaintLayer,
     ActiveStroke,
     UndoHistory,
@@ -464,7 +531,56 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
     use CommandId as C;
     use PayloadSchema as P;
     use UndoPolicy as U;
-    static DESCRIPTORS: [CommandDescriptor; 43] = [
+    static DESCRIPTORS: [CommandDescriptor; 50] = [
+        CommandDescriptor {
+            id: C::AddMask,
+            label: "layer.add_mask",
+            payload: P::Layer,
+            availability: A::UnmaskedLayer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::RemoveMask,
+            label: "layer.remove_mask",
+            payload: P::Layer,
+            availability: A::MaskedLayer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::SetMaskSource,
+            label: "layer.set_mask_source",
+            payload: P::MaskSource,
+            availability: A::MaskedLayer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::AddMaterialLayer,
+            label: "layer.add_material",
+            payload: P::Import,
+            availability: A::StackHeight,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::ReplaceMaterialPhoto,
+            label: "layer.replace_material_photo",
+            payload: P::LayerImport,
+            availability: A::MaterialLayer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::AddDecalLayer,
+            label: "layer.add_decal",
+            payload: P::Import,
+            availability: A::Document,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::ReplaceDecalImage,
+            label: "layer.replace_decal_image",
+            payload: P::LayerImport,
+            availability: A::DecalLayer,
+            undo_policy: U::LayerDiff,
+        },
         CommandDescriptor {
             id: C::AddPaintLayer,
             label: "layer.add_paint",
@@ -476,14 +592,14 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             id: C::RemoveLayer,
             label: "layer.remove",
             payload: P::Layer,
-            availability: A::PaintLayer,
+            availability: A::Layer,
             undo_policy: U::LayerDiff,
         },
         CommandDescriptor {
             id: C::MoveLayer,
             label: "layer.move",
             payload: P::LayerMove,
-            availability: A::PaintLayer,
+            availability: A::Layer,
             undo_policy: U::LayerDiff,
         },
         CommandDescriptor {
@@ -797,6 +913,14 @@ pub enum Effect {
     Export {
         plan: ExportPlan,
         capture: Box<ExportCapture>,
+    },
+    LoadLayerPhoto {
+        token: ImportToken,
+        source: OpaqueLocator,
+    },
+    LoadDecalImage {
+        token: ImportToken,
+        source: OpaqueLocator,
     },
     LoadImage {
         token: ImportToken,

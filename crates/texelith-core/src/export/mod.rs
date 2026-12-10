@@ -508,10 +508,33 @@ pub fn validate_export(plan: &ExportPlan) -> Result<(), CoreError> {
 /// Settings and export requests both pass through this boundary.
 pub fn validate_export_for_graph(plan: &ExportPlan, graph: &Graph) -> Result<(), CoreError> {
     validate_export(plan)?;
+    let mut private = Vec::new();
+    if let Some(dto) = &graph.material {
+        for layer in dto
+            .graph
+            .iter()
+            .filter(|n| matches!(n.params, crate::MaterialNodeParams::MaterialLayer { .. }))
+        {
+            private.extend(crate::layers::owned_nodes(dto, layer)?);
+        }
+        for mask in dto
+            .graph
+            .iter()
+            .filter(|n| matches!(n.params, crate::MaterialNodeParams::DecalLayer { .. }))
+            .filter_map(crate::smart_masks::mask_id)
+        {
+            private.extend(crate::smart_masks::branch(dto, mask)?);
+        }
+    }
     let mut referenced = false;
     for output in &plan.outputs {
         for channel in &output.channels {
             if let ChannelSource::Map(reference, _) = channel.source {
+                if private.contains(&reference.node) {
+                    return Err(CoreError::InvalidMaterial(
+                        "cannot export private material layer nodes",
+                    ));
+                }
                 referenced = true;
                 // This also checks port existence, including on legacy graphs.
                 graph.output_normal_convention(reference)?;

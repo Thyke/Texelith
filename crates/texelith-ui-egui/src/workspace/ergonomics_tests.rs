@@ -160,6 +160,61 @@ fn tool_shortcuts_switch_workspace_without_editing_the_document() {
 }
 
 #[test]
+fn decal_shortcut_and_selection_gate_paint_tools() {
+    let mut studio = Studio::new();
+    studio.mode(WorkspaceMode::Paint);
+    let paint = studio.add_layer();
+    studio.key(Key::V, Modifiers::NONE);
+    assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
+    assert_eq!(
+        studio.controls.message,
+        labels::text("transform-needs-decal")
+    );
+    studio.controls.request_layer_photo(
+        crate::controls::LayerPhotoKind::Decal,
+        "stamp.png".into(),
+        None,
+    );
+    let decal = super::super::layer_tests::complete_test_decal(&mut studio.controls, 55);
+    assert_eq!(
+        studio.controls.active_paint_tool(),
+        Some(PaintTool::Transform)
+    );
+    for (key, tool) in [
+        (Key::B, PaintTool::Brush),
+        (Key::E, PaintTool::Eraser),
+        (Key::S, PaintTool::Clone),
+    ] {
+        assert!(!studio.controls.paint_tool_enabled(tool));
+        studio.key(key, Modifiers::NONE);
+        assert_eq!(
+            studio.controls.active_paint_tool(),
+            Some(PaintTool::Transform)
+        );
+    }
+    let select = |s: &mut Studio, node| {
+        s.controls
+            .action(UiAction::Request(CommandRequest::SelectLayer {
+                node: Some(node),
+            }))
+    };
+    select(&mut studio, paint);
+    studio.key(Key::B, Modifiers::NONE);
+    assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
+    select(&mut studio, decal);
+    assert_eq!(
+        studio.controls.active_paint_tool(),
+        Some(PaintTool::Transform)
+    );
+    studio.controls.set_paint_tool(None);
+    studio.key(Key::V, Modifiers::NONE);
+    assert_eq!(
+        studio.controls.active_paint_tool(),
+        Some(PaintTool::Transform)
+    );
+}
+
+#[test]
 fn bracket_shortcuts_scale_and_clamp_shared_brush_settings() {
     let mut studio = Studio::new();
     studio.mode(WorkspaceMode::Paint);
