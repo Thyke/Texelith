@@ -1,5 +1,5 @@
-//! The Mix library (K27): the person's saved Texelith projects, PBR set
-//! folders and a few built-in solids.
+//! The Mix library (K27): saved Texelith projects, PBR set folders, solids,
+//! and smart materials.
 //!
 //! A library project is added *baked*: its final maps are evaluated once into
 //! `<library>/.cache/<digest>/` and installed as an imported set whose
@@ -168,6 +168,7 @@ pub(crate) struct State {
 
 impl State {
     pub(crate) fn new() -> Self {
+        smart::initialize_builtins();
         Self {
             smart: smart::State::default(),
             settings_path: None,

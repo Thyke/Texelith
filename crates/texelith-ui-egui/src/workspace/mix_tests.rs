@@ -1304,6 +1304,67 @@ mod library {
     }
 
     #[test]
+    fn builtins_validate_and_insert_as_one_undoable_group_in_a_1k_photo() {
+        use crate::library::smart::{BUILTINS, builtin_manifest};
+
+        fn group_depth(layer: &texelith_core::Layer) -> usize {
+            match &layer.kind {
+                texelith_core::LayerKind::Group { children } => {
+                    1 + children.iter().map(group_depth).max().unwrap_or(0)
+                }
+                _ => 0,
+            }
+        }
+
+        for (index, builtin) in BUILTINS.iter().enumerate() {
+            let manifest = builtin_manifest(index).unwrap_or_else(|error| {
+                panic!("{}: {error}", builtin.id);
+            });
+            manifest.validate().unwrap();
+            assert!(manifest.assets.is_empty());
+            assert!(manifest.group.smart_sources().is_empty());
+            assert!((1..=3).contains(&group_depth(&manifest.group)));
+            assert_eq!(
+                builtin.thumbnail().unwrap().size,
+                [crate::library::THUMB_SIZE; 2],
+            );
+
+            let extent = Extent::new(1024, 1024).unwrap();
+            let mut controls = Controls::new_material();
+            controls.open_image("fixture.png".into());
+            let Effect::LoadImage { token, .. } = controls.take_effects().remove(0) else {
+                panic!("expected photo load");
+            };
+            controls
+                .complete_import(
+                    token,
+                    SourceDescriptor {
+                        content_hash: [11; 32],
+                        extent,
+                        interpretation: InputInterpretation::SrgbPhoto,
+                    },
+                )
+                .unwrap();
+            let before = controls.session.history().undo_entries;
+            controls.insert_builtin_smart(index, None).unwrap();
+            let document = controls.session.layer_document().unwrap();
+            let [group] = &document.layers.layers[..] else {
+                panic!("expected one root layer for {}", builtin.id);
+            };
+            assert_eq!(group.extent, extent);
+            assert_eq!(group_depth(group), group_depth(&manifest.group));
+            assert!(
+                controls.session.snapshot().unwrap().graph.nodes().len()
+                    <= texelith_core::MAX_MATERIAL_NODES
+            );
+            assert_eq!(controls.session.history().undo_entries, before + 1);
+            controls.action(UiAction::UndoShortcut);
+            assert!(controls.session.layer_document().unwrap().layers.is_empty());
+            assert_eq!(controls.session.history().undo_entries, before);
+        }
+    }
+
+    #[test]
     fn save_group_from_more_menu_and_apply_it_from_smart_materials() {
         let (mut studio, project) = library_studio("smart-group");
         let child = add_solid(&mut studio);
@@ -1358,9 +1419,42 @@ mod library {
         studio.click(studio.layout().layer_rows[&Some(child)].center());
         let frame = studio.settle();
         studio.click(workspace_item(&frame, "library-filter-smart"));
-        studio.settle();
-        assert_eq!(studio.layout().library_items.len(), 2);
+        let smart = studio.settle();
+        let builtins = crate::library::smart::BUILTINS.len();
+        let tiles = &studio.layout().library_items;
+        assert_eq!(tiles.len(), builtins + 2);
+        let marker = labels::text("library-built-in");
+        let markers: Vec<_> = smart
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                Shape::Text(text) if text.galley.text() == marker => Some(text.pos),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(markers.len(), builtins);
+        for (tile, marker_pos) in tiles.iter().zip(markers) {
+            assert!(tile.contains(marker_pos));
+        }
         studio.click(studio.layout().library_items[0].center());
+        studio.settle();
+        let dust = selected(&studio).unwrap();
+        assert_eq!(group_children(&studio, group), [child, dust]);
+        let [dust_layer] = group_children(&studio, dust)[..] else {
+            panic!("expected the Dust in cavities child layer");
+        };
+        assert!(mask_items(&studio, dust_layer).iter().any(|item| matches!(
+            item.kind,
+            MaskItemKind::Component {
+                source: MaskComponent::Curvature { .. },
+                ..
+            }
+        )));
+        studio.controls.action(UiAction::UndoShortcut);
+        studio.settle();
+        assert_eq!(group_children(&studio, group), [child]);
+        assert_eq!(selected(&studio), Some(child));
+        studio.click(studio.layout().library_items[builtins].center());
         pump(&mut studio);
         let pasted = selected(&studio).unwrap();
         assert_eq!(group_children(&studio, group), [child, pasted]);

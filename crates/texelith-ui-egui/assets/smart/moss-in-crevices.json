@@ -1,0 +1,178 @@
+{
+  "format": "texelith.smart-material",
+  "version": 1,
+  "name": "Moss in crevices",
+  "group": {
+    "id": 1,
+    "ordinal": 1,
+    "visible": true,
+    "opacity": 1,
+    "extent": {
+      "width": 256,
+      "height": 256
+    },
+    "kind": {
+      "Group": {
+        "children": [
+          {
+            "id": 2,
+            "ordinal": 1,
+            "visible": true,
+            "opacity": 0.83,
+            "extent": {
+              "width": 256,
+              "height": 256
+            },
+            "kind": {
+              "Material": {
+                "source": {
+                  "Solid": {
+                    "albedo": [
+                      0.085,
+                      0.17,
+                      0.023
+                    ],
+                    "roughness": 0.94,
+                    "metallic": 0,
+                    "height": 0.5
+                  }
+                },
+                "height_blend": {
+                  "enabled": false,
+                  "offset": 0,
+                  "softness": 0.25,
+                  "cover_from_above": false,
+                  "scale": 1,
+                  "wrap": 1
+                }
+              }
+            },
+            "mask": {
+              "items": [
+                {
+                  "id": 1,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": "Height",
+                      "op": "Normal",
+                      "opacity": 1
+                    }
+                  }
+                },
+                {
+                  "id": 2,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Blur": {
+                        "radius_px": 82
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": 3,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": "Height",
+                      "op": "Subtract",
+                      "opacity": 1
+                    }
+                  }
+                },
+                {
+                  "id": 4,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Levels": {
+                        "low": 0.01,
+                        "high": 0.12
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": 5,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": {
+                        "AmbientOcclusion": {
+                          "detail": 0.47
+                        }
+                      },
+                      "op": "Multiply",
+                      "opacity": 0.64
+                    }
+                  },
+                  "derived": [
+                    {
+                      "id": 11,
+                      "params": {
+                        "HorizonAo": {
+                          "directions": 8,
+                          "steps": 8,
+                          "radius_source_px": 34.7755165,
+                          "bias": 0.01,
+                          "boundary": "Repeat"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": 6,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": {
+                        "Noise": {
+                          "kind": "Value",
+                          "scale": 12,
+                          "octaves": 4,
+                          "seed": 913
+                        }
+                      },
+                      "op": "Multiply",
+                      "opacity": 0.85
+                    }
+                  }
+                },
+                {
+                  "id": 7,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Levels": {
+                        "low": 0.055,
+                        "high": 0.46
+                      }
+                    }
+                  }
+                }
+              ],
+              "output": {
+                "id": 10,
+                "params": {
+                  "SmartMask": {
+                    "source": "Height",
+                    "invert": false,
+                    "low": 0.15,
+                    "high": 0.65,
+                    "breakup": 0,
+                    "noise_scale": 8,
+                    "seed": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "assets": []
+}

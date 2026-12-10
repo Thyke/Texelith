@@ -1,0 +1,152 @@
+{
+  "format": "texelith.smart-material",
+  "version": 1,
+  "name": "Wet puddles",
+  "group": {
+    "id": 1,
+    "ordinal": 1,
+    "visible": true,
+    "opacity": 1,
+    "extent": {
+      "width": 256,
+      "height": 256
+    },
+    "kind": {
+      "Group": {
+        "children": [
+          {
+            "id": 2,
+            "ordinal": 1,
+            "visible": true,
+            "opacity": 0.92,
+            "extent": {
+              "width": 256,
+              "height": 256
+            },
+            "kind": {
+              "Material": {
+                "source": {
+                  "Solid": {
+                    "albedo": [
+                      0.058,
+                      0.039,
+                      0.027
+                    ],
+                    "roughness": 0.05,
+                    "metallic": 0,
+                    "height": 0.16
+                  }
+                },
+                "height_blend": {
+                  "enabled": false,
+                  "offset": 0,
+                  "softness": 0.25,
+                  "cover_from_above": false,
+                  "scale": 1,
+                  "wrap": 0.7
+                }
+              }
+            },
+            "mask": {
+              "items": [
+                {
+                  "id": 1,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": "Height",
+                      "op": "Normal",
+                      "opacity": 1
+                    }
+                  }
+                },
+                {
+                  "id": 2,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Blur": {
+                        "radius_px": 155
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": 3,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": "Height",
+                      "op": "Subtract",
+                      "opacity": 1
+                    }
+                  }
+                },
+                {
+                  "id": 4,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Blur": {
+                        "radius_px": 16
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": 5,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": "Height",
+                      "op": "Subtract",
+                      "opacity": 0.045
+                    }
+                  }
+                },
+                {
+                  "id": 6,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Levels": {
+                        "low": 0.002,
+                        "high": 0.103
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": 7,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Blur": {
+                        "radius_px": 9
+                      }
+                    }
+                  }
+                }
+              ],
+              "output": {
+                "id": 10,
+                "params": {
+                  "SmartMask": {
+                    "source": "Height",
+                    "invert": false,
+                    "low": 0.15,
+                    "high": 0.65,
+                    "breakup": 0,
+                    "noise_scale": 8,
+                    "seed": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "assets": []
+}

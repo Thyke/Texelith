@@ -1,0 +1,287 @@
+{
+  "format": "texelith.smart-material",
+  "version": 1,
+  "name": "Edge wear",
+  "group": {
+    "id": 1,
+    "ordinal": 1,
+    "visible": true,
+    "opacity": 1,
+    "extent": {
+      "width": 256,
+      "height": 256
+    },
+    "kind": {
+      "Group": {
+        "children": [
+          {
+            "id": 2,
+            "ordinal": 1,
+            "visible": true,
+            "opacity": 1,
+            "extent": {
+              "width": 256,
+              "height": 256
+            },
+            "kind": {
+              "Material": {
+                "source": {
+                  "Solid": {
+                    "albedo": [
+                      0.29,
+                      0.3,
+                      0.3
+                    ],
+                    "roughness": 0.39,
+                    "metallic": 1,
+                    "height": 0.5
+                  }
+                },
+                "height_blend": {
+                  "enabled": false,
+                  "offset": 0,
+                  "softness": 0.25,
+                  "cover_from_above": false,
+                  "scale": 1,
+                  "wrap": 1
+                }
+              }
+            },
+            "mask": {
+              "items": [
+                {
+                  "id": 1,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": {
+                        "Curvature": {
+                          "mode": "Edges",
+                          "detail": 0.19
+                        }
+                      },
+                      "op": "Normal",
+                      "opacity": 1
+                    }
+                  },
+                  "derived": [
+                    {
+                      "id": 11,
+                      "params": {
+                        "Curvature": {
+                          "edge_scale": 0.0593809411,
+                          "cavity_scale": 0.0511109456,
+                          "boundary": "Repeat"
+                        }
+                      }
+                    },
+                    {
+                      "id": 12,
+                      "params": {
+                        "NormalFromHeight": {
+                          "strength": 0.015,
+                          "filter": "Sobel",
+                          "scale_weights": [
+                            0,
+                            0,
+                            0,
+                            0,
+                            0.949999809,
+                            0.0500001907
+                          ],
+                          "boundary": "Repeat",
+                          "convention": "OpenGl"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": 2,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Levels": {
+                        "low": 0.75,
+                        "high": 0.99
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": 3,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": {
+                        "Noise": {
+                          "kind": "Perlin",
+                          "scale": 25,
+                          "octaves": 3,
+                          "seed": 173
+                        }
+                      },
+                      "op": "Multiply",
+                      "opacity": 0.08
+                    }
+                  }
+                }
+              ],
+              "output": {
+                "id": 10,
+                "params": {
+                  "SmartMask": {
+                    "source": "Edges",
+                    "invert": false,
+                    "low": 0.15,
+                    "high": 0.65,
+                    "breakup": 0,
+                    "noise_scale": 8,
+                    "seed": 1
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": 3,
+            "ordinal": 2,
+            "visible": true,
+            "opacity": 0.26,
+            "extent": {
+              "width": 256,
+              "height": 256
+            },
+            "kind": {
+              "Material": {
+                "source": {
+                  "Solid": {
+                    "albedo": [
+                      0.028,
+                      0.1,
+                      0.117
+                    ],
+                    "roughness": 0.48,
+                    "metallic": 0,
+                    "height": 0.5
+                  }
+                },
+                "height_blend": {
+                  "enabled": false,
+                  "offset": 0,
+                  "softness": 0.25,
+                  "cover_from_above": false,
+                  "scale": 1,
+                  "wrap": 1
+                }
+              }
+            },
+            "mask": {
+              "items": [
+                {
+                  "id": 1,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": {
+                        "Curvature": {
+                          "mode": "Edges",
+                          "detail": 0.19
+                        }
+                      },
+                      "op": "Normal",
+                      "opacity": 1
+                    }
+                  },
+                  "derived": [
+                    {
+                      "id": 21,
+                      "params": {
+                        "Curvature": {
+                          "edge_scale": 0.0593809411,
+                          "cavity_scale": 0.0511109456,
+                          "boundary": "Repeat"
+                        }
+                      }
+                    },
+                    {
+                      "id": 22,
+                      "params": {
+                        "NormalFromHeight": {
+                          "strength": 0.015,
+                          "filter": "Sobel",
+                          "scale_weights": [
+                            0,
+                            0,
+                            0,
+                            0,
+                            0.949999809,
+                            0.0500001907
+                          ],
+                          "boundary": "Repeat",
+                          "convention": "OpenGl"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": 2,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Levels": {
+                        "low": 0.75,
+                        "high": 0.99
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": 3,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": {
+                        "Noise": {
+                          "kind": "Perlin",
+                          "scale": 25,
+                          "octaves": 3,
+                          "seed": 173
+                        }
+                      },
+                      "op": "Multiply",
+                      "opacity": 0.08
+                    }
+                  }
+                },
+                {
+                  "id": 4,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": "Invert"
+                  }
+                }
+              ],
+              "output": {
+                "id": 20,
+                "params": {
+                  "SmartMask": {
+                    "source": "Edges",
+                    "invert": false,
+                    "low": 0.15,
+                    "high": 0.65,
+                    "breakup": 0,
+                    "noise_scale": 8,
+                    "seed": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "assets": []
+}

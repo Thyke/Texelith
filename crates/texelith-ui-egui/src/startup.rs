@@ -54,6 +54,29 @@ mod readme_tests {
     }
 
     #[test]
+    fn smart_snapshots_require_a_builtin_id_and_the_readme_capture_path() {
+        let args = [
+            "--readme-snapshots",
+            "--input",
+            "photo.jpg",
+            "--ui-snapshot",
+            "captures",
+            "--snapshot-smart",
+            "edge-wear",
+        ];
+        let config = Config::parse(args.map(str::to_owned)).unwrap();
+        assert_eq!(
+            crate::library::smart::BUILTINS[config.snapshot_smart.unwrap()].id,
+            "edge-wear",
+        );
+        assert!(Config::parse(args[1..].iter().copied().map(str::to_owned)).is_err());
+        assert!(Config::parse(args[..6].iter().copied().map(str::to_owned)).is_err());
+        let mut unknown = args;
+        unknown[6] = "user-package";
+        assert!(Config::parse(unknown.map(str::to_owned)).is_err());
+    }
+
+    #[test]
     fn mask_snapshots_require_the_material_stage() {
         let args = [
             "--readme-snapshots",
@@ -98,6 +121,7 @@ pub struct Config {
     pub readme_snapshots: bool,
     pub snapshot_decal: Option<PathBuf>,
     pub snapshot_material: Option<PathBuf>,
+    pub snapshot_smart: Option<usize>,
     pub snapshot_mask: bool,
     pub snapshot_mask_source: Option<MaskSource>,
     pub snapshot_mask_breakup: Option<f32>,
@@ -144,6 +168,7 @@ impl Default for Config {
             readme_snapshots: false,
             snapshot_decal: None,
             snapshot_material: None,
+            snapshot_smart: None,
             snapshot_mask: false,
             snapshot_mask_source: None,
             snapshot_mask_breakup: None,
@@ -298,6 +323,13 @@ impl Config {
                             .into(),
                     );
                 }
+                "--snapshot-smart" => {
+                    let id = next_text(&mut args, "--snapshot-smart")?;
+                    config.snapshot_smart = Some(
+                        crate::library::smart::builtin_index(&id)
+                            .ok_or_else(|| format!("Unknown built-in smart material: {id}"))?,
+                    );
+                }
                 "--snapshot-mask" => config.snapshot_mask = true,
                 "--snapshot-mask-source" => {
                     let source = match next_text(&mut args, "--snapshot-mask-source")?.as_str() {
@@ -379,6 +411,9 @@ impl Config {
         }
         if config.snapshot_material.is_some() && !config.readme_snapshots {
             return Err("--snapshot-material requires --readme-snapshots".into());
+        }
+        if config.snapshot_smart.is_some() && !config.readme_snapshots {
+            return Err("--snapshot-smart requires --readme-snapshots".into());
         }
         if config.snapshot_mask && config.snapshot_material.is_none() {
             return Err("--snapshot-mask requires --snapshot-material".into());

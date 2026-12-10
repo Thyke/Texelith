@@ -1,0 +1,235 @@
+{
+  "format": "texelith.smart-material",
+  "version": 1,
+  "name": "Rust patches",
+  "group": {
+    "id": 1,
+    "ordinal": 1,
+    "visible": true,
+    "opacity": 1,
+    "extent": {
+      "width": 256,
+      "height": 256
+    },
+    "kind": {
+      "Group": {
+        "children": [
+          {
+            "id": 2,
+            "ordinal": 1,
+            "visible": true,
+            "opacity": 0.69,
+            "extent": {
+              "width": 256,
+              "height": 256
+            },
+            "kind": {
+              "Material": {
+                "source": {
+                  "Solid": {
+                    "albedo": [
+                      0.34,
+                      0.076,
+                      0.015
+                    ],
+                    "roughness": 0.86,
+                    "metallic": 0,
+                    "height": 0.5
+                  }
+                },
+                "height_blend": {
+                  "enabled": false,
+                  "offset": 0,
+                  "softness": 0.25,
+                  "cover_from_above": false,
+                  "scale": 1,
+                  "wrap": 1
+                }
+              }
+            },
+            "mask": {
+              "items": [
+                {
+                  "id": 1,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": {
+                        "Noise": {
+                          "kind": "Worley",
+                          "scale": 4,
+                          "octaves": 3,
+                          "seed": 41
+                        }
+                      },
+                      "op": "Normal",
+                      "opacity": 1
+                    }
+                  }
+                },
+                {
+                  "id": 2,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": "Invert"
+                  }
+                },
+                {
+                  "id": 3,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Levels": {
+                        "low": 0.43,
+                        "high": 0.86
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": 4,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": {
+                        "AmbientOcclusion": {
+                          "detail": 0.6
+                        }
+                      },
+                      "op": "Multiply",
+                      "opacity": 0.58
+                    }
+                  },
+                  "derived": [
+                    {
+                      "id": 11,
+                      "params": {
+                        "HorizonAo": {
+                          "directions": 8,
+                          "steps": 8,
+                          "radius_source_px": 24.2514629,
+                          "bias": 0.01,
+                          "boundary": "Repeat"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": 5,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Levels": {
+                        "low": 0.12,
+                        "high": 0.68
+                      }
+                    }
+                  }
+                }
+              ],
+              "output": {
+                "id": 10,
+                "params": {
+                  "SmartMask": {
+                    "source": "Noise",
+                    "invert": false,
+                    "low": 0.15,
+                    "high": 0.65,
+                    "breakup": 0,
+                    "noise_scale": 8,
+                    "seed": 1
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": 3,
+            "ordinal": 2,
+            "visible": true,
+            "opacity": 0.74,
+            "clip_to_below": true,
+            "extent": {
+              "width": 256,
+              "height": 256
+            },
+            "kind": {
+              "Material": {
+                "source": {
+                  "Solid": {
+                    "albedo": [
+                      0.115,
+                      0.022,
+                      0.007
+                    ],
+                    "roughness": 0.95,
+                    "metallic": 0,
+                    "height": 0.5
+                  }
+                },
+                "height_blend": {
+                  "enabled": false,
+                  "offset": 0,
+                  "softness": 0.25,
+                  "cover_from_above": false,
+                  "scale": 1,
+                  "wrap": 1
+                }
+              }
+            },
+            "mask": {
+              "items": [
+                {
+                  "id": 1,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": {
+                        "Noise": {
+                          "kind": "Perlin",
+                          "scale": 21,
+                          "octaves": 3,
+                          "seed": 607
+                        }
+                      },
+                      "op": "Normal",
+                      "opacity": 1
+                    }
+                  }
+                },
+                {
+                  "id": 2,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Levels": {
+                        "low": 0.46,
+                        "high": 0.63
+                      }
+                    }
+                  }
+                }
+              ],
+              "output": {
+                "id": 20,
+                "params": {
+                  "SmartMask": {
+                    "source": "Noise",
+                    "invert": false,
+                    "low": 0.15,
+                    "high": 0.65,
+                    "breakup": 0,
+                    "noise_scale": 8,
+                    "seed": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "assets": []
+}

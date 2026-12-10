@@ -1,0 +1,156 @@
+{
+  "format": "texelith.smart-material",
+  "version": 1,
+  "name": "Grime streaks",
+  "group": {
+    "id": 1,
+    "ordinal": 1,
+    "visible": true,
+    "opacity": 1,
+    "extent": {
+      "width": 256,
+      "height": 256
+    },
+    "kind": {
+      "Group": {
+        "children": [
+          {
+            "id": 2,
+            "ordinal": 1,
+            "visible": true,
+            "opacity": 0.81,
+            "extent": {
+              "width": 256,
+              "height": 256
+            },
+            "kind": {
+              "Material": {
+                "source": {
+                  "Solid": {
+                    "albedo": [
+                      0.035,
+                      0.032,
+                      0.027
+                    ],
+                    "roughness": 0.75,
+                    "metallic": 0,
+                    "height": 0.5
+                  }
+                },
+                "height_blend": {
+                  "enabled": false,
+                  "offset": 0,
+                  "softness": 0.25,
+                  "cover_from_above": false,
+                  "scale": 1,
+                  "wrap": 1
+                }
+              }
+            },
+            "mask": {
+              "items": [
+                {
+                  "id": 1,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": {
+                        "Noise": {
+                          "kind": "Perlin",
+                          "scale": 5,
+                          "octaves": 2,
+                          "seed": 257
+                        }
+                      },
+                      "op": "Normal",
+                      "opacity": 1
+                    }
+                  }
+                },
+                {
+                  "id": 2,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Levels": {
+                        "low": 0.39,
+                        "high": 0.64
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": 3,
+                  "enabled": true,
+                  "kind": {
+                    "Component": {
+                      "source": {
+                        "AmbientOcclusion": {
+                          "detail": 0.39
+                        }
+                      },
+                      "op": "Multiply",
+                      "opacity": 0.85
+                    }
+                  },
+                  "derived": [
+                    {
+                      "id": 11,
+                      "params": {
+                        "HorizonAo": {
+                          "directions": 8,
+                          "steps": 8,
+                          "radius_source_px": 43.4113388,
+                          "bias": 0.01,
+                          "boundary": "Repeat"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": 4,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Levels": {
+                        "low": 0.12,
+                        "high": 0.62
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": 5,
+                  "enabled": true,
+                  "kind": {
+                    "Modifier": {
+                      "Blur": {
+                        "radius_px": 4
+                      }
+                    }
+                  }
+                }
+              ],
+              "output": {
+                "id": 10,
+                "params": {
+                  "SmartMask": {
+                    "source": "Noise",
+                    "invert": false,
+                    "low": 0.15,
+                    "high": 0.65,
+                    "breakup": 0,
+                    "noise_scale": 8,
+                    "seed": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "assets": []
+}

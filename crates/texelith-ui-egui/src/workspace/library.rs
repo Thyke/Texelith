@@ -1,11 +1,11 @@
 //! Mix mode's left column: the material library (K27). Saved projects, PBR
-//! set folders and built-in solids as a thumbnail grid. A click adds the
+//! sets, solids and smart materials as a thumbnail grid. A click adds the
 //! item above the selected layer; dragging it onto a layer row places it
 //! above that row. Projects are baked first (see `crate::library`).
 use super::labels::text as label;
 use crate::{
     controls::{Controls, LayerPhotoKind},
-    library::{self, SOLIDS},
+    library::{self, SOLIDS, smart},
     theme,
 };
 use texelith_core::{NodeId, WorkspaceMode};
@@ -49,6 +49,7 @@ impl LibraryFilter {
 pub(crate) enum LibraryDrag {
     Item(usize),
     Solid(usize),
+    BuiltinSmart(usize),
 }
 
 /// One tile of the grid: what it adds and how it looks.
@@ -244,29 +245,46 @@ impl Controls {
                     }
                 })
                 .collect(),
-            filter => self
-                .library
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| match filter {
-                    LibraryFilter::Materials => item.is_project(),
-                    LibraryFilter::PbrSets => matches!(item.kind, library::ItemKind::Set(_)),
-                    LibraryFilter::Smart => matches!(item.kind, library::ItemKind::Smart { .. }),
-                    LibraryFilter::Solids => false,
-                })
-                .filter(|(_, item)| matches(&item.name))
-                .map(|(index, item)| Tile {
-                    entry: LibraryDrag::Item(index),
-                    name: item.name.clone(),
-                    tip: item.path.display().to_string(),
-                    color: None,
-                    warning: match &item.kind {
-                        library::ItemKind::Smart { warning } => warning.clone(),
-                        _ => None,
-                    },
-                })
-                .collect(),
+            filter => {
+                let builtins = smart::BUILTINS
+                    .iter()
+                    .enumerate()
+                    .filter(|_| filter == LibraryFilter::Smart)
+                    .map(|(index, builtin)| (index, label(builtin.label)))
+                    .filter(|(_, name)| matches(name))
+                    .map(|(index, name)| Tile {
+                        entry: LibraryDrag::BuiltinSmart(index),
+                        tip: name.clone(),
+                        name,
+                        color: None,
+                        warning: smart::builtin_manifest(index).err().map(str::to_owned),
+                    });
+                let items = self
+                    .library
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| match filter {
+                        LibraryFilter::Materials => item.is_project(),
+                        LibraryFilter::PbrSets => matches!(item.kind, library::ItemKind::Set(_)),
+                        LibraryFilter::Smart => {
+                            matches!(item.kind, library::ItemKind::Smart { .. })
+                        }
+                        LibraryFilter::Solids => false,
+                    })
+                    .filter(|(_, item)| matches(&item.name))
+                    .map(|(index, item)| Tile {
+                        entry: LibraryDrag::Item(index),
+                        name: item.name.clone(),
+                        tip: item.path.display().to_string(),
+                        color: None,
+                        warning: match &item.kind {
+                            library::ItemKind::Smart { warning } => warning.clone(),
+                            _ => None,
+                        },
+                    });
+                builtins.chain(items).collect()
+            }
         }
     }
 
@@ -325,6 +343,7 @@ impl Controls {
         let painter = ui.painter_at(rect);
         let texture = match tile.entry {
             LibraryDrag::Item(index) => self.library_texture(ui.ctx(), index),
+            LibraryDrag::BuiltinSmart(index) => self.builtin_smart_texture(ui.ctx(), index),
             LibraryDrag::Solid(_) => None,
         };
         if let Some(texture) = texture {
@@ -357,6 +376,25 @@ impl Controls {
                     theme::DISABLED,
                 );
             }
+        }
+        let builtin_marker =
+            matches!(tile.entry, LibraryDrag::BuiltinSmart(_)).then(|| label("library-built-in"));
+        if let Some(marker) = &builtin_marker {
+            let galley = painter.layout_no_wrap(
+                marker.clone(),
+                egui::FontId::proportional(theme::SMALL),
+                theme::TEXT,
+            );
+            let badge = egui::Rect::from_min_size(
+                image_rect.left_bottom() + egui::vec2(theme::XS, -galley.size().y - theme::SM),
+                galley.size() + egui::vec2(theme::SM, theme::XS),
+            );
+            painter.rect_filled(badge, theme::RADIUS, egui::Color32::from_black_alpha(190));
+            painter.galley(
+                badge.min + egui::vec2(theme::XS, theme::XS / 2.),
+                galley,
+                theme::TEXT,
+            );
         }
         let baking = matches!(tile.entry, LibraryDrag::Item(index)
             if self.library.items.get(index).is_some_and(|item| self.library_baking(&item.path)));
@@ -404,8 +442,13 @@ impl Controls {
         painter
             .with_clip_rect(name_rect)
             .galley(text_pos, galley, theme::TEXT);
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, available, &tile.name));
+        response.widget_info(|| {
+            let name = match &builtin_marker {
+                Some(marker) => format!("{} ({marker})", tile.name),
+                None => tile.name.clone(),
+            };
+            egui::WidgetInfo::labeled(egui::Role::Button, available, name)
+        });
         let response = match tile.warning.as_deref().or(hint) {
             Some(hint) => response.on_hover_text(hint),
             None => response.on_hover_text(format!("{}\n{}", tile.tip, label("library-add-tip"))),
@@ -438,6 +481,12 @@ impl Controls {
         }
         match entry {
             LibraryDrag::Item(index) => self.add_library_item(index, above),
+            LibraryDrag::BuiltinSmart(index) => {
+                self.library.feedback = self
+                    .insert_builtin_smart(index, above)
+                    .err()
+                    .unwrap_or_default();
+            }
             LibraryDrag::Solid(index) => {
                 if let Some((_, values)) = SOLIDS.get(index) {
                     self.add_library_solid(*values, above);

@@ -16,8 +16,94 @@ use texelith_core::{
 pub(super) const SUFFIX: &str = ".texelith-smart";
 pub(super) const FOLDER: &str = "Smart materials";
 
+/// Asset-free packages in their library display order.
+pub(crate) const BUILTINS: [Builtin; 6] = [
+    Builtin {
+        id: "dust-in-cavities",
+        label: "smart-dust-in-cavities",
+        json: include_str!("../../assets/smart/dust-in-cavities.json"),
+        png: include_bytes!("../../assets/smart/dust-in-cavities.png"),
+    },
+    Builtin {
+        id: "edge-wear",
+        label: "smart-edge-wear",
+        json: include_str!("../../assets/smart/edge-wear.json"),
+        png: include_bytes!("../../assets/smart/edge-wear.png"),
+    },
+    Builtin {
+        id: "rust-patches",
+        label: "smart-rust-patches",
+        json: include_str!("../../assets/smart/rust-patches.json"),
+        png: include_bytes!("../../assets/smart/rust-patches.png"),
+    },
+    Builtin {
+        id: "moss-in-crevices",
+        label: "smart-moss-in-crevices",
+        json: include_str!("../../assets/smart/moss-in-crevices.json"),
+        png: include_bytes!("../../assets/smart/moss-in-crevices.png"),
+    },
+    Builtin {
+        id: "grime-streaks",
+        label: "smart-grime-streaks",
+        json: include_str!("../../assets/smart/grime-streaks.json"),
+        png: include_bytes!("../../assets/smart/grime-streaks.png"),
+    },
+    Builtin {
+        id: "wet-puddles",
+        label: "smart-wet-puddles",
+        json: include_str!("../../assets/smart/wet-puddles.json"),
+        png: include_bytes!("../../assets/smart/wet-puddles.png"),
+    },
+];
+
+pub(crate) struct Builtin {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    json: &'static str,
+    png: &'static [u8],
+}
+
+impl Builtin {
+    fn load(&self) -> Result<SmartMaterial, String> {
+        let manifest =
+            load_manifest(texelith_io::project_io::parse_json(self.json.as_bytes()).map_err(err)?)?;
+        if !manifest.assets.is_empty() {
+            return Err("Built-in smart materials must be asset-free".into());
+        }
+        Ok(manifest)
+    }
+
+    pub(crate) fn thumbnail(&self) -> Result<egui::ColorImage, texelith_io::IoError> {
+        let image = texelith_io::decode_bytes(self.png, texelith_io::ColorIntent::PhotoSrgb)?;
+        Ok(egui::ColorImage::from_rgba_unmultiplied(
+            [image.width as usize, image.height as usize],
+            &image.rgba8,
+        ))
+    }
+}
+
+fn builtin_manifests() -> &'static [Result<SmartMaterial, String>; BUILTINS.len()] {
+    static MANIFESTS: std::sync::OnceLock<[Result<SmartMaterial, String>; BUILTINS.len()]> =
+        std::sync::OnceLock::new();
+    MANIFESTS.get_or_init(|| BUILTINS.map(|builtin| builtin.load()))
+}
+
+pub(crate) fn builtin_index(id: &str) -> Option<usize> {
+    BUILTINS.iter().position(|builtin| builtin.id == id)
+}
+
+pub(crate) fn builtin_manifest(index: usize) -> Result<&'static SmartMaterial, &'static str> {
+    builtin_manifests()[index].as_ref().map_err(String::as_str)
+}
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+fn load_manifest(value: serde_json::Value) -> Result<SmartMaterial, String> {
+    let manifest: SmartMaterial = serde_json::from_value(value).map_err(err)?;
+    manifest.validate().map_err(err)?;
+    Ok(manifest)
 }
 
 /// Resolve the actual file before opening it, including directory symlinks.
@@ -59,8 +145,7 @@ pub(super) fn load(folder: &Path) -> Result<Loaded, String> {
     let root = fs::canonicalize(folder).map_err(err)?;
     let value =
         texelith_io::project_io::read_json(&package_file(&root, "smart.json")?).map_err(err)?;
-    let manifest: SmartMaterial = serde_json::from_value(value).map_err(err)?;
-    manifest.validate().map_err(err)?;
+    let manifest = load_manifest(value)?;
     let sources = manifest.group.smart_sources();
     let mut paths = BTreeMap::new();
     for asset in &manifest.assets {
@@ -216,6 +301,7 @@ struct Apply {
 pub(crate) struct State {
     pub(crate) naming: Option<(NodeId, u64, String)>,
     pub(crate) saved: Option<String>,
+    builtin_textures: [Option<egui::TextureHandle>; BUILTINS.len()],
     pending: Option<crate::io_worker::IoRequest>,
     result: Option<crossbeam_channel::Receiver<Result<Reply, String>>>,
     apply: Option<Apply>,
@@ -239,6 +325,71 @@ impl State {
 }
 
 impl Controls {
+    pub(crate) fn builtin_smart_texture(
+        &mut self,
+        ctx: &egui::Context,
+        index: usize,
+    ) -> Option<egui::TextureId> {
+        let texture = &mut self.library.smart.builtin_textures[index];
+        if texture.is_none() {
+            let builtin = &BUILTINS[index];
+            *texture = Some(ctx.load_texture(
+                builtin.id,
+                builtin.thumbnail().ok()?,
+                egui::TextureOptions::LINEAR,
+            ));
+        }
+        texture.as_ref().map(egui::TextureHandle::id)
+    }
+
+    pub(crate) fn insert_builtin_smart(
+        &mut self,
+        index: usize,
+        above: Option<NodeId>,
+    ) -> Result<(), String> {
+        if self.library.smart.busy() {
+            return Err(text("smart-busy"));
+        }
+        let manifest = builtin_manifest(index)?.clone();
+        let token = self.next_library_token();
+        let above = above.or(self.session.view_state().selected_layer);
+        self.insert_smart(manifest, BTreeMap::new(), token, above);
+        if self.message.is_empty() {
+            self.library.smart.saved = None;
+            Ok(())
+        } else {
+            Err(self.message.clone())
+        }
+    }
+
+    fn insert_smart(
+        &mut self,
+        manifest: SmartMaterial,
+        paths: BTreeMap<AssetId, PathBuf>,
+        token: ImportToken,
+        above: Option<NodeId>,
+    ) {
+        let files: BTreeMap<_, _> = paths
+            .into_iter()
+            .map(|(id, path)| (id, self.locator(path)))
+            .collect();
+        self.action(UiAction::Request(CommandRequest::InsertGroup {
+            token,
+            assets: manifest.assets,
+            group: Box::new(manifest.group),
+            above,
+            files: files.clone(),
+        }));
+        if self.batch_interactive_import != Some(token) {
+            for locator in files.into_values() {
+                self.take_path(locator);
+            }
+            if self.message.is_empty() {
+                self.expand_inserted_group();
+            }
+        }
+    }
+
     pub(crate) fn save_smart(&mut self, node: NodeId, name: &str) -> Result<(), String> {
         let name = name.trim();
         if !SmartMaterial::valid_name(name) {
@@ -378,26 +529,7 @@ impl Controls {
                     self.library.feedback = "Material changed while opening smart material".into();
                     return;
                 }
-                let files: BTreeMap<_, _> = loaded
-                    .paths
-                    .into_iter()
-                    .map(|(id, path)| (id, self.locator(path)))
-                    .collect();
-                self.action(UiAction::Request(CommandRequest::InsertGroup {
-                    token: apply.token,
-                    assets: loaded.manifest.assets,
-                    group: Box::new(loaded.manifest.group),
-                    above: apply.above,
-                    files: files.clone(),
-                }));
-                if self.batch_interactive_import != Some(apply.token) {
-                    for locator in files.into_values() {
-                        self.take_path(locator);
-                    }
-                    if self.message.is_empty() {
-                        self.expand_inserted_group();
-                    }
-                }
+                self.insert_smart(loaded.manifest, loaded.paths, apply.token, apply.above);
                 self.library.feedback.clone_from(&self.message);
             }
             Err(error) => {
@@ -416,4 +548,8 @@ impl Controls {
             }
         }
     }
+}
+
+pub(super) fn initialize_builtins() {
+    builtin_manifests();
 }

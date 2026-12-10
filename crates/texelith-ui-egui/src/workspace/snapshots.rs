@@ -3,6 +3,7 @@ use crate::{
     command_adapter::UiAction,
     controls::{Controls, LayerPhotoKind},
     inspectors::{PaintPhase, PaintSettings},
+    library::smart::BUILTINS,
     material_ui::snapshots::Captures,
 };
 use std::{
@@ -167,12 +168,19 @@ impl Driver {
         let material = config.input.is_some();
         let requested_size = config.studio_snapshot_size;
         let map_states = 4 + crate::material_ui::MAPS.len();
-        let states = if material {
+        let smart_only = config.snapshot_smart.is_some()
+            && config.snapshot_decal.is_none()
+            && config.snapshot_material.is_none()
+            && !config.studio_resize_smoke;
+        let states = if smart_only {
+            1
+        } else if material {
             map_states
                 + if config.readme_snapshots {
                     8 + usize::from(config.snapshot_decal.is_some())
                         + usize::from(config.snapshot_material.is_some())
                         + 6 * usize::from(config.snapshot_mask)
+                        + usize::from(config.snapshot_smart.is_some())
                 } else {
                     1
                 }
@@ -195,6 +203,7 @@ impl Driver {
         let [width, height] =
             requested_size.unwrap_or([[1600, 1000], [1280, 800], [960, 600]][self.stage / states]);
         let state = self.stage % states;
+        let smart = config.snapshot_smart.filter(|_| state == states - 1);
         let decal = config
             .snapshot_decal
             .as_ref()
@@ -216,8 +225,11 @@ impl Driver {
         let mix_stage = mix_default || mix_collapsed || mix_mask_view || mix_blend;
         let mask_stage = mask_properties || mask_view || mix_stage;
         let layer_photo = decal.is_some() || material_photo.is_some();
-        let review =
-            config.readme_snapshots && state >= map_states + 4 && !layer_photo && !mask_stage;
+        let review = config.readme_snapshots
+            && state >= map_states + 4
+            && !layer_photo
+            && !mask_stage
+            && smart.is_none();
         let paint = material
             && ((!config.readme_snapshots && state == map_states)
                 || (review && state == map_states + 6)
@@ -245,9 +257,12 @@ impl Driver {
             }
             return false;
         }
+        let smart_name = smart.map(|index| format!("workspace-mix-{}", BUILTINS[index].id));
         let name = format!(
             "studio-{}-{width}x{height}",
-            if material {
+            if let Some(name) = &smart_name {
+                name
+            } else if material {
                 match state {
                     0..=3 => ["2d", "3d", "split", "export-options"][state],
                     _ if decal.is_some() => "workspace-decal",
@@ -335,7 +350,7 @@ impl Driver {
                 }
             }
             c.close_palette();
-            c.preview.split_view = review || paint || matches!(state, 2 | 3);
+            c.preview.split_view = review || paint || smart.is_some() || matches!(state, 2 | 3);
             c.preview.revision += 1;
             c.workspace.inspector_open = paint.then_some(true);
             if material {
@@ -346,7 +361,7 @@ impl Driver {
                         WorkspaceMode::Paint,
                         WorkspaceMode::Export,
                     ][state - map_states - 4]
-                } else if mix_stage {
+                } else if mix_stage || smart.is_some() {
                     WorkspaceMode::Mix
                 } else if paint {
                     WorkspaceMode::Paint
@@ -361,7 +376,12 @@ impl Driver {
                         tiles: Tiles::default(),
                     }));
                 }
-                if mask_stage {
+                if let Some(index) = smart {
+                    c.insert_builtin_smart(index, None)
+                        .expect("insert the built-in smart material for this snapshot");
+                    c.workspace.library_open = Some(true);
+                    c.workspace.library_filter = super::library::LibraryFilter::Smart;
+                } else if mask_stage {
                     let layer = c
                         .session()
                         .view_state()
@@ -432,7 +452,11 @@ impl Driver {
                 }
                 if !mask_view {
                     c.action(UiAction::Request(CommandRequest::SelectMap {
-                        map: if (review && paint) || layer_photo || mask_properties {
+                        map: if (review && paint)
+                            || layer_photo
+                            || mask_properties
+                            || smart.is_some()
+                        {
                             MapKind::Albedo
                         } else if review {
                             MapKind::Normal
@@ -446,7 +470,7 @@ impl Driver {
                     }));
                 }
                 c.action(UiAction::Request(CommandRequest::SetMode {
-                    mode: if review || paint || matches!(state, 1..=3) {
+                    mode: if review || paint || smart.is_some() || matches!(state, 1..=3) {
                         ViewMode::ThreeD
                     } else {
                         ViewMode::TwoD
