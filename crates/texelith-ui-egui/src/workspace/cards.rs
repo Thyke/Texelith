@@ -72,6 +72,8 @@ impl Controls {
         export: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
         use crate::workspace::studio::{self, Icon};
+        // Follow selection, row and workspace changes made since the last frame.
+        self.sync_mask_paint();
         self.tool_options_bar(root);
         self.workspace.layout.update_from_project = None;
         let bake = self.library_status();

@@ -262,6 +262,23 @@ impl Controls {
         }
     }
 
+    /// Leave the mask view `select_mask_view` opened and show the map that was
+    /// selected before it, unless something else is selected by now.
+    pub(crate) fn end_mask_view(&mut self) {
+        let Some((output, map)) = self.mask_view.take() else {
+            return;
+        };
+        if self.session.snapshot().is_some_and(|snapshot| {
+            snapshot.graph.selected_output_ref() == output
+                && snapshot
+                    .graph
+                    .material_outputs()
+                    .is_some_and(|maps| maps.contains_key(&map))
+        }) {
+            self.action(UiAction::Request(CommandRequest::SelectMap { map }));
+        }
+    }
+
     fn restore_map_if_mask_view_ended(&mut self) {
         let Some((output, previous_map)) = self.mask_view else {
             return;

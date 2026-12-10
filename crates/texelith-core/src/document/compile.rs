@@ -336,6 +336,14 @@ fn compile_mask(
                         &item.derived,
                         height,
                     )?,
+                    // The strokes rasterize in the existing PaintMask node.
+                    C::Paint { .. } => {
+                        let [paint] = item.derived.as_slice() else {
+                            return Err(invalid_mask());
+                        };
+                        graph.push(private(paint, Vec::new()));
+                        vec![edge(InputPort::Mask, paint.id, OutputPort::Mask)]
+                    }
                     _ => Vec::new(),
                 };
                 let field = push_stage(

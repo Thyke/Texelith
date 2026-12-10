@@ -39,6 +39,13 @@ pub fn instantiate_recipe(recipe: &Graph, source: SourceDescriptor) -> Result<Gr
         }
         for layer in &mut document.layers.layers {
             layer.extent = source.extent;
+            // Mask paint strokes stay in UV units; their raster follows the layer.
+            let masks = layer.mask.iter_mut().flat_map(|s| &mut s.items);
+            for node in masks.flat_map(|i| &mut i.derived) {
+                if let MaterialNodeParams::PaintMask { extent, .. } = &mut node.params {
+                    *extent = source.extent;
+                }
+            }
         }
         Graph::try_from(document.compile()?)
     } else {

@@ -319,28 +319,7 @@ pub(crate) fn edit_mask(
         );
     }
     let mask = match (edit, current) {
-        (MaskEdit::Add, None) => {
-            let source = if stack_height {
-                MaskSource::Cavities
-            } else {
-                MaskSource::Noise
-            };
-            let [low, high] = default_levels(source);
-            PrivateNode {
-                id: allocate()?,
-                params: P::SmartMask {
-                    source,
-                    detail: default_detail(),
-                    invert: false,
-                    low,
-                    high,
-                    breakup: 0.0,
-                    noise_scale: 8,
-                    seed: 1,
-                    document: None,
-                },
-            }
-        }
+        (MaskEdit::Add, None) => new_mask_output(allocate()?, stack_height),
         (MaskEdit::Remove, Some(_)) => {
             let mut changed = owner.clone();
             changed.mask = None;
@@ -390,6 +369,38 @@ pub(crate) fn edit_mask(
     Ok(Some(changed))
 }
 
+/// A new mask's output: a smart mask on Cavities, or on Noise without a stack
+/// height.
+fn new_mask_output(id: NodeId, stack_height: bool) -> PrivateNode {
+    let source = if stack_height {
+        MaskSource::Cavities
+    } else {
+        MaskSource::Noise
+    };
+    let [low, high] = default_levels(source);
+    PrivateNode {
+        id,
+        params: P::SmartMask {
+            source,
+            detail: default_detail(),
+            invert: false,
+            low,
+            high,
+            breakup: 0.0,
+            noise_scale: 8,
+            seed: 1,
+            document: None,
+        },
+    }
+}
+
+/// The private nodes a mask component owns.
+#[derive(Clone, Copy)]
+enum Branch {
+    Smart(MaskSource),
+    Paint,
+}
+
 fn new_mask_branch(
     source: MaskSource,
     allocate: &mut impl FnMut() -> Result<NodeId, CoreError>,
@@ -425,6 +436,27 @@ pub(crate) fn edit_item(
         .layer(LayerId(layer.0))
         .ok_or(CoreError::MissingNode(layer))?;
     let mut changed = owner.clone();
+    // Fresh private IDs for this edit: a new mask output, then a new branch.
+    let mut next = doc.max_id();
+    let mut allocate = || {
+        next = next.checked_add(1).ok_or_else(exhausted)?;
+        Ok::<_, CoreError>(NodeId(next))
+    };
+    if changed.mask.is_none() && matches!(edit, E::Add { .. }) {
+        // Adding the first item creates the mask with just that item, in the
+        // same step. The output keeps the inspector's defaults (`MaskEdit::Add`).
+        if !changed.supports_mask() {
+            return Err(CoreError::InvalidMaterial(
+                "smart masks require a material or decal layer",
+            ));
+        }
+        let stack_height = doc.base.outputs.contains_key(&MapKind::Height);
+        changed.mask = Some(MaskStack {
+            items: Vec::new(),
+            output: new_mask_output(allocate()?, stack_height),
+        });
+    }
+    let extent = changed.extent;
     let stack = changed
         .mask
         .as_mut()
@@ -468,6 +500,30 @@ pub(crate) fn edit_item(
             stack.items[i].enabled = enabled;
             None
         }
+        E::ClearPaint { id } => {
+            let i = position(id)?;
+            let item = &mut stack.items[i];
+            let (
+                I::Component {
+                    source: C::Paint { .. },
+                    ..
+                },
+                [paint],
+            ) = (item.kind, item.derived.as_mut_slice())
+            else {
+                return Err(CoreError::InvalidMaterial("not a paint mask item"));
+            };
+            if let P::PaintMask {
+                strokes,
+                stroke_digest,
+                ..
+            } = &mut paint.params
+            {
+                strokes.clear();
+                *stroke_digest = [0; 32];
+            }
+            None
+        }
         E::BeginGesture { .. } => {
             return Err(CoreError::InvalidMaterial("expected a mask item edit"));
         }
@@ -479,8 +535,9 @@ pub(crate) fn edit_item(
             I::Component { source, .. } => {
                 MaskKernel::Generate(source).validate()?;
                 match source {
-                    C::Curvature { .. } => Some(MaskSource::Edges),
-                    C::AmbientOcclusion { .. } => Some(MaskSource::AmbientOcclusion),
+                    C::Curvature { .. } => Some(Branch::Smart(MaskSource::Edges)),
+                    C::AmbientOcclusion { .. } => Some(Branch::Smart(MaskSource::AmbientOcclusion)),
+                    C::Paint { .. } => Some(Branch::Paint),
                     _ => None,
                 }
             }
@@ -488,13 +545,26 @@ pub(crate) fn edit_item(
         };
         match (branch, item.derived.as_slice()) {
             (None, _) => item.derived.clear(),
-            (Some(MaskSource::Edges), [_, _]) | (Some(MaskSource::AmbientOcclusion), [_]) => {}
-            (Some(source), _) => {
-                let mut next = doc.max_id();
-                item.derived = new_mask_branch(source, &mut || {
-                    next = next.checked_add(1).ok_or_else(exhausted)?;
-                    Ok(NodeId(next))
-                })?;
+            // An unchanged branch keeps its nodes: a curvature mode or detail
+            // change keeps the derivation, a start or op change the strokes.
+            (Some(Branch::Smart(MaskSource::Edges)), [curvature, _])
+                if matches!(curvature.params, P::Curvature { .. }) => {}
+            (Some(Branch::Smart(MaskSource::AmbientOcclusion)), [ao])
+                if matches!(ao.params, P::HorizonAo { .. }) => {}
+            (Some(Branch::Paint), [paint]) if matches!(paint.params, P::PaintMask { .. }) => {}
+            (Some(Branch::Smart(source)), _) => {
+                item.derived = new_mask_branch(source, &mut allocate)?;
+            }
+            (Some(Branch::Paint), _) => {
+                item.derived = vec![PrivateNode {
+                    id: allocate()?,
+                    params: P::PaintMask {
+                        boundary: Boundary::Repeat,
+                        extent,
+                        stroke_digest: [0; 32],
+                        strokes: Vec::new(),
+                    },
+                }];
             }
         }
         stack.sync_detail();

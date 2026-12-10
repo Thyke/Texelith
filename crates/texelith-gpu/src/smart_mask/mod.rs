@@ -11,7 +11,9 @@ pub(crate) fn uniform(
         use texelith_core::{MaskComponent as C, MaskKernel as K, MaskModifier as M};
         let mut u = NodeUniform::new(extent, source_extent);
         u.flags[0] = match kernel {
-            K::Generate(C::Height | C::Curvature { .. }) => 0,
+            K::Generate(C::Height | C::Curvature { .. } | C::Paint { white: false }) => 0,
+            // A white Paint component's raster holds what its strokes hid.
+            K::Generate(C::Paint { white: true }) => 6,
             K::Generate(C::AmbientOcclusion { detail }) => {
                 u.parameters[3] = (1.0 - detail) * 5.0;
                 1

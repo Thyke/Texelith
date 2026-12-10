@@ -266,8 +266,16 @@ pub enum MaskComponent {
     Solid {
         value: f32,
     },
-    /// Reserved for painted and imported masks.
-    Paint,
+    /// Hand-painted vector strokes (K3), replayed at the evaluation extent.
+    /// The item owns one private `PaintMask` node (`derived[0]`) holding the
+    /// strokes. A `white` component starts fully revealing and its strokes
+    /// hide; otherwise it starts hidden and its strokes reveal. The raster is
+    /// stored relative to that start: `Add` moves away from it, `Subtract`
+    /// back, so the field is the raster, inverted when `white`.
+    Paint {
+        white: bool,
+    },
+    /// Reserved for imported masks.
     TextureMap,
 }
 
@@ -392,9 +400,17 @@ impl MaskStack {
                         (MaskComponent::AmbientOcclusion { .. }, [ao]) => {
                             matches!(ao.params, P::HorizonAo { .. })
                         }
+                        (MaskComponent::Paint { .. }, [paint]) => matches!(
+                            paint.params,
+                            P::PaintMask {
+                                boundary: Boundary::Repeat,
+                                ..
+                            }
+                        ),
                         (
                             MaskComponent::Curvature { .. }
-                            | MaskComponent::AmbientOcclusion { .. },
+                            | MaskComponent::AmbientOcclusion { .. }
+                            | MaskComponent::Paint { .. },
                             _,
                         ) => false,
                         (_, derived) => derived.is_empty(),
@@ -611,6 +627,22 @@ impl MaskStack {
             ));
         }
         Ok(Self { items, output })
+    }
+
+    /// The stroke node of a Paint component and whether it starts white. The
+    /// node is compiled only while the item is evaluated.
+    pub fn paint_node(&self, item: u64) -> Option<(&PrivateNode, bool)> {
+        let item = self.items.iter().find(|i| i.id == item)?;
+        match (item.kind, item.derived.as_slice()) {
+            (
+                MaskItemKind::Component {
+                    source: MaskComponent::Paint { white },
+                    ..
+                },
+                [paint],
+            ) => Some((paint, white)),
+            _ => None,
+        }
     }
 
     pub(crate) fn smart(&self) -> Option<(&PrivateNode, &[PrivateNode])> {
@@ -968,6 +1000,13 @@ fn private_node_bytes(node: &PrivateNode) -> usize {
                 std::mem::size_of_val(band_weights.as_slice())
             }
             P::Roughness { curve, .. } => std::mem::size_of_val(curve.as_slice()),
+            P::PaintMask { strokes, .. } => {
+                std::mem::size_of_val(strokes.as_slice())
+                    + strokes
+                        .iter()
+                        .map(|s| std::mem::size_of_val(s.points.as_slice()))
+                        .sum::<usize>()
+            }
             _ => 0,
         }
 }

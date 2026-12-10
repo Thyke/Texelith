@@ -1019,3 +1019,303 @@ fn arbitrary_dtos_cannot_share_private_branches_or_bypass_the_height_entering_th
     };
     assert!(matches!(Graph::try_from(cycle), Err(CoreError::Cycle(_))));
 }
+
+fn paint_component(white: bool, op: MaskOp, opacity: f32) -> MaskItemKind {
+    MaskItemKind::Component {
+        source: MaskComponent::Paint { white },
+        op,
+        opacity,
+    }
+}
+
+fn mask_stack(s: &Session, node: NodeId) -> MaskStack {
+    s.layer_document()
+        .unwrap()
+        .layers
+        .layer(LayerId(node.0))
+        .unwrap()
+        .mask
+        .clone()
+        .unwrap()
+}
+
+fn mask_strokes(s: &Session, node: NodeId, item: u64) -> (NodeId, [u8; 32], Vec<BrushStroke>) {
+    let stack = mask_stack(s, node);
+    let (paint, _) = stack.paint_node(item).unwrap();
+    let MaterialNodeParams::PaintMask {
+        stroke_digest,
+        strokes,
+        ..
+    } = &paint.params
+    else {
+        unreachable!("paint node")
+    };
+    (paint.id, *stroke_digest, strokes.clone())
+}
+
+fn mask_stroke(
+    node: NodeId,
+    item: u64,
+    id: u64,
+    erase: bool,
+    uv: [[f32; 2]; 2],
+) -> [CommandRequest; 3] {
+    let sample = |uv| BrushSample { uv, pressure: 1.0 };
+    [
+        CommandRequest::BeginMaskStroke {
+            node,
+            item,
+            stroke_id: StrokeId(id),
+            brush: Brush {
+                radius: 0.1,
+                hardness: 0.5,
+                opacity: 1.0,
+                mode: MaskMode::Replace,
+            },
+            erase,
+            sample: sample(uv[0]),
+        },
+        CommandRequest::AppendStroke {
+            stroke_id: StrokeId(id),
+            samples: vec![sample(uv[1])],
+        },
+        CommandRequest::CommitStroke {
+            stroke_id: StrokeId(id),
+        },
+    ]
+}
+
+#[test]
+fn paint_component_creates_the_mask_and_strokes_are_single_undo_steps() {
+    use MaskItemEdit as E;
+    let mut s = session();
+    let node = add_layer(&mut s, true);
+    let before = graph(&s);
+    let history = s.history().undo_entries;
+    let request = |edit| CommandRequest::EditMaskItem { node, edit };
+    let added = edit(
+        &mut s,
+        request(E::Add {
+            id: 1,
+            index: 0,
+            kind: paint_component(true, MaskOp::Normal, 1.0),
+        }),
+    );
+    assert_eq!(s.history().undo_entries, history + 1);
+    let stack = mask_stack(&s, node);
+    assert_eq!(stack.items.len(), 1);
+    let (paint, digest, strokes) = mask_strokes(&s, node, 1);
+    assert_eq!((digest, strokes.len()), ([0; 32], 0));
+    // The paint node and its stage, which takes the mask's output ID.
+    assert_eq!(
+        added.material_nodes().len(),
+        before.material_nodes().len() + 2
+    );
+    let output = input(&added, node, InputPort::Mask);
+    assert_eq!(output.node, stack.output.id);
+    assert_eq!(input(&added, output.node, InputPort::Mask).node, paint);
+    assert!(matches!(
+        added.material_node(output.node).unwrap().params,
+        MaterialNodeParams::MaskStage {
+            kernel: MaskKernel::Generate(MaskComponent::Paint { white: true }),
+            ..
+        }
+    ));
+    assert_eq!(edit(&mut s, CommandRequest::Undo), before);
+    assert_eq!(edit(&mut s, CommandRequest::Redo), added);
+
+    // Erasing a white component hides: the raster, relative to white, grows.
+    for request in mask_stroke(node, 1, 1, true, [[0.2, 0.5], [0.7, 0.5]]) {
+        edit(&mut s, request);
+    }
+    let painted = graph(&s);
+    assert_eq!(s.history().undo_entries, history + 2);
+    let (_, digest, strokes) = mask_strokes(&s, node, 1);
+    assert_eq!(strokes.len(), 1);
+    assert_eq!(strokes[0].brush.mode, MaskMode::Add);
+    assert!(strokes[0].points.len() > 2);
+    assert_eq!(digest, stroke_digest(&strokes).unwrap());
+    // The incremental update is the graph a recompile gives.
+    let recompiled = Graph::try_from(s.layer_document().unwrap().compile().unwrap()).unwrap();
+    assert_eq!(painted, recompiled);
+    assert_ne!(key(&painted, output), key(&added, output));
+    for request in mask_stroke(node, 1, 2, false, [[0.4, 0.2], [0.4, 0.8]]) {
+        edit(&mut s, request);
+    }
+    let revealed = graph(&s);
+    assert_eq!(
+        mask_strokes(&s, node, 1).2[1].brush.mode,
+        MaskMode::Subtract
+    );
+    assert_eq!(s.history().undo_entries, history + 3);
+    assert_eq!(edit(&mut s, CommandRequest::Undo), painted);
+    assert_eq!(key(&graph(&s), output), key(&painted, output));
+    assert_eq!(edit(&mut s, CommandRequest::Redo), revealed);
+
+    // Escape cancels the open stroke without a history entry.
+    let [begin, append, _] = mask_stroke(node, 1, 3, true, [[0.1, 0.1], [0.3, 0.1]]);
+    edit(&mut s, begin);
+    edit(&mut s, append);
+    assert_ne!(graph(&s), revealed);
+    assert_eq!(s.history().active_stroke, Some(StrokeId(3)));
+    let cancelled = edit(
+        &mut s,
+        CommandRequest::CancelStroke {
+            stroke_id: StrokeId(3),
+        },
+    );
+    assert_eq!(cancelled, revealed);
+    assert_eq!(s.history().undo_entries, history + 3);
+
+    // A disabled item is not compiled but keeps its strokes.
+    let disabled = edit(
+        &mut s,
+        request(E::Enable {
+            id: 1,
+            enabled: false,
+        }),
+    );
+    assert!(disabled.material_node(paint).is_none());
+    assert_eq!(mask_strokes(&s, node, 1).2.len(), 2);
+    assert_eq!(edit(&mut s, CommandRequest::Undo), revealed);
+
+    // Op and opacity edits keep the strokes; Clear is one step.
+    let subtract = edit(
+        &mut s,
+        request(E::Set {
+            id: 1,
+            kind: paint_component(true, MaskOp::Subtract, 0.5),
+            gesture: None,
+        }),
+    );
+    assert_eq!(mask_strokes(&s, node, 1).2.len(), 2);
+    let entries = s.history().undo_entries;
+    edit(&mut s, request(E::ClearPaint { id: 1 }));
+    assert_eq!(s.history().undo_entries, entries + 1);
+    assert_eq!(mask_strokes(&s, node, 1).1, [0; 32]);
+    assert!(mask_strokes(&s, node, 1).2.is_empty());
+    assert_eq!(edit(&mut s, CommandRequest::Undo), subtract);
+
+    // Removing the component removes its strokes; undo brings them back.
+    let entries = s.history().undo_entries;
+    edit(&mut s, request(E::Remove { id: 1 }));
+    assert!(graph(&s).material_node(paint).is_none());
+    assert_eq!(edit(&mut s, CommandRequest::Undo), subtract);
+    assert_eq!(s.history().undo_entries, entries);
+    assert_eq!(mask_strokes(&s, node, 1).2.len(), 2);
+
+    // Painting targets Paint components only.
+    for (id, kind) in [
+        (
+            2,
+            MaskItemKind::Component {
+                source: MaskComponent::Solid { value: 0.5 },
+                op: MaskOp::Multiply,
+                opacity: 1.0,
+            },
+        ),
+        (3, paint_component(false, MaskOp::Max, 1.0)),
+    ] {
+        edit(
+            &mut s,
+            request(E::Add {
+                id,
+                index: id as usize - 1,
+                kind,
+            }),
+        );
+    }
+    let [mut begin, ..] = mask_stroke(node, 2, 4, false, [[0.5; 2]; 2]);
+    assert!(s.dispatch(begin.clone()).is_err());
+    assert!(s.dispatch(request(E::ClearPaint { id: 2 })).is_err());
+    // A black component reveals with a plain stroke.
+    if let CommandRequest::BeginMaskStroke { item, .. } = &mut begin {
+        *item = 3;
+    }
+    edit(&mut s, begin);
+    edit(
+        &mut s,
+        CommandRequest::CommitStroke {
+            stroke_id: StrokeId(4),
+        },
+    );
+    assert_eq!(mask_strokes(&s, node, 3).2[0].brush.mode, MaskMode::Add);
+
+    // Another source replaces a Paint item's branch, and back.
+    let ao = MaskItemKind::Component {
+        source: MaskComponent::AmbientOcclusion { detail: 0.5 },
+        op: MaskOp::Max,
+        opacity: 1.0,
+    };
+    for kind in [ao, paint_component(false, MaskOp::Max, 1.0)] {
+        edit(
+            &mut s,
+            request(E::Set {
+                id: 3,
+                kind,
+                gesture: None,
+            }),
+        );
+    }
+    assert!(mask_strokes(&s, node, 3).2.is_empty());
+}
+
+#[test]
+fn paint_component_project_roundtrip_stores_strokes_not_pixels() {
+    let mut s = session();
+    let node = add_layer(&mut s, false);
+    s.dispatch(CommandRequest::EditMaskItem {
+        node,
+        edit: MaskItemEdit::Add {
+            id: 1,
+            index: 0,
+            kind: paint_component(false, MaskOp::Normal, 1.0),
+        },
+    })
+    .unwrap();
+    for request in mask_stroke(node, 1, 1, false, [[0.95, 0.5], [0.05, 0.5]]) {
+        s.dispatch(request).unwrap();
+    }
+    let g = graph(&s);
+    let document = s.layer_document().unwrap().clone();
+    let file = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: PROJECT_SCHEMA_VERSION,
+        export: plan(&g),
+        assets: [1u8, 2]
+            .map(|id| AssetRef {
+                id: u64::from(id),
+                relative_path: format!("{id}.png"),
+                decoded_hash: photo(id).content_hash,
+                interpretation: InputInterpretation::SrgbPhoto,
+            })
+            .to_vec(),
+        graph: document.base.clone(),
+        layers: document.layers.clone(),
+        view: s.view_state().clone().into(),
+    };
+    let json = serde_json::to_string(&file).unwrap();
+    assert!(json.contains("PaintMask") && json.contains("points"));
+    assert!(!json.contains("pixels") && !json.contains("rgba8"));
+    let validated = validate_project(serde_json::from_str(&json).unwrap()).unwrap();
+    assert_eq!(validated.document().layers, document.layers);
+    let mut reopened = Session::new();
+    let token = ProjectOpenToken(1);
+    reopened.begin_project_open(token).unwrap();
+    reopened.complete_project_open(token, validated).unwrap();
+    assert_eq!(graph(&reopened), g);
+    assert_eq!(
+        mask_strokes(&reopened, node, 1).2,
+        mask_strokes(&s, node, 1).2
+    );
+    assert_eq!(decompile(&g.clone().into()).unwrap().1, document.layers);
+
+    // A paint mask must repeat so the mask tiles.
+    let mut clamped = document.layers.clone();
+    let paint = &mut clamped.layers[0].mask.as_mut().unwrap().items[0].derived[0];
+    let MaterialNodeParams::PaintMask { boundary, .. } = &mut paint.params else {
+        unreachable!()
+    };
+    *boundary = Boundary::Clamp;
+    assert!(compile(&document.base, &clamped).is_err());
+}

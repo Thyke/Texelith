@@ -1,7 +1,9 @@
 use super::*;
 use crate::inspectors::{PaintPhase, PaintTool, PickRequest, source_uv};
 use crate::workspace::{labels, layers};
-use texelith_core::{Brush, BrushSample, MaterialNodeParams, PaintValues, StrokeId, WorkspaceMode};
+use texelith_core::{
+    Brush, BrushSample, LayerId, MaterialNodeParams, PaintValues, StrokeId, WorkspaceMode,
+};
 impl Controls {
     pub fn set_brush_enabled(&mut self, enabled: bool) {
         self.set_paint_tool(enabled.then_some(PaintTool::Brush));
@@ -21,22 +23,31 @@ impl Controls {
         place && self.paint_tool_hint(tool).is_none()
     }
 
-    /// Whether the selected layer is one the paint and decal tools act on.
+    /// Whether the selected layer is one the paint and decal tools act on, or
+    /// its open mask row is a Paint component.
     pub(crate) fn mix_tools_available(&self) -> bool {
         let Some(node) = self.session.view_state().selected_layer else {
             return false;
         };
-        self.session.snapshot().is_some_and(|s| {
-            layers::layer(&s.graph, node).is_some() || layers::decal(&s.graph, node).is_some()
-        })
+        self.mask_paint_target().is_some()
+            || self.session.snapshot().is_some_and(|s| {
+                layers::layer(&s.graph, node).is_some() || layers::decal(&s.graph, node).is_some()
+            })
     }
 
     pub(crate) fn paint_tool_hint(&self, tool: PaintTool) -> Option<&'static str> {
+        let selected = self.session.view_state().selected_layer.is_some();
+        let decal = selected && self.selected_decal();
+        if self.mask_paint_target().is_some() {
+            return match tool {
+                PaintTool::Brush | PaintTool::Eraser => None,
+                PaintTool::Clone => Some("mask-paint-brush-only"),
+                PaintTool::Transform => (!decal).then_some("transform-needs-decal"),
+            };
+        }
         if self.selected_material_layer() {
             return Some("material-layer-tools-disabled");
         }
-        let selected = self.session.view_state().selected_layer.is_some();
-        let decal = selected && self.selected_decal();
         match tool {
             PaintTool::Transform => (!decal).then_some("transform-needs-decal"),
             _ if decal => Some("paint-tools-need-paint-layer"),
@@ -208,7 +219,28 @@ impl Controls {
                 } else {
                     None
                 };
-                let request = if let Some(node) = selected {
+                let request = if let Some((node, item)) = self.mask_paint_target() {
+                    let existing = self
+                        .session
+                        .layer_document()
+                        .and_then(|document| document.layers.layer(LayerId(node.0)))
+                        .and_then(|layer| layer.mask.as_ref())
+                        .and_then(|stack| stack.paint_node(item))
+                        .and_then(|(paint, _)| match &paint.params {
+                            MaterialNodeParams::PaintMask { strokes, .. } => {
+                                strokes.iter().map(|s| s.id.0).max()
+                            }
+                            _ => None,
+                        });
+                    CommandRequest::BeginMaskStroke {
+                        node,
+                        item,
+                        stroke_id: self.next_stroke_id(existing),
+                        brush,
+                        erase: tool == PaintTool::Eraser,
+                        sample,
+                    }
+                } else if let Some(node) = selected {
                     let Some(layer) = crate::workspace::layers::layer(&snapshot.graph, node) else {
                         return;
                     };

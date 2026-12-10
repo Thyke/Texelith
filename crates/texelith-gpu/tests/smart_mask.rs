@@ -608,3 +608,197 @@ fn height_mask_cuts_decal_in_full_proxy_and_export() {
         f.worker.join().unwrap();
     });
 }
+
+fn paint_item(white: bool, op: MaskOp) -> MaskItemKind {
+    MaskItemKind::Component {
+        source: MaskComponent::Paint { white },
+        op,
+        opacity: 1.0,
+    }
+}
+
+/// One hard round dab on a mask's Paint component.
+fn dab(session: &mut Session, node: NodeId, item: u64, id: u64, erase: bool, uv: [f32; 2]) {
+    session
+        .dispatch(CommandRequest::BeginMaskStroke {
+            node,
+            item,
+            stroke_id: StrokeId(id),
+            brush: Brush {
+                radius: DAB,
+                hardness: 1.0,
+                opacity: 1.0,
+                mode: MaskMode::Replace,
+            },
+            erase,
+            sample: BrushSample { uv, pressure: 1.0 },
+        })
+        .unwrap();
+    session
+        .dispatch(CommandRequest::CommitStroke {
+            stroke_id: StrokeId(id),
+        })
+        .unwrap();
+}
+
+const DAB: f32 = 0.05;
+
+/// Inside (true) or outside (false) the dabs on the repeating tile, `None`
+/// on the antialiased rim.
+fn under_dabs(uv: [f64; 2], dabs: &[[f32; 2]]) -> Option<bool> {
+    let distance = dabs
+        .iter()
+        .map(|dab| {
+            let d = |i: usize| {
+                let d = (uv[i] - f64::from(dab[i])).abs();
+                d.min(1.0 - d)
+            };
+            d(0).hypot(d(1))
+        })
+        .fold(f64::MAX, f64::min);
+    let radius = f64::from(DAB);
+    if distance < radius * 0.9 {
+        Some(true)
+    } else if distance > radius * 1.1 {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn mask_output(session: &Session, node: NodeId) -> OutputRef {
+    session
+        .snapshot()
+        .unwrap()
+        .graph
+        .material_node(node)
+        .unwrap()
+        .inputs
+        .iter()
+        .find(|edge| edge.port == InputPort::Mask)
+        .unwrap()
+        .source
+}
+
+#[test]
+fn paint_component_reveals_hides_wraps_and_matches_proxy() {
+    use MaskItemEdit as E;
+    with_gpu(|gpu| {
+        let f = height_field(gpu, 2048, 256, |_| 0.5);
+        let (mut s, node) = layer(&f, false, 255);
+        item(
+            &mut s,
+            node,
+            E::Add {
+                id: 1,
+                index: 0,
+                kind: paint_item(false, MaskOp::Normal),
+            },
+        );
+        let output = mask_output(&s, node);
+        assert!(read_mask(gpu, &f, &s, output, 1).iter().all(|v| *v == 0.0));
+        // A dab in the middle and one across the left edge, which repeats on
+        // the right edge of the tile.
+        let dabs = [[0.5, 0.5], [0.01, 0.5]];
+        for (i, uv) in dabs.into_iter().enumerate() {
+            dab(&mut s, node, 1, i as u64 + 1, false, uv);
+        }
+        let graph = s.snapshot().unwrap().graph;
+        let check = |values: &[[f64; 4]], width: usize, height: usize, white: bool| {
+            let mut inside = 0;
+            for (i, value) in values.iter().enumerate() {
+                let uv = [
+                    ((i % width) as f64 + 0.5) / width as f64,
+                    ((i / width) as f64 + 0.5) / height as f64,
+                ];
+                if let Some(painted) = under_dabs(uv, &dabs) {
+                    inside += usize::from(painted);
+                    let revealed = painted != white;
+                    near(value[0], if revealed { 1.0 } else { 0.0 }, 1e-6);
+                }
+            }
+            assert!(inside > 0);
+        };
+        for (id, quality, width) in [(2, Quality::Full, 2048), (3, Quality::Proxy, 1024)] {
+            let mut request = f.request(&graph, &[], id, quality);
+            request.outputs.insert(MapKind::Mask, output);
+            let material = f.evaluate(request);
+            assert_eq!(material.extent.width as usize, width);
+            let values = read(gpu, &material, MapKind::Mask);
+            check(&values, width, width / 8, false);
+            // The right edge of the middle row is under the wrapped dab.
+            let row = width / 16 * width;
+            near(values[row + width - 1][0], 1.0, 1e-6);
+            near(values[row + width / 4][0], 0.0, 1e-6);
+        }
+
+        // White starts revealed: the same strokes now hide.
+        item(
+            &mut s,
+            node,
+            E::Set {
+                id: 1,
+                kind: paint_item(true, MaskOp::Normal),
+                gesture: None,
+            },
+        );
+        let values: Vec<_> = read_mask(gpu, &f, &s, output, 4)
+            .into_iter()
+            .map(|v| [v; 4])
+            .collect();
+        check(&values, 2048, 256, true);
+        item(&mut s, node, E::ClearPaint { id: 1 });
+        assert!(read_mask(gpu, &f, &s, output, 5).iter().all(|v| *v == 1.0));
+        // The eraser on a white component hides under the brush.
+        dab(&mut s, node, 1, 3, true, [0.5, 0.5]);
+        let values = read_mask(gpu, &f, &s, output, 6);
+        near(values[128 * 2048 + 1024], 0.0, 1e-6);
+        near(values[128 * 2048 + 1536], 1.0, 1e-6);
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn painted_subtract_removes_a_cavity_mask_locally() {
+    with_gpu(|gpu| {
+        let f = height_field(gpu, 128, 64, |x| {
+            let distance = ((x - 0.5).abs() * 12.0).min(1.0);
+            0.1 + 0.8 * distance * distance
+        });
+        let (mut s, node) = layer(&f, true, 255);
+        let mask = attach_mask(&mut s, node, MaskSource::Cavities);
+        set(&mut s, mask.node, MaskDetail, Float(1.0));
+        let groove = |row: usize| row * 128 + 64;
+        let before = read_mask(gpu, &f, &s, mask, 1);
+        assert!(before[groove(16)] > 0.99 && before[groove(48)] > 0.99);
+        let index = s
+            .layer_document()
+            .unwrap()
+            .layers
+            .layer(LayerId(node.0))
+            .unwrap()
+            .mask
+            .as_ref()
+            .unwrap()
+            .items
+            .len();
+        item(
+            &mut s,
+            node,
+            MaskItemEdit::Add {
+                id: 9,
+                index,
+                kind: paint_item(false, MaskOp::Subtract),
+            },
+        );
+        // An empty black component subtracts nothing.
+        for (a, b) in read_mask(gpu, &f, &s, mask, 2).into_iter().zip(&before) {
+            near(a, *b, 1e-6);
+        }
+        dab(&mut s, node, 9, 1, false, [0.5, 0.25]);
+        let after = read_mask(gpu, &f, &s, mask, 3);
+        assert_eq!(after[groove(16)], 0.0);
+        near(after[groove(48)], before[groove(48)], 1e-6);
+        f.worker.join().unwrap();
+    });
+}

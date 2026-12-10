@@ -317,6 +317,18 @@ impl Controls {
             let response = theme::slider(ui, egui::Slider::new(value, 0.0..=1.0).fixed_decimals(2));
             self.workspace.layout.brush_sliders[index + 1] = Some(response.rect);
         }
+        if self.mask_paint_target().is_some() {
+            // A mask takes no channels: the brush reveals, the eraser hides.
+            theme::separator(ui);
+            let hint = ui.weak(text("mask-paint-tool-hint"));
+            #[cfg(test)]
+            {
+                self.workspace.layout.mask_paint_hint = Some(hint.rect);
+            }
+            #[cfg(not(test))]
+            let _ = hint;
+            return;
+        }
         if tool != PaintTool::Brush {
             return;
         }

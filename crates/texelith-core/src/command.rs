@@ -65,6 +65,8 @@ pub enum CommandId {
     CancelGesture,
     #[serde(rename = "mask.begin_stroke")]
     BeginStroke,
+    #[serde(rename = "mask.begin_paint_stroke")]
+    BeginMaskStroke,
     #[serde(rename = "mask.append_stroke")]
     AppendStroke,
     #[serde(rename = "mask.commit_stroke")]
@@ -155,6 +157,7 @@ impl CommandId {
             Self::CommitGesture => "edit.commit_gesture",
             Self::CancelGesture => "edit.cancel_gesture",
             Self::BeginStroke => "mask.begin_stroke",
+            Self::BeginMaskStroke => "mask.begin_paint_stroke",
             Self::AppendStroke => "mask.append_stroke",
             Self::CommitStroke => "mask.commit_stroke",
             Self::CancelStroke => "mask.cancel_stroke",
@@ -234,6 +237,10 @@ pub enum MaskItemEdit {
     BeginGesture {
         id: u64,
         gesture: GestureId,
+    },
+    /// Remove every stroke of a Paint component, as one step.
+    ClearPaint {
+        id: u64,
     },
 }
 
@@ -393,6 +400,20 @@ pub enum CommandRequest {
         brush: Brush,
         sample: BrushSample,
     },
+    /// Paint a layer mask's Paint component. Paint reveals and `erase` hides;
+    /// the stored brush mode follows from that and the component's start, so
+    /// `brush.mode` is ignored. Append, commit and cancel are the mask stroke
+    /// commands below.
+    #[serde(rename = "mask.begin_paint_stroke")]
+    BeginMaskStroke {
+        node: NodeId,
+        item: u64,
+        stroke_id: StrokeId,
+        brush: Brush,
+        #[serde(default)]
+        erase: bool,
+        sample: BrushSample,
+    },
     #[serde(rename = "mask.append_stroke")]
     AppendStroke {
         stroke_id: StrokeId,
@@ -489,6 +510,7 @@ impl CommandRequest {
             Self::CommitGesture { .. } => CommandId::CommitGesture,
             Self::CancelGesture { .. } => CommandId::CancelGesture,
             Self::BeginStroke { .. } => CommandId::BeginStroke,
+            Self::BeginMaskStroke { .. } => CommandId::BeginMaskStroke,
             Self::AppendStroke { .. } => CommandId::AppendStroke,
             Self::CommitStroke { .. } => CommandId::CommitStroke,
             Self::CancelStroke { .. } => CommandId::CancelStroke,
@@ -545,6 +567,7 @@ pub enum PayloadSchema {
     BeginGesture,
     Gesture,
     BeginStroke,
+    BeginMaskStroke,
     AppendStroke,
     Stroke,
     Empty,
@@ -577,6 +600,7 @@ pub enum AvailabilityRequirement {
     NoActiveGesture,
     ActiveGesture,
     PaintMask,
+    PaintMaskItem,
     Layer,
     DecalLayer,
     StackHeight,
@@ -795,6 +819,13 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             label: "Begin UV brush stroke",
             payload: P::BeginStroke,
             availability: A::PaintMask,
+            undo_policy: U::Gesture,
+        },
+        CommandDescriptor {
+            id: C::BeginMaskStroke,
+            label: "Begin layer mask paint stroke",
+            payload: P::BeginMaskStroke,
+            availability: A::PaintMaskItem,
             undo_policy: U::Gesture,
         },
         CommandDescriptor {

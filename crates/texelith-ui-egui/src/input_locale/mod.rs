@@ -25,6 +25,11 @@ pub enum InputAction {
     ToggleInterface,
     /// Show or hide the Mix library (L); other workspaces have none.
     ToggleLibrary,
+    /// Add a paint component to the selected layer's mask in Mix: white (N)
+    /// starts revealed, black (Alt+N) starts hidden.
+    AddPaintMask {
+        white: bool,
+    },
 }
 
 pub fn shortcut(
@@ -44,10 +49,12 @@ pub(crate) fn shortcut_with_physical_key(
     palette: bool,
 ) -> Option<InputAction> {
     use egui::Key;
-    if modifiers.alt {
-        return None;
-    }
     let command = modifiers.command || modifiers.ctrl || modifiers.mac_cmd;
+    if modifiers.alt {
+        // AltGr reports Ctrl+Alt on Windows; it types characters, not shortcuts.
+        let plain = !command && !modifiers.shift && !editing && !palette;
+        return (plain && key == Key::N).then_some(InputAction::AddPaintMask { white: false });
+    }
     if command {
         return match key {
             Key::K if !modifiers.shift => Some(InputAction::Palette),
@@ -86,6 +93,7 @@ pub(crate) fn shortcut_with_physical_key(
         Key::V => return Some(InputAction::SelectPaintTool(PaintTool::Transform)),
         Key::Tab => return Some(InputAction::ToggleInterface),
         Key::L => return Some(InputAction::ToggleLibrary),
+        Key::N => return Some(InputAction::AddPaintMask { white: true }),
         _ => {}
     }
     [

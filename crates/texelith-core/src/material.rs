@@ -388,7 +388,7 @@ impl MaskKernel {
             {
                 Err(invalid("invalid mask noise scale or octaves"))
             }
-            Self::Generate(C::Paint | C::TextureMap) => Err(invalid("unsupported mask source")),
+            Self::Generate(C::TextureMap) => Err(invalid("unsupported mask source")),
             Self::Combine { opacity, .. } => range(opacity, 0.0, 1.0),
             Self::Modify(M::Levels { low, high }) => {
                 range(low, 0.0, 1.0)?;
@@ -930,6 +930,7 @@ impl MaterialNode {
                                 },
                             )),
                             C::AmbientOcclusion { .. } => Some((InputPort::Mask, OutputPort::Ao)),
+                            C::Paint { .. } => Some((InputPort::Mask, OutputPort::Mask)),
                             _ => None,
                         };
                         match input {

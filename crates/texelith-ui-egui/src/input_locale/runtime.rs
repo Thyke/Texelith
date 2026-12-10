@@ -55,6 +55,16 @@ impl Controls {
                 has_document,
             ),
             ("command-toggle-library", InputAction::ToggleLibrary, in_mix),
+            (
+                "command-mask-add-paint-white",
+                InputAction::AddPaintMask { white: true },
+                self.paint_mask_layer().is_some(),
+            ),
+            (
+                "command-mask-add-paint-black",
+                InputAction::AddPaintMask { white: false },
+                self.paint_mask_layer().is_some(),
+            ),
         ] {
             let label = text(key);
             if label.to_lowercase().contains(&self.search.to_lowercase())
@@ -84,6 +94,7 @@ impl Controls {
                 self.adjust_brush(increase, hardness);
             }
             InputAction::ToggleLibrary => self.toggle_library(),
+            InputAction::AddPaintMask { white } => self.add_paint_mask(white),
             InputAction::ToggleInterface => {
                 self.workspace.interface_hidden = !self.workspace.interface_hidden;
             }
@@ -274,6 +285,7 @@ impl Controls {
                             | InputAction::AdjustBrush { .. }
                             | InputAction::ToggleInterface
                             | InputAction::ToggleLibrary
+                            | InputAction::AddPaintMask { .. }
                     )
                 {
                     continue;

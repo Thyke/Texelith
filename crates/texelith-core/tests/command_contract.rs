@@ -270,6 +270,26 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             PayloadSchema::BeginStroke,
         ),
         (
+            CommandRequest::BeginMaskStroke {
+                node: NodeId(2),
+                item: 3,
+                stroke_id: StrokeId(7),
+                brush: Brush {
+                    radius: 0.2,
+                    hardness: 0.5,
+                    opacity: 1.0,
+                    mode: MaskMode::Add,
+                },
+                erase: true,
+                sample: BrushSample {
+                    uv: [0.4, 0.5],
+                    pressure: 1.0,
+                },
+            },
+            "mask.begin_paint_stroke",
+            PayloadSchema::BeginMaskStroke,
+        ),
+        (
             CommandRequest::AppendStroke {
                 stroke_id: StrokeId(6),
                 samples: vec![BrushSample {

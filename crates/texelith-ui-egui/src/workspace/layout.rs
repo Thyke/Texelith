@@ -99,6 +99,9 @@ pub struct Layout {
     pub(crate) blend_eye: Option<egui::Rect>,
     #[cfg(test)]
     pub(crate) mask_view: Option<egui::Rect>,
+    /// The tool bar's note that the brush paints a mask.
+    #[cfg(test)]
+    pub(crate) mask_paint_hint: Option<egui::Rect>,
     #[cfg(test)]
     pub(crate) layer_rows: BTreeMap<Option<texelith_core::NodeId>, egui::Rect>,
     #[cfg(test)]
@@ -154,6 +157,12 @@ pub(crate) struct Workspace {
     pub mix_mask_view: Option<texelith_core::NodeId>,
     /// The one mask item whose parameters are open in the mask stack.
     pub mix_mask_item: Option<u64>,
+    /// The Paint mask item the brush currently targets (layer, item), as of
+    /// the last `sync_mask_paint`.
+    pub mask_paint: Option<(texelith_core::NodeId, u64)>,
+    /// Whether painting that item opened the viewport's mask view, so leaving
+    /// it restores the map.
+    pub mask_paint_view: bool,
     pub thumbnails: BTreeMap<MapKind, Thumbnail>,
     /// Albedo and height at library-thumbnail size, for the image written
     /// next to a saved project.

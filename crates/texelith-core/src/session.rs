@@ -490,8 +490,9 @@ impl Session {
                     .any(|node| node.params.kind() != NodeKind::Source)
             }),
             CommandId::BeginGesture => self.document.is_some() && self.gesture.is_none() && self.stroke.is_none(),
+            // Adding an item to a layer without a mask creates the mask.
             CommandId::EditMaskItem => self.stroke.is_none() && self.gesture.as_ref().is_none_or(|g| matches!(g.item, Some((Some(_), _)))) &&
-                self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l| l.mask.is_some())),
+                self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l| l.supports_mask())),
             CommandId::AddMask | CommandId::RemoveMask | CommandId::SetMaskSource => self.gesture.is_none() && self.stroke.is_none()
                 && self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l|
                     l.supports_mask() && (l.mask.is_none() == (id == CommandId::AddMask)))),
@@ -516,6 +517,9 @@ impl Session {
                 self.gesture.is_none() && self.stroke.is_none() && self.document.as_ref()
                     .is_some_and(|d| d.graph.material_nodes().iter().any(|n| matches!(n.params, MaterialNodeParams::PaintLayer { .. }))),
             CommandId::BeginStroke => self.gesture.is_none() && self.stroke.is_none() && self.document.as_ref().is_some_and(|snapshot| snapshot.graph.material_nodes().iter().any(|node| matches!(&node.params, MaterialNodeParams::PaintMask { stroke_digest, strokes, .. } if !strokes.is_empty() || *stroke_digest == [0; 32]))),
+            CommandId::BeginMaskStroke => self.gesture.is_none() && self.stroke.is_none()
+                && self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l| l.mask.as_ref()
+                    .is_some_and(|s| s.items.iter().any(|i| s.paint_node(i.id).is_some())))),
             CommandId::AppendStroke | CommandId::CommitStroke | CommandId::CancelStroke => self.stroke.is_some(),
             CommandId::Undo => changed || !self.undo.is_empty(),
             CommandId::Redo => !changed && !self.redo.is_empty(),
@@ -866,6 +870,30 @@ impl Session {
                 brush,
                 sample,
             } => self.begin_stroke(node, stroke_id, brush, sample, None)?,
+            CommandRequest::BeginMaskStroke {
+                node,
+                item,
+                stroke_id,
+                brush,
+                erase,
+                sample,
+            } => {
+                let (paint, white) = self
+                    .material
+                    .as_ref()
+                    .and_then(|m| m.layers.layer(LayerId(node.0)))
+                    .and_then(|layer| layer.mask.as_ref())
+                    .and_then(|stack| stack.paint_node(item))
+                    .map(|(paint, white)| (paint.id, white))
+                    .ok_or(CoreError::InvalidMaterial("not a paint mask item"))?;
+                // The raster holds the distance from the component's start.
+                let mode = if erase == white {
+                    crate::MaskMode::Add
+                } else {
+                    crate::MaskMode::Subtract
+                };
+                self.begin_stroke(paint, stroke_id, Brush { mode, ..brush }, sample, None)?
+            }
             CommandRequest::AppendStroke { stroke_id, samples } => {
                 self.append_stroke(stroke_id, &samples)?
             }
@@ -2024,18 +2052,39 @@ impl Session {
             .ok_or(CommandError::StaleStroke(id))
     }
 
+    /// The layer index and parameters of a mask Paint component's stroke node.
+    fn mask_paint(&self, node: NodeId) -> Option<(usize, &MaterialNodeParams)> {
+        let layers = &self.material.as_ref()?.layers.layers;
+        layers.iter().enumerate().find_map(|(index, layer)| {
+            let stack = layer.mask.as_ref()?;
+            stack
+                .items
+                .iter()
+                .filter_map(|item| stack.paint_node(item.id))
+                .find(|(paint, _)| paint.id == node)
+                .map(|(paint, _)| (index, &paint.params))
+        })
+    }
+
+    /// A stroke target's parameters. A mask paint node is read from the
+    /// document: it is not compiled while its item is disabled.
+    fn stroke_params(&self, node: NodeId) -> Result<&MaterialNodeParams, CommandError> {
+        if let Some((_, params)) = self.mask_paint(node) {
+            return Ok(params);
+        }
+        Ok(&self
+            .require_document()?
+            .graph
+            .material_node(node)
+            .ok_or(CoreError::MissingNode(node))?
+            .params)
+    }
+
     fn stroke_diff(&self, gesture: &StrokeGesture) -> HistoryDiff {
         let node = gesture.node;
         let index = gesture.index;
         let before_digest = gesture.before_digest;
-        match &self
-            .require_document()
-            .expect("active document")
-            .graph
-            .material_node(node)
-            .expect("active stroke node")
-            .params
-        {
+        match self.stroke_params(node).expect("active stroke node") {
             MaterialNodeParams::PaintLayer {
                 strokes,
                 stroke_digest,
@@ -2081,10 +2130,7 @@ impl Session {
             return Err(CommandError::GestureAlreadyActive);
         }
         let graph = &self.require_document()?.graph;
-        let target = graph
-            .material_node(node)
-            .ok_or(CoreError::MissingNode(node))?;
-        let (index, before_digest, duplicate, limit) = match (&target.params, paint) {
+        let (index, before_digest, duplicate, limit) = match (self.stroke_params(node)?, paint) {
             (
                 MaterialNodeParams::PaintLayer {
                     strokes,
@@ -2099,7 +2145,9 @@ impl Session {
             ) => {
                 values.validate_for_stroke(erase, clone)?;
                 for port in crate::layers::CHANNELS {
-                    let clone_channel = target.has_output(port);
+                    let clone_channel = graph
+                        .material_node(node)
+                        .is_some_and(|target| target.has_output(port));
                     let affects_port = if erase {
                         strokes.iter().any(|s| {
                             (clone_channel && s.clone.is_some()) || s.paint.channel(port).is_some()
@@ -2334,11 +2382,8 @@ impl Session {
         expected_digest: Option<[u8; 32]>,
     ) -> Result<bool, CommandError> {
         let graph = &self.require_document()?.graph;
-        let mut params = graph
-            .material_node(node)
-            .ok_or(CoreError::MissingNode(node))?
-            .params
-            .clone();
+        let mut params = self.stroke_params(node)?.clone();
+        let mask_owner = self.mask_paint(node).map(|(index, _)| index);
         let (digest, limit) = match (&mut params, paint) {
             (
                 MaterialNodeParams::PaintLayer {
@@ -2384,21 +2429,43 @@ impl Session {
         if expected_digest.is_some_and(|expected| expected != digest) {
             return Err(CoreError::InvalidMaterial("stroke history digest mismatch").into());
         }
-        let points = graph
-            .material_nodes()
-            .iter()
-            .map(
-                |n| match (if n.id == node { &params } else { &n.params }, paint) {
-                    (MaterialNodeParams::PaintLayer { strokes, .. }, Some(_)) => {
-                        strokes.iter().map(|s| s.stroke.points.len()).sum::<usize>()
-                    }
-                    (MaterialNodeParams::PaintMask { strokes, .. }, None) => {
-                        strokes.iter().map(|s| s.points.len()).sum::<usize>()
-                    }
-                    _ => 0,
-                },
-            )
-            .sum::<usize>();
+        let material = self.material.as_ref().expect("material stroke target");
+        let count = |n: NodeId, p: &MaterialNodeParams| match (
+            if n == node { &params } else { p },
+            paint,
+        ) {
+            (MaterialNodeParams::PaintLayer { strokes, .. }, Some(_)) => {
+                strokes.iter().map(|s| s.stroke.points.len()).sum::<usize>()
+            }
+            (MaterialNodeParams::PaintMask { strokes, .. }, None) => {
+                strokes.iter().map(|s| s.points.len()).sum::<usize>()
+            }
+            _ => 0,
+        };
+        // Brush masks share one budget, including the paint nodes of disabled
+        // mask items, which the graph does not hold.
+        let points = if paint.is_some() {
+            graph
+                .material_nodes()
+                .iter()
+                .map(|n| count(n.id, &n.params))
+                .sum::<usize>()
+        } else {
+            let masks = material
+                .layers
+                .layers
+                .iter()
+                .flat_map(|l| &l.mask)
+                .flat_map(|s| &s.items)
+                .flat_map(|i| &i.derived);
+            material
+                .base
+                .graph
+                .iter()
+                .map(|n| count(n.id, &n.params))
+                .chain(masks.map(|n| count(n.id, &n.params)))
+                .sum::<usize>()
+        };
         if points > limit {
             return Err(CoreError::InvalidMaterial(
                 "graph brush point limit exceeded; finish and restart",
@@ -2409,7 +2476,41 @@ impl Session {
         let material = self.material.as_mut().expect("material stroke target");
         crate::document::write(material, node, params.clone())?;
         let document = self.document.as_mut().expect("validated stroke target");
-        document.graph.set_material_params(node, params)?;
+        if let Some(index) = mask_owner {
+            // The same graph a recompile gives: the paint node compiles
+            // verbatim (when its item is evaluated) and the mask's output stage
+            // records the whole stack.
+            let stack = material.layers.layers[index]
+                .mask
+                .as_ref()
+                .expect("mask paint owner");
+            if document.graph.material_node(node).is_some() {
+                document.graph.set_material_params(node, params)?;
+            }
+            let output = stack.output.id;
+            let mut tail = document
+                .graph
+                .material_node(output)
+                .ok_or(CoreError::MissingNode(output))?
+                .params
+                .clone();
+            match &mut tail {
+                MaterialNodeParams::MaskStage {
+                    document: Some(recorded),
+                    ..
+                }
+                | MaterialNodeParams::SmartMask {
+                    document: Some(recorded),
+                    ..
+                } => {
+                    **recorded = stack.clone();
+                    document.graph.set_material_params(output, tail)?;
+                }
+                _ => document.graph = Graph::try_from(material.compile()?)?,
+            }
+        } else {
+            document.graph.set_material_params(node, params)?;
+        }
         document.generation = generation;
         Ok(true)
     }

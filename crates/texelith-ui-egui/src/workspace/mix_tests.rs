@@ -717,6 +717,214 @@ fn paint_mode_points_decal_masks_to_mix_but_keeps_the_decal_transform() {
     assert!(studio.layout().mask_button.is_some());
 }
 
+fn paint_strokes(studio: &Studio, node: NodeId, item: u64) -> Vec<texelith_core::BrushStroke> {
+    let document = studio.controls.session.layer_document().unwrap();
+    let layer = document.layers.layer(LayerId(node.0)).unwrap();
+    let (paint, _) = layer.mask.as_ref().unwrap().paint_node(item).unwrap();
+    match &paint.params {
+        texelith_core::MaterialNodeParams::PaintMask { strokes, .. } => strokes.clone(),
+        _ => unreachable!("paint node"),
+    }
+}
+
+fn viewport_output(studio: &Studio) -> texelith_core::OutputRef {
+    studio
+        .controls
+        .session
+        .snapshot()
+        .unwrap()
+        .graph
+        .selected_output_ref()
+}
+
+fn shows_mask(studio: &Studio, node: NodeId) -> bool {
+    let graph = studio.controls.session.snapshot().unwrap().graph;
+    layers::layer_mask(&graph, node) == Some(graph.selected_output_ref())
+}
+
+#[test]
+fn n_and_alt_n_add_paint_components_and_pick_the_brush() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    // The base has no mask to paint.
+    studio.key(Key::N, Modifiers::NONE);
+    assert_eq!(
+        studio.controls.message,
+        labels::text("mask-paint-needs-layer")
+    );
+    let node = add_solid(&mut studio);
+    let before = viewport_output(&studio);
+    let history = undo_entries(&studio);
+
+    // N creates the mask with a white paint item, in one step, and opens it.
+    studio.key(Key::N, Modifiers::NONE);
+    studio.settle();
+    assert!(
+        studio.controls.message.is_empty(),
+        "{}",
+        studio.controls.message
+    );
+    let items = mask_items(&studio, node);
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        items[0].kind,
+        MaskItemKind::Component {
+            source: MaskComponent::Paint { white: true },
+            op: MaskOp::Normal,
+            opacity: 1.,
+        }
+    );
+    assert_eq!(undo_entries(&studio), history + 1);
+    assert_eq!(studio.controls.workspace.mix_mask_view, Some(node));
+    assert_eq!(studio.controls.workspace.mix_mask_item, Some(items[0].id));
+    assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
+    assert!(studio.layout().tool_rail.is_some());
+    assert!(studio.layout().mask_paint_hint.is_some());
+    assert!(shows_mask(&studio, node));
+
+    // Alt+N adds a black one below it, which adds what is painted.
+    studio.key(Key::N, Modifiers::ALT);
+    studio.settle();
+    let items = mask_items(&studio, node);
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        items[1].kind,
+        MaskItemKind::Component {
+            source: MaskComponent::Paint { white: false },
+            op: MaskOp::Add,
+            opacity: 1.,
+        }
+    );
+    assert_eq!(undo_entries(&studio), history + 2);
+    assert_eq!(studio.controls.workspace.mix_mask_item, Some(items[1].id));
+    assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
+
+    // Undoing both removes the mask; the brush is put down and the map returns.
+    studio.controls.action(UiAction::UndoShortcut);
+    studio.controls.action(UiAction::UndoShortcut);
+    studio.settle();
+    assert!(mask_items(&studio, node).is_empty());
+    assert_eq!(studio.controls.active_paint_tool(), None);
+    assert_eq!(viewport_output(&studio), before);
+}
+
+#[test]
+fn a_paint_row_targets_the_brush_and_mask_view_and_leaving_it_restores_both() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let node = masked_solid(&mut studio);
+    let before = viewport_output(&studio);
+    assert!(!shows_mask(&studio, node));
+    open_mask_menu(&mut studio, true, "mask-paint-white");
+    let item = mask_items(&studio, node).last().unwrap().clone();
+    // Later in the stack white multiplies, so it changes nothing until erased.
+    assert!(matches!(
+        item.kind,
+        MaskItemKind::Component {
+            source: MaskComponent::Paint { white: true },
+            op: MaskOp::Multiply,
+            ..
+        }
+    ));
+    // The new row opens, so the brush is ready on the mask.
+    assert_eq!(studio.controls.workspace.mix_mask_item, Some(item.id));
+    assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
+    assert!(studio.layout().tool_rail.is_some());
+    assert!(shows_mask(&studio, node));
+    assert!(mask_row(&studio, item.id).clear.is_some());
+
+    // Closing the row puts the brush down and shows the map again.
+    studio.click(mask_row(&studio, item.id).name.center());
+    studio.settle();
+    assert_eq!(studio.controls.workspace.mix_mask_item, None);
+    assert_eq!(studio.controls.active_paint_tool(), None);
+    assert!(studio.layout().tool_rail.is_none());
+    assert_eq!(viewport_output(&studio), before);
+
+    // Other rows bring no tools.
+    let other = mask_items(&studio, node)[0].id;
+    studio.click(mask_row(&studio, other).name.center());
+    studio.settle();
+    assert_eq!(studio.controls.workspace.mix_mask_item, Some(other));
+    assert!(studio.layout().tool_rail.is_none());
+
+    // Reopening the paint row picks the brush again; E takes the eraser,
+    // and cloning has nothing to sample on a mask.
+    studio.click(mask_row(&studio, item.id).name.center());
+    studio.settle();
+    assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
+    assert!(shows_mask(&studio, node));
+    studio.key(Key::E, Modifiers::NONE);
+    assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Eraser));
+    assert!(!studio.controls.paint_tool_enabled(PaintTool::Clone));
+
+    // Leaving Mix leaves the mask view too.
+    studio.click(
+        studio
+            .layout()
+            .workspace_tab(WorkspaceMode::Generate)
+            .unwrap()
+            .center(),
+    );
+    studio.settle();
+    assert_eq!(studio.controls.workspace.mask_paint, None);
+    assert_eq!(viewport_output(&studio), before);
+}
+
+#[test]
+fn painting_a_mask_row_dispatches_mask_strokes_and_clear_is_one_undo_step() {
+    use crate::inspectors::PaintPhase;
+    use texelith_core::MaskMode;
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let node = add_solid(&mut studio);
+    studio.key(Key::N, Modifiers::NONE);
+    studio.settle();
+    let item = studio.controls.workspace.mix_mask_item.unwrap();
+    let history = undo_entries(&studio);
+
+    // The brush reveals: on a white item the stored raster (what is hidden)
+    // goes down. One stroke is one step.
+    studio.controls.paint_at([0.3, 0.5], PaintPhase::Begin);
+    assert!(
+        studio.controls.message.is_empty(),
+        "{}",
+        studio.controls.message
+    );
+    assert!(studio.controls.session.history().active_stroke.is_some());
+    studio.controls.paint_at([0.6, 0.5], PaintPhase::Append);
+    studio.controls.paint_at([0.6, 0.5], PaintPhase::End);
+    assert_eq!(undo_entries(&studio), history + 1);
+    let strokes = paint_strokes(&studio, node, item);
+    assert_eq!(strokes.len(), 1);
+    assert_eq!(strokes[0].brush.mode, MaskMode::Subtract);
+    assert!(strokes[0].points.len() > 2);
+
+    // The eraser hides.
+    studio.key(Key::E, Modifiers::NONE);
+    studio.controls.paint_at([0.5, 0.2], PaintPhase::Begin);
+    studio.controls.paint_at([0.5, 0.2], PaintPhase::End);
+    assert_eq!(undo_entries(&studio), history + 2);
+    assert_eq!(
+        paint_strokes(&studio, node, item)[1].brush.mode,
+        MaskMode::Add
+    );
+
+    // Escape cancels a stroke in progress.
+    studio.controls.paint_at([0.1, 0.1], PaintPhase::Begin);
+    studio.controls.paint_at([0.2, 0.1], PaintPhase::Append);
+    studio.controls.action(UiAction::Escape);
+    assert!(studio.controls.session.history().active_stroke.is_none());
+    assert_eq!(paint_strokes(&studio, node, item).len(), 2);
+    assert_eq!(undo_entries(&studio), history + 2);
+
+    // Clear removes every stroke in one step.
+    studio.settle();
+    studio.click(mask_row(&studio, item).clear.unwrap().center());
+    studio.settle();
+    assert!(paint_strokes(&studio, node, item).is_empty());
+    assert_eq!(undo_entries(&studio), history + 3);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(paint_strokes(&studio, node, item).len(), 2);
+}
+
 #[test]
 fn no_stray_map_label_sits_in_mixs_tool_bar() {
     let mut studio = mix_studio([1920., 1080.], 1.);

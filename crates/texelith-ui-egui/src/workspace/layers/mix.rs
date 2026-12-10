@@ -18,6 +18,8 @@ pub(crate) struct MaskRowRects {
     pub trash: egui::Rect,
     pub grip: egui::Rect,
     pub op: Option<egui::Rect>,
+    /// A Paint item's Clear button.
+    pub clear: Option<egui::Rect>,
 }
 
 const OPS: [(MaskOp, &str); 6] = [
@@ -66,6 +68,111 @@ impl Controls {
             self.mix_mask_panel(ui, &snapshot.graph);
         } else {
             self.mix_properties(ui, &snapshot.graph);
+        }
+        // A row opened or closed this frame retargets the brush right away.
+        self.sync_mask_paint();
+    }
+
+    /// The selected layer's open mask row, when it is a Paint component: the
+    /// brush and the eraser paint it.
+    pub(crate) fn mask_paint_target(&self) -> Option<(NodeId, u64)> {
+        let view = self.session.view_state();
+        let node = self.workspace.mix_mask_view?;
+        if view.workspace != texelith_core::WorkspaceMode::Mix || view.selected_layer != Some(node)
+        {
+            return None;
+        }
+        let item = self.workspace.mix_mask_item?;
+        let document = self.session.layer_document()?;
+        let stack = document.layers.layer(LayerId(node.0))?.mask.as_ref()?;
+        stack.paint_node(item).map(|_| (node, item))
+    }
+
+    /// Entering a Paint row picks the brush and shows the layer's mask in the
+    /// viewport; leaving it puts the tool down and restores the map.
+    pub(crate) fn sync_mask_paint(&mut self) {
+        let target = self.mask_paint_target();
+        let previous = self.workspace.mask_paint;
+        if target == previous {
+            return;
+        }
+        self.workspace.mask_paint = target;
+        let same_layer = matches!((previous, target), (Some((a, _)), Some((b, _))) if a == b);
+        if !same_layer && std::mem::take(&mut self.workspace.mask_paint_view) {
+            self.end_mask_view();
+        }
+        let Some((node, _)) = target else {
+            if matches!(
+                self.inspectors.paint_tool,
+                Some(PaintTool::Brush | PaintTool::Eraser)
+            ) {
+                self.set_paint_tool(None);
+            }
+            return;
+        };
+        if !same_layer
+            && let Some(snapshot) = self.session.snapshot()
+            && let Some(output) = layer_mask(&snapshot.graph, node)
+            && snapshot.graph.selected_output_ref() != output
+        {
+            self.select_mask_view(output);
+            self.workspace.mask_paint_view = self.message.is_empty();
+        }
+        if !matches!(
+            self.active_paint_tool(),
+            Some(PaintTool::Brush | PaintTool::Eraser)
+        ) {
+            self.set_paint_tool(Some(PaintTool::Brush));
+        }
+    }
+
+    /// The selected layer, in Mix, when it can carry a mask.
+    pub(crate) fn paint_mask_layer(&self) -> Option<NodeId> {
+        let view = self.session.view_state();
+        if view.workspace != texelith_core::WorkspaceMode::Mix {
+            return None;
+        }
+        let node = view.selected_layer?;
+        let layer = self
+            .session
+            .layer_document()?
+            .layers
+            .layer(LayerId(node.0))?;
+        (!matches!(layer.kind, LayerKind::Paint { .. })).then_some(node)
+    }
+
+    /// N and Alt+N: add a white or black Paint component to the selected
+    /// layer's mask (creating the mask), open it and pick the brush.
+    pub(crate) fn add_paint_mask(&mut self, white: bool) {
+        if self.session.view_state().workspace != texelith_core::WorkspaceMode::Mix {
+            return;
+        }
+        let Some(node) = self.paint_mask_layer() else {
+            self.message = label("mask-paint-needs-layer");
+            return;
+        };
+        let history = self.session.history();
+        if history.active_gesture.is_some() || history.active_stroke.is_some() {
+            return;
+        }
+        let items = self.mask_items(node);
+        let id = items.iter().map(|item| item.id).max().map_or(1, |m| m + 1);
+        let first = !items
+            .iter()
+            .any(|item| matches!(item.kind, MaskItemKind::Component { .. }));
+        self.mask_edit(
+            node,
+            MaskItemEdit::Add {
+                id,
+                index: items.len(),
+                kind: paint_component(white, first),
+            },
+        );
+        if self.message.is_empty() {
+            self.workspace.inspector_open = Some(true);
+            self.open_mask_view(node);
+            self.workspace.mix_mask_item = Some(id);
+            self.sync_mask_paint();
         }
     }
 
@@ -369,6 +476,7 @@ impl Controls {
         }
         let mut toggle = false;
         let mut delete = false;
+        let mut clear = false;
         let mut enable = None;
         let mut change = None;
         let row = frame.show(ui, |ui| {
@@ -442,6 +550,7 @@ impl Controls {
                 }
             });
             let mut op_rect = None;
+            let mut clear_rect = None;
             if let MaskItemKind::Component {
                 op,
                 opacity,
@@ -462,6 +571,20 @@ impl Controls {
                         });
                     }
                     ui.weak(format!("{:.0}%", opacity * 100.));
+                    if matches!(source, MaskComponent::Paint { .. }) {
+                        let painted = item.derived.iter().any(|node| {
+                            matches!(&node.params, MaterialNodeParams::PaintMask { strokes, .. }
+                                if !strokes.is_empty())
+                        });
+                        let response = ui
+                            .add_enabled(
+                                painted,
+                                egui::Button::new(label("mask-paint-clear")).small(),
+                            )
+                            .on_hover_text(label("mask-paint-clear-tip"));
+                        clear_rect = Some(response.rect);
+                        clear = response.clicked();
+                    }
                 });
             }
             if expanded {
@@ -477,9 +600,10 @@ impl Controls {
                 trash: trash.rect,
                 grip: grip.rect,
                 op: op_rect,
+                clear: clear_rect,
             });
             #[cfg(not(test))]
-            let _ = op_rect;
+            let _ = (op_rect, clear_rect);
             grip.dnd_set_drag_payload(MaskDrag {
                 node,
                 id: item.id,
@@ -515,6 +639,9 @@ impl Controls {
                 id: item.id,
                 kind,
             });
+        }
+        if clear {
+            self.mask_edit(node, MaskItemEdit::ClearPaint { id: item.id });
         }
         if delete {
             self.mask_edit(node, MaskItemEdit::Remove { id: item.id });
@@ -638,7 +765,10 @@ impl Controls {
                             edit_component(kind, |_| MaskComponent::Solid { value: v })
                         });
                     }
-                    MaskComponent::Paint | MaskComponent::TextureMap => {}
+                    MaskComponent::Paint { .. } => {
+                        ui.weak(label("mask-paint-hint"));
+                    }
+                    MaskComponent::TextureMap => {}
                 }
                 if !has_height
                     && matches!(
@@ -810,7 +940,26 @@ fn component_entries(first: bool) -> Vec<(String, MaskItemKind, bool)> {
     }
     let solid = component(MaskComponent::Solid { value: 0.5 });
     entries.push((item_name(solid), solid, false));
+    for white in [true, false] {
+        let paint = paint_component(white, first);
+        entries.push((item_name(paint), paint, false));
+    }
     entries
+}
+
+/// White starts revealed and black hidden. Later in the stack white multiplies
+/// (erasing removes) and black adds (painting reveals), so neither changes the
+/// mask until painted.
+fn paint_component(white: bool, first: bool) -> MaskItemKind {
+    MaskItemKind::Component {
+        source: MaskComponent::Paint { white },
+        op: match (first, white) {
+            (true, _) => MaskOp::Normal,
+            (false, true) => MaskOp::Multiply,
+            (false, false) => MaskOp::Add,
+        },
+        opacity: 1.0,
+    }
 }
 
 fn modifier_entries() -> Vec<(String, MaskItemKind, bool)> {
@@ -902,7 +1051,8 @@ fn item_name(kind: MaskItemKind) -> String {
                 labels::format("mask-item-noise", Some(&args))
             }
             MaskComponent::Solid { .. } => label("mask-item-solid"),
-            MaskComponent::Paint => label("mask-item-paint"),
+            MaskComponent::Paint { white: true } => label("mask-paint-white"),
+            MaskComponent::Paint { white: false } => label("mask-paint-black"),
             MaskComponent::TextureMap => label("mask-item-texture"),
         },
         MaskItemKind::Modifier(modifier) => label(match modifier {
@@ -972,7 +1122,15 @@ fn preview_value(kind: MaskItemKind, u: f32, v: f32) -> f32 {
             MaskComponent::Height => 0.15 + 0.7 * (u * 0.6 + v * 0.4),
             MaskComponent::Noise { kind, seed, .. } => noise_preview(kind, seed, u, v),
             MaskComponent::Solid { value } => value,
-            MaskComponent::Paint | MaskComponent::TextureMap => {
+            // A diagonal stroke across the starting value.
+            MaskComponent::Paint { white } => {
+                if ((u - v).abs() < 0.2) != white {
+                    0.9
+                } else {
+                    0.12
+                }
+            }
+            MaskComponent::TextureMap => {
                 if (((u * 3.) as u32 + (v * 3.) as u32) & 1) == 0 {
                     0.35
                 } else {
