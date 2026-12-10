@@ -1,6 +1,51 @@
 //! Mix mode's right column: layers with mask thumbnails, then the properties
-//! of the selection, or the mask view when a mask thumbnail was opened.
+//! of the selection, or the mask stack when a mask thumbnail was opened.
 use super::*;
+use std::ops::RangeInclusive;
+use texelith_core::{
+    CurvatureMode, MaskComponent, MaskItem, MaskItemEdit, MaskItemKind, MaskModifier, MaskOp,
+    NoiseKind,
+};
+
+/// Where a mask row put its controls, for tests that click them.
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) struct MaskRowRects {
+    pub id: u64,
+    pub row: egui::Rect,
+    pub eye: egui::Rect,
+    pub name: egui::Rect,
+    pub trash: egui::Rect,
+    pub grip: egui::Rect,
+    pub op: Option<egui::Rect>,
+}
+
+const OPS: [(MaskOp, &str); 6] = [
+    (MaskOp::Normal, "mask-op-normal"),
+    (MaskOp::Add, "mask-op-add"),
+    (MaskOp::Subtract, "mask-op-subtract"),
+    (MaskOp::Multiply, "mask-op-multiply"),
+    (MaskOp::Max, "mask-op-max"),
+    (MaskOp::Min, "mask-op-min"),
+];
+
+const NOISES: [(NoiseKind, &str); 3] = [
+    (NoiseKind::Value, "mask-noise-value"),
+    (NoiseKind::Perlin, "mask-noise-perlin"),
+    (NoiseKind::Worley, "mask-noise-worley"),
+];
+
+const CURVATURES: [(CurvatureMode, &str); 2] = [
+    (CurvatureMode::Edges, "mask-edges"),
+    (CurvatureMode::Cavities, "mask-cavities"),
+];
+
+/// Dragging a mask row's grip onto another row moves it there.
+struct MaskDrag {
+    node: NodeId,
+    id: u64,
+    document_revision: u64,
+}
 
 impl Controls {
     pub(in crate::workspace) fn mix_panel(&mut self, ui: &mut egui::Ui) {
@@ -32,6 +77,9 @@ impl Controls {
         {
             self.workspace.mix_mask_view = None;
         }
+        if self.workspace.mix_mask_view.is_none() {
+            self.workspace.mix_mask_item = None;
+        }
     }
 
     /// Select the layer and show its mask in the Properties area.
@@ -43,6 +91,14 @@ impl Controls {
         }
         if self.session.view_state().selected_layer == Some(node) {
             self.workspace.mix_mask_view = Some(node);
+        }
+    }
+
+    /// "+ Mask": add the mask, then show it.
+    pub(in crate::workspace) fn add_mask_and_open(&mut self, node: NodeId) {
+        self.action(UiAction::Request(CommandRequest::AddMask { node }));
+        if self.message.is_empty() {
+            self.open_mask_view(node);
         }
     }
 
@@ -136,29 +192,843 @@ impl Controls {
                 if has_mask {
                     self.open_mask_view(node);
                 } else {
-                    self.action(UiAction::Request(CommandRequest::AddMask { node }));
-                    if self.message.is_empty() {
-                        self.open_mask_view(node);
-                    }
+                    self.add_mask_and_open(node);
                 }
             });
         });
     }
 
-    /// Until the mask stack (F-8c) lands, the mask view hosts the Mask section.
+    fn mask_items(&self, node: NodeId) -> Vec<MaskItem> {
+        self.session
+            .layer_document()
+            .and_then(|document| document.layers.layer(LayerId(node.0)))
+            .and_then(|layer| layer.mask.as_ref())
+            .map(|mask| mask.items.clone())
+            .unwrap_or_default()
+    }
+
+    fn mask_edit(&mut self, node: NodeId, edit: MaskItemEdit) {
+        self.action(UiAction::Request(CommandRequest::EditMaskItem {
+            node,
+            edit,
+        }));
+    }
+
+    /// The mask stack: one row per component or modifier, top to bottom in the
+    /// order the mask is built, with one row's parameters open at a time.
     fn mix_mask_panel(&mut self, ui: &mut egui::Ui, graph: &Graph) {
         let Some(node) = self.workspace.mix_mask_view else {
             return;
         };
-        let back = ui.button(label("mix-mask-back"));
-        self.workspace.layout.mask_back = Some(back.rect);
-        if back.clicked() {
-            self.workspace.mix_mask_view = None;
+        ui.horizontal(|ui| {
+            let back = ui.button(label("mix-mask-back"));
+            self.workspace.layout.mask_back = Some(back.rect);
+            if back.clicked() {
+                self.workspace.mix_mask_view = None;
+            }
+            theme::section_label(ui, label("mask-section"));
+        });
+        if self.workspace.mix_mask_view.is_none() {
             return;
         }
         if !self.message.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.message);
         }
-        self.mask_properties(ui, graph, node);
+        let items = self.mask_items(node);
+        if self
+            .workspace
+            .mix_mask_item
+            .is_some_and(|open| !items.iter().any(|item| item.id == open))
+        {
+            self.workspace.mix_mask_item = None;
+        }
+        let has_height = graph.material_node(node).is_some_and(|owner| {
+            owner
+                .inputs
+                .iter()
+                .any(|edge| edge.port == InputPort::Height)
+        });
+        let revision = self.session.document_revision();
+        #[cfg(test)]
+        self.workspace.layout.mask_rows.clear();
+        if items.is_empty() {
+            ui.weak(label("mask-empty"));
+        }
+        for (index, item) in items.iter().enumerate() {
+            let row = self.mask_item_row(ui, node, item, has_height);
+            if let Some(source) = row.dnd_hover_payload::<MaskDrag>()
+                && source.node == node
+                && source.id != item.id
+                && source.document_revision == revision
+            {
+                ui.painter().rect_stroke(
+                    row.rect,
+                    theme::RADIUS,
+                    egui::Stroke::new(1., theme::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+                if row.dnd_release_payload::<MaskDrag>().is_some() {
+                    self.mask_edit(
+                        node,
+                        MaskItemEdit::Move {
+                            id: source.id,
+                            index,
+                        },
+                    );
+                }
+            }
+        }
+        ui.add_space(theme::XS);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::XS;
+            self.mask_add_menu(ui, node, &items, has_height, true);
+            self.mask_add_menu(ui, node, &items, has_height, false);
+        });
+        theme::separator(ui);
+        let remove = ui.button(label("mask-remove"));
+        #[cfg(test)]
+        {
+            self.workspace.layout.mask_remove = Some(remove.rect);
+        }
+        if remove.clicked() {
+            self.action(UiAction::Request(CommandRequest::RemoveMask { node }));
+        }
+    }
+
+    /// "+ Component" and "+ Modifier": the menus that append to the stack.
+    fn mask_add_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        items: &[MaskItem],
+        has_height: bool,
+        component: bool,
+    ) {
+        let first = !items
+            .iter()
+            .any(|item| matches!(item.kind, MaskItemKind::Component { .. }));
+        let entries = if component {
+            component_entries(first)
+        } else {
+            modifier_entries()
+        };
+        let (menu, _) = egui::containers::menu::MenuButton::new(label(if component {
+            "mask-add-component"
+        } else {
+            "mask-add-modifier"
+        }))
+        .ui(ui, |ui| {
+            for (text, kind, needs_height) in entries {
+                let response = ui
+                    .add_enabled(!needs_height || has_height, egui::Button::new(text))
+                    .on_disabled_hover_text(label("mask-needs-height"));
+                if response.clicked() {
+                    let id = items.iter().map(|item| item.id).max().map_or(1, |m| m + 1);
+                    self.mask_edit(
+                        node,
+                        MaskItemEdit::Add {
+                            id,
+                            index: items.len(),
+                            kind,
+                        },
+                    );
+                    if self.message.is_empty() {
+                        self.workspace.mix_mask_item = Some(id);
+                    }
+                    ui.close();
+                }
+            }
+        });
+        #[cfg(test)]
+        {
+            self.workspace.layout.mask_add[usize::from(!component)] = Some(menu.rect);
+        }
+        #[cfg(not(test))]
+        let _ = menu;
+    }
+
+    /// One row: eye, preview, name, grip and trash; a component also shows its
+    /// operation and opacity underneath. Clicking the name opens its parameters.
+    fn mask_item_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        item: &MaskItem,
+        has_height: bool,
+    ) -> egui::Response {
+        let expanded = self.workspace.mix_mask_item == Some(item.id);
+        let name = item_name(item.kind);
+        let hover_key = ui.scope_id().with(("mask-row-hover", node, item.id));
+        let show_trash = expanded
+            || ui
+                .data(|data| data.get_temp::<bool>(hover_key))
+                .unwrap_or(false);
+        let mut frame = egui::Frame::group(ui.style()).inner_margin(theme::XS);
+        if expanded {
+            frame.fill = theme::HOVER;
+        }
+        let mut toggle = false;
+        let mut delete = false;
+        let mut enable = None;
+        let mut change = None;
+        let row = frame.show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let left = ui.max_rect().left();
+            let (eye, preview, grip, trash, name_response) = ui
+                .horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::XS;
+                    let eye = studio::small_button(
+                        ui,
+                        Icon::Eye,
+                        &label("mask-item-enable"),
+                        item.enabled,
+                    );
+                    let preview = item_preview(ui, item.kind, item.enabled);
+                    let (grip, trash, name_response) = ui
+                        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (_, grip) = ui.allocate_exact_size(
+                                egui::Vec2::splat(theme::ICON),
+                                egui::Sense::drag(),
+                            );
+                            let trash = if show_trash {
+                                studio::small_button(
+                                    ui,
+                                    Icon::Delete,
+                                    &label("mask-item-delete"),
+                                    false,
+                                )
+                            } else {
+                                ui.allocate_exact_size(egui::Vec2::splat(22.), egui::Sense::hover())
+                                    .1
+                            };
+                            let name_response = ui
+                                .with_layout(
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        let text =
+                                            egui::RichText::new(&name).color(if item.enabled {
+                                                theme::TEXT
+                                            } else {
+                                                theme::SECONDARY
+                                            });
+                                        ui.add(
+                                            egui::Label::new(text)
+                                                .truncate()
+                                                .selectable(false)
+                                                .sense(egui::Sense::click()),
+                                        )
+                                    },
+                                )
+                                .inner;
+                            (grip, trash, name_response)
+                        })
+                        .inner;
+                    (eye, preview, grip, trash, name_response)
+                })
+                .inner;
+            if eye.clicked() {
+                enable = Some(!item.enabled);
+            }
+            if show_trash && trash.clicked() {
+                delete = true;
+            }
+            if name_response.clicked() || preview.clicked() {
+                toggle = true;
+            }
+            name_response.context_menu(|ui| {
+                if ui.button(label("mask-item-delete")).clicked() {
+                    delete = true;
+                    ui.close();
+                }
+            });
+            let mut op_rect = None;
+            if let MaskItemKind::Component {
+                op,
+                opacity,
+                source,
+            } = item.kind
+            {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::XS;
+                    ui.add_space((preview.rect.left() - left).max(0.));
+                    let (response, picked) =
+                        choice_combo(ui, (node, item.id, "op"), op, &OPS, theme::XL * 4.);
+                    op_rect = Some(response.rect);
+                    if let Some(op) = picked {
+                        change = Some(MaskItemKind::Component {
+                            source,
+                            op,
+                            opacity,
+                        });
+                    }
+                    ui.weak(format!("{:.0}%", opacity * 100.));
+                });
+            }
+            if expanded {
+                theme::separator(ui);
+                self.mask_item_params(ui, node, item, has_height);
+            }
+            #[cfg(test)]
+            self.workspace.layout.mask_rows.push(MaskRowRects {
+                id: item.id,
+                row: ui.min_rect(),
+                eye: eye.rect,
+                name: name_response.rect,
+                trash: trash.rect,
+                grip: grip.rect,
+                op: op_rect,
+            });
+            #[cfg(not(test))]
+            let _ = op_rect;
+            grip.dnd_set_drag_payload(MaskDrag {
+                node,
+                id: item.id,
+                document_revision: self.session.document_revision(),
+            });
+            if ui.rect_contains_pointer(ui.min_rect()) || grip.dragged() {
+                let center = grip.rect.center();
+                for y in [-4., 0., 4.] {
+                    ui.painter().hline(
+                        center.x - theme::XS..=center.x + theme::XS,
+                        center.y + y,
+                        egui::Stroke::new(theme::ICON_STROKE, theme::SECONDARY),
+                    );
+                }
+            }
+            grip.on_hover_text(label("mask-item-drag"));
+        });
+        ui.data_mut(|data| {
+            data.insert_temp(hover_key, row.response.contains_pointer());
+        });
+        if let Some(enabled) = enable {
+            self.mask_edit(
+                node,
+                MaskItemEdit::Enable {
+                    id: item.id,
+                    enabled,
+                },
+            );
+        }
+        if let Some(kind) = change {
+            self.action(UiAction::MaskItemSet {
+                node,
+                id: item.id,
+                kind,
+            });
+        }
+        if delete {
+            self.mask_edit(node, MaskItemEdit::Remove { id: item.id });
+        } else if toggle {
+            self.workspace.mix_mask_item = (!expanded).then_some(item.id);
+        }
+        row.response
+    }
+
+    /// The parameters of the open row. Every slider drag is one gesture, so one undo step.
+    fn mask_item_params(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        item: &MaskItem,
+        has_height: bool,
+    ) {
+        let (id, kind) = (item.id, item.kind);
+        match kind {
+            MaskItemKind::Component {
+                source, opacity, ..
+            } => {
+                match source {
+                    MaskComponent::Curvature { mode, detail } => {
+                        ui.horizontal(|ui| {
+                            ui.label(label("mask-curvature-mode"));
+                            let (_, picked) = choice_combo(
+                                ui,
+                                (node, id, "mode"),
+                                mode,
+                                &CURVATURES,
+                                theme::XL * 5.,
+                            );
+                            if let Some(mode) = picked {
+                                self.action(UiAction::MaskItemSet {
+                                    node,
+                                    id,
+                                    kind: edit_component(kind, |_| MaskComponent::Curvature {
+                                        mode,
+                                        detail,
+                                    }),
+                                });
+                            }
+                        });
+                        self.mask_item_float(ui, node, id, "mask-detail", detail, 0.0..=1.0, |v| {
+                            edit_component(kind, |_| MaskComponent::Curvature { mode, detail: v })
+                        });
+                    }
+                    MaskComponent::AmbientOcclusion { detail } => {
+                        self.mask_item_float(ui, node, id, "mask-detail", detail, 0.0..=1.0, |v| {
+                            edit_component(kind, |_| MaskComponent::AmbientOcclusion { detail: v })
+                        });
+                    }
+                    MaskComponent::Height => {
+                        ui.weak(label("mask-height-hint"));
+                    }
+                    MaskComponent::Noise {
+                        kind: noise,
+                        scale,
+                        octaves,
+                        seed,
+                    } => {
+                        ui.horizontal(|ui| {
+                            ui.label(label("mask-noise-type"));
+                            let (_, picked) = choice_combo(
+                                ui,
+                                (node, id, "noise"),
+                                noise,
+                                &NOISES,
+                                theme::XL * 5.,
+                            );
+                            if let Some(noise) = picked {
+                                self.action(UiAction::MaskItemSet {
+                                    node,
+                                    id,
+                                    kind: edit_component(kind, |_| MaskComponent::Noise {
+                                        kind: noise,
+                                        scale,
+                                        octaves,
+                                        seed,
+                                    }),
+                                });
+                            }
+                        });
+                        self.mask_item_uint(ui, node, id, "mask-noise-scale", scale, 1..=64, |v| {
+                            edit_component(kind, |_| MaskComponent::Noise {
+                                kind: noise,
+                                scale: v,
+                                octaves,
+                                seed,
+                            })
+                        });
+                        self.mask_item_uint(ui, node, id, "mask-octaves", octaves, 1..=8, |v| {
+                            edit_component(kind, |_| MaskComponent::Noise {
+                                kind: noise,
+                                scale,
+                                octaves: v,
+                                seed,
+                            })
+                        });
+                        if ui.small_button(label("mask-new-seed")).clicked() {
+                            use std::hash::BuildHasher as _;
+                            let mut next = std::hash::RandomState::new().hash_one(seed) as u32;
+                            if next == seed {
+                                next = seed.wrapping_add(1);
+                            }
+                            self.action(UiAction::MaskItemSet {
+                                node,
+                                id,
+                                kind: edit_component(kind, |_| MaskComponent::Noise {
+                                    kind: noise,
+                                    scale,
+                                    octaves,
+                                    seed: next,
+                                }),
+                            });
+                        }
+                    }
+                    MaskComponent::Solid { value } => {
+                        self.mask_item_float(ui, node, id, "mask-value", value, 0.0..=1.0, |v| {
+                            edit_component(kind, |_| MaskComponent::Solid { value: v })
+                        });
+                    }
+                    MaskComponent::Paint | MaskComponent::TextureMap => {}
+                }
+                if !has_height
+                    && matches!(
+                        source,
+                        MaskComponent::Curvature { .. }
+                            | MaskComponent::AmbientOcclusion { .. }
+                            | MaskComponent::Height
+                    )
+                {
+                    ui.weak(label("mask-needs-height"));
+                }
+                self.mask_item_float(ui, node, id, "opacity", opacity, 0.0..=1.0, |v| {
+                    let MaskItemKind::Component { source, op, .. } = kind else {
+                        return kind;
+                    };
+                    MaskItemKind::Component {
+                        source,
+                        op,
+                        opacity: v,
+                    }
+                });
+            }
+            MaskItemKind::Modifier(MaskModifier::Levels { low, high }) => {
+                self.mask_item_float(ui, node, id, "mask-low", low, 0.0..=high.next_down(), |v| {
+                    MaskItemKind::Modifier(MaskModifier::Levels { low: v, high })
+                });
+                self.mask_item_float(ui, node, id, "mask-high", high, low.next_up()..=1.0, |v| {
+                    MaskItemKind::Modifier(MaskModifier::Levels { low, high: v })
+                });
+            }
+            MaskItemKind::Modifier(MaskModifier::Invert) => {
+                ui.weak(label("mask-invert-hint"));
+            }
+            MaskItemKind::Modifier(MaskModifier::Blur { radius_px }) => {
+                self.mask_item_float(ui, node, id, "mask-radius", radius_px, 0.0..=100.0, |v| {
+                    MaskItemKind::Modifier(MaskModifier::Blur { radius_px: v })
+                });
+            }
+            MaskItemKind::Modifier(MaskModifier::Clamp { min, max }) => {
+                self.mask_item_float(ui, node, id, "mask-min", min, 0.0..=max, |v| {
+                    MaskItemKind::Modifier(MaskModifier::Clamp { min: v, max })
+                });
+                self.mask_item_float(ui, node, id, "mask-max", max, min..=1.0, |v| {
+                    MaskItemKind::Modifier(MaskModifier::Clamp { min, max: v })
+                });
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mask_item_float(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        id: u64,
+        key: &'static str,
+        mut value: f32,
+        range: RangeInclusive<f32>,
+        build: impl Fn(f32) -> MaskItemKind,
+    ) {
+        let mut responses = Vec::new();
+        ui.push_id((node, id, key), |ui| {
+            rows::float(ui, &label(key), &mut value, range.clone(), &mut responses);
+        });
+        value = value.clamp(*range.start(), *range.end());
+        self.apply_item_responses(ui, node, id, key, build(value), &responses);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mask_item_uint(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        id: u64,
+        key: &'static str,
+        mut value: u32,
+        range: RangeInclusive<u32>,
+        build: impl Fn(u32) -> MaskItemKind,
+    ) {
+        let mut responses = Vec::new();
+        ui.push_id((node, id, key), |ui| {
+            rows::uint(ui, &label(key), &mut value, range.clone(), &mut responses);
+        });
+        value = value.clamp(*range.start(), *range.end());
+        self.apply_item_responses(ui, node, id, key, build(value), &responses);
+    }
+
+    /// The item twin of `apply_parameter_responses`: a drag or typed edit opens one
+    /// gesture on the item, every change sets it, and release commits one step.
+    fn apply_item_responses(
+        &mut self,
+        ui: &egui::Ui,
+        node: NodeId,
+        id: u64,
+        key: &'static str,
+        kind: MaskItemKind,
+        responses: &[egui::Response],
+    ) {
+        #[cfg(test)]
+        self.workspace
+            .layout
+            .mask_item_fields
+            .insert((id, key), responses.iter().map(|r| r.rect).collect());
+        #[cfg(not(test))]
+        let _ = key;
+        let allowed = self.scripted
+            || ui
+                .ctx()
+                .input(|i| i.focused && !i.key_pressed(egui::Key::Escape));
+        if !allowed {
+            return;
+        }
+        let numeric_edit = ui.ctx().egui_wants_keyboard_input()
+            && responses.iter().any(|r| r.has_focus() && r.changed());
+        if responses.iter().any(|r| r.drag_started()) || numeric_edit {
+            self.action(UiAction::MaskItemDragBegin { node, id });
+        }
+        if responses.iter().any(|r| r.changed()) {
+            self.action(UiAction::MaskItemSet { node, id, kind });
+        }
+        if self.adapter.item_gesture() == Some((node, id))
+            && (responses.iter().any(|r| r.drag_stopped() || r.lost_focus())
+                || ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)))
+        {
+            self.action(UiAction::DragRelease);
+        }
+    }
+}
+
+/// What the stack's menus offer, with whether each entry reads the layer's height.
+/// The first component starts the mask; later ones multiply into it.
+fn component_entries(first: bool) -> Vec<(String, MaskItemKind, bool)> {
+    let op = if first {
+        MaskOp::Normal
+    } else {
+        MaskOp::Multiply
+    };
+    let component = |source| MaskItemKind::Component {
+        source,
+        op,
+        opacity: 1.0,
+    };
+    let curvature = |mode| component(MaskComponent::Curvature { mode, detail: 0.5 });
+    let noise = |kind| {
+        component(MaskComponent::Noise {
+            kind,
+            scale: 8,
+            octaves: 3,
+            seed: 1,
+        })
+    };
+    let mut entries = vec![
+        (label("mask-edges"), curvature(CurvatureMode::Edges), true),
+        (
+            label("mask-cavities"),
+            curvature(CurvatureMode::Cavities),
+            true,
+        ),
+        (
+            label("mask-ambient-occlusion"),
+            component(MaskComponent::AmbientOcclusion { detail: 0.5 }),
+            true,
+        ),
+        (label("mask-height"), component(MaskComponent::Height), true),
+    ];
+    for (kind, _) in NOISES {
+        let item = noise(kind);
+        entries.push((item_name(item), item, false));
+    }
+    let solid = component(MaskComponent::Solid { value: 0.5 });
+    entries.push((item_name(solid), solid, false));
+    entries
+}
+
+fn modifier_entries() -> Vec<(String, MaskItemKind, bool)> {
+    [
+        MaskModifier::Levels {
+            low: 0.2,
+            high: 0.8,
+        },
+        MaskModifier::Invert,
+        MaskModifier::Blur { radius_px: 4.0 },
+        MaskModifier::Clamp { min: 0.0, max: 1.0 },
+    ]
+    .into_iter()
+    .map(|modifier| {
+        let kind = MaskItemKind::Modifier(modifier);
+        (item_name(kind), kind, false)
+    })
+    .collect()
+}
+
+fn edit_component(
+    kind: MaskItemKind,
+    f: impl FnOnce(MaskComponent) -> MaskComponent,
+) -> MaskItemKind {
+    match kind {
+        MaskItemKind::Component {
+            source,
+            op,
+            opacity,
+        } => MaskItemKind::Component {
+            source: f(source),
+            op,
+            opacity,
+        },
+        modifier => modifier,
+    }
+}
+
+/// A drop-down of fixed choices; returns the choice picked this frame.
+fn choice_combo<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    selected: T,
+    choices: &[(T, &str)],
+    width: f32,
+) -> (egui::Response, Option<T>) {
+    let current = choices
+        .iter()
+        .find(|(value, _)| *value == selected)
+        .map_or_else(String::new, |(_, key)| label(key));
+    let mut picked = None;
+    let response = egui::ComboBox::from_id_salt(salt)
+        .width(width)
+        .truncate()
+        .selected_text(current)
+        .show_ui(ui, |ui| {
+            for &(value, key) in choices {
+                if ui.selectable_label(value == selected, label(key)).clicked() && value != selected
+                {
+                    picked = Some(value);
+                }
+            }
+        })
+        .response;
+    (response, picked)
+}
+
+/// "Cavities", "Noise (Perlin)", "Levels"…
+fn item_name(kind: MaskItemKind) -> String {
+    match kind {
+        MaskItemKind::Component { source, .. } => match source {
+            MaskComponent::Curvature {
+                mode: CurvatureMode::Edges,
+                ..
+            } => label("mask-edges"),
+            MaskComponent::Curvature {
+                mode: CurvatureMode::Cavities,
+                ..
+            } => label("mask-cavities"),
+            MaskComponent::AmbientOcclusion { .. } => label("mask-ambient-occlusion"),
+            MaskComponent::Height => label("mask-height"),
+            MaskComponent::Noise { kind, .. } => {
+                let mut args = FluentArgs::new();
+                let key = NOISES
+                    .iter()
+                    .find(|(noise, _)| *noise == kind)
+                    .map_or("mask-noise-value", |(_, key)| *key);
+                args.set("kind", label(key));
+                labels::format("mask-item-noise", Some(&args))
+            }
+            MaskComponent::Solid { .. } => label("mask-item-solid"),
+            MaskComponent::Paint => label("mask-item-paint"),
+            MaskComponent::TextureMap => label("mask-item-texture"),
+        },
+        MaskItemKind::Modifier(modifier) => label(match modifier {
+            MaskModifier::Levels { .. } => "mask-levels",
+            MaskModifier::Invert => "mask-invert",
+            MaskModifier::Blur { .. } => "mask-blur",
+            MaskModifier::Clamp { .. } => "mask-clamp",
+        }),
+    }
+}
+
+/// A tiny greyscale sketch of what the item contributes, until real per-item
+/// previews exist (the compiled stages have no stable IDs to render).
+fn item_preview(ui: &mut egui::Ui, kind: MaskItemKind, enabled: bool) -> egui::Response {
+    const CELLS: usize = 6;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::Vec2::splat(MIX_THUMB), egui::Sense::click());
+    let cell = MIX_THUMB / CELLS as f32;
+    let dim = if enabled { 1. } else { 0.4 };
+    for y in 0..CELLS {
+        for x in 0..CELLS {
+            let (u, v) = (
+                (x as f32 + 0.5) / CELLS as f32,
+                (y as f32 + 0.5) / CELLS as f32,
+            );
+            let grey = (preview_value(kind, u, v).clamp(0., 1.) * dim * 255.) as u8;
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(
+                    rect.min + egui::vec2(x as f32, y as f32) * cell,
+                    egui::Vec2::splat(cell),
+                ),
+                0.,
+                egui::Color32::from_gray(grey),
+            );
+        }
+    }
+    ui.painter().rect_stroke(
+        rect,
+        2,
+        egui::Stroke::new(1., theme::SEPARATOR),
+        egui::StrokeKind::Inside,
+    );
+    response
+}
+
+fn preview_value(kind: MaskItemKind, u: f32, v: f32) -> f32 {
+    match kind {
+        MaskItemKind::Component { source, .. } => match source {
+            MaskComponent::Curvature {
+                mode: CurvatureMode::Edges,
+                ..
+            } => {
+                let line = |t: f32| ((t * 2.).fract() - 0.5).abs() < 0.12;
+                if line(u) || line(v) { 0.9 } else { 0.12 }
+            }
+            MaskComponent::Curvature {
+                mode: CurvatureMode::Cavities,
+                ..
+            } => {
+                let d =
+                    (((u * 2.).fract() - 0.5).powi(2) + ((v * 2.).fract() - 0.5).powi(2)).sqrt();
+                0.1 + 0.8 * (1. - d * 2.).max(0.)
+            }
+            MaskComponent::AmbientOcclusion { .. } => {
+                (((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt() * 1.8).clamp(0.1, 0.9)
+            }
+            MaskComponent::Height => 0.15 + 0.7 * (u * 0.6 + v * 0.4),
+            MaskComponent::Noise { kind, seed, .. } => noise_preview(kind, seed, u, v),
+            MaskComponent::Solid { value } => value,
+            MaskComponent::Paint | MaskComponent::TextureMap => {
+                if (((u * 3.) as u32 + (v * 3.) as u32) & 1) == 0 {
+                    0.35
+                } else {
+                    0.6
+                }
+            }
+        },
+        MaskItemKind::Modifier(modifier) => match modifier {
+            MaskModifier::Levels { low, high } => {
+                ((u - low) / (high - low).max(1e-3)).clamp(0., 1.)
+            }
+            MaskModifier::Invert => 1. - u,
+            MaskModifier::Blur { .. } => {
+                let t = ((u - 0.2) / 0.6).clamp(0., 1.);
+                t * t * (3. - 2. * t)
+            }
+            MaskModifier::Clamp { min, max } => u.clamp(min, max),
+        },
+    }
+}
+
+fn hash01(x: i32, y: i32, seed: u32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x9E37_79B1)
+        ^ (y as u32).wrapping_mul(0x85EB_CA77)
+        ^ seed.wrapping_mul(0xC2B2_AE3D);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    (h & 0xFFFF) as f32 / 65535.
+}
+
+fn noise_preview(kind: NoiseKind, seed: u32, u: f32, v: f32) -> f32 {
+    match kind {
+        NoiseKind::Value => hash01((u * 6.) as i32, (v * 6.) as i32, seed),
+        NoiseKind::Perlin => {
+            let (x, y) = (u * 2., v * 2.);
+            let (ix, iy) = (x.floor(), y.floor());
+            let (fx, fy) = (x - ix, y - iy);
+            let at = |dx: i32, dy: i32| hash01(ix as i32 + dx, iy as i32 + dy, seed);
+            let top = at(0, 0) * (1. - fx) + at(1, 0) * fx;
+            let bottom = at(0, 1) * (1. - fx) + at(1, 1) * fx;
+            top * (1. - fy) + bottom * fy
+        }
+        NoiseKind::Worley => {
+            let (x, y) = (u * 3., v * 3.);
+            let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+            let mut best = f32::MAX;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (cx, cy) = (ix + dx, iy + dy);
+                    let px = cx as f32 + hash01(cx, cy, seed);
+                    let py = cy as f32 + hash01(cy, cx, seed ^ 0x55);
+                    best = best.min(((x - px).powi(2) + (y - py).powi(2)).sqrt());
+                }
+            }
+            1. - best.min(1.)
+        }
     }
 }

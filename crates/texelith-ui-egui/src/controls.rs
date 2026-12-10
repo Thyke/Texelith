@@ -57,6 +57,10 @@ pub struct Controls {
     export_native_options: std::collections::VecDeque<crate::export_jobs::ExportOptions>,
     pub(crate) preview: crate::compare::UiState,
     mask_view: Option<(OutputRef, MapKind)>,
+    /// Mix's "show blend" eye: the selected material layer's `BlendMask`
+    /// diagnostic replaces the viewport map. The session's selected map is
+    /// untouched, so turning the eye off restores the previous map by itself.
+    pub(crate) blend_view: Option<texelith_core::NodeId>,
     pub(crate) input: crate::input_locale::InputState,
     pub(crate) inspectors: crate::inspectors::InspectorState,
     pub(crate) workspace: crate::workspace::Workspace,
@@ -106,6 +110,7 @@ impl Controls {
             export_native_options: Default::default(),
             preview: Default::default(),
             mask_view: None,
+            blend_view: None,
             input: Default::default(),
             inspectors: Default::default(),
             workspace: Default::default(),
@@ -187,8 +192,28 @@ impl Controls {
         &self.session
     }
 
+    /// A flat diagnostic view of a layer: its mask or its blend weight.
     pub(crate) fn mask_view_active(&self) -> bool {
-        self.mask_view.is_some() && self.session.view_state().selected_layer.is_some()
+        (self.mask_view.is_some() || self.blend_view.is_some())
+            && self.session.view_state().selected_layer.is_some()
+    }
+
+    /// The blend diagnostic belongs to the selected material layer.
+    pub(crate) fn sync_blend_view(&mut self) {
+        let Some(layer) = self.blend_view else {
+            return;
+        };
+        let valid = self.session.view_state().selected_layer == Some(layer)
+            && self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix
+            && self.session.snapshot().is_some_and(|snapshot| {
+                snapshot
+                    .graph
+                    .material_node(layer)
+                    .is_some_and(|node| node.has_output(texelith_core::OutputPort::BlendMask))
+            });
+        if !valid {
+            self.blend_view = None;
+        }
     }
 
     pub(crate) fn map_under_mask(&self, output: OutputRef) -> MapKind {
@@ -199,6 +224,7 @@ impl Controls {
 
     pub(crate) fn reset_mask_view(&mut self) {
         self.mask_view = None;
+        self.blend_view = None;
     }
 
     pub(crate) fn project_snapshot(&self) -> Option<EvaluationSnapshot> {
@@ -328,6 +354,7 @@ impl Controls {
                     | CommandRequest::AddMask { .. }
                     | CommandRequest::RemoveMask { .. }
                     | CommandRequest::SetMaskSource { .. }
+                    | CommandRequest::EditMaskItem { .. }
                     | CommandRequest::RemoveLayer { .. }
                     | CommandRequest::MoveLayer { .. }
                     | CommandRequest::BeginPaintStroke { .. }
@@ -409,9 +436,11 @@ impl Controls {
                     }
                     if selecting_output {
                         self.mask_view = None;
+                        self.blend_view = None;
                     } else if layer_changed || changes_mask_ownership {
                         self.restore_map_if_mask_view_ended();
                     }
+                    self.sync_blend_view();
                 }
                 Err(error) => {
                     self.message = error.to_string();

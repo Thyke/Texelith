@@ -172,7 +172,7 @@ impl Driver {
                 + if config.readme_snapshots {
                     8 + usize::from(config.snapshot_decal.is_some())
                         + usize::from(config.snapshot_material.is_some())
-                        + 5 * usize::from(config.snapshot_mask)
+                        + 6 * usize::from(config.snapshot_mask)
                 } else {
                     1
                 }
@@ -206,11 +206,14 @@ impl Driver {
             .filter(|_| state == material_stage);
         let mask_properties = config.snapshot_mask && state == material_stage + 1;
         let mask_view = config.snapshot_mask && state == material_stage + 2;
-        // Three Mix captures follow the mask ones, on the same material layer and mask.
+        // Four Mix captures follow the mask ones, on the same material layer and mask.
+        // The mask stack capture shows three items; the last capture shows the
+        // blend diagnostic in the viewport.
         let mix_default = config.snapshot_mask && state == material_stage + 3;
         let mix_collapsed = config.snapshot_mask && state == material_stage + 4;
         let mix_mask_view = config.snapshot_mask && state == material_stage + 5;
-        let mix_stage = mix_default || mix_collapsed || mix_mask_view;
+        let mix_blend = config.snapshot_mask && state == material_stage + 6;
+        let mix_stage = mix_default || mix_collapsed || mix_mask_view || mix_blend;
         let mask_stage = mask_properties || mask_view || mix_stage;
         let layer_photo = decal.is_some() || material_photo.is_some();
         let review =
@@ -255,6 +258,7 @@ impl Driver {
                     _ if mix_default => "workspace-mix",
                     _ if mix_collapsed => "workspace-mix-library-collapsed",
                     _ if mix_mask_view => "workspace-mix-maskview",
+                    _ if mix_blend => "workspace-mix-blend",
                     _ if mask_properties => "workspace-mask",
                     _ if mask_view => "workspace-maskview",
                     _ if review => [
@@ -387,6 +391,9 @@ impl Driver {
                     if mask_view {
                         c.select_mask_view(output);
                     }
+                    if mix_mask_view || mix_blend {
+                        snapshot_mask_stack(c, layer);
+                    }
                     if mix_stage {
                         c.workspace.library_open = Some(!mix_collapsed);
                         c.workspace.mix_mask_view = mix_mask_view.then_some(layer);
@@ -445,6 +452,10 @@ impl Driver {
                         ViewMode::TwoD
                     },
                 }));
+                if mix_blend {
+                    // After the map selection above, which ends any blend view.
+                    c.blend_view = c.session().view_state().selected_layer;
+                }
             }
             self.started = Some(Instant::now());
         } else if self.requested {
@@ -452,10 +463,11 @@ impl Driver {
                 self.last_capture_at = Some(Instant::now());
                 // The last Mix capture removes the layer the earlier ones share.
                 let keep_layer = config.snapshot_mask
-                    && (material_photo.is_some() || (mask_stage && !mix_mask_view));
+                    && (material_photo.is_some() || (mask_stage && !mix_blend));
                 if mix_stage {
                     c.workspace.library_open = None;
                     c.workspace.mix_mask_view = None;
+                    c.blend_view = None;
                 }
                 if paint
                     && !keep_layer
@@ -480,6 +492,63 @@ impl Driver {
             self.requested = true;
         }
         false
+    }
+}
+
+/// The layer's mask as three items: Cavities, Noise (Perlin) multiplied at 70%,
+/// then Levels.
+fn snapshot_mask_stack(c: &mut Controls, layer: NodeId) {
+    let existing: Vec<u64> = c
+        .session()
+        .layer_document()
+        .and_then(|document| document.layers.layer(LayerId(layer.0)))
+        .and_then(|owner| owner.mask.as_ref())
+        .map(|mask| mask.items.iter().map(|item| item.id).collect())
+        .unwrap_or_default();
+    let mut id = existing.iter().max().map_or(1, |max| max + 1);
+    for removed in existing {
+        c.action(UiAction::Request(CommandRequest::EditMaskItem {
+            node: layer,
+            edit: MaskItemEdit::Remove { id: removed },
+        }));
+    }
+    let component = |source, op, opacity| MaskItemKind::Component {
+        source,
+        op,
+        opacity,
+    };
+    for (index, kind) in [
+        component(
+            MaskComponent::Curvature {
+                mode: CurvatureMode::Cavities,
+                detail: 0.5,
+            },
+            MaskOp::Normal,
+            1.,
+        ),
+        component(
+            MaskComponent::Noise {
+                kind: NoiseKind::Perlin,
+                scale: 8,
+                octaves: 3,
+                seed: 1,
+            },
+            MaskOp::Multiply,
+            0.7,
+        ),
+        MaskItemKind::Modifier(MaskModifier::Levels {
+            low: 0.2,
+            high: 0.8,
+        }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        c.action(UiAction::Request(CommandRequest::EditMaskItem {
+            node: layer,
+            edit: MaskItemEdit::Add { id, index, kind },
+        }));
+        id += 1;
     }
 }
 

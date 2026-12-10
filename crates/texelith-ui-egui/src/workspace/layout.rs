@@ -81,7 +81,17 @@ pub struct Layout {
     #[cfg(test)]
     pub(crate) height_slider_enabled: Vec<bool>,
     #[cfg(test)]
-    pub(crate) mask_controls: Option<[egui::Rect; 4]>,
+    pub(crate) mask_rows: Vec<super::layers::MaskRowRects>,
+    /// Sliders and numeric fields of the expanded mask item, by item and key.
+    #[cfg(test)]
+    pub(crate) mask_item_fields: BTreeMap<(u64, &'static str), Vec<egui::Rect>>,
+    /// "+ Component" and "+ Modifier".
+    #[cfg(test)]
+    pub(crate) mask_add: [Option<egui::Rect>; 2],
+    #[cfg(test)]
+    pub(crate) mask_remove: Option<egui::Rect>,
+    #[cfg(test)]
+    pub(crate) blend_eye: Option<egui::Rect>,
     #[cfg(test)]
     pub(crate) mask_view: Option<egui::Rect>,
     #[cfg(test)]
@@ -137,6 +147,8 @@ pub(crate) struct Workspace {
     pub library_filter: super::library::LibraryFilter,
     /// The layer whose mask is shown in Mix Properties instead of the layer.
     pub mix_mask_view: Option<texelith_core::NodeId>,
+    /// The one mask item whose parameters are open in the mask stack.
+    pub mix_mask_item: Option<u64>,
     pub thumbnails: BTreeMap<MapKind, Thumbnail>,
     pub status: String,
     pub busy: bool,

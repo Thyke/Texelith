@@ -1,7 +1,10 @@
 use super::tool_bar_tests::complete_test_material;
 use super::*;
 use crate::{controls::LayerPhotoKind, inspectors::PaintTool};
-use texelith_core::{NodeId, SavedView, SolidValues, WorkspaceMode};
+use texelith_core::{
+    LayerId, MaskComponent, MaskItem, MaskItemKind, MaskModifier, MaskOp, NodeId, ParameterAddress,
+    ParameterId, SavedView, SolidValues, WorkspaceMode,
+};
 
 fn mix_studio(size: [f32; 2], scale: f32) -> Studio {
     let mut studio = Studio::new(size, scale);
@@ -33,6 +36,65 @@ fn selected(studio: &Studio) -> Option<NodeId> {
 
 fn stack(studio: &Studio) -> Vec<NodeId> {
     texelith_core::layer_stack(&studio.controls.session.snapshot().unwrap().graph)
+}
+
+fn mask_items(studio: &Studio, node: NodeId) -> Vec<MaskItem> {
+    studio
+        .controls
+        .session
+        .layer_document()
+        .and_then(|document| document.layers.layer(LayerId(node.0)))
+        .and_then(|layer| layer.mask.as_ref())
+        .map(|mask| mask.items.clone())
+        .unwrap_or_default()
+}
+
+fn undo_entries(studio: &Studio) -> usize {
+    studio.controls.session.history().undo_entries
+}
+
+/// A solid layer with a mask, its stack open and settled.
+fn masked_solid(studio: &mut Studio) -> NodeId {
+    let node = add_solid(studio);
+    studio.controls.add_mask_and_open(node);
+    assert!(
+        studio.controls.message.is_empty(),
+        "{}",
+        studio.controls.message
+    );
+    studio.settle();
+    assert_eq!(studio.controls.workspace.mix_mask_view, Some(node));
+    node
+}
+
+fn mask_row(studio: &Studio, id: u64) -> layers::MaskRowRects {
+    studio
+        .layout()
+        .mask_rows
+        .iter()
+        .find(|row| row.id == id)
+        .cloned()
+        .expect("mask row")
+}
+
+fn open_mask_menu(studio: &mut Studio, component: bool, entry: &str) {
+    let button = studio.layout().mask_add[usize::from(!component)].unwrap();
+    studio.click(button.center());
+    let menu = studio.settle();
+    studio.click(workspace_item(&menu, entry));
+    studio.settle();
+}
+
+/// Drags a slider from `from` to `to` and checks that nothing is committed before the release.
+fn drag_in_one_gesture(studio: &mut Studio, from: egui::Pos2, to: egui::Pos2) {
+    let history = undo_entries(studio);
+    studio.press(from, true);
+    for amount in [0.25, 0.5, 0.75, 1.] {
+        studio.frame(vec![Event::PointerMoved(from.lerp(to, amount))]);
+        assert_eq!(undo_entries(studio), history);
+    }
+    studio.press(to, false);
+    studio.settle();
 }
 
 #[test]
@@ -196,27 +258,29 @@ fn base_row_is_last_and_can_neither_be_dragged_nor_deleted() {
 fn mask_thumbnail_opens_the_mask_view_and_back_returns() {
     let mut studio = mix_studio([1920., 1080.], 1.);
     let node = add_solid(&mut studio);
-    assert!(studio.layout().mask_thumbs.is_empty());
-    assert!(studio.layout().mask_controls.is_none());
+    // A layer that can carry a mask always shows its slot, empty until it has one.
+    assert!(studio.layout().mask_thumbs.contains_key(&node));
+    assert!(studio.layout().mask_rows.is_empty());
+    assert!(studio.controls.workspace.mix_mask_view.is_none());
     // Without a mask Properties offers "+ Mask", which also opens the mask view.
     let history = studio.controls.session.history().undo_entries;
     studio.click(studio.layout().mask_button.unwrap().center());
     studio.settle();
     assert_eq!(studio.controls.session.history().undo_entries, history + 1);
     assert_eq!(studio.controls.workspace.mix_mask_view, Some(node));
-    assert!(studio.layout().mask_controls.is_some() && studio.layout().mask_back.is_some());
+    assert!(!studio.layout().mask_rows.is_empty() && studio.layout().mask_back.is_some());
     assert!(studio.layout().height_blend.is_none());
     assert!(studio.layout().mask_thumbs.contains_key(&node));
 
     studio.click(studio.layout().mask_back.unwrap().center());
     studio.settle();
     assert_eq!(studio.controls.workspace.mix_mask_view, None);
-    assert!(studio.layout().mask_controls.is_none() && studio.layout().height_blend.is_some());
+    assert!(studio.layout().mask_rows.is_empty() && studio.layout().height_blend.is_some());
 
     studio.click(studio.layout().mask_thumbs[&node].center());
     studio.settle();
     assert_eq!(studio.controls.workspace.mix_mask_view, Some(node));
-    assert!(studio.layout().mask_controls.is_some());
+    assert!(!studio.layout().mask_rows.is_empty());
     // A new selection leaves the mask view of the previous layer.
     let other = add_solid(&mut studio);
     assert_eq!(studio.controls.workspace.mix_mask_view, None);
@@ -224,17 +288,316 @@ fn mask_thumbnail_opens_the_mask_view_and_back_returns() {
     studio.settle();
     assert_eq!(selected(&studio), Some(node));
     assert_ne!(other, node);
-    assert!(studio.layout().mask_controls.is_some());
+    assert!(!studio.layout().mask_rows.is_empty());
     // Changing the selection leaves the mask view; removing the mask does too.
     studio.click(studio.layout().layer_rows[&Some(other)].center());
     studio.settle();
     assert_eq!(studio.controls.workspace.mix_mask_view, None);
     studio.click(studio.layout().mask_thumbs[&node].center());
     studio.settle();
-    studio.click(studio.layout().mask_controls.unwrap()[3].center());
+    studio.click(studio.layout().mask_remove.unwrap().center());
     studio.settle();
     assert_eq!(studio.controls.workspace.mix_mask_view, None);
-    assert!(studio.layout().mask_thumbs.is_empty());
+    // The slot stays, empty again.
+    assert!(studio.layout().mask_thumbs.contains_key(&node));
+    assert!(studio.layout().mask_rows.is_empty());
+}
+
+#[test]
+fn the_empty_mask_slot_in_a_layer_row_adds_a_mask_and_opens_it() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let node = add_solid(&mut studio);
+    let history = studio.controls.session.history().undo_entries;
+    assert!(mask_items(&studio, node).is_empty());
+    studio.click(studio.layout().mask_thumbs[&node].center());
+    studio.settle();
+    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
+    assert!(!mask_items(&studio, node).is_empty());
+    assert_eq!(studio.controls.workspace.mix_mask_view, Some(node));
+    // Paint layers cannot carry a mask, so their rows have no slot.
+    studio.controls.add_paint_layer();
+    studio.settle();
+    let paint = selected(&studio).unwrap();
+    assert!(!studio.layout().mask_thumbs.contains_key(&paint));
+}
+
+#[test]
+fn mask_stack_menus_dispatch_the_item_commands_one_undo_step_each() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let node = masked_solid(&mut studio);
+    let start = mask_items(&studio, node);
+    assert!(start.len() >= 2);
+    assert_eq!(studio.layout().mask_rows.len(), start.len());
+    assert!(studio.layout().mask_add.iter().all(Option::is_some));
+    let history = undo_entries(&studio);
+
+    // A later component multiplies into the mask built so far.
+    open_mask_menu(&mut studio, true, "mask-item-solid");
+    assert!(studio.controls.message.is_empty());
+    let items = mask_items(&studio, node);
+    assert_eq!(items.len(), start.len() + 1);
+    let added = items.last().unwrap();
+    assert!(matches!(
+        added.kind,
+        MaskItemKind::Component {
+            source: MaskComponent::Solid { .. },
+            op: MaskOp::Multiply,
+            ..
+        }
+    ));
+    assert_eq!(undo_entries(&studio), history + 1);
+    // The new row opens so its parameters are at hand.
+    assert_eq!(studio.controls.workspace.mix_mask_item, Some(added.id));
+
+    open_mask_menu(&mut studio, false, "mask-clamp");
+    let items = mask_items(&studio, node);
+    assert_eq!(items.len(), start.len() + 2);
+    assert_eq!(
+        items.last().unwrap().kind,
+        MaskItemKind::Modifier(MaskModifier::Clamp { min: 0., max: 1. })
+    );
+    assert_eq!(undo_entries(&studio), history + 2);
+
+    studio.controls.action(UiAction::UndoShortcut);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(mask_items(&studio, node), start);
+}
+
+#[test]
+fn mask_item_op_and_opacity_edits_are_one_undo_step_each() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let node = masked_solid(&mut studio);
+    let start = mask_items(&studio, node);
+    let component = start
+        .iter()
+        .find(|item| matches!(item.kind, MaskItemKind::Component { .. }))
+        .unwrap()
+        .clone();
+    let MaskItemKind::Component { op, opacity, .. } = component.kind else {
+        unreachable!()
+    };
+    assert_eq!((op, opacity), (MaskOp::Normal, 1.));
+    let history = undo_entries(&studio);
+
+    let combo = mask_row(&studio, component.id).op.unwrap();
+    studio.click(combo.center());
+    let popup = studio.settle();
+    studio.click(workspace_item(&popup, "mask-op-subtract"));
+    studio.settle();
+    let edited = |studio: &Studio| {
+        let items = mask_items(studio, node);
+        let item = items.iter().find(|i| i.id == component.id).unwrap();
+        let MaskItemKind::Component { op, opacity, .. } = item.kind else {
+            unreachable!()
+        };
+        (op, opacity)
+    };
+    assert_eq!(edited(&studio), (MaskOp::Subtract, 1.));
+    assert_eq!(undo_entries(&studio), history + 1);
+
+    // Opening the row shows the opacity slider; one drag is one gesture.
+    studio.click(mask_row(&studio, component.id).name.center());
+    studio.settle();
+    assert_eq!(studio.controls.workspace.mix_mask_item, Some(component.id));
+    let slider = studio.layout().mask_item_fields[&(component.id, "opacity")][0];
+    let from = egui::pos2(slider.right() - 1., slider.center().y);
+    let to = egui::pos2(slider.left() + slider.width() * 0.25, from.y);
+    drag_in_one_gesture(&mut studio, from, to);
+    let (op, opacity) = edited(&studio);
+    assert_eq!(op, MaskOp::Subtract);
+    assert!(opacity < 0.6, "opacity {opacity}");
+    assert_eq!(undo_entries(&studio), history + 2);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(edited(&studio), (MaskOp::Subtract, 1.));
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(edited(&studio), (MaskOp::Normal, 1.));
+}
+
+#[test]
+fn mask_rows_toggle_reorder_expand_one_at_a_time_and_delete() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let node = masked_solid(&mut studio);
+    let start = mask_items(&studio, node);
+    let ids: Vec<_> = start.iter().map(|item| item.id).collect();
+    let history = undo_entries(&studio);
+
+    // The eye disables one item.
+    studio.click(mask_row(&studio, ids[0]).eye.center());
+    studio.settle();
+    assert!(!mask_items(&studio, node)[0].enabled);
+    assert_eq!(undo_entries(&studio), history + 1);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert!(mask_items(&studio, node)[0].enabled);
+
+    // One row is open at a time; clicking it again closes it.
+    assert_eq!(studio.controls.workspace.mix_mask_item, None);
+    studio.click(mask_row(&studio, ids[0]).name.center());
+    studio.settle();
+    assert_eq!(studio.controls.workspace.mix_mask_item, Some(ids[0]));
+    studio.click(mask_row(&studio, ids[1]).name.center());
+    studio.settle();
+    assert_eq!(studio.controls.workspace.mix_mask_item, Some(ids[1]));
+    studio.click(mask_row(&studio, ids[1]).name.center());
+    studio.settle();
+    assert_eq!(studio.controls.workspace.mix_mask_item, None);
+    assert_eq!(undo_entries(&studio), history);
+
+    // Dragging the first row's grip onto the second moves it there.
+    let grip = mask_row(&studio, ids[0]).grip.center();
+    let target = mask_row(&studio, ids[1]).row.center();
+    studio.frame(vec![Event::PointerMoved(grip)]);
+    studio.press(grip, true);
+    studio.frame(vec![Event::PointerMoved(target)]);
+    studio.press(target, false);
+    studio.settle();
+    let moved: Vec<_> = mask_items(&studio, node).iter().map(|i| i.id).collect();
+    assert_eq!(moved[..2], [ids[1], ids[0]]);
+    assert_eq!(undo_entries(&studio), history + 1);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(mask_items(&studio, node), start);
+    // Lay the restored order out again before reading row rects.
+    studio.settle();
+
+    // The trash appears on hover and deletes the item; the menu offers the same.
+    let trash = mask_row(&studio, ids[1]).trash.center();
+    studio.click(trash);
+    studio.settle();
+    assert_eq!(mask_items(&studio, node).len(), start.len() - 1);
+    assert!(mask_items(&studio, node).iter().all(|i| i.id != ids[1]));
+    assert_eq!(undo_entries(&studio), history + 1);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(mask_items(&studio, node), start);
+}
+
+#[test]
+fn wrap_and_preserve_details_are_one_undo_step_and_follow_height_blend() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let node = add_solid(&mut studio);
+    let values = |studio: &Studio| {
+        let layer = layers::material_layer(&studio.controls.session, node).unwrap();
+        (layer.wrap, layer.preserve_details, layer.height_blend)
+    };
+    if !values(&studio).2 {
+        studio.click(studio.layout().height_blend.unwrap().center());
+        studio.settle();
+    }
+    assert_eq!(values(&studio), (0., 0., true));
+    assert_eq!(studio.layout().height_slider_enabled, [true; 4]);
+    for parameter in [ParameterId::HeightWrap, ParameterId::PreserveDetails] {
+        let history = undo_entries(&studio);
+        let slider = studio
+            .controls
+            .inspector_parameter_rects(ParameterAddress { node, parameter })[0];
+        let from = egui::pos2(slider.left() + 1., slider.center().y);
+        let to = egui::pos2(slider.right() - 4., from.y);
+        drag_in_one_gesture(&mut studio, from, to);
+        let (wrap, preserve, _) = values(&studio);
+        let value = if parameter == ParameterId::HeightWrap {
+            wrap
+        } else {
+            preserve
+        };
+        assert!(value > 0.5, "{parameter:?} {value}");
+        assert_eq!(undo_entries(&studio), history + 1);
+        studio.controls.action(UiAction::UndoShortcut);
+        assert_eq!((values(&studio).0, values(&studio).1), (0., 0.));
+    }
+
+    // Both only act in height-blend mode, so they are off with it.
+    studio.click(studio.layout().height_blend.unwrap().center());
+    studio.settle();
+    assert!(!values(&studio).2);
+    assert_eq!(studio.layout().height_slider_enabled, [false; 4]);
+    let history = undo_entries(&studio);
+    let slider = studio.controls.inspector_parameter_rects(ParameterAddress {
+        node,
+        parameter: ParameterId::HeightWrap,
+    })[0];
+    studio.click(egui::pos2(slider.right() - 4., slider.center().y));
+    assert_eq!(values(&studio).0, 0.);
+    assert_eq!(undo_entries(&studio), history);
+}
+
+#[test]
+fn the_blend_eye_shows_the_blend_weight_and_off_restores_the_map() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let node = add_solid(&mut studio);
+    let snapshot = studio.controls.session.snapshot().unwrap();
+    let map = snapshot.graph.selected_output_ref();
+    let history = undo_entries(&studio);
+    assert!(!studio.controls.mask_view_active());
+
+    studio.click(studio.layout().blend_eye.unwrap().center());
+    studio.settle();
+    assert_eq!(studio.controls.blend_view, Some(node));
+    assert!(studio.controls.mask_view_active());
+    assert!(crate::compare::active(&studio.controls));
+    // A view change: the session keeps its map, so nothing is saved or undone.
+    let shown = studio.controls.session.snapshot().unwrap();
+    assert_eq!(shown.graph.selected_output_ref(), map);
+    assert_eq!(undo_entries(&studio), history);
+    let request = crate::compare::blend_request(shown, node, 1).unwrap();
+    assert_eq!(
+        request.outputs,
+        [(
+            MapKind::Mask,
+            texelith_core::OutputRef {
+                node,
+                port: texelith_core::OutputPort::BlendMask,
+            }
+        )]
+        .into()
+    );
+
+    // The eye turns it off again.
+    studio.click(studio.layout().blend_eye.unwrap().center());
+    studio.settle();
+    assert_eq!(studio.controls.blend_view, None);
+    assert!(!studio.controls.mask_view_active());
+    assert_eq!(
+        studio
+            .controls
+            .session
+            .snapshot()
+            .unwrap()
+            .graph
+            .selected_output_ref(),
+        map
+    );
+
+    // So do picking a map, selecting something else, and leaving Mix.
+    for end in 0..3 {
+        studio.click(studio.layout().blend_eye.unwrap().center());
+        studio.settle();
+        assert_eq!(studio.controls.blend_view, Some(node));
+        match end {
+            0 => studio
+                .controls
+                .action(UiAction::Request(CommandRequest::SelectMap {
+                    map: MapKind::Albedo,
+                })),
+            1 => studio.click(studio.layout().layer_rows[&None].center()),
+            _ => studio.click(
+                studio
+                    .layout()
+                    .workspace_tab(WorkspaceMode::Paint)
+                    .unwrap()
+                    .center(),
+            ),
+        }
+        studio.settle();
+        assert_eq!(studio.controls.blend_view, None, "ending {end}");
+        studio.click(
+            studio
+                .layout()
+                .workspace_tab(WorkspaceMode::Mix)
+                .unwrap()
+                .center(),
+        );
+        studio.settle();
+        studio.click(studio.layout().layer_rows[&Some(node)].center());
+        studio.settle();
+    }
 }
 
 #[test]
@@ -301,7 +664,7 @@ fn paint_mode_points_material_layers_to_mix() {
     let node = add_solid(&mut studio);
     let layout = studio.layout();
     assert!(layout.layer_rows.contains_key(&Some(node)));
-    assert!(layout.height_blend.is_none() && layout.mask_controls.is_none());
+    assert!(layout.height_blend.is_none() && layout.mask_rows.is_empty());
     assert!(layout.mask_thumbs.is_empty());
     let link = layout.edit_in_mix.unwrap();
     assert!(layout.layer_list_area.unwrap().contains_rect(link));
@@ -313,6 +676,61 @@ fn paint_mode_points_material_layers_to_mix() {
     );
     assert_eq!(selected(&studio), Some(node));
     assert!(studio.layout().height_blend.is_some() && studio.layout().edit_in_mix.is_none());
+}
+
+#[test]
+fn paint_mode_points_decal_masks_to_mix_but_keeps_the_decal_transform() {
+    let mut studio = Studio::new([1920., 1080.], 1.);
+    studio.click(
+        studio
+            .layout()
+            .workspace_tab(WorkspaceMode::Paint)
+            .unwrap()
+            .center(),
+    );
+    studio.settle();
+    studio
+        .controls
+        .request_layer_photo(LayerPhotoKind::Decal, "stamp.png".into(), None);
+    let decal = crate::workspace::layer_tests::complete_test_decal(&mut studio.controls, 61);
+    studio.settle();
+    assert_eq!(selected(&studio), Some(decal));
+    let layout = studio.layout();
+    // The mask editor is gone from Paint, replaced by one pointer to Mix.
+    assert!(layout.mask_rows.is_empty() && layout.mask_add == [None; 2]);
+    let link = layout.edit_in_mix.expect("Edit in Mix for the decal mask");
+    assert!(layout.layer_list_area.unwrap().contains_rect(link));
+    // The transform and channel values stay in Paint.
+    assert_eq!(
+        studio.controls.active_paint_tool(),
+        Some(PaintTool::Transform)
+    );
+    assert!(layout.replace_layer_photo.is_some());
+    assert!(!layout.decal_options.is_empty());
+    studio.click(link.center());
+    studio.settle();
+    assert_eq!(
+        studio.controls.session.view_state().workspace,
+        WorkspaceMode::Mix
+    );
+    assert_eq!(selected(&studio), Some(decal));
+    assert!(studio.layout().mask_button.is_some());
+}
+
+#[test]
+fn no_stray_map_label_sits_in_mixs_tool_bar() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    add_solid(&mut studio);
+    let albedo = crate::material_ui::labels::text(crate::material_ui::map_label(MapKind::Albedo));
+    let bar = studio.layout().tool_options.unwrap();
+    let frame = studio.settle();
+    let stray = frame.shapes.iter().any(|clipped| {
+        matches!(
+            &clipped.shape,
+            Shape::Text(text) if text.galley.text() == albedo && bar.contains(text.pos)
+        )
+    });
+    assert!(!stray, "Mix's tool bar is empty without a paint tool");
 }
 
 #[test]
@@ -375,13 +793,27 @@ fn mix_layout_fits_both_sizes_and_locales_in_every_state() {
                     .chain(layout.height_blend.iter())
                     .chain(layout.replace_layer_photo.iter())
                     .chain(layout.height_directions.iter().flatten())
-                    .chain(layout.mask_controls.iter().flatten())
+                    .chain(layout.mask_add.iter().flatten())
+                    .chain(layout.mask_remove.iter())
+                    .chain(layout.blend_eye.iter())
                 {
                     assert!(
                         area.x_range().contains(rect.left())
                             && area.x_range().contains(rect.right()),
                         "{tag}: {rect:?} clipped horizontally by {area:?}"
                     );
+                }
+                for row in &layout.mask_rows {
+                    for rect in [row.row, row.eye, row.name, row.trash, row.grip]
+                        .into_iter()
+                        .chain(row.op)
+                    {
+                        assert!(
+                            area.x_range().contains(rect.left())
+                                && area.x_range().contains(rect.right()),
+                            "{tag}: mask row {rect:?} clipped horizontally by {area:?}"
+                        );
+                    }
                 }
                 for (_, rects) in &studio.controls.inspectors.parameter_rects {
                     for rect in rects {

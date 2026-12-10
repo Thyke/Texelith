@@ -9,12 +9,14 @@ use labels::text as label;
 use studio::Icon;
 use texelith_core::{
     CloneMode, CommandId, CommandRequest, Extent, Graph, InputPort, LayerBlend, LayerId, LayerKind,
-    MapKind, MaskSource, MaterialNodeParams, NodeId, OutputPort, OutputRef, PaintStroke,
-    ParameterAddress, ParameterId, ParameterSchema, ParameterValue, SolidValues, SourceDescriptor,
-    SurfaceMaps, SurfaceSource, layer_stack,
+    MapKind, MaterialNodeParams, NodeId, OutputPort, OutputRef, PaintStroke, ParameterAddress,
+    ParameterId, ParameterSchema, ParameterValue, SolidValues, SourceDescriptor, SurfaceMaps,
+    SurfaceSource, layer_stack,
 };
 
 mod mix;
+#[cfg(test)]
+pub(crate) use mix::MaskRowRects;
 
 const PAINT_CHANNELS: [(OutputPort, &str); 4] = [
     (OutputPort::Albedo, "C"),
@@ -114,54 +116,6 @@ pub(crate) fn layer_mask(graph: &Graph, layer: NodeId) -> Option<OutputRef> {
         .map(|edge| edge.source)
 }
 
-pub(super) struct SmartMask {
-    pub(super) source: MaskSource,
-    detail: f32,
-    invert: bool,
-    low: f32,
-    high: f32,
-    breakup: f32,
-    noise_scale: u32,
-    seed: u32,
-}
-
-pub(super) fn smart_mask(graph: &Graph, output: OutputRef) -> Option<SmartMask> {
-    let MaterialNodeParams::SmartMask {
-        source,
-        detail,
-        invert,
-        low,
-        high,
-        breakup,
-        noise_scale,
-        seed,
-        ..
-    } = graph.material_node(output.node)?.params
-    else {
-        return None;
-    };
-    Some(SmartMask {
-        source,
-        detail,
-        invert,
-        low,
-        high,
-        breakup,
-        noise_scale,
-        seed,
-    })
-}
-
-fn mask_source_label(source: MaskSource) -> &'static str {
-    match source {
-        MaskSource::Edges => "mask-edges",
-        MaskSource::Cavities => "mask-cavities",
-        MaskSource::AmbientOcclusion => "mask-ambient-occlusion",
-        MaskSource::Height => "mask-height",
-        MaskSource::Noise => "mask-noise",
-    }
-}
-
 pub(crate) fn decal(graph: &Graph, node: NodeId) -> Option<Decal<'_>> {
     let node = graph.material_node(node)?;
     let MaterialNodeParams::DecalLayer {
@@ -226,6 +180,8 @@ pub(crate) struct MaterialLayer {
     pub softness: f32,
     pub height_scale: f32,
     pub cover_from_above: bool,
+    pub wrap: f32,
+    pub preserve_details: f32,
     pub source: MaterialPropertiesSource,
 }
 
@@ -260,6 +216,8 @@ pub(crate) fn material_layer(
         softness: height_blend.softness,
         height_scale: height_blend.scale,
         cover_from_above: height_blend.cover_from_above,
+        wrap: height_blend.wrap,
+        preserve_details: height_blend.preserve_details,
         source,
     })
 }
@@ -711,17 +669,18 @@ impl Controls {
         {
             self.action(UiAction::Request(request));
         }
-        let supports_mask = !matches!(data, LayerRow::Paint(_));
         match data {
             LayerRow::Paint(_) => {}
             LayerRow::Decal(decal) => {
                 self.layer_photo_properties(ui, node, LayerPhotoKind::Decal, decal.image);
+                // The decal's transform and channel values stay here; its mask
+                // is edited in Mix like every other mask.
+                theme::separator(ui);
+                theme::section_label(ui, label("mask-section"));
+                self.edit_in_mix_link(ui);
             }
             // Returned above: material layers are edited in Mix.
             LayerRow::Material(_) => {}
-        }
-        if supports_mask {
-            self.mask_properties(ui, &snapshot.graph, node);
         }
         if self.active_paint_tool() == Some(PaintTool::Clone) {
             ui.weak(label("clone-source-hint"));
@@ -743,186 +702,19 @@ impl Controls {
         });
         value = value.clamp(*range.start(), *range.end());
         #[cfg(test)]
-        if address.parameter == ParameterId::HeightOffset
-            || address.parameter == ParameterId::HeightSoftness
-        {
+        if matches!(
+            address.parameter,
+            ParameterId::HeightOffset
+                | ParameterId::HeightSoftness
+                | ParameterId::HeightWrap
+                | ParameterId::PreserveDetails
+        ) {
             self.workspace
                 .layout
                 .height_slider_enabled
                 .push(responses.iter().all(egui::Response::enabled));
         }
         self.apply_parameter_responses(ui, address, ParameterValue::Float(value), &responses);
-    }
-
-    fn mask_properties(&mut self, ui: &mut egui::Ui, graph: &Graph, layer: NodeId) {
-        theme::separator(ui);
-        theme::section_label(ui, label("mask-section"));
-        let Some(output) = layer_mask(graph, layer) else {
-            if ui.button(label("mask-add")).clicked() {
-                self.action(UiAction::Request(CommandRequest::AddMask { node: layer }));
-            }
-            return;
-        };
-        let Some(SmartMask {
-            source,
-            detail,
-            invert,
-            low,
-            high,
-            breakup,
-            mut noise_scale,
-            seed,
-        }) = smart_mask(graph, output)
-        else {
-            if ui.button(label("mask-remove")).clicked() {
-                self.action(UiAction::Request(CommandRequest::RemoveMask {
-                    node: layer,
-                }));
-            }
-            return;
-        };
-
-        let has_height = graph.material_node(layer).is_some_and(|owner| {
-            owner
-                .inputs
-                .iter()
-                .any(|edge| edge.port == InputPort::Height)
-        });
-        let source_response = ui
-            .horizontal(|ui| {
-                ui.label(label("mask-source"));
-                egui::ComboBox::from_id_salt((layer, "mask-source"))
-                    .width(ui.available_width())
-                    .truncate()
-                    .selected_text(label(mask_source_label(source)))
-                    .show_ui(ui, |ui| {
-                        for choice in [
-                            MaskSource::Edges,
-                            MaskSource::Cavities,
-                            MaskSource::AmbientOcclusion,
-                            MaskSource::Height,
-                            MaskSource::Noise,
-                        ] {
-                            let response = ui
-                                .add_enabled_ui(has_height || choice == MaskSource::Noise, |ui| {
-                                    ui.selectable_label(
-                                        choice == source,
-                                        label(mask_source_label(choice)),
-                                    )
-                                })
-                                .inner
-                                .on_disabled_hover_text(label("mask-needs-height"));
-                            if response.clicked() && choice != source {
-                                self.action(UiAction::Request(CommandRequest::SetMaskSource {
-                                    node: layer,
-                                    source: choice,
-                                }));
-                            }
-                        }
-                    })
-                    .response
-            })
-            .inner;
-        let address = |parameter| ParameterAddress {
-            node: output.node,
-            parameter,
-        };
-        ui.add_enabled_ui(
-            matches!(
-                source,
-                MaskSource::Edges | MaskSource::Cavities | MaskSource::AmbientOcclusion
-            ),
-            |ui| {
-                self.layer_slider(
-                    ui,
-                    address(ParameterId::MaskDetail),
-                    "mask-detail",
-                    detail,
-                    0.0..=1.0,
-                );
-            },
-        );
-        let invert_response = ui
-            .horizontal(|ui| {
-                let text = label("mask-invert");
-                ui.label(&text);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    layer_switch(ui, &text, invert)
-                })
-                .inner
-            })
-            .inner;
-        if invert_response.clicked() {
-            self.action(UiAction::Change {
-                address: address(ParameterId::Invert),
-                value: ParameterValue::Bool(!invert),
-            });
-        }
-
-        ui.label(label("mask-range"));
-        for (parameter, key, value, range) in [
-            (
-                ParameterId::MaskLow,
-                "mask-low",
-                low,
-                0.0..=high.next_down(),
-            ),
-            (
-                ParameterId::MaskHigh,
-                "mask-high",
-                high,
-                low.next_up()..=1.0,
-            ),
-            (ParameterId::MaskBreakup, "mask-breakup", breakup, 0.0..=1.0),
-        ] {
-            self.layer_slider(ui, address(parameter), key, value, range);
-        }
-        let mut responses = Vec::new();
-        ui.push_id((layer, "mask-noise-scale"), |ui| {
-            rows::uint(
-                ui,
-                &label("mask-noise-scale"),
-                &mut noise_scale,
-                1..=64,
-                &mut responses,
-            );
-        });
-        self.apply_parameter_responses(
-            ui,
-            address(ParameterId::MaskNoiseScale),
-            ParameterValue::UInt(noise_scale),
-            &responses,
-        );
-
-        let seed_response = ui.small_button(label("mask-new-seed"));
-        if seed_response.clicked() {
-            use std::hash::BuildHasher as _;
-            let mut new_seed = std::hash::RandomState::new().hash_one(seed) as u32;
-            if new_seed == seed {
-                new_seed = seed.wrapping_add(1);
-            }
-            self.action(UiAction::Change {
-                address: address(ParameterId::MaskSeed),
-                value: ParameterValue::UInt(new_seed),
-            });
-        }
-        let remove_response = ui.button(label("mask-remove"));
-        if remove_response.clicked() {
-            self.action(UiAction::Request(CommandRequest::RemoveMask {
-                node: layer,
-            }));
-        }
-        #[cfg(test)]
-        {
-            self.workspace.layout.mask_controls = Some([
-                source_response.rect,
-                invert_response.rect,
-                seed_response.rect,
-                remove_response.rect,
-            ]);
-        }
-        #[cfg(not(test))]
-        let _ = source_response;
     }
 
     fn material_layer_properties(
@@ -1028,8 +820,41 @@ impl Controls {
                 }
             }
         });
-        // F-8d: "Wrap" and "Preserve details" belong here, directly under the
-        // Fill from below / Cover from above choice and before the mask row.
+        // Wrap and Preserve details only act in height-blend mode.
+        ui.add_enabled_ui(material.height_blend, |ui| {
+            for (parameter, key, value) in [
+                (ParameterId::HeightWrap, "mix-wrap", material.wrap),
+                (
+                    ParameterId::PreserveDetails,
+                    "mix-preserve-details",
+                    material.preserve_details,
+                ),
+            ] {
+                self.layer_slider(
+                    ui,
+                    ParameterAddress { node, parameter },
+                    key,
+                    value,
+                    0.0..=1.0,
+                );
+            }
+        });
+        // The diagnostic eye: the viewport shows this layer's blend weight (white
+        // where the layer covers) until it is switched off again.
+        let showing = self.blend_view == Some(node);
+        ui.horizontal(|ui| {
+            let text = label("mix-show-blend");
+            let eye = studio::small_button(ui, Icon::Eye, &text, showing)
+                .on_hover_text(label("mix-show-blend-tip"));
+            ui.label(&text);
+            #[cfg(test)]
+            {
+                self.workspace.layout.blend_eye = Some(eye.rect);
+            }
+            if eye.clicked() {
+                self.blend_view = (!showing).then_some(node);
+            }
+        });
     }
 
     fn material_map_properties(
@@ -1212,9 +1037,8 @@ impl Controls {
                 if mix {
                     let mask_open = node.is_some() && self.workspace.mix_mask_view == node;
                     mix_thumbnail(ui, layer.map(|(_, data)| data));
-                    let mask_rect = mask
-                        .unwrap_or(false)
-                        .then(|| mix_mask_thumbnail(ui, mask_open));
+                    let mask_rect =
+                        mask.map(|has_mask| mix_mask_thumbnail(ui, mask_open, has_mask));
                     let grip = ui
                         .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let grip = node.map(|_| {
@@ -1305,20 +1129,27 @@ impl Controls {
             egui::Sense::click(),
         );
         // Created after the row, so it takes the click where the two overlap.
-        if let (Some(node), Some(rect)) = (node, row.inner.mask) {
+        if let (Some(node), Some(rect), Some(has_mask)) = (node, row.inner.mask, mask) {
+            let action = label(if has_mask {
+                "mix-mask-edit"
+            } else {
+                "mix-mask-add"
+            });
             let thumb = ui
                 .interact(
                     rect,
                     ui.scope_id().with(("mask-thumb", node)),
                     egui::Sense::click(),
                 )
-                .on_hover_text(label("mix-mask-edit"))
+                .on_hover_text(&action)
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            thumb.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, label("mix-mask-edit"))
-            });
+            thumb.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &action));
             if thumb.clicked() {
-                self.open_mask_view(node);
+                if has_mask {
+                    self.open_mask_view(node);
+                } else {
+                    self.add_mask_and_open(node);
+                }
             }
             #[cfg(test)]
             self.workspace.layout.mask_thumbs.insert(node, rect);
@@ -1440,9 +1271,28 @@ fn mix_thumbnail(ui: &mut egui::Ui, data: Option<&LayerRow<'_>>) -> egui::Rect {
     rect
 }
 
-/// Placeholder mask thumbnail: a grey ramp, outlined while the mask view is open.
-fn mix_mask_thumbnail(ui: &mut egui::Ui, open: bool) -> egui::Rect {
+/// Placeholder mask thumbnail until real previews exist: a grey ramp for a
+/// layer with a mask (outlined while the mask view is open), and an empty
+/// outlined slot, where "+ Mask" lives, for a layer without one.
+fn mix_mask_thumbnail(ui: &mut egui::Ui, open: bool, has_mask: bool) -> egui::Rect {
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(MIX_THUMB), egui::Sense::hover());
+    if !has_mask {
+        ui.painter().rect_filled(rect, 2, theme::PANEL);
+        ui.painter().rect_stroke(
+            rect,
+            2,
+            egui::Stroke::new(1., theme::DISABLED),
+            egui::StrokeKind::Inside,
+        );
+        let center = rect.center();
+        let arm = theme::XS;
+        let stroke = egui::Stroke::new(theme::ICON_STROKE, theme::SECONDARY);
+        ui.painter()
+            .hline(center.x - arm..=center.x + arm, center.y, stroke);
+        ui.painter()
+            .vline(center.x, center.y - arm..=center.y + arm, stroke);
+        return rect;
+    }
     let cell = MIX_THUMB / 4.;
     for y in 0..4 {
         for x in 0..4 {

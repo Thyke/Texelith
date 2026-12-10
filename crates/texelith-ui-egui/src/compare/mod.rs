@@ -5,6 +5,8 @@ mod runtime;
 pub mod smoke;
 pub(crate) mod snapshots;
 pub(crate) use runtime::Viewport;
+#[cfg(test)]
+pub(crate) use runtime::blend_request;
 pub use runtime::material_request;
 use texelith_core::{Camera, Extent};
 

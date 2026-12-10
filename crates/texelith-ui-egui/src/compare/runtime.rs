@@ -51,6 +51,30 @@ pub fn material_request(
     })
 }
 
+/// The diagnostic blend weight of one material layer, shown as the Mask map.
+pub(crate) fn blend_request(
+    snapshot: EvaluationSnapshot,
+    layer: NodeId,
+    id: u64,
+) -> Result<MaterialRequest, String> {
+    let output = OutputRef {
+        node: layer,
+        port: OutputPort::BlendMask,
+    };
+    let extent = snapshot
+        .graph
+        .material_output_extent(output)
+        .map_err(|e| e.to_string())?;
+    Ok(MaterialRequest {
+        job_id: JobId(id),
+        request_id: id,
+        snapshot: Arc::new(snapshot),
+        outputs: [(MapKind::Mask, output)].into(),
+        extent: compare_extent(extent),
+        quality: Quality::Proxy,
+    })
+}
+
 enum Pending {
     Material { id: u64, side: Side },
     Preview { id: u64, side: Side },
@@ -86,6 +110,8 @@ pub(crate) struct Viewport {
     view: ViewState,
     map: MapKind,
     mask_view: bool,
+    /// The material layer whose blend weight replaces the map (Mix's blend eye).
+    blend_layer: Option<NodeId>,
     split_view: bool,
     quality: Quality,
     extent: Extent,
@@ -128,6 +154,7 @@ impl Viewport {
             view: ViewState::default(),
             map: MapKind::Normal,
             mask_view: false,
+            blend_layer: None,
             split_view: false,
             quality: Quality::Proxy,
             extent: Extent {
@@ -234,7 +261,12 @@ impl Viewport {
             self.candidates.begin(self.identity);
             self.recipes.clear();
             self.error = None;
-            self.map = snapshot.graph.selected_output_ref().port.map_kind();
+            self.blend_layer = c.blend_view.filter(|_| c.mask_view_active());
+            self.map = if self.blend_layer.is_some() {
+                MapKind::Mask
+            } else {
+                snapshot.graph.selected_output_ref().port.map_kind()
+            };
             self.mask_view = c.mask_view_active();
             self.view = view;
             self.split_view = c.preview.split_view && self.view.mode == ViewMode::ThreeD;
@@ -323,15 +355,19 @@ impl Viewport {
                 // independently omits its contribution via the original view.
                 request_view.maps.entry(map).or_default().visible = true;
             }
-            let result = material_request(
-                snapshot,
-                map,
-                self.next,
-                !self.mask_view
-                    && self.view.mode == ViewMode::ThreeD
-                    && !(self.split_view && side == Side::A),
-                &request_view,
-            );
+            let result = if let Some(layer) = self.blend_layer {
+                blend_request(snapshot, layer, self.next)
+            } else {
+                material_request(
+                    snapshot,
+                    map,
+                    self.next,
+                    !self.mask_view
+                        && self.view.mode == ViewMode::ThreeD
+                        && !(self.split_view && side == Side::A),
+                    &request_view,
+                )
+            };
             match result {
                 Ok(mut request) => {
                     if self.quality == Quality::Full {
@@ -452,6 +488,7 @@ impl Viewport {
             c.render_revision,
             c.preview.revision,
             c.preview.split_view,
+            c.blend_view,
             self.extent,
             c.preview.exposure,
             (

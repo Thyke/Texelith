@@ -45,7 +45,10 @@ impl Controls {
                                 WorkspaceMode::Mix if self.active_paint_tool().is_some() => {
                                     self.paint_options(ui, width)
                                 }
-                                WorkspaceMode::Generate | WorkspaceMode::Mix => {
+                                // Mix has no map to name here: the bar stays empty
+                                // until a paint or decal tool brings its options.
+                                WorkspaceMode::Mix => {}
+                                WorkspaceMode::Generate => {
                                     if let Some(s) = self.session.snapshot() {
                                         let map = s.graph.selected_output_ref().port.map_kind();
                                         ui.weak(material_ui::labels::text(material_ui::map_label(

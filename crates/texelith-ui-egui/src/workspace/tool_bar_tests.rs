@@ -4,8 +4,8 @@ use crate::{
     inspectors::{PaintPhase, PaintTool},
 };
 use texelith_core::{
-    EvaluationSnapshot, Graph, MaskSource, MaterialGraphDto, NodeId, OutputRef, PaintValues,
-    ParameterAddress, ParameterId, ParameterValue, Session, WorkspaceMode,
+    EvaluationSnapshot, Graph, MaterialGraphDto, NodeId, OutputRef, PaintValues, ParameterAddress,
+    ParameterId, ParameterValue, Session, WorkspaceMode,
 };
 
 fn select_test_decal(studio: &mut Studio) -> texelith_core::NodeId {
@@ -341,7 +341,8 @@ fn material_layer_height_properties_use_one_undo_step_per_edit() {
     };
     let history = studio.controls.session.history().undo_entries;
     assert_eq!(values(&studio), (0., 0.25, true, false));
-    assert_eq!(studio.layout().height_slider_enabled, [true, true]);
+    // Offset, Softness, Wrap and Preserve details.
+    assert_eq!(studio.layout().height_slider_enabled, [true; 4]);
     let offset = studio.controls.inspector_parameter_rects(ParameterAddress {
         node,
         parameter: ParameterId::HeightOffset,
@@ -360,7 +361,7 @@ fn material_layer_height_properties_use_one_undo_step_per_edit() {
     studio.click(studio.layout().height_blend.unwrap().center());
     studio.settle();
     assert!(!values(&studio).2);
-    assert_eq!(studio.layout().height_slider_enabled, [false, false]);
+    assert_eq!(studio.layout().height_slider_enabled, [false; 4]);
     assert_eq!(studio.controls.session.history().undo_entries, history + 1);
     studio.click(to);
     assert_eq!(values(&studio).0, 0.);
@@ -422,6 +423,8 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
                 ParameterId::HeightOffset,
                 ParameterId::HeightSoftness,
                 ParameterId::HeightScale,
+                ParameterId::HeightWrap,
+                ParameterId::PreserveDetails,
             ];
             for rect in [
                 layout.height_blend,
@@ -448,149 +451,48 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
     crate::material_ui::labels::set_turkish(false);
 }
 
+/// Adds the layer's mask from Mix ("+ Mask"), which also opens its stack.
 fn add_smart_mask(studio: &mut Studio, layer: NodeId) -> OutputRef {
+    if studio.controls.session.view_state().workspace != WorkspaceMode::Mix {
+        studio.click(
+            studio
+                .layout()
+                .workspace_tab(WorkspaceMode::Mix)
+                .unwrap()
+                .center(),
+        );
+    }
     let history = studio.controls.session.history().undo_entries;
-    let frame = studio.settle();
-    // Mix keeps the mask behind "+ Mask" and opens its view; Paint (decals) shows it inline.
-    let in_mix = studio.controls.session.view_state().workspace == WorkspaceMode::Mix;
-    studio.click(workspace_item(
-        &frame,
-        if in_mix { "mix-mask-add" } else { "mask-add" },
-    ));
+    let mut frame = studio.settle();
+    // At compact sizes the Properties list is taller than its area: bring "+ Mask" into view.
+    let (panel, button) = {
+        let layout = studio.layout();
+        (layout.mix_panel, layout.mask_button)
+    };
+    if let (Some(panel), Some(button)) = (panel, button)
+        && !panel.contains_rect(button)
+    {
+        studio.frame(vec![
+            Event::PointerMoved(panel.center()),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                delta: egui::vec2(0., -600.),
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        frame = studio.settle();
+    }
+    studio.click(workspace_item(&frame, "mix-mask-add"));
     studio.settle();
     let snapshot = studio.controls.session.snapshot().unwrap();
     assert_eq!(studio.controls.session.history().undo_entries, history + 1);
     layers::layer_mask(&snapshot.graph, layer).expect("layer.add_mask installed the mask")
 }
 
-fn mask_value(studio: &Studio, mask: OutputRef, id: ParameterId) -> ParameterValue {
-    studio
-        .controls
-        .session
-        .snapshot()
-        .unwrap()
-        .graph
-        .material_node(mask.node)
-        .unwrap()
-        .params
-        .parameter(id)
-        .unwrap()
-}
-
 #[test]
-fn smart_mask_detail_drag_uses_one_undo_step() {
-    let mut studio = Studio::new([1920., 1080.], 1.);
-    let layer = select_test_material(&mut studio);
-    let mask = add_smart_mask(&mut studio, layer);
-    let parameter = ParameterId::MaskDetail;
-    let history = studio.controls.session.history().undo_entries;
-    let before = mask_value(&studio, mask, parameter);
-    let slider = studio.controls.inspector_parameter_rects(ParameterAddress {
-        node: mask.node,
-        parameter,
-    })[0];
-
-    let from = slider.center();
-    let to = egui::pos2(slider.right() - 2., from.y);
-    studio.press(from, true);
-    for amount in [0.25, 0.5, 0.75, 1.] {
-        studio.frame(vec![Event::PointerMoved(from.lerp(to, amount))]);
-        assert_eq!(studio.controls.session.history().undo_entries, history);
-    }
-    studio.press(to, false);
-
-    assert_ne!(mask_value(&studio, mask, parameter), before);
-    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
-    studio.controls.action(UiAction::UndoShortcut);
-    assert_eq!(mask_value(&studio, mask, parameter), before);
-}
-
-#[test]
-fn smart_mask_source_range_and_seed_each_use_one_undo_step() {
-    let mut studio = Studio::new([1920., 1080.], 1.);
-    let layer = select_test_material(&mut studio);
-    let mask = add_smart_mask(&mut studio, layer);
-    let history = studio.controls.session.history().undo_entries;
-
-    studio.click(studio.layout().mask_controls.unwrap()[0].center());
-    let popup = studio.settle();
-    studio.click(workspace_item(&popup, "mask-edges"));
-    let snapshot = studio.controls.session.snapshot().unwrap();
-    assert_eq!(layers::layer_mask(&snapshot.graph, layer), Some(mask));
-    assert_eq!(
-        layers::smart_mask(&snapshot.graph, mask).unwrap().source,
-        MaskSource::Edges
-    );
-    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
-
-    let low = ParameterId::MaskLow;
-    let high = ParameterId::MaskHigh;
-    let assert_ordered = |s: &Studio| {
-        let (ParameterValue::Float(low), ParameterValue::Float(high)) =
-            (mask_value(s, mask, low), mask_value(s, mask, high))
-        else {
-            panic!("mask range parameters must be floats");
-        };
-        assert!(low < high, "mask range {low}..{high}");
-    };
-    for (parameter, toward_high, original) in [(low, true, 0.2), (high, false, 0.6)] {
-        studio.settle();
-        let slider = studio.controls.inspector_parameter_rects(ParameterAddress {
-            node: mask.node,
-            parameter,
-        })[0];
-        let from = slider.center();
-        let to = egui::pos2(
-            if toward_high {
-                slider.right()
-            } else {
-                slider.left()
-            },
-            from.y,
-        );
-        studio.press(from, true);
-        for amount in [0.25, 0.5, 0.75, 1.] {
-            studio.frame(vec![Event::PointerMoved(from.lerp(to, amount))]);
-            assert_ordered(&studio);
-        }
-        studio.press(to, false);
-        assert_ordered(&studio);
-        assert_ne!(
-            mask_value(&studio, mask, parameter),
-            ParameterValue::Float(original)
-        );
-        assert_eq!(studio.controls.session.history().undo_entries, history + 2);
-        studio.controls.action(UiAction::UndoShortcut);
-        assert_eq!(
-            mask_value(&studio, mask, parameter),
-            ParameterValue::Float(original)
-        );
-    }
-
-    studio.settle();
-    let seed = mask_value(&studio, mask, ParameterId::MaskSeed);
-    studio.click(studio.layout().mask_controls.unwrap()[2].center());
-    assert_ne!(mask_value(&studio, mask, ParameterId::MaskSeed), seed);
-    assert_eq!(studio.controls.session.history().undo_entries, history + 2);
-    studio.controls.action(UiAction::UndoShortcut);
-    assert_eq!(mask_value(&studio, mask, ParameterId::MaskSeed), seed);
-
-    studio.settle();
-    studio.click(studio.layout().mask_controls.unwrap()[1].center());
-    assert_eq!(
-        mask_value(&studio, mask, ParameterId::Invert),
-        ParameterValue::Bool(true)
-    );
-    assert_eq!(studio.controls.session.history().undo_entries, history + 2);
-    studio.controls.action(UiAction::UndoShortcut);
-    assert_eq!(
-        mask_value(&studio, mask, ParameterId::Invert),
-        ParameterValue::Bool(false)
-    );
-}
-
-#[test]
-fn smart_mask_disables_height_sources_for_a_heightless_decal() {
+fn mask_stack_disables_height_components_for_a_heightless_decal() {
     let mut studio = Studio::new([1920., 1080.], 1.);
     let original = studio.controls.session.snapshot().unwrap();
     let mut graph = MaterialGraphDto::from(original.graph);
@@ -601,9 +503,9 @@ fn smart_mask_disables_height_sources_for_a_heightless_decal() {
     });
     studio.settle();
     let decal = select_test_decal(&mut studio);
-    let mask = add_smart_mask(&mut studio, decal);
+    add_smart_mask(&mut studio, decal);
     let history = studio.controls.session.history();
-    for source in [
+    for entry in [
         "mask-edges",
         "mask-cavities",
         "mask-ambient-occlusion",
@@ -611,10 +513,10 @@ fn smart_mask_disables_height_sources_for_a_heightless_decal() {
     ] {
         studio.key(Key::Escape, Modifiers::NONE);
         studio.settle();
-        studio.click(studio.layout().mask_controls.unwrap()[0].center());
+        studio.click(studio.layout().mask_add[0].unwrap().center());
         let popup = studio.settle();
-        studio.click(workspace_item(&popup, source));
-        // A dispatched disabled source would produce a core error.
+        studio.click(workspace_item(&popup, entry));
+        // A dispatched disabled entry would produce a core error.
         assert!(
             studio.controls.message.is_empty(),
             "{}",
@@ -622,10 +524,16 @@ fn smart_mask_disables_height_sources_for_a_heightless_decal() {
         );
         assert_eq!(studio.controls.session.history(), history);
     }
-    let snapshot = studio.controls.session.snapshot().unwrap();
+    // The entries that need no height still work.
+    studio.key(Key::Escape, Modifiers::NONE);
+    studio.settle();
+    studio.click(studio.layout().mask_add[0].unwrap().center());
+    let popup = studio.settle();
+    studio.click(workspace_item(&popup, "mask-item-solid"));
+    assert!(studio.controls.message.is_empty());
     assert_eq!(
-        layers::smart_mask(&snapshot.graph, mask).unwrap().source,
-        MaskSource::Noise
+        studio.controls.session.history().undo_entries,
+        history.undo_entries + 1
     );
 }
 
@@ -680,7 +588,7 @@ fn smart_mask_view_uses_the_private_output_and_restores_the_previous_map() {
     // The mask controls sit behind the mask thumbnail in Mix.
     studio.click(studio.layout().mask_thumbs[&layer].center());
     studio.settle();
-    studio.click(studio.layout().mask_controls.unwrap()[3].center());
+    studio.click(studio.layout().mask_remove.unwrap().center());
     studio.settle();
     let snapshot = studio.controls.session.snapshot().unwrap();
     assert_eq!(layers::layer_mask(&snapshot.graph, layer), None);
@@ -690,13 +598,13 @@ fn smart_mask_view_uses_the_private_output_and_restores_the_previous_map() {
 }
 
 #[test]
-fn smart_mask_properties_fit_both_locales_at_compact_and_full_sizes() {
+fn mask_stack_fits_both_locales_at_compact_and_full_sizes() {
     for turkish in [false, true] {
         crate::material_ui::labels::set_turkish(turkish);
         for size in [[960., 600.], [1920., 1080.]] {
             let mut studio = Studio::new(size, 1.);
             let layer = select_test_material(&mut studio);
-            let mask = add_smart_mask(&mut studio, layer);
+            add_smart_mask(&mut studio, layer);
             if let Some(menu) = studio.layout().maps_toggle {
                 studio.click(menu.center());
                 studio.settle();
@@ -704,41 +612,50 @@ fn smart_mask_properties_fit_both_locales_at_compact_and_full_sizes() {
                 studio.settle();
                 assert!(studio.controls.mask_view_active());
             }
+            // The list may still be scrolled down from reaching "+ Mask": back to the top.
+            let panel = studio.layout().mix_panel.unwrap();
+            studio.frame(vec![
+                Event::PointerMoved(panel.center()),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    delta: egui::vec2(0., 600.),
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+            studio.settle();
+            // One row open, so its sliders are laid out too.
+            let first = studio.layout().mask_rows[0].clone();
+            studio.click(first.name.center());
+            studio.settle();
             let area = studio.layout().mix_panel.unwrap();
-            let controls = studio.layout().mask_controls.unwrap();
-            for rect in controls.into_iter().chain(
-                [
-                    ParameterId::MaskDetail,
-                    ParameterId::MaskLow,
-                    ParameterId::MaskHigh,
-                    ParameterId::MaskBreakup,
-                    ParameterId::MaskNoiseScale,
-                ]
-                .into_iter()
-                .flat_map(|parameter| {
-                    studio
-                        .controls
-                        .inspector_parameter_rects(ParameterAddress {
-                            node: mask.node,
-                            parameter,
-                        })
-                        .iter()
-                        .copied()
-                }),
-            ) {
+            let layout = studio.layout();
+            let controls: Vec<_> = layout
+                .mask_rows
+                .iter()
+                .flat_map(|row| [row.row, row.eye, row.name, row.trash, row.grip])
+                .chain(layout.mask_rows.iter().filter_map(|row| row.op))
+                .chain(layout.mask_add.iter().flatten().copied())
+                .chain(layout.mask_remove)
+                .chain(layout.mask_item_fields.values().flatten().copied())
+                .collect();
+            assert!(!layout.mask_item_fields.is_empty());
+            for rect in &controls {
                 assert!(
                     area.x_range().contains(rect.left()) && area.x_range().contains(rect.right()),
                     "{size:?}, Turkish {turkish}: {rect:?} outside {area:?}"
                 );
             }
-            if !area.contains_rect(controls[3]) {
+            let remove = layout.mask_remove.unwrap();
+            if !area.contains_rect(remove) {
                 studio.frame(vec![
                     Event::PointerMoved(area.center()),
                     Event::MouseWheel {
                         unit: egui::MouseWheelUnit::Point,
                         phase: egui::TouchPhase::Move,
                         source: egui::MouseWheelSource::Unknown,
-                        delta: egui::vec2(0., -400.),
+                        delta: egui::vec2(0., -600.),
                         modifiers: Modifiers::NONE,
                     },
                 ]);
@@ -748,7 +665,7 @@ fn smart_mask_properties_fit_both_locales_at_compact_and_full_sizes() {
                     layout
                         .mix_panel
                         .unwrap()
-                        .contains_rect(layout.mask_controls.unwrap()[3])
+                        .contains_rect(layout.mask_remove.unwrap())
                 );
             }
         }
