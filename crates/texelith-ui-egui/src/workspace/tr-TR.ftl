@@ -138,6 +138,7 @@ material-photo = Fotoğraf: { $filename }
 material-height-blend = Yüksekliğe göre karıştır
 material-height-offset = Ofset
 material-height-softness = Yumuşaklık
+material-height-scale = Yükseklik ölçeği
 material-fill-from-below = Alttan doldur
 material-cover-from-above = Üstten kapla
 decal-x = X

@@ -216,6 +216,7 @@ pub enum ParameterId {
     HeightBlend,
     HeightOffset,
     HeightSoftness,
+    HeightScale,
     CoverFromAbove,
     LayerOpacity,
     LayerVisible,

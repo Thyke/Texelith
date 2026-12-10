@@ -204,6 +204,7 @@ pub(crate) struct MaterialLayer<'a> {
     pub height_blend: bool,
     pub offset: f32,
     pub softness: f32,
+    pub height_scale: f32,
     pub cover_from_above: bool,
     pub photo: &'a SourceDescriptor,
 }
@@ -217,6 +218,7 @@ pub(crate) fn material_layer(graph: &Graph, node: NodeId) -> Option<MaterialLaye
         height_blend,
         offset,
         softness,
+        height_scale,
         cover_from_above,
         ..
     } = &node.params
@@ -240,6 +242,7 @@ pub(crate) fn material_layer(graph: &Graph, node: NodeId) -> Option<MaterialLaye
         height_blend: *height_blend,
         offset: *offset,
         softness: *softness,
+        height_scale: *height_scale,
         cover_from_above: *cover_from_above,
         photo,
     })
@@ -895,6 +898,16 @@ impl Controls {
                 self.layer_slider(ui, ParameterAddress { node, parameter }, key, value, range);
             }
         });
+        self.layer_slider(
+            ui,
+            ParameterAddress {
+                node,
+                parameter: ParameterId::HeightScale,
+            },
+            "material-height-scale",
+            material.height_scale,
+            0.0..=4.0,
+        );
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.;
             let width = ui.available_width() / 2.;

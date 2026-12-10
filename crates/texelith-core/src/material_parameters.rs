@@ -144,7 +144,7 @@ const fn smart_mask(id: ParameterId, value_schema: ParameterSchema) -> MaterialP
     }
 }
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 58] = [
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 59] = [
     smart_mask(
         ParameterId::MaskDetail,
         float(0.0, 1.0, crate::smart_masks::default_detail()),
@@ -160,6 +160,7 @@ pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 58] = [
     ),
     material_layer(ParameterId::HeightOffset, float(-1.0, 1.0, 0.0)),
     material_layer(ParameterId::HeightSoftness, float(0.0, 1.0, 0.25)),
+    material_layer(ParameterId::HeightScale, float(0.0, 4.0, 1.0)),
     material_layer(
         ParameterId::CoverFromAbove,
         ParameterSchema::Bool { default: false },
@@ -496,6 +497,7 @@ material_parameters! {
     (MaterialLayer, height_blend, HeightBlend, Bool),
     (MaterialLayer, offset, HeightOffset, Float),
     (MaterialLayer, softness, HeightSoftness, Float),
+    (MaterialLayer, height_scale, HeightScale, Float),
     (MaterialLayer, cover_from_above, CoverFromAbove, Bool),
     (MaterialLayer, opacity, LayerOpacity, Float),
     (MaterialLayer, visible, LayerVisible, Bool),

@@ -231,6 +231,7 @@ fn encode(
         offset,
         softness,
         cover_from_above,
+        height_scale,
         opacity,
         visible,
         ..
@@ -242,6 +243,9 @@ fn encode(
             float_bytes(&mut bytes, *offset);
             float_bytes(&mut bytes, *softness);
             bytes.push(u8::from(*cover_from_above));
+        }
+        if *height_blend || output == OutputPort::Height {
+            float_bytes(&mut bytes, *height_scale);
         }
         // Fixed semantic order, independent of which channels the base exposes.
         bytes.extend_from_slice(&inputs[channel_index(node, output)].0);

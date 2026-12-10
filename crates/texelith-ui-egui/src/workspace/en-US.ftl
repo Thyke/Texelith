@@ -138,6 +138,7 @@ material-photo = Photo: { $filename }
 material-height-blend = Height blend
 material-height-offset = Offset
 material-height-softness = Softness
+material-height-scale = Height scale
 material-fill-from-below = Fill from below
 material-cover-from-above = Cover from above
 decal-x = X

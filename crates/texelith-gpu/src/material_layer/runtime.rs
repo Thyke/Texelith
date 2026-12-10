@@ -50,6 +50,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         offset,
         softness,
         cover_from_above,
+        height_scale,
         ..
     } = context.node.params
     else {
@@ -97,12 +98,17 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     .get_or_insert_with(|| crate::material_layer::pipeline(&runtime.device, format));
 
     let mut params = NodeUniform::new(extent, extent);
-    params.parameters = [opacity, offset, (softness * 0.5).max(1e-4), 0.0];
+    params.parameters = [
+        opacity,
+        offset,
+        (softness * 0.5).max(1e-4),
+        height_scale,
+    ];
     params.flags = [
         u32::from(height_blend),
         u32::from(cover_from_above),
         u32::from(mask.is_some()),
-        0,
+        u32::from(port == OutputPort::Height),
     ];
     let views = [
         inputs[0].view(),

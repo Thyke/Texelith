@@ -232,6 +232,40 @@ fn material_layer_height_properties_use_one_undo_step_per_edit() {
 }
 
 #[test]
+fn material_layer_height_scale_drag_uses_one_undo_step_and_stays_enabled() {
+    let mut studio = Studio::new([1920., 1080.], 1.);
+    let node = select_test_material(&mut studio);
+    let height_scale = |studio: &Studio| {
+        let snapshot = studio.controls.session.snapshot().unwrap();
+        layers::material_layer(&snapshot.graph, node)
+            .unwrap()
+            .height_scale
+    };
+    assert_eq!(height_scale(&studio), 1.0);
+
+    // Turning height blend off leaves Height scale interactive because it still scales layer height.
+    studio.click(studio.layout().height_blend.unwrap().center());
+    studio.settle();
+    let history = studio.controls.session.history().undo_entries;
+    let slider = studio.controls.inspector_parameter_rects(ParameterAddress {
+        node,
+        parameter: ParameterId::HeightScale,
+    })[0];
+    let from = slider.center();
+    let to = egui::pos2(slider.right() - 4., from.y);
+    studio.press(from, true);
+    for amount in [0.25, 0.5, 0.75, 1.0] {
+        studio.frame(vec![Event::PointerMoved(from.lerp(to, amount))]);
+        assert_eq!(studio.controls.session.history().undo_entries, history);
+    }
+    studio.press(to, false);
+    assert!(height_scale(&studio) > 2.0);
+    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(height_scale(&studio), 1.0);
+}
+
+#[test]
 fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
     for turkish in [false, true] {
         crate::material_ui::labels::set_turkish(turkish);
@@ -244,6 +278,7 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
                 ParameterId::LayerOpacity,
                 ParameterId::HeightOffset,
                 ParameterId::HeightSoftness,
+                ParameterId::HeightScale,
             ];
             for rect in [
                 layout.height_blend,

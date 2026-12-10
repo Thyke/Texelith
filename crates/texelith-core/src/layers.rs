@@ -402,6 +402,7 @@ pub(crate) fn new_material(
                 offset: 0.0,
                 softness: 0.25,
                 cover_from_above: false,
+                height_scale: 1.0,
             },
         },
         owned,

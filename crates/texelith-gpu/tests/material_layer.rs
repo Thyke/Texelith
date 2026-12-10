@@ -177,7 +177,17 @@ fn height_modes_use_one_weight_for_every_channel() {
                     let d = difference + f64::from(offset);
                     let t = ((d + s) / (2.0 * s)).clamp(0.0, 1.0);
                     let w = t * t * (3.0 - 2.0 * t) * f64::from(opacity);
-                    near(pixel, mix(before[i], over[i], w));
+                    let target = if kind == MapKind::Height {
+                        let h_eff = if cover {
+                            over[i][0] - f64::from(offset)
+                        } else {
+                            over[i][0] + f64::from(offset)
+                        };
+                        [h_eff, 0.0, 0.0, 1.0]
+                    } else {
+                        over[i]
+                    };
+                    near(pixel, mix(before[i], target, w));
                 }
             }
             assert_ne!(
@@ -407,6 +417,142 @@ fn export_captures_the_photo_and_contains_the_height_blend() {
             assert_eq!(actual, if i % 128 < 64 { [0, 255, 0] } else { [55; 3] });
         }
         f.worker.acknowledge_export(plane, Ok(())).unwrap();
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn height_blend_is_continuous_at_transition_and_scales_layer_relief() {
+    with_gpu(|gpu| {
+        use ParameterId::*;
+        use ParameterValue::{Bool, Float};
+        let width = 128;
+        let f = ramp(gpu, width, 64);
+        let flat = install(&f, 64, 64, |_, _| [0, 255, 0, 255]);
+        let ramp_step = 1.0 / f64::from(width - 1);
+
+        for cover in [false, true] {
+            let graph = layer(
+                &f,
+                &flat,
+                &[
+                    (CoverFromAbove, Bool(cover)),
+                    (HeightOffset, Float(0.3)),
+                    (HeightSoftness, Float(0.0)),
+                ],
+            );
+            let rendered = full(
+                &f,
+                &graph,
+                &[MapKind::Height, MapKind::Albedo],
+                1 + u64::from(cover),
+            );
+            let heights = read(gpu, &rendered, MapKind::Height);
+            let albedo = read(gpu, &rendered, MapKind::Albedo);
+            let row = &heights[..width as usize];
+            let max_step = row
+                .windows(2)
+                .map(|pair| (pair[1][0] - pair[0][0]).abs())
+                .fold(0.0_f64, f64::max);
+            assert!(
+                max_step <= ramp_step + 1e-4,
+                "cover={cover}: height jumped by {max_step} across transition (ramp step {ramp_step})"
+            );
+            // Confirm the transition crosses from covered to base in the row.
+            assert_ne!(albedo[0], albedo[width as usize - 1]);
+        }
+
+        let relief = install(&f, 64, 64, |x, _| {
+            if (x / 8) % 2 == 0 {
+                [0, 0, 0, 255]
+            } else {
+                [255, 255, 255, 255]
+            }
+        });
+        for (id_base, height_blend, offset) in [(10, true, 0.8), (20, false, 0.0)] {
+            let full_scale = layer(
+                &f,
+                &relief,
+                &[
+                    (HeightBlend, Bool(height_blend)),
+                    (HeightOffset, Float(offset)),
+                    (HeightSoftness, Float(0.0)),
+                    (HeightScale, Float(1.0)),
+                ],
+            );
+            let half_scale = layer(
+                &f,
+                &relief,
+                &[
+                    (HeightBlend, Bool(height_blend)),
+                    (HeightOffset, Float(offset)),
+                    (HeightSoftness, Float(0.0)),
+                    (HeightScale, Float(0.5)),
+                ],
+            );
+            let full_out = full(
+                &f,
+                &full_scale,
+                &[MapKind::Height, MapKind::Albedo],
+                id_base,
+            );
+            let half_out = full(
+                &f,
+                &half_scale,
+                &[MapKind::Height, MapKind::Albedo],
+                id_base + 1,
+            );
+            let full_h = read(gpu, &full_out, MapKind::Height);
+            let half_h = read(gpu, &half_out, MapKind::Height);
+            let full_a = read(gpu, &full_out, MapKind::Albedo);
+            let half_a = read(gpu, &half_out, MapKind::Albedo);
+            let covered: Vec<usize> = if height_blend {
+                // Inside the left covered region where base_h <= 0.25 and layer albedo is black or white.
+                (0..full_h.len())
+                    .filter(|&i| {
+                        (i % width as usize) < 32
+                            && (full_a[i][0] < 0.05 || full_a[i][0] > 0.95)
+                            && (half_a[i][0] < 0.05 || half_a[i][0] > 0.95)
+                    })
+                    .collect()
+            } else {
+                (0..full_h.len()).collect()
+            };
+            assert!(!covered.is_empty());
+            let span = |values: &[[f64; 4]]| {
+                let min = covered
+                    .iter()
+                    .map(|&i| values[i][0])
+                    .fold(f64::INFINITY, f64::min);
+                let max = covered
+                    .iter()
+                    .map(|&i| values[i][0])
+                    .fold(f64::NEG_INFINITY, f64::max);
+                max - min
+            };
+            let full_span = span(&full_h);
+            let half_span = span(&half_h);
+            assert!(
+                full_span > 0.05,
+                "expected non-trivial relief, got {full_span}"
+            );
+            assert!(
+                (half_span - 0.5 * full_span).abs() < 1e-3,
+                "height_blend={height_blend}: expected half relief {}, got {half_span}",
+                0.5 * full_span
+            );
+            for &i in &covered {
+                near(
+                    [half_h[i][0], 0.0, 0.0, 1.0],
+                    [
+                        0.5 * (full_h[i][0] - f64::from(offset)) + f64::from(offset),
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                );
+            }
+        }
         f.worker.join().unwrap();
     });
 }

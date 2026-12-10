@@ -259,6 +259,8 @@ pub enum MaterialNodeParams {
         softness: f32,
         #[serde(default)]
         cover_from_above: bool,
+        #[serde(default = "default_one")]
+        height_scale: f32,
     },
     DecalLayer {
         ordinal: u32,
@@ -313,6 +315,10 @@ pub enum MaterialNodeParams {
 
 fn default_softness() -> f32 {
     0.25
+}
+
+fn default_one() -> f32 {
+    1.0
 }
 
 fn default_true() -> bool {
@@ -530,6 +536,7 @@ impl MaterialNodeParams {
                 extent,
                 offset,
                 softness,
+                height_scale,
                 ..
             } => {
                 if *ordinal == 0 {
@@ -538,7 +545,8 @@ impl MaterialNodeParams {
                 extent.validate()?;
                 range(*opacity, 0.0, 1.0)?;
                 range(*offset, -1.0, 1.0)?;
-                range(*softness, 0.0, 1.0)
+                range(*softness, 0.0, 1.0)?;
+                range(*height_scale, 0.0, 4.0)
             }
             Self::DecalLayer {
                 ordinal,

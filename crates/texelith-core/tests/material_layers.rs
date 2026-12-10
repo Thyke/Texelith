@@ -143,7 +143,8 @@ fn photo_import_preserves_base_ids_and_generates_the_same_private_pipeline() {
             height_blend: true,
             offset: 0.0,
             softness: 0.25,
-            cover_from_above: false
+            cover_from_above: false,
+            height_scale: 1.0
         }
     );
     assert_eq!(layer.inputs.len(), 8);
@@ -299,6 +300,9 @@ fn ranged_parameters_group_and_replacement_preserves_edits_and_ids() {
         (HeightOffset, 1.1),
         (HeightSoftness, -0.1),
         (HeightSoftness, 1.1),
+        (HeightScale, -0.1),
+        (HeightScale, 4.1),
+        (HeightScale, f32::NAN),
         (HeightOffset, f32::NAN),
         (LayerOpacity, 1.1),
     ] {
@@ -316,6 +320,7 @@ fn ranged_parameters_group_and_replacement_preserves_edits_and_ids() {
     for (p, v) in [
         (HeightOffset, Float(-1.0)),
         (HeightSoftness, Float(1.0)),
+        (HeightScale, Float(2.5)),
         (CoverFromAbove, Bool(true)),
     ] {
         s.dispatch(set(id, p, v, Some(gesture))).unwrap();
@@ -368,6 +373,7 @@ fn channel_keys_follow_the_weight_and_alias_bypassed_inputs() {
     for (parameter, value) in [
         (HeightOffset, Float(0.3)),
         (HeightSoftness, Float(0.8)),
+        (HeightScale, Float(0.5)),
         (CoverFromAbove, Bool(true)),
     ] {
         s.dispatch(set(id, parameter, value, None)).unwrap();
@@ -406,6 +412,17 @@ fn channel_keys_follow_the_weight_and_alias_bypassed_inputs() {
                 key(off, port, &inputs) != key(off, port, &modified),
                 changed == i || changed == i + 4
             );
+        }
+    }
+    s.dispatch(set(id, HeightScale, Float(0.5), None)).unwrap();
+    let scaled_off = graph(&s);
+    for port in CHANNELS {
+        let before_key = key(off.material_node(id).unwrap(), port, &inputs);
+        let after_key = key(scaled_off.material_node(id).unwrap(), port, &inputs);
+        if port == OutputPort::Height {
+            assert_ne!(after_key, before_key);
+        } else {
+            assert_eq!(after_key, before_key);
         }
     }
 }
@@ -574,7 +591,13 @@ fn linked_project_reopens_with_both_assets_and_exports_the_stack() {
             assert_eq!(source["content_hash"].as_array().unwrap().len(), 32);
         }
         if let Some(layer) = node["params"].get_mut("MaterialLayer") {
-            for field in ["height_blend", "offset", "softness", "cover_from_above"] {
+            for field in [
+                "height_blend",
+                "offset",
+                "softness",
+                "cover_from_above",
+                "height_scale",
+            ] {
                 layer.as_object_mut().unwrap().remove(field).unwrap();
             }
         }
