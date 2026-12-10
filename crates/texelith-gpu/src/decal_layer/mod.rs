@@ -4,10 +4,10 @@ use crate::executor::common_layout;
 pub(crate) fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
     let label = Some("decal coverage");
     let common = common_layout(device, wgpu::TextureFormat::Rgba16Float);
-    let alpha = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    let extra = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label,
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
+        entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+            binding,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: false },
@@ -15,11 +15,11 @@ pub(crate) fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
                 multisampled: false,
             },
             count: None,
-        }],
+        }),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label,
-        bind_group_layouts: &[Some(&common), Some(&alpha)],
+        bind_group_layouts: &[Some(&common), Some(&extra)],
         immediate_size: 0,
     });
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

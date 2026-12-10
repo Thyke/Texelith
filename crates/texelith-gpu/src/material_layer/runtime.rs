@@ -81,6 +81,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         InputPort::LayerChannel(OutputPort::Height),
     ]
     .map(|port| context.input_at(port).expect("live material layer input"));
+    let mask = context.input_at(InputPort::Mask);
     let format = base.texture().format();
     let mut leases = runtime.allocate(&[
         texture_desc(extent, format),
@@ -97,10 +98,21 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
 
     let mut params = NodeUniform::new(extent, extent);
     params.parameters = [opacity, offset, (softness * 0.5).max(1e-4), 0.0];
-    params.flags = [u32::from(height_blend), u32::from(cover_from_above), 0, 0];
-    let extra = [0, 1, 2].map(|binding| wgpu::BindGroupEntry {
+    params.flags = [
+        u32::from(height_blend),
+        u32::from(cover_from_above),
+        u32::from(mask.is_some()),
+        0,
+    ];
+    let views = [
+        inputs[0].view(),
+        inputs[1].view(),
+        inputs[2].view(),
+        mask.as_ref().unwrap_or(&inputs[1]).view(),
+    ];
+    let extra = [0, 1, 2, 3].map(|binding| wgpu::BindGroupEntry {
         binding,
-        resource: wgpu::BindingResource::TextureView(inputs[binding as usize].view()),
+        resource: wgpu::BindingResource::TextureView(views[binding as usize]),
     });
     let mut encoder = runtime.device.create_command_encoder(&Default::default());
     Blend {
@@ -113,6 +125,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     .encode(&runtime.device, &runtime.queue, &mut encoder, params);
     leases.push(base);
     leases.extend(inputs);
+    leases.extend(mask);
     paint_layer::submit(runtime, context.work, encoder, &leases)?;
     Ok(leases.remove(0))
 }

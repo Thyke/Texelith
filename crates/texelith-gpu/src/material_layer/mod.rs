@@ -14,7 +14,7 @@ pub(crate) fn pipeline(
     let common = common_layout(device, format);
     let extra = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label,
-        entries: &[0, 1, 2].map(|binding| wgpu::BindGroupLayoutEntry {
+        entries: &[0, 1, 2, 3].map(|binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Texture {

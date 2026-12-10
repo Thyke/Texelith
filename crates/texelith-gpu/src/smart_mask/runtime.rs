@@ -1,0 +1,82 @@
+use super::*;
+use crate::{MaterialError, smart_mask as kernel};
+use texelith_core::{MaterialNode, MaterialNodeParams};
+
+#[derive(Default)]
+pub(super) struct State(Option<wgpu::ComputePipeline>);
+
+impl State {
+    pub(super) fn evict(&mut self) -> bool {
+        false
+    }
+}
+
+pub(super) fn supports(node: &MaterialNode) -> bool {
+    matches!(node.params, MaterialNodeParams::SmartMask { .. })
+}
+
+pub(super) fn scratch(node: &MaterialNode, _: Extent) -> std::result::Result<u64, MaterialError> {
+    // Uniform, staging, and a dummy scalar texel for the zero-input noise source.
+    Ok(128 + 4 * u64::from(node.inputs.is_empty()))
+}
+
+pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Result<Lease> {
+    paint_layer::current(runtime, context.work)?;
+    let extent = context.extent;
+    let format = wgpu::TextureFormat::R32Float;
+    let mut allocations = vec![
+        texture_desc(extent, format),
+        AllocationDesc::Buffer { bytes: 64 },
+        AllocationDesc::Staging { bytes: 64 },
+    ];
+    let noise = context.node.inputs.is_empty();
+    if noise {
+        allocations.push(texture_desc(Extent::new(1, 1)?, format));
+    }
+    let mut leases = runtime.allocate(&allocations)?;
+    if !noise {
+        leases.push(context.input());
+    }
+    let pipeline = runtime
+        .nodes
+        .smart_mask
+        .0
+        .get_or_insert_with(|| kernel::pipeline(&runtime.device));
+    let common = runtime
+        .device
+        .create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("smart mask common"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(leases[3].view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(leases[0].view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: leases[1].buffer().as_entire_binding(),
+                },
+            ],
+        });
+    let mut encoder = runtime.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &common, &[]);
+        pass.dispatch_workgroups(extent.width.div_ceil(8), extent.height.div_ceil(8), 1);
+    }
+    let uniform = kernel::uniform(extent, &context.node.params);
+    paint_layer::current(runtime, context.work)?;
+    runtime
+        .queue
+        .write_buffer(leases[1].buffer(), 0, bytemuck::bytes_of(&uniform));
+    let (_, done, _) = runtime.submit(encoder, &leases)?;
+    runtime.shared.lock().unwrap().compute_submissions += 1;
+    runtime.wait(&done)?;
+    paint_layer::current(runtime, context.work)?;
+    Ok(leases.remove(0))
+}

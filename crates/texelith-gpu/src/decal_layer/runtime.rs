@@ -41,9 +41,11 @@ fn rasterize(
     runtime: &mut Runtime,
     context: &NodeContext<'_>,
     source: &SourceDescriptor,
-    params: NodeUniform,
+    mut params: NodeUniform,
 ) -> Result<Lease> {
     let image = context.input_at(InputPort::DecalImage).expect("live image");
+    let mask = context.input_at(InputPort::Mask);
+    params.flags[3] = u32::from(mask.is_some());
     // ColorSource decodes sRGB at native size and writes opaque alpha. The upload
     // carries the original straight alpha at the same coordinates.
     let upload = runtime
@@ -68,13 +70,22 @@ fn rasterize(
         input: image.view(),
         output: leases[0].view(),
         uniform: leases[1].buffer(),
-        extra: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::TextureView(upload.view()),
-        }],
+        extra: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(upload.view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(
+                    mask.as_ref().unwrap_or(&upload).view(),
+                ),
+            },
+        ],
     }
     .encode(&runtime.device, &runtime.queue, &mut encoder, params);
     leases.extend([image, upload]);
+    leases.extend(mask);
     paint_layer::submit(runtime, context.work, encoder, &leases)?;
     Ok(leases.remove(0))
 }
@@ -109,7 +120,12 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         return Ok(base);
     }
 
-    let image_edge = context.node.inputs.last().expect("validated image edge");
+    let image_edge = context
+        .node
+        .inputs
+        .iter()
+        .find(|edge| edge.port == InputPort::DecalImage)
+        .expect("validated image edge");
     let graph = &context.work.request.snapshot.graph;
     let image = graph
         .material_node(image_edge.source.node)
