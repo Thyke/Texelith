@@ -35,3 +35,4 @@ light-direction = Light direction
 preview-ball = Preview ball
 rounded-cube = Rounded cube
 turntable = Turntable
+mask-view = Mask

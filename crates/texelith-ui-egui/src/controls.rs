@@ -1,7 +1,8 @@
 use crate::command_adapter::{ActionOrigin, CommandAdapter, UiAction};
 use texelith_core::{
-    CommandId, CommandRequest, Effect, Extent, ImportToken, InputInterpretation, MapKind, NodeKind,
-    OpaqueLocator, ParameterAddress, ParameterId, ParameterValue, Session, SourceDescriptor,
+    CommandId, CommandRequest, Effect, EvaluationSnapshot, Extent, ImportToken,
+    InputInterpretation, MapKind, NodeKind, OpaqueLocator, OutputRef, ParameterAddress,
+    ParameterId, ParameterValue, Session, SourceDescriptor,
 };
 
 #[path = "input_locale/runtime.rs"]
@@ -55,6 +56,7 @@ pub struct Controls {
     reveal_export_field: Option<export_controls::ExportField>,
     export_native_options: std::collections::VecDeque<crate::export_jobs::ExportOptions>,
     pub(crate) preview: crate::compare::UiState,
+    mask_view: Option<(OutputRef, MapKind)>,
     pub(crate) input: crate::input_locale::InputState,
     pub(crate) inspectors: crate::inspectors::InspectorState,
     pub(crate) workspace: crate::workspace::Workspace,
@@ -103,6 +105,7 @@ impl Controls {
             reveal_export_field: None,
             export_native_options: Default::default(),
             preview: Default::default(),
+            mask_view: None,
             input: Default::default(),
             inspectors: Default::default(),
             workspace: Default::default(),
@@ -183,6 +186,82 @@ impl Controls {
     pub fn session(&self) -> &Session {
         &self.session
     }
+
+    pub(crate) fn mask_view_active(&self) -> bool {
+        self.mask_view.is_some() && self.session.view_state().selected_layer.is_some()
+    }
+
+    pub(crate) fn map_under_mask(&self, output: OutputRef) -> MapKind {
+        self.mask_view
+            .filter(|(mask, _)| *mask == output)
+            .map_or_else(|| output.port.map_kind(), |(_, map)| map)
+    }
+
+    pub(crate) fn reset_mask_view(&mut self) {
+        self.mask_view = None;
+    }
+
+    pub(crate) fn project_snapshot(&self) -> Option<EvaluationSnapshot> {
+        let snapshot = self.session.snapshot()?;
+        let Some((mask, map)) = self.mask_view else {
+            return Some(snapshot);
+        };
+        if snapshot.graph.selected_output_ref() != mask {
+            return Some(snapshot);
+        }
+        // The layer selection is transient. Save the named map beneath the mask view.
+        let mut project = Session::from_snapshot(snapshot);
+        project
+            .dispatch(CommandRequest::SelectMap { map })
+            .ok()
+            .and_then(|outcome| outcome.snapshot)
+            .or_else(|| project.snapshot())
+    }
+
+    pub(crate) fn select_mask_view(&mut self, output: OutputRef) {
+        let Some(snapshot) = self.session.snapshot() else {
+            return;
+        };
+        let previous = snapshot.graph.selected_output_ref();
+        if previous == output {
+            return;
+        }
+        self.action(UiAction::Request(CommandRequest::SelectOutput {
+            output: output.node,
+        }));
+        if self.message.is_empty() {
+            self.mask_view = Some((output, previous.port.map_kind()));
+        }
+    }
+
+    fn restore_map_if_mask_view_ended(&mut self) {
+        let Some((output, previous_map)) = self.mask_view else {
+            return;
+        };
+        let Some(snapshot) = self.session.snapshot() else {
+            self.mask_view = None;
+            return;
+        };
+        let graph = &snapshot.graph;
+        let selected_mask = self
+            .session
+            .view_state()
+            .selected_layer
+            .and_then(|layer| crate::workspace::layers::layer_mask(graph, layer));
+        if selected_mask == Some(output) && graph.selected_output_ref() == output {
+            return;
+        }
+        self.mask_view = None;
+        if graph
+            .material_outputs()
+            .is_some_and(|maps| maps.contains_key(&previous_map))
+        {
+            self.action(UiAction::Request(CommandRequest::SelectMap {
+                map: previous_map,
+            }));
+        }
+    }
+
     pub fn action(&mut self, action: UiAction) {
         if let UiAction::Request(CommandRequest::SetWorkspace { mode }) = &action
             && *mode != self.session.view_state().workspace
@@ -222,6 +301,17 @@ impl Controls {
                     | CommandRequest::BatchCancel {}
                     | CommandRequest::BatchRetryFailed {}
             );
+            let selecting_output = matches!(request, CommandRequest::SelectMap { .. })
+                || matches!(request, CommandRequest::SelectOutput { output }
+                    if self.mask_view.is_some_and(|(mask, _)| mask.node != output));
+            let changes_mask_ownership = matches!(
+                request,
+                CommandRequest::RemoveMask { .. }
+                    | CommandRequest::RemoveLayer { .. }
+                    | CommandRequest::ConfigureMaterial { .. }
+                    | CommandRequest::Undo
+                    | CommandRequest::Redo
+            );
             let render = matches!(
                 request,
                 CommandRequest::BeginGesture { .. }
@@ -234,6 +324,9 @@ impl Controls {
                     | CommandRequest::SelectMap { .. }
                     | CommandRequest::ConfigureMaterial { .. }
                     | CommandRequest::AddPaintLayer {}
+                    | CommandRequest::AddMask { .. }
+                    | CommandRequest::RemoveMask { .. }
+                    | CommandRequest::SetMaskSource { .. }
                     | CommandRequest::RemoveLayer { .. }
                     | CommandRequest::MoveLayer { .. }
                     | CommandRequest::BeginPaintStroke { .. }
@@ -278,8 +371,8 @@ impl Controls {
                     }
                     self.message.clear();
                     self.adapter.sync(&self.session);
-                    if previous_layer != self.session.view_state().selected_layer || entering_paint
-                    {
+                    let layer_changed = previous_layer != self.session.view_state().selected_layer;
+                    if layer_changed || entering_paint {
                         if self.selected_decal() {
                             self.set_paint_tool(Some(crate::inspectors::PaintTool::Transform));
                         } else if self
@@ -307,6 +400,11 @@ impl Controls {
                         // A command can end the transaction while egui still owns
                         // the pointer. Ignore that slider through its release frame.
                         self.suppressed_slider = active_address;
+                    }
+                    if selecting_output {
+                        self.mask_view = None;
+                    } else if layer_changed || changes_mask_ownership {
+                        self.restore_map_if_mask_view_ended();
                     }
                 }
                 Err(error) => {
@@ -438,6 +536,7 @@ impl Controls {
             self.session.complete_import(token, source.clone())
         }
         .map_err(|e| e.to_string())?;
+        self.reset_mask_view();
         if self.material_mode {
             self.preview.compare_enabled = false;
             self.action(UiAction::Request(CommandRequest::SetMode {
@@ -493,6 +592,7 @@ impl Controls {
             self.render_revision += 1;
             self.render_quality = texelith_gpu::Quality::Full;
             if self.session.view_state().selected_layer != previous_layer {
+                self.restore_map_if_mask_view_ended();
                 self.set_paint_tool(match kind {
                     LayerPhotoKind::Decal => Some(crate::inspectors::PaintTool::Transform),
                     LayerPhotoKind::Material => None,

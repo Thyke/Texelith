@@ -140,6 +140,10 @@ pub fn validate_catalogs() -> Result<(), String> {
             include_str!("../material_ui/en-US.ftl"),
             include_str!("../material_ui/tr-TR.ftl"),
         ),
+        (
+            include_str!("../compare/en-US.ftl"),
+            include_str!("../compare/tr-TR.ftl"),
+        ),
     ] {
         check_coverage(en, tr)?;
     }

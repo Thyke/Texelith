@@ -51,6 +51,28 @@ mod readme_tests {
         assert_eq!(config.snapshot_material, Some("rock.jpg".into()));
         assert_eq!(config.studio_snapshot_size, Some([1920, 1080]));
     }
+
+    #[test]
+    fn mask_snapshots_require_the_material_stage() {
+        let args = [
+            "--readme-snapshots",
+            "--input",
+            "photo.jpg",
+            "--ui-snapshot",
+            "captures",
+            "--snapshot-mask",
+        ];
+        assert_eq!(
+            Config::parse(args.map(str::to_owned)).unwrap_err(),
+            "--snapshot-mask requires --snapshot-material"
+        );
+        let with_material = [args.as_slice(), &["--snapshot-material", "rock.jpg"]].concat();
+        assert!(
+            Config::parse(with_material.into_iter().map(str::to_owned))
+                .unwrap()
+                .snapshot_mask
+        );
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +81,7 @@ pub struct Config {
     pub readme_snapshots: bool,
     pub snapshot_decal: Option<PathBuf>,
     pub snapshot_material: Option<PathBuf>,
+    pub snapshot_mask: bool,
     pub studio_snapshots: bool,
     pub studio_snapshot_size: Option<[u32; 2]>,
     pub debug_layers: bool,
@@ -102,6 +125,7 @@ impl Default for Config {
             readme_snapshots: false,
             snapshot_decal: None,
             snapshot_material: None,
+            snapshot_mask: false,
             studio_snapshots: false,
             studio_snapshot_size: None,
             debug_layers: false,
@@ -250,6 +274,7 @@ impl Config {
                     config.snapshot_material =
                         Some(args.next().ok_or("missing material photo path")?.into());
                 }
+                "--snapshot-mask" => config.snapshot_mask = true,
                 "--studio-snapshot-size" => {
                     config.studio_snapshot_size =
                         Some(
@@ -305,6 +330,9 @@ impl Config {
         }
         if config.snapshot_material.is_some() && !config.readme_snapshots {
             return Err("--snapshot-material requires --readme-snapshots".into());
+        }
+        if config.snapshot_mask && config.snapshot_material.is_none() {
+            return Err("--snapshot-mask requires --snapshot-material".into());
         }
         if config.readme_snapshots
             && (config.input.is_none()

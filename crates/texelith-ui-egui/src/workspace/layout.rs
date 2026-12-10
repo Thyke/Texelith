@@ -62,6 +62,10 @@ pub struct Layout {
     #[cfg(test)]
     pub(crate) height_slider_enabled: Vec<bool>,
     #[cfg(test)]
+    pub(crate) mask_controls: Option<[egui::Rect; 4]>,
+    #[cfg(test)]
+    pub(crate) mask_view: Option<egui::Rect>,
+    #[cfg(test)]
     pub(crate) layer_rows: BTreeMap<Option<texelith_core::NodeId>, egui::Rect>,
     #[cfg(test)]
     pub(crate) layer_grips: BTreeMap<texelith_core::NodeId, egui::Rect>,

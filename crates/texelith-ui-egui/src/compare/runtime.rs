@@ -15,17 +15,25 @@ pub fn material_request(
         .graph
         .material_outputs()
         .ok_or("Material graph required")?;
-    let outputs = all
-        .iter()
-        .filter(|(kind, _)| {
-            (if lit {
-                viewport_shared::MATERIAL_MAPS.contains(kind)
-            } else {
-                **kind == map
-            }) && view.maps.get(kind).is_none_or(|m| m.visible)
-        })
-        .map(|(k, v)| (*k, *v))
-        .collect::<MaterialOutputs>();
+    let selected = snapshot.graph.selected_output_ref();
+    let outputs = if !lit
+        && map == MapKind::Mask
+        && selected.port == OutputPort::Mask
+        && all.get(&map) != Some(&selected)
+    {
+        [(map, selected)].into()
+    } else {
+        all.iter()
+            .filter(|(kind, _)| {
+                (if lit {
+                    viewport_shared::MATERIAL_MAPS.contains(kind)
+                } else {
+                    **kind == map
+                }) && view.maps.get(kind).is_none_or(|m| m.visible)
+            })
+            .map(|(k, v)| (*k, *v))
+            .collect::<MaterialOutputs>()
+    };
     if outputs.is_empty() {
         return Err("Selected map is hidden or unavailable".into());
     }
@@ -77,6 +85,7 @@ pub(crate) struct Viewport {
     recipes: Vec<(Side, EvaluationSnapshot)>,
     view: ViewState,
     map: MapKind,
+    mask_view: bool,
     split_view: bool,
     quality: Quality,
     extent: Extent,
@@ -118,6 +127,7 @@ impl Viewport {
             recipes: Vec::new(),
             view: ViewState::default(),
             map: MapKind::Normal,
+            mask_view: false,
             split_view: false,
             quality: Quality::Proxy,
             extent: Extent {
@@ -225,6 +235,7 @@ impl Viewport {
             self.recipes.clear();
             self.error = None;
             self.map = snapshot.graph.selected_output_ref().port.map_kind();
+            self.mask_view = c.mask_view_active();
             self.view = view;
             self.split_view = c.preview.split_view && self.view.mode == ViewMode::ThreeD;
             // Stored A/B comparisons retain ADR 0008's bounded proxy recipes.
@@ -247,7 +258,7 @@ impl Viewport {
             } else if let Some(a) = c
                 .session()
                 .captured_a()
-                .filter(|_| c.preview.compare_enabled)
+                .filter(|_| self.view.capture_a.is_some())
             {
                 self.recipes.push((
                     Side::B,
@@ -316,7 +327,9 @@ impl Viewport {
                 snapshot,
                 map,
                 self.next,
-                self.view.mode == ViewMode::ThreeD && !(self.split_view && side == Side::A),
+                !self.mask_view
+                    && self.view.mode == ViewMode::ThreeD
+                    && !(self.split_view && side == Side::A),
                 &request_view,
             );
             match result {
@@ -377,7 +390,10 @@ impl Viewport {
             background_blur: self.background_blur,
             ..Default::default()
         };
-        let content = if self.view.mode == ViewMode::TwoD || (self.split_view && side == Side::A) {
+        let content = if self.mask_view
+            || self.view.mode == ViewMode::TwoD
+            || (self.split_view && side == Side::A)
+        {
             PreviewContent::Map {
                 map: self.map,
                 tiles: self.view.tiles,
@@ -494,7 +510,10 @@ impl Viewport {
                 .push_str(&format!(" | p95 {:.2} ms", self.p95_ms()));
         }
         let mut available = ui.available_size().max(egui::vec2(1., 1.));
-        if c.session().view_state().mode == ViewMode::TwoD
+        let split = c.preview.split_view && c.session().view_state().mode == ViewMode::ThreeD;
+        let flat = c.mask_view_active() || c.session().view_state().mode == ViewMode::TwoD;
+        if flat
+            && !split
             && let Some(snapshot) = c.session().snapshot()
             && let Ok(source) = snapshot
                 .graph
@@ -521,7 +540,6 @@ impl Viewport {
         if extent != self.extent {
             self.extent = extent;
         }
-        let split = c.preview.split_view && c.session().view_state().mode == ViewMode::ThreeD;
         let total = if split {
             egui::vec2(available.x * 2. + crate::theme::SM, available.y)
         } else {
@@ -555,11 +573,12 @@ impl Viewport {
                     let fitted = size * (left.width() / size.x).min(left.height() / size.y);
                     let map_rect =
                         c.map_canvas_rect(egui::Rect::from_center_size(left.center(), fitted));
-                    if c.session()
-                        .view_state()
-                        .maps
-                        .get(&self.map)
-                        .is_some_and(|m| !m.visible)
+                    if !self.mask_view
+                        && c.session()
+                            .view_state()
+                            .maps
+                            .get(&self.map)
+                            .is_some_and(|m| !m.visible)
                     {
                         ui.painter().rect_filled(
                             left,
@@ -573,7 +592,12 @@ impl Viewport {
                     ui.set_clip_rect(left.intersect(clip));
                     c.viewport_gestures(ui, map_rect);
                     ui.set_clip_rect(clip);
-                    b.paint(ui, right, uv, right);
+                    let right_image = if self.mask_view {
+                        egui::Rect::from_center_size(right.center(), fitted)
+                    } else {
+                        right
+                    };
+                    b.paint(ui, right_image, uv, right);
                 } else {
                     a.paint(ui, right, uv, right);
                 }
@@ -610,17 +634,13 @@ impl Viewport {
                     crate::theme::TEXT,
                 );
             } else {
-                let draw_rect = if c.session().view_state().mode == ViewMode::TwoD {
-                    c.map_canvas_rect(rect)
-                } else {
-                    rect
-                };
+                let draw_rect = if flat { c.map_canvas_rect(rect) } else { rect };
                 a.paint(ui, draw_rect, uv, rect);
             }
         }
-        if c.session().view_state().mode == ViewMode::TwoD {
+        if flat && !split {
             c.viewport_gestures(ui, c.map_canvas_rect(rect));
-        } else if split {
+        } else if split && !flat {
             let right = egui::Rect::from_min_size(
                 rect.min + egui::vec2(available.x + crate::theme::SM, 0.),
                 available,
@@ -631,7 +651,7 @@ impl Viewport {
                 egui::Sense::click_and_drag(),
             );
             c.orbit_viewport(ui, &response);
-        } else {
+        } else if !split {
             c.orbit_viewport(ui, &response);
         }
         if self.needs_frame(c) {
@@ -649,7 +669,7 @@ impl Viewport {
 
 fn requested_view(c: &Controls) -> ViewState {
     let mut view = c.session().view_state().clone();
-    if !c.preview.compare_enabled || c.preview.split_view {
+    if !c.preview.compare_enabled || c.preview.split_view || c.mask_view_active() {
         view.capture_a = None;
         view.capture_b = None;
     }

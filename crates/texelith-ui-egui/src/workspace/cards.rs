@@ -233,13 +233,17 @@ impl Controls {
         });
     }
 
-    pub(crate) fn map_choices(&mut self, ui: &mut egui::Ui, dropdown: bool) {
-        let snapshot = self.session.snapshot();
+    pub(crate) fn map_choices(
+        &mut self,
+        ui: &mut egui::Ui,
+        snapshot: Option<&texelith_core::EvaluationSnapshot>,
+        dropdown: bool,
+    ) {
         for map in MAPS {
             if dropdown {
-                ui.horizontal(|ui| self.map_card(ui, snapshot.as_ref(), map, true));
+                ui.horizontal(|ui| self.map_card(ui, snapshot, map, true));
             } else {
-                self.map_card(ui, snapshot.as_ref(), map, false);
+                self.map_card(ui, snapshot, map, false);
             }
         }
     }

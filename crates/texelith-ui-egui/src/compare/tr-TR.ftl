@@ -35,3 +35,4 @@ light-direction = Işık yönü
 preview-ball = ?nizleme k?resi
 rounded-cube = Yuvarlat?lm?? k?p
 turntable = Otomatik d?nd?r
+mask-view = Maske

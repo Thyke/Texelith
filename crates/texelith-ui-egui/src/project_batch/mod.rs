@@ -272,8 +272,7 @@ impl Controls {
                     .take_path(destination)
                     .ok_or_else(|| text("project-invalid-path"))?;
                 let snapshot = self
-                    .session
-                    .snapshot()
+                    .project_snapshot()
                     .ok_or_else(|| text("export-no-material"))?;
                 let document = ProjectFile {
                     format: "texelith.project".into(),
@@ -440,6 +439,7 @@ impl Controls {
             });
         match result {
             Ok(_) => {
+                self.reset_mask_view();
                 self.projects.path = Some(opened.path);
                 self.projects.source_paths.extend(source_paths);
                 self.projects.latest = None;
