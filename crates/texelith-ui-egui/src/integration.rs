@@ -181,6 +181,7 @@ impl Integration {
         }
     }
     pub fn tick(&mut self, controls: &mut Controls) {
+        controls.pump_smart_io(&self.io);
         controls.projects.source_quota = Some(self.gpu.source_quota());
         controls.release_project_upload_pins(&self.gpu);
         controls.poll_project_io();
@@ -220,6 +221,7 @@ impl Integration {
             match effect {
                 Effect::Export { .. }
                 | Effect::LoadMaterialSet { .. }
+                | Effect::LoadGroupAssets { .. }
                 | Effect::LoadMaterialMap { .. }
                 | Effect::SaveProject { .. }
                 | Effect::CancelExport { .. }

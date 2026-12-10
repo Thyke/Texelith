@@ -35,6 +35,8 @@
 mod compile;
 mod decompile;
 mod edit;
+mod smart;
+pub use smart::SmartMaterial;
 mod surface;
 pub use surface::{SolidValues, SurfaceBinding, SurfaceMaps, SurfaceProvenance, SurfaceSource};
 

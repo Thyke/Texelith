@@ -899,6 +899,13 @@ impl Controls {
         }
     }
 
+    pub(crate) fn expand_inserted_group(&mut self) {
+        if let Some(group) = self.session.view_state().selected_layer {
+            self.workspace.layer_tree.collapsed.remove(&group);
+            self.workspace.layer_tree.select_single(Some(group));
+        }
+    }
+
     fn layer_more_menu(
         &mut self,
         ui: &mut egui::Ui,
@@ -907,6 +914,21 @@ impl Controls {
         let node = position.entry().node;
         let more = studio::small_button(ui, Icon::More, &label("more-layer"), false);
         egui::Popup::menu(&more).show(|ui| {
+            if self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix
+                && position.children().is_some()
+                && ui.button(label("smart-save-as")).clicked()
+                && let Some(layer) = self
+                    .session
+                    .layer_document()
+                    .and_then(|d| d.layers.layer(LayerId(node.0)))
+            {
+                // Fluent isolates interpolated ordinals for display. Keep the
+                // visible name when using it as editable text and a filename.
+                let name = layer_name(layer.ordinal, "group-layer-name")
+                    .replace(['\u{2068}', '\u{2069}'], "");
+                self.library.smart.naming = Some((node, self.session.document_revision(), name));
+                ui.close();
+            }
             let clipped = position.entry().clipped;
             if layer_menu_button(ui, clip_label(clipped), self.clip_disabled(position)) {
                 self.toggle_clip(position);

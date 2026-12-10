@@ -67,6 +67,27 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
     };
     let requests = [
         (
+            CommandRequest::InsertGroup {
+                token: ImportToken(1),
+                group: Box::new(texelith_core::Layer {
+                    id: texelith_core::LayerId(1),
+                    ordinal: 1,
+                    visible: true,
+                    opacity: 1.,
+                    clip_to_below: false,
+                    blend: texelith_core::LayerBlend::Normal,
+                    extent: texelith_core::Extent::new(32, 32).unwrap(),
+                    kind: texelith_core::LayerKind::Group { children: vec![] },
+                    mask: None,
+                }),
+                assets: vec![],
+                files: Default::default(),
+                above: None,
+            },
+            "layer.insert_group",
+            PayloadSchema::InsertGroup,
+        ),
+        (
             CommandRequest::AddMaterialSet {
                 token: ImportToken(1),
                 files: Default::default(),

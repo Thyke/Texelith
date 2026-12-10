@@ -30,6 +30,7 @@ command-material-configure = Configure material
 command-layer-add-paint = Add paint layer
 command-layer-add-material = Add material layer
 command-layer-add-material-set = Add material from maps
+command-layer-insert-group = Insert smart material
 command-layer-add-material-solid = Add solid material
 command-layer-update-material-set = Update material from project
 command-layer-replace-material-map = Replace material map

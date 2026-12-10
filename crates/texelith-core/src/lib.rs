@@ -60,8 +60,8 @@ pub use command::*;
 pub use document::{
     CurvatureMode, HeightBlend, ImageSource, Layer, LayerDoc, LayerId, LayerKind, MaskComponent,
     MaskItem, MaskItemKind, MaskModifier, MaskOp, MaskStack, MaterialDocument, NoiseKind,
-    PhotoGenerator, PrivateNode, SolidValues, SurfaceBinding, SurfaceMaps, SurfaceProvenance,
-    SurfaceSource, compile, decompile,
+    PhotoGenerator, PrivateNode, SmartMaterial, SolidValues, SurfaceBinding, SurfaceMaps,
+    SurfaceProvenance, SurfaceSource, compile, decompile,
 };
 pub use graph::*;
 pub use material::*;

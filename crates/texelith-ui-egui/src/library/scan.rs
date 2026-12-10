@@ -81,9 +81,20 @@ fn walk(
     depth: usize,
     projects: &mut Vec<PathBuf>,
     sets: &mut Vec<(PathBuf, SurfaceMaps<PathBuf>)>,
+    smart: &mut Vec<PathBuf>,
 ) {
     for path in entries(folder) {
-        if path.is_dir() {
+        if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case(&super::smart::SUFFIX[1..]))
+        {
+            smart.push(path);
+        } else if path.is_dir() {
+            if depth == 0 && path.file_name().is_some_and(|s| s == super::smart::FOLDER) {
+                walk(&path, recursive, depth + 1, projects, sets, smart);
+                continue;
+            }
             let files: Vec<PathBuf> = entries(&path).into_iter().filter(|p| p.is_file()).collect();
             let set = (!files.iter().any(|p| is_project_file(p)))
                 .then(|| crate::controls::detect_material_set(files))
@@ -91,7 +102,7 @@ fn walk(
             if let Some(maps) = set {
                 sets.push((path, maps));
             } else if recursive && depth < MAX_DEPTH {
-                walk(&path, recursive, depth + 1, projects, sets);
+                walk(&path, recursive, depth + 1, projects, sets, smart);
             }
         } else if is_project_file(&path) {
             projects.push(path);
@@ -107,12 +118,25 @@ fn thumbnail(path: &Path) -> Option<egui::ColorImage> {
 pub(crate) fn scan(mut request: ScanRequest) -> ScanResult {
     let mut projects = Vec::new();
     let mut sets = Vec::new();
+    let mut smart = Vec::new();
     for folder in &request.folders {
-        walk(folder, request.recursive, 0, &mut projects, &mut sets);
+        walk(
+            folder,
+            request.recursive,
+            0,
+            &mut projects,
+            &mut sets,
+            &mut smart,
+        );
     }
     projects.extend(request.recent.iter().filter(|p| p.is_file()).cloned());
     let mut seen = HashSet::new();
     let mut items = Vec::new();
+    for path in smart {
+        if seen.insert(path_key(&path)) {
+            items.push(super::smart::scan_item(normal_path(&path)));
+        }
+    }
     for path in projects {
         if !seen.insert(path_key(&path)) {
             continue;

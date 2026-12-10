@@ -1,0 +1,23 @@
+# Texelith smart materials
+
+A smart material is a directory named `<Name>.texelith-smart`. It contains a UTF-8 `smart.json` manifest, an `assets/` directory, and a `thumb.png` preview shaded from the final albedo and height. The thumbnail preserves the material's aspect ratio.
+
+## Version 1
+
+| Field | Value |
+| --- | --- |
+| `format` | `"texelith.smart-material"` |
+| `version` | Integer `1` |
+| `name` | Display name |
+| `group` | One project-format `Layer` of kind `Group`, with children in bottom-to-top order |
+| `assets` | Up to 64 project-format `AssetRef` records |
+
+Each asset has a package-local integer `id`, a slash-separated `relative_path` under `assets/`, a 32-byte `decoded_hash` encoded as a JSON array, and an `interpretation`. Paths must resolve inside the package. Readers reject unknown fields, unsupported versions, and missing or mismatched images.
+
+The writer copies linked decal images, generator photos, and imported maps. File names use the hexadecimal decoded hash and the image extension. References that share an image identity reuse its copy. A normal map uses the OpenGL or DirectX convention recorded in its imported set. That convention contributes to the decoded hash, so the same file used with both conventions produces two assets. Baked sets travel with their images and without links to the originating project.
+
+## Applying a package
+
+Insert assigns new layer and private-node IDs and per-kind ordinals. Layer and paint-mask extents take the destination stack's pixel dimensions. Decal center and size, stroke points, clone offsets, and brush radius use normalized UV units and retain their values. Linked images retain their original decoded dimensions.
+
+The group lands above the target at the same sibling level, or at the top of the root stack when there is no target. Masks read the channels entering their layer in that stack. Normal project limits apply, including three levels of groups, a clipping base in the same sibling list, and at most 1,024 compiled nodes. A successful insertion is one undoable edit.

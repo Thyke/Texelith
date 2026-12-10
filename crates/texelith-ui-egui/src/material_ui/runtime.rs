@@ -30,6 +30,7 @@ struct PendingUpload {
 }
 
 pub(crate) enum SurfaceImport<T> {
+    Group(Vec<GroupImage<T>>),
     Set(Box<SurfaceMaps<T>>),
     Map {
         channel: OutputPort,
@@ -38,15 +39,24 @@ pub(crate) enum SurfaceImport<T> {
     },
 }
 
+pub(crate) struct GroupImage<T> {
+    pub id: AssetId,
+    expected: SourceDescriptor,
+    convention: NormalConvention,
+    pub item: T,
+}
+
 impl<T> SurfaceImport<T> {
     pub(crate) fn items(&self) -> impl Iterator<Item = &T> {
-        let (maps, single) = match self {
-            Self::Set(maps) => (Some(maps), None),
-            Self::Map { item, .. } => (None, Some(item)),
+        let (maps, single, group) = match self {
+            Self::Set(maps) => (Some(maps), None, &[][..]),
+            Self::Map { item, .. } => (None, Some(item), &[][..]),
+            Self::Group(images) => (None, None, images.as_slice()),
         };
         maps.into_iter()
             .flat_map(|maps| maps.iter().map(|(_, item)| item))
             .chain(single)
+            .chain(group.iter().map(|image| &image.item))
     }
 
     fn try_map<U, E>(
@@ -54,6 +64,24 @@ impl<T> SurfaceImport<T> {
         mut f: impl FnMut(OutputPort, NormalConvention, &T) -> Result<U, E>,
     ) -> Result<SurfaceImport<U>, E> {
         Ok(match self {
+            Self::Group(images) => SurfaceImport::Group(
+                images
+                    .iter()
+                    .map(|image| {
+                        let port = match image.expected.interpretation {
+                            InputInterpretation::LinearNormal => OutputPort::Normal,
+                            InputInterpretation::LinearHeight => OutputPort::Height,
+                            InputInterpretation::SrgbPhoto => OutputPort::Albedo,
+                        };
+                        Ok(GroupImage {
+                            id: image.id,
+                            expected: image.expected.clone(),
+                            convention: image.convention,
+                            item: f(port, image.convention, &image.item)?,
+                        })
+                    })
+                    .collect::<Result<_, E>>()?,
+            ),
             Self::Set(maps) => {
                 let convention = maps
                     .normal
@@ -141,6 +169,18 @@ fn decode_surface(
             }
         }
     })?;
+    if let SurfaceImport::Group(images) = &decoded {
+        for image in images {
+            if let Some((path, upload)) = &image.item
+                && upload.descriptor != image.expected
+            {
+                errors.push(format!(
+                    "{}: smart material asset identity changed",
+                    path.display()
+                ));
+            }
+        }
+    }
     if errors.is_empty() {
         decoded.try_map(|_, _, item| {
             item.clone()
@@ -405,6 +445,23 @@ impl MaterialIntegration {
                     } else {
                         self.fail_import(c, token, "Missing image path".into());
                     }
+                }
+                Effect::LoadGroupAssets { token, files } => {
+                    let images = files
+                        .into_iter()
+                        .map(|(id, file)| {
+                            let item = c.take_path(file.source).ok_or_else(|| {
+                                crate::input_locale::labels::text("native-material-missing-map")
+                            })?;
+                            Ok(GroupImage {
+                                id,
+                                expected: file.expected,
+                                convention: file.convention,
+                                item,
+                            })
+                        })
+                        .collect::<Result<Vec<_>, String>>();
+                    self.load_surface(c, token, images.map(SurfaceImport::Group));
                 }
                 Effect::LoadMaterialSet { token, files } => {
                     let paths = files

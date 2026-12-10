@@ -68,6 +68,7 @@ impl Controls {
             snapshot
         };
         let snapshot = self.layer_rows_snapshot(ui, snapshot, true);
+        self.smart_name_field(ui);
         self.sync_mask_view(&snapshot.graph);
         theme::separator(ui);
         if self.workspace.mix_mask_view.is_some() {
@@ -77,6 +78,37 @@ impl Controls {
         }
         // A row opened or closed this frame retargets the brush right away.
         self.sync_mask_paint();
+    }
+
+    fn smart_name_field(&mut self, ui: &mut egui::Ui) {
+        let Some((node, revision, mut name)) = self.library.smart.naming.take() else {
+            return;
+        };
+        if revision != self.session.document_revision() {
+            return;
+        }
+        let mut submit = false;
+        let mut cancel = false;
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut name)
+                    .hint_text(label("smart-name"))
+                    .desired_width(120.),
+            );
+            submit = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            submit |= ui.button(label("smart-save")).clicked();
+            cancel =
+                ui.small_button("×").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        });
+        if submit {
+            match self.save_smart(node, &name) {
+                Ok(()) => return,
+                Err(error) => self.library.feedback = error,
+            }
+        }
+        if !cancel {
+            self.library.smart.naming = Some((node, revision, name));
+        }
     }
 
     /// The selected layer's open mask row, when it is a Paint component: the

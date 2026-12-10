@@ -28,6 +28,8 @@ pub enum CommandId {
     AddMaterialLayer,
     #[serde(rename = "layer.add_material_set")]
     AddMaterialSet,
+    #[serde(rename = "layer.insert_group")]
+    InsertGroup,
     #[serde(rename = "layer.add_material_solid")]
     AddMaterialSolid,
     /// Re-bake of a project-linked set: all maps and provenance, one undo step.
@@ -145,6 +147,7 @@ impl CommandId {
             Self::EditMaskItem => "mask.edit_item",
             Self::AddMaterialLayer => "layer.add_material",
             Self::AddMaterialSet => "layer.add_material_set",
+            Self::InsertGroup => "layer.insert_group",
             Self::AddMaterialSolid => "layer.add_material_solid",
             Self::UpdateMaterialSet => "layer.update_material_set",
             Self::ReplaceMaterialMap => "layer.replace_material_map",
@@ -317,6 +320,14 @@ pub enum CommandRequest {
     AddMaterialSet {
         token: ImportToken,
         files: crate::SurfaceMaps<OpaqueLocator>,
+    },
+    #[serde(rename = "layer.insert_group")]
+    InsertGroup {
+        token: ImportToken,
+        group: Box<crate::Layer>,
+        assets: Vec<crate::AssetRef>,
+        files: std::collections::BTreeMap<crate::AssetId, OpaqueLocator>,
+        above: Option<NodeId>,
     },
     #[serde(rename = "layer.add_material_solid")]
     AddMaterialSolid { values: crate::SolidValues },
@@ -521,6 +532,7 @@ impl CommandRequest {
             Self::EditMaskItem { .. } => CommandId::EditMaskItem,
             Self::AddMaterialLayer { .. } => CommandId::AddMaterialLayer,
             Self::AddMaterialSet { .. } => CommandId::AddMaterialSet,
+            Self::InsertGroup { .. } => CommandId::InsertGroup,
             Self::AddMaterialSolid { .. } => CommandId::AddMaterialSolid,
             Self::UpdateMaterialSet { .. } => CommandId::UpdateMaterialSet,
             Self::ReplaceMaterialMap { .. } => CommandId::ReplaceMaterialMap,
@@ -578,6 +590,7 @@ impl CommandRequest {
 /// Coupled constraints such as the levels interval are validated by node DTOs.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum PayloadSchema {
+    InsertGroup,
     MaskItemEdit,
     MaterialSet,
     SolidValues,
@@ -703,6 +716,13 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             id: C::AddMaterialLayer,
             label: "layer.add_material",
             payload: P::Import,
+            availability: A::StackHeight,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::InsertGroup,
+            label: "layer.insert_group",
+            payload: P::InsertGroup,
             availability: A::StackHeight,
             undo_policy: U::LayerDiff,
         },
@@ -1094,6 +1114,10 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
 /// consumer never reads the live Session to reconstruct an accepted job.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Effect {
+    LoadGroupAssets {
+        token: ImportToken,
+        files: std::collections::BTreeMap<crate::AssetId, GroupAssetFile>,
+    },
     LoadMaterialSet {
         token: ImportToken,
         files: crate::SurfaceMaps<OpaqueLocator>,
@@ -1144,6 +1168,14 @@ pub enum Effect {
         output: NodeId,
         generation: u64,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupAssetFile {
+    pub source: OpaqueLocator,
+    pub expected: crate::SourceDescriptor,
+    pub convention: NormalConvention,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -66,6 +66,95 @@ fn defaults(
     ))
 }
 
+pub(crate) fn prepare_group(
+    group: Layer,
+    doc: &MaterialDocument,
+    graph: &Graph,
+) -> Result<Layer, CoreError> {
+    let mut layers = LayerDoc {
+        layers: vec![group],
+    };
+    let clipped = layers.layers[0].clip_to_below;
+    layers.layers[0].clip_to_below = false;
+    layers.validate_stack()?;
+    layers.layers[0].clip_to_below = clipped;
+    if layers.node_count() > crate::MAX_MATERIAL_NODES {
+        return Err(super::node_limit());
+    }
+    let (_, _, extent) = defaults(doc, graph, Kind::Group)?;
+    let saved: std::collections::BTreeSet<_> = layers
+        .walk()
+        .flat_map(|layer| std::iter::once(layer.id.node()).chain(layer.owned_ids()))
+        .collect();
+    let mut id = doc.max_id();
+    let mut allocate = || {
+        loop {
+            id = id.checked_add(1).ok_or_else(exhausted)?;
+            if !saved.contains(&NodeId(id)) {
+                return Ok::<_, CoreError>(NodeId(id));
+            }
+        }
+    };
+    let mut ordinals = [0u32; 4];
+    for existing in doc.layers.walk() {
+        let n = &mut ordinals[kind(existing) as usize];
+        *n = (*n).max(existing.ordinal);
+    }
+    fn prepare(
+        layer: &mut Layer,
+        extent: Extent,
+        ordinals: &mut [u32; 4],
+        allocate: &mut impl FnMut() -> Result<NodeId, CoreError>,
+    ) -> Result<(), CoreError> {
+        layer.extent.validate()?;
+        layer.extent = extent;
+        layer.id = LayerId(allocate()?.0);
+        let n = &mut ordinals[kind(layer) as usize];
+        *n = n
+            .checked_add(1)
+            .ok_or(CoreError::InvalidMaterial("layer ordinals exhausted"))?;
+        layer.ordinal = *n;
+        for image in layer.images_mut() {
+            image.node = allocate()?;
+        }
+        match &mut layer.kind {
+            LayerKind::Group { children } => {
+                for child in children {
+                    prepare(child, extent, ordinals, allocate)?;
+                }
+            }
+            LayerKind::Material {
+                source: super::SurfaceSource::Generated { generator, .. },
+                ..
+            } => {
+                for node in generator.nodes_mut() {
+                    node.id = allocate()?;
+                }
+            }
+            LayerKind::Material {
+                source: super::SurfaceSource::Imported(maps),
+                ..
+            } => {
+                maps.provenance = None;
+            }
+            _ => {}
+        }
+        if let Some(mask) = &mut layer.mask {
+            mask.validate()?;
+            for node in mask.nodes_mut() {
+                node.id = allocate()?;
+                if let P::PaintMask { extent: e, .. } = &mut node.params {
+                    *e = extent;
+                }
+            }
+        }
+        Ok(())
+    }
+    let mut group = layers.layers.pop().expect("one group");
+    prepare(&mut group, extent, &mut ordinals, &mut allocate)?;
+    Ok(group)
+}
+
 fn common(id: u64, ordinal: u32, extent: Extent, kind: LayerKind) -> Layer {
     Layer {
         id: LayerId(id),

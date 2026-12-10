@@ -1,0 +1,419 @@
+use super::{hex, shaded_tile, write_thumbnail};
+use crate::{
+    command_adapter::UiAction, controls::Controls, material_ui::ImportKind, workspace::labels::text,
+};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+use texelith_core::{
+    AssetId, AssetRef, CommandRequest, ImportToken, InputInterpretation, Layer, LayerId, LayerKind,
+    MapKind, NodeId, NormalConvention, SmartMaterial, SourceDescriptor, SurfaceSource,
+};
+
+pub(super) const SUFFIX: &str = ".texelith-smart";
+pub(super) const FOLDER: &str = "Smart materials";
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// Resolve the actual file before opening it, including directory symlinks.
+pub(super) fn package_file(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let path = fs::canonicalize(root.join(relative)).map_err(err)?;
+    if !path.starts_with(root) || !path.is_file() {
+        return Err(format!("Invalid package file: {relative}"));
+    }
+    Ok(path)
+}
+
+fn verify(
+    path: &Path,
+    source: &SourceDescriptor,
+    convention: NormalConvention,
+) -> Result<(), String> {
+    let kind = match source.interpretation {
+        InputInterpretation::SrgbPhoto => ImportKind::Photo,
+        InputInterpretation::LinearHeight => ImportKind::Height,
+        InputInterpretation::LinearNormal => ImportKind::Normal,
+    };
+    let decoded = crate::material_ui::decode_source(path, kind, convention, true)?;
+    if decoded.descriptor != *source {
+        return Err(format!(
+            "{}: smart material asset identity changed",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) struct Loaded {
+    manifest: SmartMaterial,
+    paths: BTreeMap<AssetId, PathBuf>,
+    pub(super) thumb: egui::ColorImage,
+}
+
+pub(super) fn load(folder: &Path) -> Result<Loaded, String> {
+    let root = fs::canonicalize(folder).map_err(err)?;
+    let value =
+        texelith_io::project_io::read_json(&package_file(&root, "smart.json")?).map_err(err)?;
+    let manifest: SmartMaterial = serde_json::from_value(value).map_err(err)?;
+    manifest.validate().map_err(err)?;
+    let sources = manifest.group.smart_sources();
+    let mut paths = BTreeMap::new();
+    for asset in &manifest.assets {
+        let (source, convention) = sources
+            .iter()
+            .copied()
+            .find(|(s, _)| {
+                s.content_hash == asset.decoded_hash && s.interpretation == asset.interpretation
+            })
+            .ok_or("Missing group image")?;
+        let path = package_file(&root, &asset.relative_path)?;
+        verify(&path, source, convention)?;
+        paths.insert(asset.id, path);
+    }
+    let thumb = super::read_image(
+        &package_file(&root, "thumb.png")?,
+        texelith_io::ColorIntent::PhotoSrgb,
+    )
+    .ok_or("Invalid smart material thumbnail")?;
+    Ok(Loaded {
+        manifest,
+        paths,
+        thumb: crate::workspace::thumbnail_sized(&thumb, super::THUMB_SIZE),
+    })
+}
+
+pub(super) fn scan_item(path: PathBuf) -> super::scan::ScannedItem {
+    let _memory = crate::batch_jobs::memory::reserve_background();
+    let (name, warning, thumb) = match load(&path) {
+        Ok(loaded) => (loaded.manifest.name, None, Some(loaded.thumb)),
+        Err(error) => (
+            path.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            Some(error),
+            None,
+        ),
+    };
+    super::scan::ScannedItem {
+        name,
+        path,
+        kind: super::ItemKind::Smart { warning },
+        thumb,
+    }
+}
+
+pub(crate) struct Save {
+    root: PathBuf,
+    manifest: SmartMaterial,
+    sources: Vec<PathBuf>,
+    albedo: egui::ColorImage,
+    height: Option<egui::ColorImage>,
+}
+
+impl Save {
+    fn write(mut self) -> Result<String, String> {
+        self.manifest.validate().map_err(err)?;
+        fs::create_dir_all(&self.root).map_err(err)?;
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let stage = loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = self.root.join(format!(".smart-{}-{n}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(err(e)),
+            }
+        };
+        let result = self.publish(&stage);
+        if result.is_err() {
+            let _ = fs::remove_dir_all(stage);
+        }
+        result
+    }
+
+    fn publish(&mut self, stage: &Path) -> Result<String, String> {
+        fs::create_dir(stage.join("assets")).map_err(err)?;
+        for (asset, source) in self.manifest.assets.iter().zip(&self.sources) {
+            let destination = stage.join(&asset.relative_path);
+            if !destination.exists() {
+                fs::copy(source, destination).map_err(err)?;
+            }
+        }
+        let mut tile = shaded_tile(&self.albedo, self.height.as_ref());
+        let [w, h] = tile.size;
+        if w.max(h) < super::THUMB_SIZE {
+            let scaled = |n: usize| (n * super::THUMB_SIZE).div_ceil(w.max(h));
+            let size = [scaled(w), scaled(h)];
+            let pixels = (0..size[0] * size[1])
+                .map(|i| {
+                    let x = (i % size[0]) * w / size[0];
+                    let y = (i / size[0]) * h / size[1];
+                    tile.pixels[y * w + x]
+                })
+                .collect();
+            tile = egui::ColorImage::new(size, pixels);
+        }
+        write_thumbnail(&stage.join("thumb.png"), &tile)?;
+        let base = self.manifest.name.clone();
+        for index in 1u64.. {
+            let name = if index == 1 {
+                base.clone()
+            } else {
+                format!("{base} ({index})")
+            };
+            let folder = self.root.join(format!("{name}{SUFFIX}"));
+            if folder.try_exists().map_err(err)? {
+                continue;
+            }
+            self.manifest.name.clone_from(&name);
+            let bytes = serde_json::to_vec_pretty(&self.manifest).map_err(err)?;
+            fs::write(stage.join("smart.json"), bytes).map_err(err)?;
+            // Verify the copied bytes with the same decoders as the library scan.
+            load(stage)?;
+            match fs::rename(stage, &folder) {
+                Ok(()) => return Ok(name),
+                Err(_) if folder.exists() => continue,
+                Err(error) => return Err(err(error)),
+            }
+        }
+        unreachable!()
+    }
+}
+
+pub(crate) enum Job {
+    Save(Box<Save>),
+    Open(PathBuf),
+}
+
+pub(crate) enum Reply {
+    Saved(String),
+    Opened(Box<Loaded>),
+}
+
+impl Job {
+    pub(crate) fn run(self) -> Result<Reply, String> {
+        match self {
+            Self::Save(save) => save.write().map(Reply::Saved),
+            Self::Open(path) => load(&path).map(|package| Reply::Opened(Box::new(package))),
+        }
+    }
+}
+
+struct Apply {
+    path: PathBuf,
+    token: ImportToken,
+    generation: u64,
+    above: Option<NodeId>,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub(crate) naming: Option<(NodeId, u64, String)>,
+    pub(crate) saved: Option<String>,
+    pending: Option<crate::io_worker::IoRequest>,
+    result: Option<crossbeam_channel::Receiver<Result<Reply, String>>>,
+    apply: Option<Apply>,
+}
+
+impl State {
+    pub(crate) fn busy(&self) -> bool {
+        self.result.is_some()
+    }
+
+    fn queue(&mut self, job: Job) -> Result<(), String> {
+        if self.busy() {
+            return Err(text("smart-busy"));
+        }
+        self.saved = None;
+        let (reply, result) = crossbeam_channel::bounded(1);
+        self.pending = Some(crate::io_worker::IoRequest::Smart { job, reply });
+        self.result = Some(result);
+        Ok(())
+    }
+}
+
+impl Controls {
+    pub(crate) fn save_smart(&mut self, node: NodeId, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if !SmartMaterial::valid_name(name) {
+            return Err(text("smart-invalid-name"));
+        }
+        let root = self
+            .library
+            .default_folder
+            .as_ref()
+            .ok_or_else(|| text("library-no-folder"))?
+            .join(FOLDER);
+        let mut group = self
+            .session
+            .layer_document()
+            .and_then(|doc| doc.layers.layer(LayerId(node.0)))
+            .filter(|l| matches!(l.kind, LayerKind::Group { .. }))
+            .ok_or("Missing layer group")?
+            .clone();
+        fn unlink(layer: &mut Layer) {
+            match &mut layer.kind {
+                LayerKind::Group { children } => children.iter_mut().for_each(unlink),
+                LayerKind::Material {
+                    source: SurfaceSource::Imported(maps),
+                    ..
+                } => maps.provenance = None,
+                _ => {}
+            }
+        }
+        unlink(&mut group);
+        let mut assets: Vec<AssetRef> = Vec::new();
+        let mut sources = Vec::new();
+        for (source, _) in group.smart_sources() {
+            if assets.iter().any(|a| {
+                a.decoded_hash == source.content_hash && a.interpretation == source.interpretation
+            }) {
+                continue;
+            }
+            let path = self
+                .project_source_path(source)
+                .ok_or("Missing linked image path")?
+                .to_owned();
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .ok_or("Missing image extension")?;
+            assets.push(AssetRef {
+                id: assets.len() as u64 + 1,
+                relative_path: format!(
+                    "assets/{}.{}",
+                    hex(&source.content_hash),
+                    ext.to_lowercase()
+                ),
+                decoded_hash: source.content_hash,
+                interpretation: source.interpretation,
+            });
+            sources.push(path);
+        }
+        let snapshot = self.session.snapshot().ok_or("Missing material")?;
+        let preview = |map| {
+            self.workspace
+                .library_previews
+                .get(&map)
+                .filter(|_| self.thumbnail_generation(map) == Some(snapshot.generation))
+                .cloned()
+                .ok_or_else(|| text("thumbnail-pending"))
+        };
+        let albedo = preview(MapKind::Albedo)?;
+        let height = snapshot
+            .graph
+            .material_outputs()
+            .is_some_and(|outputs| outputs.contains_key(&MapKind::Height))
+            .then(|| preview(MapKind::Height))
+            .transpose()?;
+        self.library.smart.queue(Job::Save(Box::new(Save {
+            root,
+            manifest: SmartMaterial {
+                format: SmartMaterial::FORMAT.into(),
+                version: 1,
+                name: name.into(),
+                group,
+                assets,
+            },
+            sources,
+            albedo,
+            height,
+        })))
+    }
+
+    pub(super) fn open_smart(&mut self, path: PathBuf, above: Option<NodeId>) {
+        let Some(snapshot) = self.session.snapshot() else {
+            return;
+        };
+        if let Err(e) = self.library.smart.queue(Job::Open(path.clone())) {
+            self.library.feedback = e;
+            return;
+        }
+        self.library.smart.apply = Some(Apply {
+            path,
+            generation: snapshot.generation,
+            token: self.next_library_token(),
+            above: above.or(self.session.view_state().selected_layer),
+        });
+    }
+
+    pub(crate) fn pump_smart_io(&mut self, io: &crate::io_worker::IoWorker) {
+        use crossbeam_channel::{TryRecvError, TrySendError};
+        if let Some(job) = self.library.smart.pending.take() {
+            match io.requests.try_send(job) {
+                Err(TrySendError::Full(job)) => self.library.smart.pending = Some(job),
+                Err(TrySendError::Disconnected(_)) | Ok(()) => {}
+            }
+        }
+        let Some(receiver) = &self.library.smart.result else {
+            return;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("Smart material I/O worker closed".into()),
+        };
+        self.library.smart.result = None;
+        let apply = self.library.smart.apply.take();
+        match result {
+            Ok(Reply::Saved(name)) => {
+                self.library.feedback.clear();
+                self.library.smart.saved = Some(format!("{}: {name}", text("smart-saved")));
+                self.refresh_library();
+            }
+            Ok(Reply::Opened(loaded)) => {
+                let Some(apply) = apply else { return };
+                if self.next_import != apply.token.0
+                    || !self
+                        .session
+                        .snapshot()
+                        .is_some_and(|s| s.generation == apply.generation)
+                {
+                    self.library.feedback = "Material changed while opening smart material".into();
+                    return;
+                }
+                let files: BTreeMap<_, _> = loaded
+                    .paths
+                    .into_iter()
+                    .map(|(id, path)| (id, self.locator(path)))
+                    .collect();
+                self.action(UiAction::Request(CommandRequest::InsertGroup {
+                    token: apply.token,
+                    assets: loaded.manifest.assets,
+                    group: Box::new(loaded.manifest.group),
+                    above: apply.above,
+                    files: files.clone(),
+                }));
+                if self.batch_interactive_import != Some(apply.token) {
+                    for locator in files.into_values() {
+                        self.take_path(locator);
+                    }
+                    if self.message.is_empty() {
+                        self.expand_inserted_group();
+                    }
+                }
+                self.library.feedback.clone_from(&self.message);
+            }
+            Err(error) => {
+                if let Some(apply) = apply
+                    && let Some(item) = self
+                        .library
+                        .items
+                        .iter_mut()
+                        .find(|item| item.path == apply.path)
+                {
+                    item.kind = super::ItemKind::Smart {
+                        warning: Some(error.clone()),
+                    };
+                }
+                self.library.feedback = error;
+            }
+        }
+    }
+}

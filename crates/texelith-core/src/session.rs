@@ -206,8 +206,13 @@ fn restore_address(mut address: ParameterAddress, value: &ParameterValue) -> Par
     address
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 enum ImportPurpose {
+    Group {
+        group: Box<crate::Layer>,
+        above: Option<NodeId>,
+        expected: std::collections::BTreeMap<crate::AssetId, SourceDescriptor>,
+    },
     Set {
         channels: u8,
         convention: Option<crate::NormalConvention>,
@@ -527,7 +532,7 @@ impl Session {
             CommandId::CommitGesture | CommandId::CancelGesture => self.gesture.is_some(),
             CommandId::AddPaintLayer | CommandId::AddDecalLayer => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.is_material()),
-            CommandId::AddMaterialLayer | CommandId::AddMaterialSet | CommandId::AddMaterialSolid => self.gesture.is_none() && self.stroke.is_none()
+            CommandId::AddMaterialLayer | CommandId::AddMaterialSet | CommandId::AddMaterialSolid | CommandId::InsertGroup => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().and_then(|d| d.graph.material_outputs())
                     .is_some_and(|outputs| outputs.contains_key(&MapKind::Height)),
             CommandId::ReplaceMaterialPhoto => self.gesture.is_none() && self.stroke.is_none()
@@ -712,6 +717,67 @@ impl Session {
             CommandRequest::AddMaterialLayer { token, source } => {
                 effects.push(self.request_layer_photo(PhotoKind::Material, None, token, source)?);
                 false
+            }
+            CommandRequest::InsertGroup {
+                token,
+                group,
+                assets,
+                mut files,
+                above,
+            } => {
+                self.require_surface_edit(CommandId::InsertGroup)?;
+                group.validate_group_assets(&assets)?;
+                if files.len() != assets.len() {
+                    return Err(CoreError::InvalidMaterial("incorrect smart material files").into());
+                }
+                let sources = group.smart_sources();
+                let mut imports = std::collections::BTreeMap::new();
+                let mut expected = std::collections::BTreeMap::new();
+                for asset in assets {
+                    let (descriptor, convention) = sources
+                        .iter()
+                        .copied()
+                        .find(|(s, _)| {
+                            s.content_hash == asset.decoded_hash
+                                && s.interpretation == asset.interpretation
+                        })
+                        .ok_or(CoreError::InvalidMaterial(
+                            "unexpected smart material asset",
+                        ))?;
+                    let source = files
+                        .remove(&asset.id)
+                        .ok_or(CoreError::InvalidMaterial("missing smart material file"))?;
+                    expected.insert(asset.id, descriptor.clone());
+                    imports.insert(
+                        asset.id,
+                        crate::GroupAssetFile {
+                            source,
+                            expected: descriptor.clone(),
+                            convention,
+                        },
+                    );
+                }
+                if imports.is_empty() {
+                    self.insert_group(*group, above)?;
+                    self.pending_import = None;
+                    self.pending_project_open = None;
+                    true
+                } else {
+                    self.pending_import = Some((
+                        token,
+                        ImportPurpose::Group {
+                            group,
+                            above,
+                            expected,
+                        },
+                    ));
+                    self.pending_project_open = None;
+                    effects.push(Effect::LoadGroupAssets {
+                        token,
+                        files: imports,
+                    });
+                    false
+                }
             }
             CommandRequest::AddMaterialSet { token, files } => {
                 self.require_surface_edit(CommandId::AddMaterialSet)?;
@@ -1317,6 +1383,55 @@ impl Session {
         } else {
             Err(CommandError::Disabled(command))
         }
+    }
+
+    fn insert_group(
+        &mut self,
+        group: crate::Layer,
+        above: Option<NodeId>,
+    ) -> Result<(), CommandError> {
+        self.require_surface_edit(CommandId::InsertGroup)?;
+        let doc = self.material.as_ref().ok_or(CommandError::NoDocument)?;
+        let layer = crate::document::prepare_group(group, doc, &self.require_document()?.graph)?;
+        let selected = Some(layer.id.node());
+        let mut next = doc.layers.clone();
+        let (parent, index) = match above {
+            Some(id) => {
+                let (parent, index) = next.location(id)?;
+                (parent, index + 1)
+            }
+            None => (None, next.layers.len()),
+        };
+        next.level_mut(parent)?.insert(index, layer);
+        self.record_arrangement(next, selected)?;
+        Ok(())
+    }
+
+    /// Commit only after the host retained every verified source.
+    pub fn complete_group_import(
+        &mut self,
+        token: ImportToken,
+        decoded: &std::collections::BTreeMap<crate::AssetId, SourceDescriptor>,
+    ) -> Result<CommandOutcome, CommandError> {
+        let Some((
+            pending,
+            ImportPurpose::Group {
+                group,
+                above,
+                expected,
+            },
+        )) = &self.pending_import
+        else {
+            return Err(CommandError::StaleImport(token));
+        };
+        if *pending != token {
+            return Err(CommandError::StaleImport(token));
+        }
+        if decoded != expected {
+            return Err(CoreError::InvalidMaterial("smart material asset identity changed").into());
+        }
+        self.insert_group((**group).clone(), *above)?;
+        Ok(self.finish_surface_import(true))
     }
 
     fn insert_surface(

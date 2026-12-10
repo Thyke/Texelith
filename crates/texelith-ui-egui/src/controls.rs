@@ -358,35 +358,36 @@ impl Controls {
                     | CommandRequest::Undo
                     | CommandRequest::Redo
             );
-            let render = matches!(
-                request,
-                CommandRequest::BeginGesture { .. }
-                    | CommandRequest::SetParameter { .. }
-                    | CommandRequest::CommitGesture { .. }
-                    | CommandRequest::CancelGesture { .. }
-                    | CommandRequest::Undo
-                    | CommandRequest::Redo
-                    | CommandRequest::SelectOutput { .. }
-                    | CommandRequest::SelectMap { .. }
-                    | CommandRequest::ConfigureMaterial { .. }
-                    | CommandRequest::AddPaintLayer {}
-                    | CommandRequest::AddMaterialSolid { .. }
-                    | CommandRequest::AddMask { .. }
-                    | CommandRequest::RemoveMask { .. }
-                    | CommandRequest::SetMaskSource { .. }
-                    | CommandRequest::EditMaskItem { .. }
-                    | CommandRequest::RemoveLayer { .. }
-                    | CommandRequest::MoveLayer { .. }
-                    | CommandRequest::MoveLayerTo(_)
-                    | CommandRequest::GroupLayers { .. }
-                    | CommandRequest::UngroupLayer { .. }
-                    | CommandRequest::SetClip { .. }
-                    | CommandRequest::BeginPaintStroke { .. }
-                    | CommandRequest::BeginStroke { .. }
-                    | CommandRequest::AppendStroke { .. }
-                    | CommandRequest::CommitStroke { .. }
-                    | CommandRequest::CancelStroke { .. }
-            );
+            let render = matches!(&request, CommandRequest::InsertGroup { assets, .. } if assets.is_empty())
+                || matches!(
+                    request,
+                    CommandRequest::BeginGesture { .. }
+                        | CommandRequest::SetParameter { .. }
+                        | CommandRequest::CommitGesture { .. }
+                        | CommandRequest::CancelGesture { .. }
+                        | CommandRequest::Undo
+                        | CommandRequest::Redo
+                        | CommandRequest::SelectOutput { .. }
+                        | CommandRequest::SelectMap { .. }
+                        | CommandRequest::ConfigureMaterial { .. }
+                        | CommandRequest::AddPaintLayer {}
+                        | CommandRequest::AddMaterialSolid { .. }
+                        | CommandRequest::AddMask { .. }
+                        | CommandRequest::RemoveMask { .. }
+                        | CommandRequest::SetMaskSource { .. }
+                        | CommandRequest::EditMaskItem { .. }
+                        | CommandRequest::RemoveLayer { .. }
+                        | CommandRequest::MoveLayer { .. }
+                        | CommandRequest::MoveLayerTo(_)
+                        | CommandRequest::GroupLayers { .. }
+                        | CommandRequest::UngroupLayer { .. }
+                        | CommandRequest::SetClip { .. }
+                        | CommandRequest::BeginPaintStroke { .. }
+                        | CommandRequest::BeginStroke { .. }
+                        | CommandRequest::AppendStroke { .. }
+                        | CommandRequest::CommitStroke { .. }
+                        | CommandRequest::CancelStroke { .. }
+                );
             let capture_a = matches!(request, CommandRequest::CaptureA {});
             let fit_camera = matches!(request, CommandRequest::SetMesh { .. })
                 || (matches!(
@@ -412,6 +413,7 @@ impl Controls {
                                 self.remember_project_source(*token, path);
                             }
                             Effect::LoadMaterialSet { token, .. }
+                            | Effect::LoadGroupAssets { token, .. }
                             | Effect::LoadMaterialMap { token, .. } => {
                                 self.batch_interactive_import = Some(*token);
                                 self.remember_project_source(*token, None);
@@ -715,6 +717,13 @@ impl Controls {
         use crate::material_ui::SurfaceImport;
         let previous_layer = self.session.view_state().selected_layer;
         let outcome = match &import {
+            SurfaceImport::Group(images) => self.session.complete_group_import(
+                token,
+                &images
+                    .iter()
+                    .map(|image| (image.id, image.item.1.clone()))
+                    .collect(),
+            ),
             SurfaceImport::Set(maps) => self.session.complete_material_set_import(
                 token,
                 maps.try_map(|_, (_, source)| Ok::<_, std::convert::Infallible>(source.clone()))
@@ -729,6 +738,9 @@ impl Controls {
         .map_err(|e| e.to_string())?;
         for (path, source) in import.items() {
             self.record_project_source(source, path.clone());
+        }
+        if matches!(import, SurfaceImport::Group(_)) {
+            self.expand_inserted_group();
         }
         if self.batch_interactive_import == Some(token) {
             self.batch_interactive_import = None;

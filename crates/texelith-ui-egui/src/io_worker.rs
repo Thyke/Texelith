@@ -98,6 +98,10 @@ fn load_presets(path: &std::path::Path) -> Result<crate::packing_editor::PresetL
 }
 
 pub(crate) enum IoRequest {
+    Smart {
+        job: crate::library::smart::Job,
+        reply: Sender<Result<crate::library::smart::Reply, String>>,
+    },
     Load {
         token: ImportToken,
         path: PathBuf,
@@ -141,6 +145,10 @@ impl IoWorker {
             let request = select! { recv(stopped) -> _ => break, recv(receive) -> r => match r { Ok(r) => r, Err(_) => break } };
             let cpu = crate::batch_jobs::memory::reserve();
             let result = match request {
+                IoRequest::Smart { job, reply } => {
+                    let _ = reply.send(job.run());
+                    continue;
+                }
                 IoRequest::Load { token, path, interpretation } => {
                     let result = (|| {
                         let intent = match interpretation {

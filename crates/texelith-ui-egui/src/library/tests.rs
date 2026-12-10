@@ -107,6 +107,100 @@ fn digest_follows_the_project_file_and_its_assets() {
 }
 
 #[test]
+fn smart_package_deduplicates_images_verifies_both_normal_conventions_and_marks_tampering() {
+    use crate::material_ui::{ImportKind, decode_source};
+    use texelith_core::{
+        EvaluationSnapshot, ImportToken, NormalConvention, OpaqueLocator, Session, SmartMaterial,
+    };
+    let root = root("smart-assets");
+    let path = root.join("normal.png");
+    png(&path, [128, 128, 255]);
+    let mut c = Controls::new_material();
+    c.library.default_folder = Some(root.clone());
+    c.session = Session::from_snapshot(EvaluationSnapshot {
+        generation: 1,
+        graph: material_from_source(SourceDescriptor {
+            content_hash: [1; 32],
+            extent: Extent::new(128, 128).unwrap(),
+            interpretation: InputInterpretation::SrgbPhoto,
+        })
+        .unwrap(),
+    });
+    let mut nodes = Vec::new();
+    for (index, convention) in [
+        NormalConvention::OpenGl,
+        NormalConvention::DirectX,
+        NormalConvention::OpenGl,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let token = ImportToken(index as u64);
+        let source = decode_source(&path, ImportKind::Normal, convention, true)
+            .unwrap()
+            .descriptor;
+        c.session
+            .dispatch(CommandRequest::AddMaterialSet {
+                token,
+                files: SurfaceMaps {
+                    normal: Some((OpaqueLocator("normal".into()), convention)),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        c.session
+            .complete_material_set_import(
+                token,
+                SurfaceMaps {
+                    normal: Some((source.clone(), convention)),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        c.record_project_source(&source, path.clone());
+        nodes.push(c.session.view_state().selected_layer.unwrap());
+    }
+    c.session
+        .dispatch(CommandRequest::GroupLayers { nodes })
+        .unwrap();
+    let group = c.session.layer_document().unwrap().layers.layers[0]
+        .id
+        .node();
+    let generation = c.session.snapshot().unwrap().generation;
+    for map in [MapKind::Albedo, MapKind::Height] {
+        c.cache_map_thumbnail(
+            map,
+            generation,
+            &egui::ColorImage::filled([8, 8], egui::Color32::GRAY),
+        );
+    }
+    c.save_smart(group, "Normal detail").unwrap();
+    let io = crate::io_worker::IoWorker::spawn().unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_secs(20);
+    while c.library.smart.busy() {
+        c.pump_smart_io(&io);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let folder = root.join("Smart materials/Normal detail.texelith-smart");
+    let p: SmartMaterial =
+        serde_json::from_slice(&fs::read(folder.join("smart.json")).unwrap()).unwrap();
+    assert_eq!(p.assets.len(), 2);
+    assert_ne!(p.assets[0].decoded_hash, p.assets[1].decoded_hash);
+    assert_eq!(fs::read_dir(folder.join("assets")).unwrap().count(), 2);
+    fs::remove_file(path).unwrap();
+    assert!(smart::load(&folder).is_ok());
+    let asset = folder.join(&p.assets[0].relative_path);
+    png(&asset, [255, 128, 128]);
+    assert!(matches!(
+        smart::scan_item(folder.clone()).kind,
+        ItemKind::Smart { warning: Some(_) }
+    ));
+    fs::remove_file(asset).unwrap();
+    assert!(smart::load(&folder).is_err());
+}
+
+#[test]
 fn saving_writes_a_thumbnail_next_to_the_project() {
     let root = root("thumbnail");
     let mut c = Controls::new_material();

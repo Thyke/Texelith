@@ -22,18 +22,21 @@ pub(crate) enum LibraryFilter {
     #[default]
     Materials,
     PbrSets,
+    Smart,
     Solids,
 }
 
 impl LibraryFilter {
-    const ALL: [(Self, &'static str); 3] = [
+    const ALL: [(Self, &'static str); 4] = [
         (Self::Materials, "library-filter-materials"),
         (Self::PbrSets, "library-filter-sets"),
         (Self::Solids, "library-filter-solids"),
+        (Self::Smart, "library-filter-smart"),
     ];
 
     fn empty_state(self) -> &'static str {
         match self {
+            Self::Smart => "library-empty-smart",
             Self::Materials => "library-empty-materials",
             Self::PbrSets => "library-empty-sets",
             Self::Solids => "library-empty-other",
@@ -54,6 +57,7 @@ struct Tile {
     name: String,
     tip: String,
     color: Option<egui::Color32>,
+    warning: Option<String>,
 }
 
 impl Controls {
@@ -147,6 +151,9 @@ impl Controls {
             }
         });
         self.library_items(ui);
+        if let Some(saved) = &self.library.smart.saved {
+            ui.label(saved);
+        }
         if !self.library.feedback.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.library.feedback);
         }
@@ -233,6 +240,7 @@ impl Controls {
                         tip: name.clone(),
                         name,
                         color: Some(egui::Color32::from_rgb(r, g, b)),
+                        warning: None,
                     }
                 })
                 .collect(),
@@ -241,13 +249,22 @@ impl Controls {
                 .items
                 .iter()
                 .enumerate()
-                .filter(|(_, item)| item.is_project() == (filter == LibraryFilter::Materials))
+                .filter(|(_, item)| match filter {
+                    LibraryFilter::Materials => item.is_project(),
+                    LibraryFilter::PbrSets => matches!(item.kind, library::ItemKind::Set(_)),
+                    LibraryFilter::Smart => matches!(item.kind, library::ItemKind::Smart { .. }),
+                    LibraryFilter::Solids => false,
+                })
                 .filter(|(_, item)| matches(&item.name))
                 .map(|(index, item)| Tile {
                     entry: LibraryDrag::Item(index),
                     name: item.name.clone(),
                     tip: item.path.display().to_string(),
                     color: None,
+                    warning: match &item.kind {
+                        library::ItemKind::Smart { warning } => warning.clone(),
+                        _ => None,
+                    },
                 })
                 .collect(),
         }
@@ -293,6 +310,7 @@ impl Controls {
         available: bool,
         hint: Option<&str>,
     ) {
+        let available = available && tile.warning.is_none();
         let name_height = theme::BODY + theme::XS * 2.;
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(edge, edge + name_height),
@@ -358,6 +376,17 @@ impl Controls {
         } else {
             egui::Stroke::new(1., theme::SEPARATOR)
         };
+        if tile.warning.is_some() {
+            let center = image_rect.right_top() + egui::vec2(-11., 11.);
+            painter.circle_filled(center, 9., ui.visuals().error_fg_color);
+            painter.text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                "!",
+                egui::FontId::proportional(14.),
+                egui::Color32::BLACK,
+            );
+        }
         painter.rect_stroke(image_rect, theme::RADIUS, stroke, egui::StrokeKind::Inside);
         let name_rect =
             egui::Rect::from_min_max(egui::pos2(rect.left(), image_rect.bottom()), rect.max);
@@ -377,13 +406,15 @@ impl Controls {
             .galley(text_pos, galley, theme::TEXT);
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, available, &tile.name));
-        let response = match hint {
+        let response = match tile.warning.as_deref().or(hint) {
             Some(hint) => response.on_hover_text(hint),
             None => response.on_hover_text(format!("{}\n{}", tile.tip, label("library-add-tip"))),
         };
-        response.dnd_set_drag_payload(tile.entry);
-        if response.clicked() {
-            self.add_library_entry(tile.entry, None);
+        if available {
+            response.dnd_set_drag_payload(tile.entry);
+            if response.clicked() {
+                self.add_library_entry(tile.entry, None);
+            }
         }
     }
 

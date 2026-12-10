@@ -10,6 +10,7 @@
 //! reuses the asset, relink, save and GPU pinning paths of imported sets.
 mod bake;
 mod scan;
+pub(crate) mod smart;
 #[cfg(test)]
 mod tests;
 
@@ -73,8 +74,13 @@ pub(crate) struct Settings {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ItemKind {
+    Smart {
+        warning: Option<String>,
+    },
     /// A saved project; `None` when its file could not be read.
-    Project { digest: Option<[u8; 32]> },
+    Project {
+        digest: Option<[u8; 32]>,
+    },
     /// A folder whose images form a PBR set by filename matching.
     Set(Box<SurfaceMaps<PathBuf>>),
 }
@@ -135,6 +141,7 @@ pub(crate) enum SourceState {
 }
 
 pub(crate) struct State {
+    pub(crate) smart: smart::State,
     /// `None` (tests, headless hosts) keeps settings in memory only.
     pub settings_path: Option<PathBuf>,
     /// Documents/Texelith/Library; also holds the bake cache.
@@ -162,6 +169,7 @@ pub(crate) struct State {
 impl State {
     pub(crate) fn new() -> Self {
         Self {
+            smart: smart::State::default(),
             settings_path: None,
             default_folder: (!cfg!(test))
                 .then(|| crate::controls::default_export_folder("Library")),
@@ -443,7 +451,7 @@ impl Controls {
     }
 
     pub(crate) fn library_scanning(&self) -> bool {
-        self.library.scanning.is_some()
+        self.library.scanning.is_some() || self.library.smart.busy()
     }
 
     /// Apply a finished scan. Returns true when the items changed.
@@ -564,6 +572,8 @@ impl Controls {
             return;
         };
         match &item.kind {
+            ItemKind::Smart { warning: None } => self.open_smart(item.path.clone(), above),
+            ItemKind::Smart { warning: Some(_) } => {}
             ItemKind::Project { .. } => {
                 let job = BakeJob {
                     source: item.path.clone(),

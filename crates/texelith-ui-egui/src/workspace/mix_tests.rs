@@ -1304,6 +1304,71 @@ mod library {
     }
 
     #[test]
+    fn save_group_from_more_menu_and_apply_it_from_smart_materials() {
+        let (mut studio, project) = library_studio("smart-group");
+        let child = add_solid(&mut studio);
+        let group = group_selected(&mut studio);
+        let more = |studio: &Studio, node| {
+            let grip = studio.layout().layer_grips[&node];
+            egui::pos2(grip.left() - crate::theme::XS - 11., grip.center().y)
+        };
+        studio.click(more(&studio, child));
+        let menu = studio.settle();
+        assert_eq!(count_text(&menu, &labels::text("smart-save-as")), 0);
+        studio.key(Key::Escape, Modifiers::NONE);
+        studio.settle();
+        studio.click(more(&studio, group));
+        let menu = studio.settle();
+        studio.click(workspace_item(&menu, "smart-save-as"));
+        studio.settle();
+
+        let generation = studio.controls.session.snapshot().unwrap().generation;
+        let preview = egui::ColorImage::filled([256, 256], egui::Color32::GRAY);
+        for map in [MapKind::Albedo, MapKind::Height] {
+            studio
+                .controls
+                .cache_map_thumbnail(map, generation, &preview);
+        }
+        let form = studio.settle();
+        studio.click(workspace_item(&form, "smart-save"));
+        let io = crate::io_worker::IoWorker::spawn().unwrap();
+        let pump = |studio: &mut Studio| {
+            let deadline = Instant::now() + std::time::Duration::from_secs(20);
+            while studio.controls.library.smart.busy() {
+                studio.controls.pump_smart_io(&io);
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            wait_for_scan(studio);
+        };
+        pump(&mut studio);
+        let folder = project
+            .parent()
+            .unwrap()
+            .join("Smart materials/Group 1.texelith-smart");
+        assert!(
+            folder.join("smart.json").is_file(),
+            "{}",
+            studio.controls.library.feedback
+        );
+        assert!(folder.join("thumb.png").is_file());
+        studio.controls.save_smart(group, "Group 1").unwrap();
+        pump(&mut studio);
+        assert!(folder.with_file_name("Group 1 (2).texelith-smart").is_dir());
+        studio.click(studio.layout().layer_rows[&Some(child)].center());
+        let frame = studio.settle();
+        studio.click(workspace_item(&frame, "library-filter-smart"));
+        studio.settle();
+        assert_eq!(studio.layout().library_items.len(), 2);
+        studio.click(studio.layout().library_items[0].center());
+        pump(&mut studio);
+        let pasted = selected(&studio).unwrap();
+        assert_eq!(group_children(&studio, group), [child, pasted]);
+        let pasted_child = group_children(&studio, pasted)[0];
+        assert!(studio.layout().layer_rows.contains_key(&Some(pasted_child)));
+    }
+
+    #[test]
     fn clicking_a_saved_project_bakes_it_into_a_linked_layer_named_after_it() {
         let (mut studio, project) = library_studio("add");
         assert_eq!(studio.controls.library.items.len(), 1);
