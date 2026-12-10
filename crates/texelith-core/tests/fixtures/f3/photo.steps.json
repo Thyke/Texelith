@@ -1,0 +1,1513 @@
+[
+  {
+    "export": null,
+    "graph": "afc087a1fc3d2c17ff6231894c3de2968808e20fc11d0a5a68e0d10de6e3f630",
+    "keys": {
+      "Albedo": "545e0cc980fd0f40688ce97b5d8570f50fbd71b00cf3605ed56be59f249cd74c",
+      "Ao": "0c44f09eef03b86ffaad4b6a1beea66f8e568005c22f8840ff37d84bfa3265dd",
+      "Cavity": "79a502672433f507121bf16a08aa0eb1c194218e0de016a87107a7373d7ad72a",
+      "Curvature": "b20856da34f6473016f83b74882293ee94ec32d24fa5877744f0c47c933f401d",
+      "Edge": "10b8926e299e052b853046762bdac68ba3990903a738b5b7a5ef1c313e381b17",
+      "Height": "114e3c631804a9b7a70c5655f60428cf671d021cea6daf1f9248ee588fec10fd",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "f0166ca96ba9aa7cfd91911e899a3634a86af1f8f9b53fa9d8fffac7231d74f4",
+      "Normal": "c761557eb674a472b5c5d8f9fec247a399db408b13d1fe320fcd5fc9eb59c902",
+      "Roughness": "dc2d319ceac050f96eef3e0b85dd89dcb57a9d4f37b9faa23d8185fb4de01d62"
+    },
+    "nodes": 10,
+    "redo": 0,
+    "selected_layer": null,
+    "stack": [],
+    "step": "initial",
+    "undo": 0
+  },
+  {
+    "export": "11cf4067804c9795afd67202298c587a03cd52b1b0ce7e068002caeda4722e51",
+    "graph": "afc087a1fc3d2c17ff6231894c3de2968808e20fc11d0a5a68e0d10de6e3f630",
+    "keys": {
+      "Albedo": "545e0cc980fd0f40688ce97b5d8570f50fbd71b00cf3605ed56be59f249cd74c",
+      "Ao": "0c44f09eef03b86ffaad4b6a1beea66f8e568005c22f8840ff37d84bfa3265dd",
+      "Cavity": "79a502672433f507121bf16a08aa0eb1c194218e0de016a87107a7373d7ad72a",
+      "Curvature": "b20856da34f6473016f83b74882293ee94ec32d24fa5877744f0c47c933f401d",
+      "Edge": "10b8926e299e052b853046762bdac68ba3990903a738b5b7a5ef1c313e381b17",
+      "Height": "114e3c631804a9b7a70c5655f60428cf671d021cea6daf1f9248ee588fec10fd",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "f0166ca96ba9aa7cfd91911e899a3634a86af1f8f9b53fa9d8fffac7231d74f4",
+      "Normal": "c761557eb674a472b5c5d8f9fec247a399db408b13d1fe320fcd5fc9eb59c902",
+      "Roughness": "dc2d319ceac050f96eef3e0b85dd89dcb57a9d4f37b9faa23d8185fb4de01d62"
+    },
+    "nodes": 10,
+    "redo": 0,
+    "selected_layer": null,
+    "stack": [],
+    "step": "0:export",
+    "undo": 1
+  },
+  {
+    "export": "f219dc5f026f2e5848ffe01fd2fdd532e659252674717f1a01cdd73f4ea6228b",
+    "graph": "93d9183d3bd877e2d990d21dc4524d58ea0985269f607a1e93a98f8c3ec77751",
+    "keys": {
+      "Albedo": "545e0cc980fd0f40688ce97b5d8570f50fbd71b00cf3605ed56be59f249cd74c",
+      "Ao": "0c44f09eef03b86ffaad4b6a1beea66f8e568005c22f8840ff37d84bfa3265dd",
+      "Cavity": "79a502672433f507121bf16a08aa0eb1c194218e0de016a87107a7373d7ad72a",
+      "Curvature": "b20856da34f6473016f83b74882293ee94ec32d24fa5877744f0c47c933f401d",
+      "Edge": "10b8926e299e052b853046762bdac68ba3990903a738b5b7a5ef1c313e381b17",
+      "Height": "114e3c631804a9b7a70c5655f60428cf671d021cea6daf1f9248ee588fec10fd",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "f0166ca96ba9aa7cfd91911e899a3634a86af1f8f9b53fa9d8fffac7231d74f4",
+      "Normal": "c761557eb674a472b5c5d8f9fec247a399db408b13d1fe320fcd5fc9eb59c902",
+      "Roughness": "dc2d319ceac050f96eef3e0b85dd89dcb57a9d4f37b9faa23d8185fb4de01d62"
+    },
+    "nodes": 11,
+    "redo": 0,
+    "selected_layer": 11,
+    "stack": [
+      11
+    ],
+    "step": "1:add-paint",
+    "undo": 2
+  },
+  {
+    "export": "f219dc5f026f2e5848ffe01fd2fdd532e659252674717f1a01cdd73f4ea6228b",
+    "graph": "25b22b237776a61728d6b53ee831e9a1b10e4699f98e3ba7b68c66aed3034a18",
+    "keys": {
+      "Albedo": "6640924d58e4f9344dcb03a4387413584640442afb53fa6d30375f5e9473be7b",
+      "Ao": "0c44f09eef03b86ffaad4b6a1beea66f8e568005c22f8840ff37d84bfa3265dd",
+      "Cavity": "79a502672433f507121bf16a08aa0eb1c194218e0de016a87107a7373d7ad72a",
+      "Curvature": "b20856da34f6473016f83b74882293ee94ec32d24fa5877744f0c47c933f401d",
+      "Edge": "10b8926e299e052b853046762bdac68ba3990903a738b5b7a5ef1c313e381b17",
+      "Height": "114e3c631804a9b7a70c5655f60428cf671d021cea6daf1f9248ee588fec10fd",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "f0166ca96ba9aa7cfd91911e899a3634a86af1f8f9b53fa9d8fffac7231d74f4",
+      "Normal": "c761557eb674a472b5c5d8f9fec247a399db408b13d1fe320fcd5fc9eb59c902",
+      "Roughness": "915effa60370c5ea3aeca6b7b12c603aa988dfd300053e055207447095f8c882"
+    },
+    "nodes": 11,
+    "redo": 0,
+    "selected_layer": 11,
+    "stack": [
+      11
+    ],
+    "step": "2:paint",
+    "undo": 3
+  },
+  {
+    "export": "f219dc5f026f2e5848ffe01fd2fdd532e659252674717f1a01cdd73f4ea6228b",
+    "graph": "b9b6ce689912c7ed25b245b76ad4f85b2cfadbebd6756bdb16b0fd1b320ad79c",
+    "keys": {
+      "Albedo": "9d869ba9741b1723f91ebbdaebe037549a8c6110c2c7fde2dc3e368cde955509",
+      "Ao": "0c44f09eef03b86ffaad4b6a1beea66f8e568005c22f8840ff37d84bfa3265dd",
+      "Cavity": "79a502672433f507121bf16a08aa0eb1c194218e0de016a87107a7373d7ad72a",
+      "Curvature": "b20856da34f6473016f83b74882293ee94ec32d24fa5877744f0c47c933f401d",
+      "Edge": "10b8926e299e052b853046762bdac68ba3990903a738b5b7a5ef1c313e381b17",
+      "Height": "114e3c631804a9b7a70c5655f60428cf671d021cea6daf1f9248ee588fec10fd",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "f0166ca96ba9aa7cfd91911e899a3634a86af1f8f9b53fa9d8fffac7231d74f4",
+      "Normal": "c761557eb674a472b5c5d8f9fec247a399db408b13d1fe320fcd5fc9eb59c902",
+      "Roughness": "1497b515d61968e2679b17e9fc8350f8b79a1fb00fe80cd59c69b739bb12a193"
+    },
+    "nodes": 11,
+    "redo": 0,
+    "selected_layer": 11,
+    "stack": [
+      11
+    ],
+    "step": "3:paint",
+    "undo": 4
+  },
+  {
+    "export": "f219dc5f026f2e5848ffe01fd2fdd532e659252674717f1a01cdd73f4ea6228b",
+    "graph": "0709d2c48a6dd712ba3dfc6ae4685adec8429b0a6d25d39969b1ea78fbeba633",
+    "keys": {
+      "Albedo": "77570c81c3ea301d31bc0179ba7961abb86af9af06b21883348b0de806e04543",
+      "Ao": "d150afbde071777f03fcb02a5e4e1b951e834bec745729b95da0e8c6c4cc522c",
+      "Cavity": "af77fc41a60dbd9de080adbef5cec2bd290d70a5aa7212643eb71b3e7644928e",
+      "Curvature": "d419b4675b3fa7c3347741fc066ac1f0b36c2db768c4ebb9752153c10e1161d2",
+      "Edge": "5a555427aa1313245170e33392770887a334def3c08774aece9c793b725f87b8",
+      "Height": "6bc8d988c9bb4ddd41270b898b1caebd5d6d561d5c2eb3442e82125e37f9dde9",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "ff7008938b00eed028b83ac03a5c4c822e23447d190f4c9aa513878d2b107374",
+      "Normal": "c901a92f6ef80bb24249ab7413c8bc584d55f1f5bc5fe7a115eab284e1ad0f06",
+      "Roughness": "57fff33a15ce0fa5378209f86bff9dc4491ae018234a21fdfcbfac24f2d47ff8"
+    },
+    "nodes": 11,
+    "redo": 0,
+    "selected_layer": 11,
+    "stack": [
+      11
+    ],
+    "step": "4:paint",
+    "undo": 5
+  },
+  {
+    "export": "f219dc5f026f2e5848ffe01fd2fdd532e659252674717f1a01cdd73f4ea6228b",
+    "graph": "42be816617a2e06fe8cee335fc13022bf1e80205c5b75f28b8b56be350a9cc1d",
+    "keys": {
+      "Albedo": "fdd67e67edda5160b52b94e772805bc066135340f01a1068997d3186ef1304a7",
+      "Ao": "e8d644dae7460d42f0e54278ee609bac49d5f08d34665f43cace7502ebe17bb3",
+      "Cavity": "61f1f0682416f6769bb0463bdcc8247ab1f89527e1790b426b75e8169fd326f2",
+      "Curvature": "d81412fb25e8b91881288acef0298f19e30d75399d29b3dacfad563b57344e5f",
+      "Edge": "7ef9e7d88d9fbe58bc882efbae541649f0d0d665ce48e0b0b284c06a7c072002",
+      "Height": "abffcb85c144891598ee5c6b744926fceafbf0044bdf787d791a4dc1250c0307",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "5ca166d4f6f1c0896added9187295cdec059a14fd8dedfc5c08bc3ea561f2141",
+      "Normal": "fe79a0b285f768077e0ee68b3219e01d70dcf0713f8ecd1304ebade85fb8b29c",
+      "Roughness": "90b24ed8887b4e6cfd455c677be8f5662578c96f0e315b40bf87de30c3e36c25"
+    },
+    "nodes": 11,
+    "redo": 0,
+    "selected_layer": 11,
+    "stack": [
+      11
+    ],
+    "step": "5:set",
+    "undo": 6
+  },
+  {
+    "export": "f219dc5f026f2e5848ffe01fd2fdd532e659252674717f1a01cdd73f4ea6228b",
+    "graph": "06c2b1e4872c0f2d17902cd228961727a3081a7d2fdaa23231493e9cdd961fb0",
+    "keys": {
+      "Albedo": "1b7c8ff83eeed6313d510bfd5dffad0a08e7b62d771772006ae4930be4849379",
+      "Ao": "8a00421a52f7e13ba59065dc3bd507799931050ed2cd69b7c05c81b4649c6605",
+      "Cavity": "f41010f3b13d89d5e8baa54c0cbcc867ebf2b9808a0930b9f8270c0ff3be9d19",
+      "Curvature": "706690bd6f6a8e46c387eaf2add19ff0d18c580452b7117db2eabe4526defaea",
+      "Edge": "c4fd72dabc9c71b97c2bad143469e6eaf8a9c6fe0c823bf349b1d64396e7c7e4",
+      "Height": "e071283a3b6cb02e63e5416d08e3f82279d48bdd063de19e51771cf22cd91cf3",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "c7b5f8d4855f66ce4ed0798331d6797ccf5adb03cb6cf60e4323fbebd385cfa2",
+      "Normal": "009b4f8c1f86566e99ce76820dff08dd7d255933eee1d0d7fe5c74e021183a77",
+      "Roughness": "55a4208af593ba5c2bc73de2ebf4cf5cffe81a5d80d08bafac4118f8dff7df50"
+    },
+    "nodes": 11,
+    "redo": 0,
+    "selected_layer": 11,
+    "stack": [
+      11
+    ],
+    "step": "6:set",
+    "undo": 7
+  },
+  {
+    "export": "aee60b02f155775b78a839c387b98d130698b2dc09c97203b54b0ba890c420b3",
+    "graph": "f58aef216b2bda7a1cbfa28d80d4857ce2f7dc9766f96ea50ffa8b592b37acfb",
+    "keys": {
+      "Albedo": "35c6eee8b1306960c5363ea3986794bb5051ddeed20837ae3ef7064b5e4cadfa",
+      "Ao": "8a00421a52f7e13ba59065dc3bd507799931050ed2cd69b7c05c81b4649c6605",
+      "Cavity": "f41010f3b13d89d5e8baa54c0cbcc867ebf2b9808a0930b9f8270c0ff3be9d19",
+      "Curvature": "706690bd6f6a8e46c387eaf2add19ff0d18c580452b7117db2eabe4526defaea",
+      "Edge": "c4fd72dabc9c71b97c2bad143469e6eaf8a9c6fe0c823bf349b1d64396e7c7e4",
+      "Height": "e071283a3b6cb02e63e5416d08e3f82279d48bdd063de19e51771cf22cd91cf3",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "c7b5f8d4855f66ce4ed0798331d6797ccf5adb03cb6cf60e4323fbebd385cfa2",
+      "Normal": "009b4f8c1f86566e99ce76820dff08dd7d255933eee1d0d7fe5c74e021183a77",
+      "Roughness": "55a4208af593ba5c2bc73de2ebf4cf5cffe81a5d80d08bafac4118f8dff7df50"
+    },
+    "nodes": 13,
+    "redo": 0,
+    "selected_layer": 12,
+    "stack": [
+      11,
+      12
+    ],
+    "step": "7:add-decal",
+    "undo": 8
+  },
+  {
+    "export": "aee60b02f155775b78a839c387b98d130698b2dc09c97203b54b0ba890c420b3",
+    "graph": "83cac5a185ad6851f9e38bc169da4fc8a23e39a50a5a24828ca1eefa6ee83446",
+    "keys": {
+      "Albedo": "e0e06594e61dc9bad4d32992afb955f9ed87607d1b47f5a464711c4bafa6ec01",
+      "Ao": "8a00421a52f7e13ba59065dc3bd507799931050ed2cd69b7c05c81b4649c6605",
+      "Cavity": "f41010f3b13d89d5e8baa54c0cbcc867ebf2b9808a0930b9f8270c0ff3be9d19",
+      "Curvature": "706690bd6f6a8e46c387eaf2add19ff0d18c580452b7117db2eabe4526defaea",
+      "Edge": "c4fd72dabc9c71b97c2bad143469e6eaf8a9c6fe0c823bf349b1d64396e7c7e4",
+      "Height": "e071283a3b6cb02e63e5416d08e3f82279d48bdd063de19e51771cf22cd91cf3",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "c7b5f8d4855f66ce4ed0798331d6797ccf5adb03cb6cf60e4323fbebd385cfa2",
+      "Normal": "009b4f8c1f86566e99ce76820dff08dd7d255933eee1d0d7fe5c74e021183a77",
+      "Roughness": "55a4208af593ba5c2bc73de2ebf4cf5cffe81a5d80d08bafac4118f8dff7df50"
+    },
+    "nodes": 13,
+    "redo": 0,
+    "selected_layer": 12,
+    "stack": [
+      11,
+      12
+    ],
+    "step": "8:set",
+    "undo": 9
+  },
+  {
+    "export": "aee60b02f155775b78a839c387b98d130698b2dc09c97203b54b0ba890c420b3",
+    "graph": "ed7517bc128fbb8e9de7c48b86499e2161a2705c990597500ca09159cfddbff1",
+    "keys": {
+      "Albedo": "eb8d6e09f392393a8d903528a600d222ecf0bcd9f5c0eb526a1979c178170807",
+      "Ao": "8a00421a52f7e13ba59065dc3bd507799931050ed2cd69b7c05c81b4649c6605",
+      "Cavity": "f41010f3b13d89d5e8baa54c0cbcc867ebf2b9808a0930b9f8270c0ff3be9d19",
+      "Curvature": "706690bd6f6a8e46c387eaf2add19ff0d18c580452b7117db2eabe4526defaea",
+      "Edge": "c4fd72dabc9c71b97c2bad143469e6eaf8a9c6fe0c823bf349b1d64396e7c7e4",
+      "Height": "e071283a3b6cb02e63e5416d08e3f82279d48bdd063de19e51771cf22cd91cf3",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "c7b5f8d4855f66ce4ed0798331d6797ccf5adb03cb6cf60e4323fbebd385cfa2",
+      "Normal": "009b4f8c1f86566e99ce76820dff08dd7d255933eee1d0d7fe5c74e021183a77",
+      "Roughness": "55a4208af593ba5c2bc73de2ebf4cf5cffe81a5d80d08bafac4118f8dff7df50"
+    },
+    "nodes": 13,
+    "redo": 0,
+    "selected_layer": 12,
+    "stack": [
+      11,
+      12
+    ],
+    "step": "9:set",
+    "undo": 10
+  },
+  {
+    "export": "aee60b02f155775b78a839c387b98d130698b2dc09c97203b54b0ba890c420b3",
+    "graph": "a24fb24959544d06bfc1977878c0a960b921e700333b5c58cfd24187f58a1afa",
+    "keys": {
+      "Albedo": "eb8d6e09f392393a8d903528a600d222ecf0bcd9f5c0eb526a1979c178170807",
+      "Ao": "8a00421a52f7e13ba59065dc3bd507799931050ed2cd69b7c05c81b4649c6605",
+      "Cavity": "f41010f3b13d89d5e8baa54c0cbcc867ebf2b9808a0930b9f8270c0ff3be9d19",
+      "Curvature": "706690bd6f6a8e46c387eaf2add19ff0d18c580452b7117db2eabe4526defaea",
+      "Edge": "c4fd72dabc9c71b97c2bad143469e6eaf8a9c6fe0c823bf349b1d64396e7c7e4",
+      "Height": "e071283a3b6cb02e63e5416d08e3f82279d48bdd063de19e51771cf22cd91cf3",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "c7b5f8d4855f66ce4ed0798331d6797ccf5adb03cb6cf60e4323fbebd385cfa2",
+      "Normal": "009b4f8c1f86566e99ce76820dff08dd7d255933eee1d0d7fe5c74e021183a77",
+      "Roughness": "ceefb5561ef92b1b4861e7d2f057c7787aaa7b7ca702cf922efd5a2e8ef19569"
+    },
+    "nodes": 13,
+    "redo": 0,
+    "selected_layer": 12,
+    "stack": [
+      11,
+      12
+    ],
+    "step": "10:set",
+    "undo": 11
+  },
+  {
+    "export": "aee60b02f155775b78a839c387b98d130698b2dc09c97203b54b0ba890c420b3",
+    "graph": "98df1dee1d6ac154f55c6d7f4e0629f25df46d5208535a36d776426cccfdc98f",
+    "keys": {
+      "Albedo": "eb8d6e09f392393a8d903528a600d222ecf0bcd9f5c0eb526a1979c178170807",
+      "Ao": "8a00421a52f7e13ba59065dc3bd507799931050ed2cd69b7c05c81b4649c6605",
+      "Cavity": "f41010f3b13d89d5e8baa54c0cbcc867ebf2b9808a0930b9f8270c0ff3be9d19",
+      "Curvature": "706690bd6f6a8e46c387eaf2add19ff0d18c580452b7117db2eabe4526defaea",
+      "Edge": "c4fd72dabc9c71b97c2bad143469e6eaf8a9c6fe0c823bf349b1d64396e7c7e4",
+      "Height": "e071283a3b6cb02e63e5416d08e3f82279d48bdd063de19e51771cf22cd91cf3",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "c7b5f8d4855f66ce4ed0798331d6797ccf5adb03cb6cf60e4323fbebd385cfa2",
+      "Normal": "009b4f8c1f86566e99ce76820dff08dd7d255933eee1d0d7fe5c74e021183a77",
+      "Roughness": "171f1a0473a88b318483f57c183af1926e91a80f710a5a1be8a799f0fa654912"
+    },
+    "nodes": 13,
+    "redo": 0,
+    "selected_layer": 12,
+    "stack": [
+      11,
+      12
+    ],
+    "step": "11:set",
+    "undo": 12
+  },
+  {
+    "export": "aee60b02f155775b78a839c387b98d130698b2dc09c97203b54b0ba890c420b3",
+    "graph": "d49d4a902e26e7ec7b4fe386b4a654d05c0de3b283e19b0dc35b32467212ccce",
+    "keys": {
+      "Albedo": "f9b04a6a228198ff90cc8436af8ab37d804b55865dea7134ddae88455c118d76",
+      "Ao": "8a00421a52f7e13ba59065dc3bd507799931050ed2cd69b7c05c81b4649c6605",
+      "Cavity": "f41010f3b13d89d5e8baa54c0cbcc867ebf2b9808a0930b9f8270c0ff3be9d19",
+      "Curvature": "706690bd6f6a8e46c387eaf2add19ff0d18c580452b7117db2eabe4526defaea",
+      "Edge": "c4fd72dabc9c71b97c2bad143469e6eaf8a9c6fe0c823bf349b1d64396e7c7e4",
+      "Height": "e071283a3b6cb02e63e5416d08e3f82279d48bdd063de19e51771cf22cd91cf3",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "c7b5f8d4855f66ce4ed0798331d6797ccf5adb03cb6cf60e4323fbebd385cfa2",
+      "Normal": "009b4f8c1f86566e99ce76820dff08dd7d255933eee1d0d7fe5c74e021183a77",
+      "Roughness": "03b2a4ff54cf1d9d41b0cfd1d9f796365954885a51f93b05a377706a38820877"
+    },
+    "nodes": 16,
+    "redo": 0,
+    "selected_layer": 12,
+    "stack": [
+      11,
+      12
+    ],
+    "step": "12:add-mask",
+    "undo": 13
+  },
+  {
+    "export": "aee60b02f155775b78a839c387b98d130698b2dc09c97203b54b0ba890c420b3",
+    "graph": "a349a1e4b4d2ce0f6358727d5a106884ae5d395003e881cc69b9af275d27213d",
+    "keys": {
+      "Albedo": "800b27b6e5b10a593c3946ced5592d21b3e500206b6068d4bc2ce7f1eaac0552",
+      "Ao": "8a00421a52f7e13ba59065dc3bd507799931050ed2cd69b7c05c81b4649c6605",
+      "Cavity": "f41010f3b13d89d5e8baa54c0cbcc867ebf2b9808a0930b9f8270c0ff3be9d19",
+      "Curvature": "706690bd6f6a8e46c387eaf2add19ff0d18c580452b7117db2eabe4526defaea",
+      "Edge": "c4fd72dabc9c71b97c2bad143469e6eaf8a9c6fe0c823bf349b1d64396e7c7e4",
+      "Height": "e071283a3b6cb02e63e5416d08e3f82279d48bdd063de19e51771cf22cd91cf3",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "c7b5f8d4855f66ce4ed0798331d6797ccf5adb03cb6cf60e4323fbebd385cfa2",
+      "Normal": "009b4f8c1f86566e99ce76820dff08dd7d255933eee1d0d7fe5c74e021183a77",
+      "Roughness": "31d0b195371786f6e46f51f7cc5063aa764c51030df73942e4fa47864479f461"
+    },
+    "nodes": 16,
+    "redo": 0,
+    "selected_layer": 12,
+    "stack": [
+      11,
+      12
+    ],
+    "step": "13:mask-source",
+    "undo": 14
+  },
+  {
+    "export": "aee60b02f155775b78a839c387b98d130698b2dc09c97203b54b0ba890c420b3",
+    "graph": "fe135d43ff498487d6486420860f46cde51544fc2dcac51ff8213e4a956b3d7b",
+    "keys": {
+      "Albedo": "cd643e1136897a6beb9befb03f9029eddadbde0cab3c32b40a6086496f5bbe93",
+      "Ao": "8a00421a52f7e13ba59065dc3bd507799931050ed2cd69b7c05c81b4649c6605",
+      "Cavity": "f41010f3b13d89d5e8baa54c0cbcc867ebf2b9808a0930b9f8270c0ff3be9d19",
+      "Curvature": "706690bd6f6a8e46c387eaf2add19ff0d18c580452b7117db2eabe4526defaea",
+      "Edge": "c4fd72dabc9c71b97c2bad143469e6eaf8a9c6fe0c823bf349b1d64396e7c7e4",
+      "Height": "e071283a3b6cb02e63e5416d08e3f82279d48bdd063de19e51771cf22cd91cf3",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "c7b5f8d4855f66ce4ed0798331d6797ccf5adb03cb6cf60e4323fbebd385cfa2",
+      "Normal": "009b4f8c1f86566e99ce76820dff08dd7d255933eee1d0d7fe5c74e021183a77",
+      "Roughness": "4fea4e51c96fcef6eaec7cc19e9467a8ccd81be3fcf6bda5fa489584b73a8073"
+    },
+    "nodes": 16,
+    "redo": 0,
+    "selected_layer": 12,
+    "stack": [
+      11,
+      12
+    ],
+    "step": "14:set",
+    "undo": 15
+  },
+  {
+    "export": "aee60b02f155775b78a839c387b98d130698b2dc09c97203b54b0ba890c420b3",
+    "graph": "6d1aef9045ce60e71f366a4bf7bd6fb49e1765f17d7e393fe5c70ab99af6b96d",
+    "keys": {
+      "Albedo": "7277404e4a555752586af12d1fc2ef8cf95a90320a0d170d11b75b09685d22bc",
+      "Ao": "8a00421a52f7e13ba59065dc3bd507799931050ed2cd69b7c05c81b4649c6605",
+      "Cavity": "f41010f3b13d89d5e8baa54c0cbcc867ebf2b9808a0930b9f8270c0ff3be9d19",
+      "Curvature": "706690bd6f6a8e46c387eaf2add19ff0d18c580452b7117db2eabe4526defaea",
+      "Edge": "c4fd72dabc9c71b97c2bad143469e6eaf8a9c6fe0c823bf349b1d64396e7c7e4",
+      "Height": "e071283a3b6cb02e63e5416d08e3f82279d48bdd063de19e51771cf22cd91cf3",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "c7b5f8d4855f66ce4ed0798331d6797ccf5adb03cb6cf60e4323fbebd385cfa2",
+      "Normal": "009b4f8c1f86566e99ce76820dff08dd7d255933eee1d0d7fe5c74e021183a77",
+      "Roughness": "0aa4dac47fd34b319cacc03e1b14fb2bcf643c668297d3d3c503b0284f96e21f"
+    },
+    "nodes": 15,
+    "redo": 0,
+    "selected_layer": 12,
+    "stack": [
+      11,
+      12
+    ],
+    "step": "15:mask-source",
+    "undo": 16
+  },
+  {
+    "export": "c4a17324be1919736174ffd2dc2305cff6c8c905d9c750186f3681cee62c0ed9",
+    "graph": "8b7c43abdf79f8cd9c20d77337f8a6430c1a9bc180765ead3c29e255f1826e34",
+    "keys": {
+      "Albedo": "7a60cb04cd19de9c15b0b3734523af2ccbb6a8856bb4bae3c11f69d56c121f67",
+      "Ao": "3354cf011d9227418b12ec6a879253c7cd4f2f524bb1a8c4845b4e831bc5f98d",
+      "Cavity": "67c6a19680811f211a4ac7518a39a33fdb56baa0930be7dad4a4d6997ba1df04",
+      "Curvature": "c04472ed53902b67fa15964ef18788260578626cc05e973cc62fb777c414992d",
+      "Edge": "20eae06fce0b65d53363f0d28c70ab8aab21a7007d98b111018d7015d7020113",
+      "Height": "efd01d72f423f7993d742144b8d4f5210f34182508944f54fda3d4ae4a1538c1",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "6d8e3ce785e32320d03e843408f40233a497a06294b19bc54d66ad5b51dffc36",
+      "Normal": "31c3fa7a3568db5aaee08e3195dd7834acff2a58b53418956c298345fa26b0c9",
+      "Roughness": "f3c976248322cc51639f2e0fef9a39690e4a46cbbcb7b491f11b5b35f1dba190"
+    },
+    "nodes": 22,
+    "redo": 0,
+    "selected_layer": 20,
+    "stack": [
+      11,
+      12,
+      20
+    ],
+    "step": "16:add-material",
+    "undo": 17
+  },
+  {
+    "export": "c4a17324be1919736174ffd2dc2305cff6c8c905d9c750186f3681cee62c0ed9",
+    "graph": "228de32f970c0da9e36fc227722fe1d69f03fab21bfb688c1aa7ef988eaf9974",
+    "keys": {
+      "Albedo": "2eb483eb9eda81c7f5b775bfd16b3754997316f09858bbd6379b09b613278165",
+      "Ao": "ea80f4873a05e1c9980b0de4534930fb243474aa13601dfefca5e0541455b8cb",
+      "Cavity": "24d760b1a08b8606737c796c89b4c1d7f90d13856777cb6dbe3068aa1ce56bd5",
+      "Curvature": "9a9a86663c4466267f1b34c7a50290b7234cdce3bc1425eec7a300009a5213fc",
+      "Edge": "a10d45b413fdea726216dcd71f4a9ec41956c71520fbd6714133ae66f649b9b6",
+      "Height": "94c5aacf69a4c4e7122c2a85342aadff6528779ce46851824c3de2af74c0a4aa",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "caa7b2bd8527f178178629e69ac2da54be0a8ec7845dfa8e81eb6cda78600987",
+      "Normal": "616384bb490913ef89a94d57a6d0f3b31e8d94497d97f595d635a53ff24225cb",
+      "Roughness": "9177cacc70d890e8514830eb5467f909caa35d4db12fa8efce40f9611bb6fb5c"
+    },
+    "nodes": 25,
+    "redo": 0,
+    "selected_layer": 20,
+    "stack": [
+      11,
+      12,
+      20
+    ],
+    "step": "17:add-mask",
+    "undo": 18
+  },
+  {
+    "export": "c4a17324be1919736174ffd2dc2305cff6c8c905d9c750186f3681cee62c0ed9",
+    "graph": "969fd34c5c7a7e8113de20eeff06d8fcf2f3155d273e5bd4c87a0d308c1b9e5a",
+    "keys": {
+      "Albedo": "e3a33ce36737b86922c2495c3a673c5d5fb967e3d40647ecd9281909255984ba",
+      "Ao": "8cf941e4f6544c936ed52c5709505f0f9035610add35b3cd2ff18ea9f582a122",
+      "Cavity": "3008a8f0db5fc14a8b3e1cf9240493b87fdde91296632893c8b150a7e08a3089",
+      "Curvature": "071c44d61f9c40749ab37f741c20741cac2cc992ff4038739afeac814bdd121d",
+      "Edge": "8935b8211602b24e7e54ddced4df9bd809d085c3da5a702660649f721525da69",
+      "Height": "65d0aac976e76eea21e25895c906da1888667d829905f7884f8e2120b392bd6b",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "d8de885f223799e61d8a40ddb39448aa316432e94c41cfd0a229d220a6fca632",
+      "Normal": "56519607340e5b65a0d535098616831e14185fcda6e97f3cd142930e1b8c75b0",
+      "Roughness": "303b8e6214f671145a042b04ba2920b488c146a1cb8ba697d6370f36de4b55d6"
+    },
+    "nodes": 25,
+    "redo": 0,
+    "selected_layer": 20,
+    "stack": [
+      11,
+      12,
+      20
+    ],
+    "step": "18:gesture",
+    "undo": 19
+  },
+  {
+    "export": "c4a17324be1919736174ffd2dc2305cff6c8c905d9c750186f3681cee62c0ed9",
+    "graph": "3579cef55e6687812ad4229f6fe4761249705d61fe7abcd3aea667d24cecbc32",
+    "keys": {
+      "Albedo": "6f36cfaa20840bcc4dd63735b17031df714a76d2d0e5dc97c55f19623ae72bc6",
+      "Ao": "2741a28055ce9e56f1ee0bc3ceaa1181a390423efdf7c0b27791e3e832f6ba44",
+      "Cavity": "e4d16d4ade63c0c1d045a5a54eb766ced5c880ad5c7acf6b4ba2470e85a7dec4",
+      "Curvature": "e515d98f600d81715d4952cc4fcf100270ff4b1013001804c746111afc8f3588",
+      "Edge": "e1cd6c6c91331c693cf2dbfc08b0df8358ea06c965cd94d3b4d651485b7fd3df",
+      "Height": "98d3d0c5fdf306d65f2f14fa85f88f0328c242169ff78a838a6a87be3da81bcf",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "c84b07d64f92ba289378bc5b9a4b9d44cae4020cbb69979afde63df217054f4b",
+      "Normal": "7d2b2638160d240a7f30370bb70e78eeee65b687e93c88f39cccae9314ea9180",
+      "Roughness": "54a304d923e88b401349ff8c503a3d0079645a996b9f28270ddfa8333309cdff"
+    },
+    "nodes": 25,
+    "redo": 0,
+    "selected_layer": 20,
+    "stack": [
+      11,
+      12,
+      20
+    ],
+    "step": "19:set",
+    "undo": 20
+  },
+  {
+    "export": "c4a17324be1919736174ffd2dc2305cff6c8c905d9c750186f3681cee62c0ed9",
+    "graph": "33f2b6867c3b9183bb9dd08972a5ac51b95d369ee7864154bf6a9f4388f31a8b",
+    "keys": {
+      "Albedo": "ec536bcc5bbca99cbd43c0c2a22d38dee37866270e045b17e51dee1b14c63fe9",
+      "Ao": "a2545d27f4bb91d1f5e602b9cf916f3423b1f8ba8fc293e98017929a3b27c3c5",
+      "Cavity": "6e147b9260cf8250c7d7a737fdefa94c0844d8133b17cae36101caa6aed0fc48",
+      "Curvature": "5eee22da67ebcd1d7c762d300a4fba1aba9725b720a8e1b3c1f2735b08c9e31d",
+      "Edge": "226f80ba15a0ab739c0aead978d175c0f02258c49d363d153e82a9f15d8f6e37",
+      "Height": "c4b88988f50c42c753c458a507f82a2b369fc3a5c948d466959e089f59bb4d80",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "332c6c1e88e7ee3ed794e0ec21fd4271e4768d511e2086f4586f31c4746f264a",
+      "Normal": "e511b7f149272975ca9dd745ec6250598c127bed1c3a3c434c87c7c21c4b4d4e",
+      "Roughness": "370dc5435d0b863dc29b9d5f4411d617360101c5880928d33ec5aa074d09cb3c"
+    },
+    "nodes": 25,
+    "redo": 0,
+    "selected_layer": 20,
+    "stack": [
+      11,
+      12,
+      20
+    ],
+    "step": "20:set",
+    "undo": 21
+  },
+  {
+    "export": "c4a17324be1919736174ffd2dc2305cff6c8c905d9c750186f3681cee62c0ed9",
+    "graph": "a94293c208a3221d300f0f2b0004f05e09e58bd877175cc6e611918b5e78c80f",
+    "keys": {
+      "Albedo": "9a0516b3ac02f217aab40f31cd84e684a735c467d610e042f192ee2ff2eac963",
+      "Ao": "d4f35daa854d7b2281b14cd48d4125561639d1348efd2135ecd2dc9e5608207f",
+      "Cavity": "4f5def78cdcd76c8d8289803e58831a975b9e5121348cf9aea62cf12b5ef0b0e",
+      "Curvature": "94b0ffbd24e65ce5e5073232f722c9ef4119a998e974247af350aa61a7f2ec8f",
+      "Edge": "21243b92ae23e4b51f59612f3342aa5739ee8c82384e8d540cbd791fd4a5c2fa",
+      "Height": "1b68f16906a856a8c4525f496dcbfe84dec86a4c4c39dde2ae47e6ff007746a8",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "2e6657c96abb19fb72e80dd4458aa56d68969542276cb7346a4b1bbb5b814b07",
+      "Normal": "3b4bf59c811400201f55f09138bb650d8186227e02112660a48bb0afbcda2f9e",
+      "Roughness": "f20787e3119955a68b8b0e5120632dc49a9119146e23b419127f9fc59f1ef089"
+    },
+    "nodes": 25,
+    "redo": 0,
+    "selected_layer": 20,
+    "stack": [
+      11,
+      12,
+      20
+    ],
+    "step": "21:set",
+    "undo": 22
+  },
+  {
+    "export": "c4a17324be1919736174ffd2dc2305cff6c8c905d9c750186f3681cee62c0ed9",
+    "graph": "a94293c208a3221d300f0f2b0004f05e09e58bd877175cc6e611918b5e78c80f",
+    "keys": {
+      "Albedo": "9a0516b3ac02f217aab40f31cd84e684a735c467d610e042f192ee2ff2eac963",
+      "Ao": "d4f35daa854d7b2281b14cd48d4125561639d1348efd2135ecd2dc9e5608207f",
+      "Cavity": "4f5def78cdcd76c8d8289803e58831a975b9e5121348cf9aea62cf12b5ef0b0e",
+      "Curvature": "94b0ffbd24e65ce5e5073232f722c9ef4119a998e974247af350aa61a7f2ec8f",
+      "Edge": "21243b92ae23e4b51f59612f3342aa5739ee8c82384e8d540cbd791fd4a5c2fa",
+      "Height": "1b68f16906a856a8c4525f496dcbfe84dec86a4c4c39dde2ae47e6ff007746a8",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "2e6657c96abb19fb72e80dd4458aa56d68969542276cb7346a4b1bbb5b814b07",
+      "Normal": "3b4bf59c811400201f55f09138bb650d8186227e02112660a48bb0afbcda2f9e",
+      "Roughness": "f20787e3119955a68b8b0e5120632dc49a9119146e23b419127f9fc59f1ef089"
+    },
+    "nodes": 25,
+    "redo": 0,
+    "selected_layer": 20,
+    "stack": [
+      11,
+      12,
+      20
+    ],
+    "step": "22:capture",
+    "undo": 22
+  },
+  {
+    "export": "c4a17324be1919736174ffd2dc2305cff6c8c905d9c750186f3681cee62c0ed9",
+    "graph": "8a53ea1e7331197aa808a2916ae30ea8c2680287100d314bf6291ac88bfd9baf",
+    "keys": {
+      "Albedo": "112c97b678a54c003bc8cf5bffd546dc521b68a3e99c983d32b04daa4b53e75e",
+      "Ao": "1793b96401152fb40dffc71a4e56a5ad373b88f2d9ba325c90e94f30113cc98c",
+      "Cavity": "64126a32d49e166638398e500ec1d0269f316b5c688c0a6502f1df33b4af726e",
+      "Curvature": "cb3e48db0d97cfa01699b06f50056cb0c16503d9b5899e092814725468d155c8",
+      "Edge": "1530c35d49f3db3eba555d7c2b052f2d22fdb23c5f92a353a76a749cbb50b697",
+      "Height": "88536070f6db4a088c9482370a226f2f454da2a1529f74b0187baaa0da357ea1",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "76e99b099e6619f5162cb19220668af4e0a49aa60ea99fd595fc4d9daefda43a",
+      "Normal": "f519eb219ec6366fdb60b4b8b8e3dc29ab632600d1db2c197e52f6f67e4b4eab",
+      "Roughness": "d4a68a028223eca4aaf7035be3ae85d879a70138cd1b90523ed745ac188fa91d"
+    },
+    "nodes": 23,
+    "redo": 0,
+    "selected_layer": 20,
+    "stack": [
+      11,
+      12,
+      20
+    ],
+    "step": "23:mask-source",
+    "undo": 23
+  },
+  {
+    "export": "c4a17324be1919736174ffd2dc2305cff6c8c905d9c750186f3681cee62c0ed9",
+    "graph": "ed245ee124f1f44d6f75665f92514dde0a23ae138b9fe2d83625c475b0259afb",
+    "keys": {
+      "Albedo": "f25479a8e5a6dea963abbcca49422cec242b1ee93e7a45f8dc394d9b71f42396",
+      "Ao": "e3997568aec248e5af777da4eecf9e3cecbaebb5bab5b2fb6fa2aabcbfe48f58",
+      "Cavity": "9ba9b1bf7bc3c433d485d2fb8bf7ce66247124d78b6490b23900b638e45924a0",
+      "Curvature": "400afd666505cfbbff51fde384aca3cf80f26fd27ae2b17773bc7625ceb477b4",
+      "Edge": "19200fccaf28c5b8064d05b07904e1409e793024833194ca6fdb91109476b2f6",
+      "Height": "553b7f10a00533554f3bed36911084bb18ab1b4c7576b3125af2700ed2c1ba5e",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "cdb620e08585f0d76eca29b73d40a7e55196da9000fb42f1af58e14fa69a9e8b",
+      "Normal": "3a12660f05f48cf7ed6575080eda815a004db15c5661384b40e310854f91352e",
+      "Roughness": "6332130d26de0e439025c18b6eb76faf69f61d2e4840362868ba033d2b12a9d4"
+    },
+    "nodes": 23,
+    "redo": 0,
+    "selected_layer": 20,
+    "stack": [
+      11,
+      12,
+      20
+    ],
+    "step": "24:mask-source",
+    "undo": 24
+  },
+  {
+    "export": "c4a17324be1919736174ffd2dc2305cff6c8c905d9c750186f3681cee62c0ed9",
+    "graph": "ed245ee124f1f44d6f75665f92514dde0a23ae138b9fe2d83625c475b0259afb",
+    "keys": {
+      "Albedo": "f25479a8e5a6dea963abbcca49422cec242b1ee93e7a45f8dc394d9b71f42396",
+      "Ao": "e3997568aec248e5af777da4eecf9e3cecbaebb5bab5b2fb6fa2aabcbfe48f58",
+      "Cavity": "9ba9b1bf7bc3c433d485d2fb8bf7ce66247124d78b6490b23900b638e45924a0",
+      "Curvature": "400afd666505cfbbff51fde384aca3cf80f26fd27ae2b17773bc7625ceb477b4",
+      "Edge": "19200fccaf28c5b8064d05b07904e1409e793024833194ca6fdb91109476b2f6",
+      "Height": "553b7f10a00533554f3bed36911084bb18ab1b4c7576b3125af2700ed2c1ba5e",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "cdb620e08585f0d76eca29b73d40a7e55196da9000fb42f1af58e14fa69a9e8b",
+      "Normal": "3a12660f05f48cf7ed6575080eda815a004db15c5661384b40e310854f91352e",
+      "Roughness": "6332130d26de0e439025c18b6eb76faf69f61d2e4840362868ba033d2b12a9d4"
+    },
+    "nodes": 23,
+    "redo": 0,
+    "selected_layer": 11,
+    "stack": [
+      11,
+      12,
+      20
+    ],
+    "step": "25:select",
+    "undo": 24
+  },
+  {
+    "export": "c4a17324be1919736174ffd2dc2305cff6c8c905d9c750186f3681cee62c0ed9",
+    "graph": "caf348ed22725f6b8b626f52f5fc2ed5ed8446aa5eaa1d8e34699dfa2e2e97f0",
+    "keys": {
+      "Albedo": "e7a7fef01bf6fb8dcafb162a8e6112812e1b1c526be12c544f7d77cabfdedbe4",
+      "Ao": "1a0bdfb732d362d5aa16ce03ff3f5d9cc88d114ca7947d52c768a9040135710c",
+      "Cavity": "18405ce7a6299e1fb56be768925204b755952308b5105553588e06d7321e4852",
+      "Curvature": "77eb196ff3512d13fed68eb41fa660867cdead3e671b0358ee481d7d546f7e45",
+      "Edge": "6dcff0fbd5cc7dcca644818530eeb9e448b3e65dbda5a345ed94298b59a7ae8c",
+      "Height": "41cb5272f745b981620e388358eab49fbe93405b2426ac8fca5a48caecc9f1b4",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "1beb654a30801edaf3d3ac870540b4db57eef9a1a5de3830babaac7552214e9e",
+      "Normal": "9db49aa1c6bf409810526bae4e49ab05b955ab3bc4ef5f57b0e067c96e142949",
+      "Roughness": "70a016420ad22ea582b2d0dce216a6dac23a155701de9aeb75940c925d5d4ebd"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      11,
+      28,
+      12,
+      20
+    ],
+    "step": "26:add-material",
+    "undo": 25
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "82e9077a11cf445ddde0a70a39e06560917ad5941af93fac784789902ea55983",
+    "keys": {
+      "Albedo": "03fd12a629ce263c47f600f969ebcc387be1687d33bf5c3927b9caa8137a6971",
+      "Ao": "6f6bfee6b23dd7d8c6b7ae951a797f43646e8e160d8f4c7775d12cf4fa526ddf",
+      "Cavity": "4bbe34486eefcec69c0a33a7d5e19ee9086e080a43fd1c8d7acf48e5733276b4",
+      "Curvature": "7cfe0ec0e9a14610511439785f7f266a5dcb6894d1a68c68eed8d6a4d58cb727",
+      "Edge": "dba161078f12d38309b83575695d7d04e409bfb605e751ee53f1a49ff463bf76",
+      "Height": "4b6bc9a9f2a33285b19309023c39158cf723e9d8882472ec86ae94b33c9b67a9",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "2453120a85a0ec2c8f0be703ac389b239ed003c8ac07c9518faed4709dc215fa",
+      "Normal": "4aca5452775e68e4054987430ff2c55980af117f8e493c5b0f5f3208e83ff74f",
+      "Roughness": "d93c1ed5ad5539631124f2c8271ecd00fc5650845b494d28423fe96fd455824b"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      11,
+      12,
+      20,
+      28
+    ],
+    "step": "27:move",
+    "undo": 26
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "0d628214b5f3f3355b9dbeceeace0b8a58a7335260ce17034e9744ecaf8a906d",
+    "keys": {
+      "Albedo": "6d7eaa584a77cf18c59102f0172225127832c5bad5d581728553c81f89ad04c5",
+      "Ao": "9606d03f68b6aac9def5f5c0cabad13e6ac4f19abf1c024eafc7784843973d85",
+      "Cavity": "781c10928caf213a5d1cd730e046ef0626e65f091c2e70dd925643e3756ea1f5",
+      "Curvature": "8c595a49303cad348f5a3b84d813e6fa680b46e3e35b6b1eb529aeb96b4bc273",
+      "Edge": "e2d716912331c6cbe3d25b290774f49aadc48c8c87af9fbcf8031a4921900268",
+      "Height": "b2e032d05f362bc9d34cba1873db6e25cb56d15e2c4e558cced963b36fb438e2",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "cf5c20549d31272d8875cb0bf696437298433121215d1643f71c0ebf982c0b3f",
+      "Normal": "95857ffff9c6a4890c1226815989634635c42e2090e80298f10ac299402bacef",
+      "Roughness": "729cff23fd6bf97f3a01b35f99a232d53e38c9571a30ae721de352b6b04c5ef0"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "28:move",
+    "undo": 27
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "d55581f0d5ca4b4a8beab40c748c9e63b35057fb61a89ce21530dd94a4c69571",
+    "keys": {
+      "Albedo": "77761a5722843c0f192a208f26b8a5ea7981e236998ad32ea61bc814743497be",
+      "Ao": "4d0c565a1501adafee77720b4e03be1af3e621e77c7b03112a1a88ea95e2ac67",
+      "Cavity": "85398de2fc9ee6f83af00448c841375ba7b001bf4962d9fa522ccd012ebb73e8",
+      "Curvature": "80694b80d4a34cdc38fb6ddf45f7612f538a7d82a721566c11ea6cbf9ef58bb1",
+      "Edge": "c291b43924b81db964b35c35f03eabf1d32a55243abf79bac704d9628bbad999",
+      "Height": "3130ea8736e9eae7226b8f9a36f8d28325976b40d96ef8484c8e38c255e65bef",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "df0f72c62b679089671281e3624ae2dc9264771d31f63d84cccd6b67648b1c30",
+      "Normal": "cfa9b1d56d5cb2758cb94588e9e89e9bab86553b00d1adfc40b376ace81c38d9",
+      "Roughness": "2d68d28276adb413c8a61ca3d47571615b8428e2a964ae35a26d20f35b120321"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "29:configure",
+    "undo": 28
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "d55581f0d5ca4b4a8beab40c748c9e63b35057fb61a89ce21530dd94a4c69571",
+    "keys": {
+      "Albedo": "77761a5722843c0f192a208f26b8a5ea7981e236998ad32ea61bc814743497be",
+      "Ao": "4d0c565a1501adafee77720b4e03be1af3e621e77c7b03112a1a88ea95e2ac67",
+      "Cavity": "85398de2fc9ee6f83af00448c841375ba7b001bf4962d9fa522ccd012ebb73e8",
+      "Curvature": "80694b80d4a34cdc38fb6ddf45f7612f538a7d82a721566c11ea6cbf9ef58bb1",
+      "Edge": "c291b43924b81db964b35c35f03eabf1d32a55243abf79bac704d9628bbad999",
+      "Height": "3130ea8736e9eae7226b8f9a36f8d28325976b40d96ef8484c8e38c255e65bef",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "df0f72c62b679089671281e3624ae2dc9264771d31f63d84cccd6b67648b1c30",
+      "Normal": "cfa9b1d56d5cb2758cb94588e9e89e9bab86553b00d1adfc40b376ace81c38d9",
+      "Roughness": "2d68d28276adb413c8a61ca3d47571615b8428e2a964ae35a26d20f35b120321"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "30:capture",
+    "undo": 28
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "6adc40b8bd6365b8ea5fe7782b0e05dc6263cf5b3a4335179807aa6f7f3a5c15",
+    "keys": {
+      "Albedo": "557a45258b320a3ec7ba4d6eea09fab20483983d2c8a25d651b0137632fec64d",
+      "Ao": "038e98f44480a1c8d053944b2d0efc4eb13a1effa8c7fad58c649e261c6bbf4b",
+      "Cavity": "9313186730ac86b68b92d4f7b3b495669e8983e63d7a324c89eba5cb31ddc189",
+      "Curvature": "1afe050ca73cfb923880abbd9bffea23ea1213903e5bdab36dab911dfdc679d5",
+      "Edge": "ba145cb6a4cdad5b16e8c02f7beca70f21d98fb5c0f1994068b855e75b92d7b2",
+      "Height": "36e153a41f54b08df3e1769f799003057aaffba0b3bc4bfa1ace2eb9aec1ca40",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "5e732aa5604dea66a542d2ed2ed1c661557de365d3a8f2681e0360ffe100f4cd",
+      "Normal": "d613cf6a102f6166e01e843a5296f7d74a5804a8a34b23db1501eaeed2da5423",
+      "Roughness": "69b819ca9c7cfe9f932008e95930504ca82b8ec17ded84f81e82abd1290e62f0"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "31:replace-photo",
+    "undo": 29
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "cc196f688bb48d1cb7b148a3d1b22ba38d9b8ee8ae0520d487da20308f6797b6",
+    "keys": {
+      "Albedo": "d7ad8e7d5ba827c30ae21510be3930a93ee665a2c8a95e5183ebed1b6c1507d1",
+      "Ao": "038e98f44480a1c8d053944b2d0efc4eb13a1effa8c7fad58c649e261c6bbf4b",
+      "Cavity": "9313186730ac86b68b92d4f7b3b495669e8983e63d7a324c89eba5cb31ddc189",
+      "Curvature": "1afe050ca73cfb923880abbd9bffea23ea1213903e5bdab36dab911dfdc679d5",
+      "Edge": "ba145cb6a4cdad5b16e8c02f7beca70f21d98fb5c0f1994068b855e75b92d7b2",
+      "Height": "36e153a41f54b08df3e1769f799003057aaffba0b3bc4bfa1ace2eb9aec1ca40",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "5e732aa5604dea66a542d2ed2ed1c661557de365d3a8f2681e0360ffe100f4cd",
+      "Normal": "d613cf6a102f6166e01e843a5296f7d74a5804a8a34b23db1501eaeed2da5423",
+      "Roughness": "1e7bc4b44a21e963a340d3118d11e1de6ddf6fba0dafd3040ac73e9945c38ccd"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "32:replace-decal",
+    "undo": 30
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "1451f2791804e636fa4db62d82cb3c9e96bba7ea48b4344a8f87992f391d96c3",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "28ac15cf2e8000ffb8e750f58f07a01b0214226b6953799f4c7f266ce41ba347",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "ee5d89388bb0032c5c333cc58cff84e11587dd9f23e7dceaf5f51f94b66440e0"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "33:gesture",
+    "undo": 31
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "f0e4dc23c9cbb185926a3489652a1066dce61a64920db9497ab10c66c32fbcc8",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "28ac15cf2e8000ffb8e750f58f07a01b0214226b6953799f4c7f266ce41ba347",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "914039a56d1e810f77c53a813021283ef57c90f42dfbfd2da3d450e12a38eb7d"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "34:set",
+    "undo": 32
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "9464715c77006ac6d06f7838a5ee90437ca556a580a7530a3c54a9fe81d2021c",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "d88b4d205897dff2702c03041093614512281ccc59ea50cad191cc28a578308a",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "9eb9af2c5e26edc084f2676d5e2fb8b74f9df27c1ba044da503c09918e8a872a"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "35:mask-stroke",
+    "undo": 33
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "84af0f0b18b240f95424aa4f94a094c376ba264a50339e86e906280014083ccf",
+    "keys": {
+      "Albedo": "2570d1c143c253ddfdaf8f879a0cbda34e2273230825f96f1350e981fe201f68",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "d88b4d205897dff2702c03041093614512281ccc59ea50cad191cc28a578308a",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "15903fef1146bd28c352f5149f9ea9b26178506c6e14d2e9acb888bd249a58a0"
+    },
+    "nodes": 26,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      20,
+      11,
+      28
+    ],
+    "step": "36:remove",
+    "undo": 34
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "9464715c77006ac6d06f7838a5ee90437ca556a580a7530a3c54a9fe81d2021c",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "d88b4d205897dff2702c03041093614512281ccc59ea50cad191cc28a578308a",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "9eb9af2c5e26edc084f2676d5e2fb8b74f9df27c1ba044da503c09918e8a872a"
+    },
+    "nodes": 30,
+    "redo": 1,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "37:undo",
+    "undo": 33
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "84af0f0b18b240f95424aa4f94a094c376ba264a50339e86e906280014083ccf",
+    "keys": {
+      "Albedo": "2570d1c143c253ddfdaf8f879a0cbda34e2273230825f96f1350e981fe201f68",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "d88b4d205897dff2702c03041093614512281ccc59ea50cad191cc28a578308a",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "15903fef1146bd28c352f5149f9ea9b26178506c6e14d2e9acb888bd249a58a0"
+    },
+    "nodes": 26,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      20,
+      11,
+      28
+    ],
+    "step": "38:redo",
+    "undo": 34
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "9464715c77006ac6d06f7838a5ee90437ca556a580a7530a3c54a9fe81d2021c",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "d88b4d205897dff2702c03041093614512281ccc59ea50cad191cc28a578308a",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "9eb9af2c5e26edc084f2676d5e2fb8b74f9df27c1ba044da503c09918e8a872a"
+    },
+    "nodes": 30,
+    "redo": 1,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "39:undo",
+    "undo": 33
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "afd998d68115852a9a179e20f7d8d31577b999ce7fe82cde9f394301bfd103cd",
+    "keys": {
+      "Albedo": "906e811ac135e157a7f388ee8324f0e44fc67b8b4c640d22290c16168c493420",
+      "Ao": "0e3e0ab0f9914baa11f1316b2d28109f209187cca9019b68f0ae02cdc97e6f56",
+      "Cavity": "98ebf0e66aabf4d4d89050a0d05ca1034d898ab4767a3c9aa83d77e474a4aca0",
+      "Curvature": "23b120011e75472fdbbcecb9d6b1463f82e07c74501dd99825b933672575cb00",
+      "Edge": "4bce4bdd3a644d83f01eb37829c30fe98abed775ff26f5d03796a2d02ed77813",
+      "Height": "1a4e2f8670a72682bc311e88bef6c5dd370182620f80e750e732448d283bdb40",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "f9da874913c6c5ed7df091c1d54d6faca21094f4d7a35b00916008b75aaef16d",
+      "Normal": "56e731adb6b279bab0322280db789508e8a400dad240fb9fbb3956765ee90618",
+      "Roughness": "e9d835d4b706e8d51a50e544914d205c476ee201c1c426aa7e7de695963e6d9a"
+    },
+    "nodes": 29,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "40:remove-mask",
+    "undo": 34
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "9464715c77006ac6d06f7838a5ee90437ca556a580a7530a3c54a9fe81d2021c",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "d88b4d205897dff2702c03041093614512281ccc59ea50cad191cc28a578308a",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "9eb9af2c5e26edc084f2676d5e2fb8b74f9df27c1ba044da503c09918e8a872a"
+    },
+    "nodes": 30,
+    "redo": 1,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "41:undo",
+    "undo": 33
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "6cac90e4fa5c2906857ad33b6a80f0909b9378bc1d1a8812e1e0b0b8808f0b62",
+    "keys": {
+      "Albedo": "ba9d6639b16786289e906c0d574d6406fa689fbcc011410d2a16f95988c110d4",
+      "Ao": "b86e89344d9d43a2a2c0bb638b85c86786f4d8f5193cf19f4a454cd4147778a5",
+      "Cavity": "d43b0fdeef75c8a0c6537e8ca65a0b8c3f380bd4c5315ba845269606365f5a23",
+      "Curvature": "d5825593870998568fb4da553540ee1c5365c0f085eda34de017b2ff33dcd852",
+      "Edge": "af4ff8e0bf8a8dd9c8341fa67c1d6240ca0910312b66dcc34cb54bef806b75d2",
+      "Height": "f4afc0b99aec8b7b523825c27af55fc469114122f0cb738e9b980c5df20b41b1",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "4ec6d415d4978bb0ad10562d89370fd724af682b65bbdda088b88e8829112c7c",
+      "Normal": "654cb804a2f02e5a8ab9c4344ee9a2ff91a6351ba58103511342dbcbe0033a60",
+      "Roughness": "fe100d0e044e5c3c9a95102e57cc69f7215067b4b485eebe74f7f8b927fb372e"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "42:configure",
+    "undo": 34
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "6cac90e4fa5c2906857ad33b6a80f0909b9378bc1d1a8812e1e0b0b8808f0b62",
+    "keys": {
+      "Albedo": "ba9d6639b16786289e906c0d574d6406fa689fbcc011410d2a16f95988c110d4",
+      "Ao": "b86e89344d9d43a2a2c0bb638b85c86786f4d8f5193cf19f4a454cd4147778a5",
+      "Cavity": "d43b0fdeef75c8a0c6537e8ca65a0b8c3f380bd4c5315ba845269606365f5a23",
+      "Curvature": "d5825593870998568fb4da553540ee1c5365c0f085eda34de017b2ff33dcd852",
+      "Edge": "af4ff8e0bf8a8dd9c8341fa67c1d6240ca0910312b66dcc34cb54bef806b75d2",
+      "Height": "f4afc0b99aec8b7b523825c27af55fc469114122f0cb738e9b980c5df20b41b1",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "4ec6d415d4978bb0ad10562d89370fd724af682b65bbdda088b88e8829112c7c",
+      "Normal": "654cb804a2f02e5a8ab9c4344ee9a2ff91a6351ba58103511342dbcbe0033a60",
+      "Roughness": "fe100d0e044e5c3c9a95102e57cc69f7215067b4b485eebe74f7f8b927fb372e"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": 28,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "43:select-map",
+    "undo": 34
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "6cac90e4fa5c2906857ad33b6a80f0909b9378bc1d1a8812e1e0b0b8808f0b62",
+    "keys": {
+      "Albedo": "ba9d6639b16786289e906c0d574d6406fa689fbcc011410d2a16f95988c110d4",
+      "Ao": "b86e89344d9d43a2a2c0bb638b85c86786f4d8f5193cf19f4a454cd4147778a5",
+      "Cavity": "d43b0fdeef75c8a0c6537e8ca65a0b8c3f380bd4c5315ba845269606365f5a23",
+      "Curvature": "d5825593870998568fb4da553540ee1c5365c0f085eda34de017b2ff33dcd852",
+      "Edge": "af4ff8e0bf8a8dd9c8341fa67c1d6240ca0910312b66dcc34cb54bef806b75d2",
+      "Height": "f4afc0b99aec8b7b523825c27af55fc469114122f0cb738e9b980c5df20b41b1",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "4ec6d415d4978bb0ad10562d89370fd724af682b65bbdda088b88e8829112c7c",
+      "Normal": "654cb804a2f02e5a8ab9c4344ee9a2ff91a6351ba58103511342dbcbe0033a60",
+      "Roughness": "fe100d0e044e5c3c9a95102e57cc69f7215067b4b485eebe74f7f8b927fb372e"
+    },
+    "nodes": 30,
+    "redo": 0,
+    "selected_layer": null,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "44:select",
+    "undo": 34
+  },
+  {
+    "export": "bd3f62305bbca15cd5a8bc8bbef2bf5eea29a556975db70e57c215f81d1277b4",
+    "graph": "fcb48cacc34442b0e30997aceb95560d42630b86f10e4bfb74ac39bd12bb655e",
+    "keys": {
+      "Albedo": "ba9d6639b16786289e906c0d574d6406fa689fbcc011410d2a16f95988c110d4",
+      "Ao": "b86e89344d9d43a2a2c0bb638b85c86786f4d8f5193cf19f4a454cd4147778a5",
+      "Cavity": "d43b0fdeef75c8a0c6537e8ca65a0b8c3f380bd4c5315ba845269606365f5a23",
+      "Curvature": "d5825593870998568fb4da553540ee1c5365c0f085eda34de017b2ff33dcd852",
+      "Edge": "af4ff8e0bf8a8dd9c8341fa67c1d6240ca0910312b66dcc34cb54bef806b75d2",
+      "Height": "f4afc0b99aec8b7b523825c27af55fc469114122f0cb738e9b980c5df20b41b1",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "4ec6d415d4978bb0ad10562d89370fd724af682b65bbdda088b88e8829112c7c",
+      "Normal": "654cb804a2f02e5a8ab9c4344ee9a2ff91a6351ba58103511342dbcbe0033a60",
+      "Roughness": "fe100d0e044e5c3c9a95102e57cc69f7215067b4b485eebe74f7f8b927fb372e"
+    },
+    "nodes": 31,
+    "redo": 0,
+    "selected_layer": 35,
+    "stack": [
+      12,
+      20,
+      11,
+      28,
+      35
+    ],
+    "step": "45:add-paint",
+    "undo": 35
+  },
+  {
+    "export": "bd3f62305bbca15cd5a8bc8bbef2bf5eea29a556975db70e57c215f81d1277b4",
+    "graph": "f04ec07a612565e1c4baa020651a908b3dd5f87567b650bfd19c7bcbd8b04972",
+    "keys": {
+      "Albedo": "f21a7513d4c803e4bc5ab4f77d2f8a54d3b1e8c99bdb117244b0ae4c8334156d",
+      "Ao": "b86e89344d9d43a2a2c0bb638b85c86786f4d8f5193cf19f4a454cd4147778a5",
+      "Cavity": "d43b0fdeef75c8a0c6537e8ca65a0b8c3f380bd4c5315ba845269606365f5a23",
+      "Curvature": "d5825593870998568fb4da553540ee1c5365c0f085eda34de017b2ff33dcd852",
+      "Edge": "af4ff8e0bf8a8dd9c8341fa67c1d6240ca0910312b66dcc34cb54bef806b75d2",
+      "Height": "f4afc0b99aec8b7b523825c27af55fc469114122f0cb738e9b980c5df20b41b1",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "4ec6d415d4978bb0ad10562d89370fd724af682b65bbdda088b88e8829112c7c",
+      "Normal": "654cb804a2f02e5a8ab9c4344ee9a2ff91a6351ba58103511342dbcbe0033a60",
+      "Roughness": "a41dc9ec0e33339032f2e609327e17ef62aa3c712ec1b7cd9ecb55527813d930"
+    },
+    "nodes": 31,
+    "redo": 0,
+    "selected_layer": 35,
+    "stack": [
+      12,
+      20,
+      11,
+      28,
+      35
+    ],
+    "step": "46:paint",
+    "undo": 36
+  },
+  {
+    "export": "bd3f62305bbca15cd5a8bc8bbef2bf5eea29a556975db70e57c215f81d1277b4",
+    "graph": "fcb48cacc34442b0e30997aceb95560d42630b86f10e4bfb74ac39bd12bb655e",
+    "keys": {
+      "Albedo": "ba9d6639b16786289e906c0d574d6406fa689fbcc011410d2a16f95988c110d4",
+      "Ao": "b86e89344d9d43a2a2c0bb638b85c86786f4d8f5193cf19f4a454cd4147778a5",
+      "Cavity": "d43b0fdeef75c8a0c6537e8ca65a0b8c3f380bd4c5315ba845269606365f5a23",
+      "Curvature": "d5825593870998568fb4da553540ee1c5365c0f085eda34de017b2ff33dcd852",
+      "Edge": "af4ff8e0bf8a8dd9c8341fa67c1d6240ca0910312b66dcc34cb54bef806b75d2",
+      "Height": "f4afc0b99aec8b7b523825c27af55fc469114122f0cb738e9b980c5df20b41b1",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "4ec6d415d4978bb0ad10562d89370fd724af682b65bbdda088b88e8829112c7c",
+      "Normal": "654cb804a2f02e5a8ab9c4344ee9a2ff91a6351ba58103511342dbcbe0033a60",
+      "Roughness": "fe100d0e044e5c3c9a95102e57cc69f7215067b4b485eebe74f7f8b927fb372e"
+    },
+    "nodes": 31,
+    "redo": 1,
+    "selected_layer": 35,
+    "stack": [
+      12,
+      20,
+      11,
+      28,
+      35
+    ],
+    "step": "47:undo",
+    "undo": 35
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "6cac90e4fa5c2906857ad33b6a80f0909b9378bc1d1a8812e1e0b0b8808f0b62",
+    "keys": {
+      "Albedo": "ba9d6639b16786289e906c0d574d6406fa689fbcc011410d2a16f95988c110d4",
+      "Ao": "b86e89344d9d43a2a2c0bb638b85c86786f4d8f5193cf19f4a454cd4147778a5",
+      "Cavity": "d43b0fdeef75c8a0c6537e8ca65a0b8c3f380bd4c5315ba845269606365f5a23",
+      "Curvature": "d5825593870998568fb4da553540ee1c5365c0f085eda34de017b2ff33dcd852",
+      "Edge": "af4ff8e0bf8a8dd9c8341fa67c1d6240ca0910312b66dcc34cb54bef806b75d2",
+      "Height": "f4afc0b99aec8b7b523825c27af55fc469114122f0cb738e9b980c5df20b41b1",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "4ec6d415d4978bb0ad10562d89370fd724af682b65bbdda088b88e8829112c7c",
+      "Normal": "654cb804a2f02e5a8ab9c4344ee9a2ff91a6351ba58103511342dbcbe0033a60",
+      "Roughness": "fe100d0e044e5c3c9a95102e57cc69f7215067b4b485eebe74f7f8b927fb372e"
+    },
+    "nodes": 30,
+    "redo": 2,
+    "selected_layer": null,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "48:undo",
+    "undo": 34
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "9464715c77006ac6d06f7838a5ee90437ca556a580a7530a3c54a9fe81d2021c",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "d88b4d205897dff2702c03041093614512281ccc59ea50cad191cc28a578308a",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "9eb9af2c5e26edc084f2676d5e2fb8b74f9df27c1ba044da503c09918e8a872a"
+    },
+    "nodes": 30,
+    "redo": 3,
+    "selected_layer": null,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "49:undo",
+    "undo": 33
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "f0e4dc23c9cbb185926a3489652a1066dce61a64920db9497ab10c66c32fbcc8",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "28ac15cf2e8000ffb8e750f58f07a01b0214226b6953799f4c7f266ce41ba347",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "914039a56d1e810f77c53a813021283ef57c90f42dfbfd2da3d450e12a38eb7d"
+    },
+    "nodes": 30,
+    "redo": 4,
+    "selected_layer": null,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "50:undo",
+    "undo": 32
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "1451f2791804e636fa4db62d82cb3c9e96bba7ea48b4344a8f87992f391d96c3",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "28ac15cf2e8000ffb8e750f58f07a01b0214226b6953799f4c7f266ce41ba347",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "ee5d89388bb0032c5c333cc58cff84e11587dd9f23e7dceaf5f51f94b66440e0"
+    },
+    "nodes": 30,
+    "redo": 5,
+    "selected_layer": null,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "51:undo",
+    "undo": 31
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "cc196f688bb48d1cb7b148a3d1b22ba38d9b8ee8ae0520d487da20308f6797b6",
+    "keys": {
+      "Albedo": "d7ad8e7d5ba827c30ae21510be3930a93ee665a2c8a95e5183ebed1b6c1507d1",
+      "Ao": "038e98f44480a1c8d053944b2d0efc4eb13a1effa8c7fad58c649e261c6bbf4b",
+      "Cavity": "9313186730ac86b68b92d4f7b3b495669e8983e63d7a324c89eba5cb31ddc189",
+      "Curvature": "1afe050ca73cfb923880abbd9bffea23ea1213903e5bdab36dab911dfdc679d5",
+      "Edge": "ba145cb6a4cdad5b16e8c02f7beca70f21d98fb5c0f1994068b855e75b92d7b2",
+      "Height": "36e153a41f54b08df3e1769f799003057aaffba0b3bc4bfa1ace2eb9aec1ca40",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "5e732aa5604dea66a542d2ed2ed1c661557de365d3a8f2681e0360ffe100f4cd",
+      "Normal": "d613cf6a102f6166e01e843a5296f7d74a5804a8a34b23db1501eaeed2da5423",
+      "Roughness": "1e7bc4b44a21e963a340d3118d11e1de6ddf6fba0dafd3040ac73e9945c38ccd"
+    },
+    "nodes": 30,
+    "redo": 6,
+    "selected_layer": null,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "52:undo",
+    "undo": 30
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "1451f2791804e636fa4db62d82cb3c9e96bba7ea48b4344a8f87992f391d96c3",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "28ac15cf2e8000ffb8e750f58f07a01b0214226b6953799f4c7f266ce41ba347",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "ee5d89388bb0032c5c333cc58cff84e11587dd9f23e7dceaf5f51f94b66440e0"
+    },
+    "nodes": 30,
+    "redo": 5,
+    "selected_layer": null,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "53:redo",
+    "undo": 31
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "f0e4dc23c9cbb185926a3489652a1066dce61a64920db9497ab10c66c32fbcc8",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "86c2e4c9aee674150aaf53b9dec268a83cd9607fa84872a75ffa903e3968ea80",
+      "Metallic": "28ac15cf2e8000ffb8e750f58f07a01b0214226b6953799f4c7f266ce41ba347",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "914039a56d1e810f77c53a813021283ef57c90f42dfbfd2da3d450e12a38eb7d"
+    },
+    "nodes": 30,
+    "redo": 4,
+    "selected_layer": null,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "54:redo",
+    "undo": 32
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "9464715c77006ac6d06f7838a5ee90437ca556a580a7530a3c54a9fe81d2021c",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "d88b4d205897dff2702c03041093614512281ccc59ea50cad191cc28a578308a",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "9eb9af2c5e26edc084f2676d5e2fb8b74f9df27c1ba044da503c09918e8a872a"
+    },
+    "nodes": 30,
+    "redo": 3,
+    "selected_layer": null,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "55:redo",
+    "undo": 33
+  },
+  {
+    "export": "3e727ac1159efd0ca61a553083a00e61f55450d4e3cb249507168b0c8ea3325a",
+    "graph": "9464715c77006ac6d06f7838a5ee90437ca556a580a7530a3c54a9fe81d2021c",
+    "keys": {
+      "Albedo": "a9cdb94a0dbb7a741cf0c10685c8bcf73015606e7d9ee9411581139faa44d381",
+      "Ao": "2f458c0dcecefd1dd1a3e91fd11c7be910619829d56d130122b58afd94301f97",
+      "Cavity": "3c345c49672184d4ebcf673e39eef20111819cd966fc106510ae082fa3758269",
+      "Curvature": "21356d58f7c08dec04a09bff1da0c85c0aa5729666ecf804cf904a42a9a8f95c",
+      "Edge": "a6c671b22a629e92b951dd19db517380741f97809b004f80bd0ae0127323ebe5",
+      "Height": "d1094f65377ccd8a656d2caa899ccd8188c509732f3785d1a9ebd58fe3c5f90e",
+      "Mask": "d98f211349f7c2e90628639854e4e003ac7dff87fb38a7e10fb991a280b52b54",
+      "Metallic": "d88b4d205897dff2702c03041093614512281ccc59ea50cad191cc28a578308a",
+      "Normal": "980822c524c97adce1204c91841132585d1abdaa1e1b3e7bb34a22f11dfcb751",
+      "Roughness": "9eb9af2c5e26edc084f2676d5e2fb8b74f9df27c1ba044da503c09918e8a872a"
+    },
+    "nodes": 30,
+    "redo": 3,
+    "selected_layer": null,
+    "stack": [
+      12,
+      20,
+      11,
+      28
+    ],
+    "step": "56:capture",
+    "undo": 33
+  }
+]

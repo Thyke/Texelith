@@ -1,0 +1,1058 @@
+{
+  "assets": [
+    {
+      "decoded_hash": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "id": 1,
+      "interpretation": "LinearHeight",
+      "relative_path": "images/source-1.png"
+    },
+    {
+      "decoded_hash": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "id": 2,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-2.png"
+    },
+    {
+      "decoded_hash": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "id": 3,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-3.png"
+    }
+  ],
+  "export": {
+    "displacement": {
+      "midlevel": 0.5,
+      "scale": 1.0,
+      "units": "Unitless"
+    },
+    "naming": "T_{name}_{map}",
+    "outputs": [
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 8,
+                  "port": "Height"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "Png16",
+        "import_hints": null,
+        "name": "height",
+        "normal_has_negative_z": false,
+        "quantization": null
+      }
+    ],
+    "padding": "Repeat",
+    "profile": {
+      "engine_safe_srgb": false,
+      "id": "custom",
+      "normal_convention": "OpenGl",
+      "revision": 1
+    },
+    "size": "Keep",
+    "source_extent": {
+      "height": 32,
+      "width": 48
+    }
+  },
+  "format": "texelith.project",
+  "graph": {
+    "graph": [
+      {
+        "id": 1,
+        "inputs": [],
+        "params": {
+          "HeightSource": {
+            "content_hash": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "interpretation": "LinearHeight"
+          }
+        }
+      },
+      {
+        "id": 2,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 8,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 3,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 8,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              1.0
+            ],
+            "strength": 1.0
+          }
+        }
+      },
+      {
+        "id": 4,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 8,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 32.0,
+            "steps": 8
+          }
+        }
+      },
+      {
+        "id": 5,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 3,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 1.0,
+            "edge_scale": 1.0
+          }
+        }
+      },
+      {
+        "id": 6,
+        "inputs": [],
+        "params": {
+          "PaintMask": {
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "stroke_digest": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "id": 7,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 19,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "PaintLayer": {
+            "boundary": "Repeat",
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "opacity": 1.0,
+            "ordinal": 1,
+            "stroke_digest": [
+              138,
+              168,
+              34,
+              97,
+              16,
+              34,
+              199,
+              141,
+              24,
+              226,
+              242,
+              78,
+              163,
+              173,
+              72,
+              87,
+              249,
+              77,
+              29,
+              31,
+              200,
+              127,
+              51,
+              164,
+              82,
+              56,
+              51,
+              188,
+              18,
+              147,
+              101,
+              60
+            ],
+            "strokes": [
+              {
+                "paint": {
+                  "color": null,
+                  "height": 0.699999988079071,
+                  "metallic": null,
+                  "roughness": null
+                },
+                "stroke": {
+                  "brush": {
+                    "hardness": 0.800000011920929,
+                    "mode": "Replace",
+                    "opacity": 1.0,
+                    "radius": 0.10000000149011612
+                  },
+                  "id": 1,
+                  "points": [
+                    {
+                      "pressure": 1.0,
+                      "uv": [
+                        0.25,
+                        0.25
+                      ]
+                    },
+                    {
+                      "pressure": 0.9841886162757874,
+                      "uv": [
+                        0.2618585526943207,
+                        0.25395286083221436
+                      ]
+                    },
+                    {
+                      "pressure": 0.9683772325515747,
+                      "uv": [
+                        0.27371707558631897,
+                        0.2579056918621063
+                      ]
+                    },
+                    {
+                      "pressure": 0.9525658488273621,
+                      "uv": [
+                        0.28557562828063965,
+                        0.2618585526943207
+                      ]
+                    },
+                    {
+                      "pressure": 0.9367544651031494,
+                      "uv": [
+                        0.29743415117263794,
+                        0.26581138372421265
+                      ]
+                    },
+                    {
+                      "pressure": 0.9209430813789368,
+                      "uv": [
+                        0.3092927038669586,
+                        0.269764244556427
+                      ]
+                    },
+                    {
+                      "pressure": 0.9051316976547241,
+                      "uv": [
+                        0.3211512565612793,
+                        0.27371707558631897
+                      ]
+                    },
+                    {
+                      "pressure": 0.8893203139305115,
+                      "uv": [
+                        0.3330097794532776,
+                        0.2776699364185333
+                      ]
+                    },
+                    {
+                      "pressure": 0.8735089302062988,
+                      "uv": [
+                        0.34486833214759827,
+                        0.2816227972507477
+                      ]
+                    },
+                    {
+                      "pressure": 0.8576975464820862,
+                      "uv": [
+                        0.35672688484191895,
+                        0.28557562828063965
+                      ]
+                    },
+                    {
+                      "pressure": 0.8418861627578735,
+                      "uv": [
+                        0.36858540773391724,
+                        0.289528489112854
+                      ]
+                    },
+                    {
+                      "pressure": 0.8260747194290161,
+                      "uv": [
+                        0.3804439604282379,
+                        0.29348132014274597
+                      ]
+                    },
+                    {
+                      "pressure": 0.8102633357048035,
+                      "uv": [
+                        0.3923024833202362,
+                        0.2974341809749603
+                      ]
+                    },
+                    {
+                      "pressure": 0.8055480718612671,
+                      "uv": [
+                        0.4041610360145569,
+                        0.3013870120048523
+                      ]
+                    },
+                    {
+                      "pressure": 0.8213594555854797,
+                      "uv": [
+                        0.41601958870887756,
+                        0.30533987283706665
+                      ]
+                    },
+                    {
+                      "pressure": 0.8371708393096924,
+                      "uv": [
+                        0.42787811160087585,
+                        0.3092927038669586
+                      ]
+                    },
+                    {
+                      "pressure": 0.852982223033905,
+                      "uv": [
+                        0.43973666429519653,
+                        0.313245564699173
+                      ]
+                    },
+                    {
+                      "pressure": 0.8687936067581177,
+                      "uv": [
+                        0.4515952169895172,
+                        0.31719839572906494
+                      ]
+                    },
+                    {
+                      "pressure": 0.8846049904823303,
+                      "uv": [
+                        0.4634537398815155,
+                        0.3211512565612793
+                      ]
+                    },
+                    {
+                      "pressure": 0.900416374206543,
+                      "uv": [
+                        0.4753122925758362,
+                        0.32510408759117126
+                      ]
+                    },
+                    {
+                      "pressure": 0.9162277579307556,
+                      "uv": [
+                        0.4871708154678345,
+                        0.3290569484233856
+                      ]
+                    },
+                    {
+                      "pressure": 0.9320391416549683,
+                      "uv": [
+                        0.49902936816215515,
+                        0.3330097794532776
+                      ]
+                    },
+                    {
+                      "pressure": 0.9478505253791809,
+                      "uv": [
+                        0.5108879208564758,
+                        0.33696264028549194
+                      ]
+                    },
+                    {
+                      "pressure": 0.9636619091033936,
+                      "uv": [
+                        0.5227464437484741,
+                        0.3409154713153839
+                      ]
+                    },
+                    {
+                      "pressure": 0.9794732928276062,
+                      "uv": [
+                        0.5346049666404724,
+                        0.34486833214759827
+                      ]
+                    },
+                    {
+                      "pressure": 0.9952846765518188,
+                      "uv": [
+                        0.5464635491371155,
+                        0.34882116317749023
+                      ]
+                    },
+                    {
+                      "pressure": 1.0,
+                      "uv": [
+                        0.550000011920929,
+                        0.3499999940395355
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 8,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 7,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 9,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 12,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 13,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 14,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 15,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 1,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 9,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2
+            ],
+            "extent": {
+              "height": 24,
+              "width": 18
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 10,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 9,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 11,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 9,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 12,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 11,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 13,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 9,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 14,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 9,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 15,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 18,
+              "port": "Ao"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.8999999761581421,
+            "high": 0.9700000286102295,
+            "invert": false,
+            "low": 0.7200000286102295,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "AmbientOcclusion"
+          }
+        }
+      },
+      {
+        "id": 18,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 7,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 10.556063652038574,
+            "steps": 8
+          }
+        }
+      },
+      {
+        "id": 19,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 1,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "DecalImage",
+            "source": {
+              "node": 20,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "DecalLayer": {
+            "center": [
+              0.5,
+              0.5
+            ],
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height": 0.5,
+            "metallic": null,
+            "opacity": 1.0,
+            "ordinal": 1,
+            "rotation": 0.0,
+            "roughness": null,
+            "size": [
+              0.3333333432674408,
+              0.6315789222717285
+            ],
+            "visible": true,
+            "wrap": true
+          }
+        }
+      },
+      {
+        "id": 20,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3
+            ],
+            "extent": {
+              "height": 24,
+              "width": 19
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      }
+    ],
+    "outputs": {
+      "Ao": {
+        "node": 4,
+        "port": "Ao"
+      },
+      "Cavity": {
+        "node": 5,
+        "port": "Cavity"
+      },
+      "Curvature": {
+        "node": 5,
+        "port": "Curvature"
+      },
+      "Edge": {
+        "node": 5,
+        "port": "Edge"
+      },
+      "Height": {
+        "node": 8,
+        "port": "Height"
+      },
+      "Mask": {
+        "node": 6,
+        "port": "Mask"
+      },
+      "Normal": {
+        "node": 3,
+        "port": "Normal"
+      }
+    },
+    "schema_version": 2,
+    "selected_output": {
+      "node": 3,
+      "port": "Normal"
+    }
+  },
+  "schema_version": 1,
+  "view": {
+    "camera": {
+      "distance": 3.0,
+      "pitch": 0.0,
+      "target": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "yaw": 0.0
+    },
+    "light": {
+      "direction": [
+        -0.4000000059604645,
+        0.6000000238418579,
+        1.0
+      ],
+      "environment": null,
+      "intensity": 2.0
+    },
+    "maps": {},
+    "mesh": "PreviewBall",
+    "mode": "TwoD",
+    "pom": {
+      "enabled": false,
+      "scale": 0.0
+    },
+    "split_fraction": 0.5,
+    "tiles": {
+      "count": 1,
+      "random_rotation": false,
+      "seed": 0
+    },
+    "workspace": "Generate"
+  }
+}

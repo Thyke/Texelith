@@ -1,0 +1,2271 @@
+{
+  "assets": [
+    {
+      "decoded_hash": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "id": 1,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-1.png"
+    },
+    {
+      "decoded_hash": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "id": 2,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-2.png"
+    },
+    {
+      "decoded_hash": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "id": 3,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-3.png"
+    },
+    {
+      "decoded_hash": [
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4
+      ],
+      "id": 4,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-4.png"
+    }
+  ],
+  "export": {
+    "displacement": {
+      "midlevel": 0.5,
+      "scale": 1.0,
+      "units": "Unitless"
+    },
+    "naming": "T_{name}_{map}",
+    "outputs": [
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 28,
+                  "port": "Albedo"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Srgb"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 28,
+                  "port": "Albedo"
+                },
+                "G"
+              ]
+            },
+            "transfer": "Srgb"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 28,
+                  "port": "Albedo"
+                },
+                "B"
+              ]
+            },
+            "transfer": "Srgb"
+          }
+        ],
+        "format": "Png8",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Albedo"
+            },
+            {
+              "component": "G",
+              "usage": "Albedo"
+            },
+            {
+              "component": "B",
+              "usage": "Albedo"
+            }
+          ],
+          "color_tag": "Srgb",
+          "instructions": [
+            "Import as sRGB color texture."
+          ],
+          "normal_compression": false,
+          "normal_map": false
+        },
+        "name": "albedo",
+        "normal_has_negative_z": false,
+        "quantization": {
+          "clamp_max": 1.0,
+          "clamp_min": 0.0,
+          "dither": "None"
+        }
+      },
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "G"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "B"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "Png8",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Normal"
+            },
+            {
+              "component": "G",
+              "usage": "Normal"
+            },
+            {
+              "component": "B",
+              "usage": "Normal"
+            }
+          ],
+          "color_tag": "Linear",
+          "instructions": [
+            "DirectX normal green orientation.",
+            "Disable sRGB; import as a normal map."
+          ],
+          "normal_compression": true,
+          "normal_map": true
+        },
+        "name": "normal",
+        "normal_has_negative_z": false,
+        "quantization": {
+          "clamp_max": 1.0,
+          "clamp_min": 0.0,
+          "dither": "None"
+        }
+      },
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 6,
+                  "port": "Ao"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 28,
+                  "port": "Roughness"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 28,
+                  "port": "Metallic"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "Png8",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Occlusion"
+            },
+            {
+              "component": "G",
+              "usage": "Roughness"
+            },
+            {
+              "component": "B",
+              "usage": "Metallic"
+            }
+          ],
+          "color_tag": "Linear",
+          "instructions": [
+            "ORM RGB: ambient occlusion, roughness, metallic; linear data."
+          ],
+          "normal_compression": false,
+          "normal_map": false
+        },
+        "name": "orm",
+        "normal_has_negative_z": false,
+        "quantization": {
+          "clamp_max": 1.0,
+          "clamp_min": 0.0,
+          "dither": "None"
+        }
+      },
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 28,
+                  "port": "Height"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "Png16",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Height"
+            }
+          ],
+          "color_tag": "Linear",
+          "instructions": [
+            "Normalized height PNG16; displacement midlevel and scale are in the manifest."
+          ],
+          "normal_compression": false,
+          "normal_map": false
+        },
+        "name": "height",
+        "normal_has_negative_z": false,
+        "quantization": {
+          "clamp_max": 1.0,
+          "clamp_min": 0.0,
+          "dither": "None"
+        }
+      },
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "G"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "DdsBc5",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Normal"
+            }
+          ],
+          "color_tag": "Linear",
+          "instructions": [
+            "DDS BC5_UNORM; positive-Z normals only; sRGB off."
+          ],
+          "normal_compression": true,
+          "normal_map": true
+        },
+        "name": "normal_bc5",
+        "normal_has_negative_z": false,
+        "quantization": null
+      }
+    ],
+    "padding": "Repeat",
+    "profile": {
+      "engine_safe_srgb": true,
+      "id": "unreal-v1",
+      "normal_convention": "DirectX",
+      "revision": 1
+    },
+    "size": "Keep",
+    "source_extent": {
+      "height": 32,
+      "width": 48
+    }
+  },
+  "format": "texelith.project",
+  "graph": {
+    "graph": [
+      {
+        "id": 1,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 2,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 1,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 3,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 1,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 4,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 3,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 5,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 28,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 6,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 28,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 32.0,
+            "steps": 8
+          }
+        }
+      },
+      {
+        "id": 7,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 5,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 1.0,
+            "edge_scale": 1.0
+          }
+        }
+      },
+      {
+        "id": 8,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 1,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 10,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 9,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 1,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 10,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 10,
+        "inputs": [],
+        "params": {
+          "PaintMask": {
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "stroke_digest": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "id": 11,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 20,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 20,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 20,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 20,
+              "port": "Metallic"
+            }
+          }
+        ],
+        "params": {
+          "PaintLayer": {
+            "blend": "Multiply",
+            "boundary": "Repeat",
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "opacity": 0.5,
+            "ordinal": 1,
+            "stroke_digest": [
+              163,
+              59,
+              214,
+              227,
+              193,
+              46,
+              145,
+              44,
+              227,
+              69,
+              174,
+              169,
+              231,
+              121,
+              192,
+              195,
+              228,
+              6,
+              35,
+              46,
+              153,
+              156,
+              161,
+              157,
+              46,
+              133,
+              165,
+              78,
+              240,
+              108,
+              211,
+              173
+            ],
+            "strokes": [
+              {
+                "paint": {
+                  "color": [
+                    0.800000011920929,
+                    0.5,
+                    0.20000000298023224
+                  ],
+                  "height": null,
+                  "metallic": null,
+                  "roughness": 0.30000001192092896
+                },
+                "stroke": {
+                  "brush": {
+                    "hardness": 0.800000011920929,
+                    "mode": "Replace",
+                    "opacity": 1.0,
+                    "radius": 0.10000000149011612
+                  },
+                  "id": 1,
+                  "points": [
+                    {
+                      "pressure": 1.0,
+                      "uv": [
+                        0.25,
+                        0.25
+                      ]
+                    },
+                    {
+                      "pressure": 0.9841886162757874,
+                      "uv": [
+                        0.2618585526943207,
+                        0.25395286083221436
+                      ]
+                    },
+                    {
+                      "pressure": 0.9683772325515747,
+                      "uv": [
+                        0.27371707558631897,
+                        0.2579056918621063
+                      ]
+                    },
+                    {
+                      "pressure": 0.9525658488273621,
+                      "uv": [
+                        0.28557562828063965,
+                        0.2618585526943207
+                      ]
+                    },
+                    {
+                      "pressure": 0.9367544651031494,
+                      "uv": [
+                        0.29743415117263794,
+                        0.26581138372421265
+                      ]
+                    },
+                    {
+                      "pressure": 0.9209430813789368,
+                      "uv": [
+                        0.3092927038669586,
+                        0.269764244556427
+                      ]
+                    },
+                    {
+                      "pressure": 0.9051316976547241,
+                      "uv": [
+                        0.3211512565612793,
+                        0.27371707558631897
+                      ]
+                    },
+                    {
+                      "pressure": 0.8893203139305115,
+                      "uv": [
+                        0.3330097794532776,
+                        0.2776699364185333
+                      ]
+                    },
+                    {
+                      "pressure": 0.8735089302062988,
+                      "uv": [
+                        0.34486833214759827,
+                        0.2816227972507477
+                      ]
+                    },
+                    {
+                      "pressure": 0.8576975464820862,
+                      "uv": [
+                        0.35672688484191895,
+                        0.28557562828063965
+                      ]
+                    },
+                    {
+                      "pressure": 0.8418861627578735,
+                      "uv": [
+                        0.36858540773391724,
+                        0.289528489112854
+                      ]
+                    },
+                    {
+                      "pressure": 0.8260747194290161,
+                      "uv": [
+                        0.3804439604282379,
+                        0.29348132014274597
+                      ]
+                    },
+                    {
+                      "pressure": 0.8102633357048035,
+                      "uv": [
+                        0.3923024833202362,
+                        0.2974341809749603
+                      ]
+                    },
+                    {
+                      "pressure": 0.8055480718612671,
+                      "uv": [
+                        0.4041610360145569,
+                        0.3013870120048523
+                      ]
+                    },
+                    {
+                      "pressure": 0.8213594555854797,
+                      "uv": [
+                        0.41601958870887756,
+                        0.30533987283706665
+                      ]
+                    },
+                    {
+                      "pressure": 0.8371708393096924,
+                      "uv": [
+                        0.42787811160087585,
+                        0.3092927038669586
+                      ]
+                    },
+                    {
+                      "pressure": 0.852982223033905,
+                      "uv": [
+                        0.43973666429519653,
+                        0.313245564699173
+                      ]
+                    },
+                    {
+                      "pressure": 0.8687936067581177,
+                      "uv": [
+                        0.4515952169895172,
+                        0.31719839572906494
+                      ]
+                    },
+                    {
+                      "pressure": 0.8846049904823303,
+                      "uv": [
+                        0.4634537398815155,
+                        0.3211512565612793
+                      ]
+                    },
+                    {
+                      "pressure": 0.900416374206543,
+                      "uv": [
+                        0.4753122925758362,
+                        0.32510408759117126
+                      ]
+                    },
+                    {
+                      "pressure": 0.9162277579307556,
+                      "uv": [
+                        0.4871708154678345,
+                        0.3290569484233856
+                      ]
+                    },
+                    {
+                      "pressure": 0.9320391416549683,
+                      "uv": [
+                        0.49902936816215515,
+                        0.3330097794532776
+                      ]
+                    },
+                    {
+                      "pressure": 0.9478505253791809,
+                      "uv": [
+                        0.5108879208564758,
+                        0.33696264028549194
+                      ]
+                    },
+                    {
+                      "pressure": 0.9636619091033936,
+                      "uv": [
+                        0.5227464437484741,
+                        0.3409154713153839
+                      ]
+                    },
+                    {
+                      "pressure": 0.9794732928276062,
+                      "uv": [
+                        0.5346049666404724,
+                        0.34486833214759827
+                      ]
+                    },
+                    {
+                      "pressure": 0.9952846765518188,
+                      "uv": [
+                        0.5464635491371155,
+                        0.34882116317749023
+                      ]
+                    },
+                    {
+                      "pressure": 1.0,
+                      "uv": [
+                        0.550000011920929,
+                        0.3499999940395355
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "erase": true,
+                "paint": {
+                  "color": null,
+                  "height": null,
+                  "metallic": null,
+                  "roughness": null
+                },
+                "stroke": {
+                  "brush": {
+                    "hardness": 0.800000011920929,
+                    "mode": "Replace",
+                    "opacity": 1.0,
+                    "radius": 0.10000000149011612
+                  },
+                  "id": 2,
+                  "points": [
+                    {
+                      "pressure": 1.0,
+                      "uv": [
+                        0.25,
+                        0.25
+                      ]
+                    },
+                    {
+                      "pressure": 0.9841886162757874,
+                      "uv": [
+                        0.2618585526943207,
+                        0.25395286083221436
+                      ]
+                    },
+                    {
+                      "pressure": 0.9683772325515747,
+                      "uv": [
+                        0.27371707558631897,
+                        0.2579056918621063
+                      ]
+                    },
+                    {
+                      "pressure": 0.9525658488273621,
+                      "uv": [
+                        0.28557562828063965,
+                        0.2618585526943207
+                      ]
+                    },
+                    {
+                      "pressure": 0.9367544651031494,
+                      "uv": [
+                        0.29743415117263794,
+                        0.26581138372421265
+                      ]
+                    },
+                    {
+                      "pressure": 0.9209430813789368,
+                      "uv": [
+                        0.3092927038669586,
+                        0.269764244556427
+                      ]
+                    },
+                    {
+                      "pressure": 0.9051316976547241,
+                      "uv": [
+                        0.3211512565612793,
+                        0.27371707558631897
+                      ]
+                    },
+                    {
+                      "pressure": 0.8893203139305115,
+                      "uv": [
+                        0.3330097794532776,
+                        0.2776699364185333
+                      ]
+                    },
+                    {
+                      "pressure": 0.8735089302062988,
+                      "uv": [
+                        0.34486833214759827,
+                        0.2816227972507477
+                      ]
+                    },
+                    {
+                      "pressure": 0.8576975464820862,
+                      "uv": [
+                        0.35672688484191895,
+                        0.28557562828063965
+                      ]
+                    },
+                    {
+                      "pressure": 0.8418861627578735,
+                      "uv": [
+                        0.36858540773391724,
+                        0.289528489112854
+                      ]
+                    },
+                    {
+                      "pressure": 0.8260747194290161,
+                      "uv": [
+                        0.3804439604282379,
+                        0.29348132014274597
+                      ]
+                    },
+                    {
+                      "pressure": 0.8102633357048035,
+                      "uv": [
+                        0.3923024833202362,
+                        0.2974341809749603
+                      ]
+                    },
+                    {
+                      "pressure": 0.8055480718612671,
+                      "uv": [
+                        0.4041610360145569,
+                        0.3013870120048523
+                      ]
+                    },
+                    {
+                      "pressure": 0.8213594555854797,
+                      "uv": [
+                        0.41601958870887756,
+                        0.30533987283706665
+                      ]
+                    },
+                    {
+                      "pressure": 0.8371708393096924,
+                      "uv": [
+                        0.42787811160087585,
+                        0.3092927038669586
+                      ]
+                    },
+                    {
+                      "pressure": 0.852982223033905,
+                      "uv": [
+                        0.43973666429519653,
+                        0.313245564699173
+                      ]
+                    },
+                    {
+                      "pressure": 0.8687936067581177,
+                      "uv": [
+                        0.4515952169895172,
+                        0.31719839572906494
+                      ]
+                    },
+                    {
+                      "pressure": 0.8846049904823303,
+                      "uv": [
+                        0.4634537398815155,
+                        0.3211512565612793
+                      ]
+                    },
+                    {
+                      "pressure": 0.900416374206543,
+                      "uv": [
+                        0.4753122925758362,
+                        0.32510408759117126
+                      ]
+                    },
+                    {
+                      "pressure": 0.9162277579307556,
+                      "uv": [
+                        0.4871708154678345,
+                        0.3290569484233856
+                      ]
+                    },
+                    {
+                      "pressure": 0.9320391416549683,
+                      "uv": [
+                        0.49902936816215515,
+                        0.3330097794532776
+                      ]
+                    },
+                    {
+                      "pressure": 0.9478505253791809,
+                      "uv": [
+                        0.5108879208564758,
+                        0.33696264028549194
+                      ]
+                    },
+                    {
+                      "pressure": 0.9636619091033936,
+                      "uv": [
+                        0.5227464437484741,
+                        0.3409154713153839
+                      ]
+                    },
+                    {
+                      "pressure": 0.9794732928276062,
+                      "uv": [
+                        0.5346049666404724,
+                        0.34486833214759827
+                      ]
+                    },
+                    {
+                      "pressure": 0.9952846765518188,
+                      "uv": [
+                        0.5464635491371155,
+                        0.34882116317749023
+                      ]
+                    },
+                    {
+                      "pressure": 1.0,
+                      "uv": [
+                        0.550000011920929,
+                        0.3499999940395355
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "clone": {
+                  "mode": "Heal",
+                  "offset": [
+                    -0.25,
+                    0.125
+                  ]
+                },
+                "paint": {
+                  "color": null,
+                  "height": null,
+                  "metallic": null,
+                  "roughness": null
+                },
+                "stroke": {
+                  "brush": {
+                    "hardness": 0.800000011920929,
+                    "mode": "Replace",
+                    "opacity": 1.0,
+                    "radius": 0.10000000149011612
+                  },
+                  "id": 3,
+                  "points": [
+                    {
+                      "pressure": 1.0,
+                      "uv": [
+                        0.25,
+                        0.25
+                      ]
+                    },
+                    {
+                      "pressure": 0.9841886162757874,
+                      "uv": [
+                        0.2618585526943207,
+                        0.25395286083221436
+                      ]
+                    },
+                    {
+                      "pressure": 0.9683772325515747,
+                      "uv": [
+                        0.27371707558631897,
+                        0.2579056918621063
+                      ]
+                    },
+                    {
+                      "pressure": 0.9525658488273621,
+                      "uv": [
+                        0.28557562828063965,
+                        0.2618585526943207
+                      ]
+                    },
+                    {
+                      "pressure": 0.9367544651031494,
+                      "uv": [
+                        0.29743415117263794,
+                        0.26581138372421265
+                      ]
+                    },
+                    {
+                      "pressure": 0.9209430813789368,
+                      "uv": [
+                        0.3092927038669586,
+                        0.269764244556427
+                      ]
+                    },
+                    {
+                      "pressure": 0.9051316976547241,
+                      "uv": [
+                        0.3211512565612793,
+                        0.27371707558631897
+                      ]
+                    },
+                    {
+                      "pressure": 0.8893203139305115,
+                      "uv": [
+                        0.3330097794532776,
+                        0.2776699364185333
+                      ]
+                    },
+                    {
+                      "pressure": 0.8735089302062988,
+                      "uv": [
+                        0.34486833214759827,
+                        0.2816227972507477
+                      ]
+                    },
+                    {
+                      "pressure": 0.8576975464820862,
+                      "uv": [
+                        0.35672688484191895,
+                        0.28557562828063965
+                      ]
+                    },
+                    {
+                      "pressure": 0.8418861627578735,
+                      "uv": [
+                        0.36858540773391724,
+                        0.289528489112854
+                      ]
+                    },
+                    {
+                      "pressure": 0.8260747194290161,
+                      "uv": [
+                        0.3804439604282379,
+                        0.29348132014274597
+                      ]
+                    },
+                    {
+                      "pressure": 0.8102633357048035,
+                      "uv": [
+                        0.3923024833202362,
+                        0.2974341809749603
+                      ]
+                    },
+                    {
+                      "pressure": 0.8055480718612671,
+                      "uv": [
+                        0.4041610360145569,
+                        0.3013870120048523
+                      ]
+                    },
+                    {
+                      "pressure": 0.8213594555854797,
+                      "uv": [
+                        0.41601958870887756,
+                        0.30533987283706665
+                      ]
+                    },
+                    {
+                      "pressure": 0.8371708393096924,
+                      "uv": [
+                        0.42787811160087585,
+                        0.3092927038669586
+                      ]
+                    },
+                    {
+                      "pressure": 0.852982223033905,
+                      "uv": [
+                        0.43973666429519653,
+                        0.313245564699173
+                      ]
+                    },
+                    {
+                      "pressure": 0.8687936067581177,
+                      "uv": [
+                        0.4515952169895172,
+                        0.31719839572906494
+                      ]
+                    },
+                    {
+                      "pressure": 0.8846049904823303,
+                      "uv": [
+                        0.4634537398815155,
+                        0.3211512565612793
+                      ]
+                    },
+                    {
+                      "pressure": 0.900416374206543,
+                      "uv": [
+                        0.4753122925758362,
+                        0.32510408759117126
+                      ]
+                    },
+                    {
+                      "pressure": 0.9162277579307556,
+                      "uv": [
+                        0.4871708154678345,
+                        0.3290569484233856
+                      ]
+                    },
+                    {
+                      "pressure": 0.9320391416549683,
+                      "uv": [
+                        0.49902936816215515,
+                        0.3330097794532776
+                      ]
+                    },
+                    {
+                      "pressure": 0.9478505253791809,
+                      "uv": [
+                        0.5108879208564758,
+                        0.33696264028549194
+                      ]
+                    },
+                    {
+                      "pressure": 0.9636619091033936,
+                      "uv": [
+                        0.5227464437484741,
+                        0.3409154713153839
+                      ]
+                    },
+                    {
+                      "pressure": 0.9794732928276062,
+                      "uv": [
+                        0.5346049666404724,
+                        0.34486833214759827
+                      ]
+                    },
+                    {
+                      "pressure": 0.9952846765518188,
+                      "uv": [
+                        0.5464635491371155,
+                        0.34882116317749023
+                      ]
+                    },
+                    {
+                      "pressure": 1.0,
+                      "uv": [
+                        0.550000011920929,
+                        0.3499999940395355
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 12,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 1,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 4,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 8,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 9,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "DecalImage",
+            "source": {
+              "node": 13,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 14,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "DecalLayer": {
+            "center": [
+              0.30000001192092896,
+              0.5
+            ],
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height": null,
+            "metallic": null,
+            "opacity": 1.0,
+            "ordinal": 1,
+            "rotation": 0.7168145179748535,
+            "roughness": 0.4000000059604645,
+            "size": [
+              0.3333333432674408,
+              0.6666666865348816
+            ],
+            "visible": true,
+            "wrap": true
+          }
+        }
+      },
+      {
+        "id": 13,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2
+            ],
+            "extent": {
+              "height": 24,
+              "width": 18
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 14,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 19,
+              "port": "Ao"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.6000000238418579,
+            "high": 0.9700000286102295,
+            "invert": false,
+            "low": 0.7200000286102295,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "AmbientOcclusion"
+          }
+        }
+      },
+      {
+        "id": 19,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 4,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 24.251462936401367,
+            "steps": 8
+          }
+        }
+      },
+      {
+        "id": 20,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 12,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 12,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 12,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 12,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 21,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 24,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 25,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 26,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 27,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.5,
+            "offset": 0.20000000298023224,
+            "opacity": 1.0,
+            "ordinal": 1,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 21,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3
+            ],
+            "extent": {
+              "height": 24,
+              "width": 19
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 22,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 21,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 23,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 21,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 24,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 23,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 25,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 21,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.4000000059604645,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 26,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 21,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 27,
+        "inputs": [],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.8999999761581421,
+            "invert": false,
+            "low": 0.15000000596046448,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Noise"
+          }
+        }
+      },
+      {
+        "id": 28,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 11,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 11,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 11,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 11,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 29,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 32,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 33,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 34,
+              "port": "Metallic"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 2,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 29,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4
+            ],
+            "extent": {
+              "height": 24,
+              "width": 20
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 30,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 29,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 31,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 29,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 32,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 31,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 33,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 29,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 34,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 29,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      }
+    ],
+    "outputs": {
+      "Albedo": {
+        "node": 28,
+        "port": "Albedo"
+      },
+      "Ao": {
+        "node": 6,
+        "port": "Ao"
+      },
+      "Cavity": {
+        "node": 7,
+        "port": "Cavity"
+      },
+      "Curvature": {
+        "node": 7,
+        "port": "Curvature"
+      },
+      "Edge": {
+        "node": 7,
+        "port": "Edge"
+      },
+      "Height": {
+        "node": 28,
+        "port": "Height"
+      },
+      "Mask": {
+        "node": 10,
+        "port": "Mask"
+      },
+      "Metallic": {
+        "node": 28,
+        "port": "Metallic"
+      },
+      "Normal": {
+        "node": 5,
+        "port": "Normal"
+      },
+      "Roughness": {
+        "node": 28,
+        "port": "Roughness"
+      }
+    },
+    "schema_version": 2,
+    "selected_output": {
+      "node": 5,
+      "port": "Normal"
+    }
+  },
+  "schema_version": 1,
+  "view": {
+    "camera": {
+      "distance": 3.0,
+      "pitch": 0.0,
+      "target": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "yaw": 0.0
+    },
+    "light": {
+      "direction": [
+        -0.4000000059604645,
+        0.6000000238418579,
+        1.0
+      ],
+      "environment": null,
+      "intensity": 2.0
+    },
+    "maps": {},
+    "mesh": "PreviewBall",
+    "mode": "TwoD",
+    "pom": {
+      "enabled": false,
+      "scale": 0.0
+    },
+    "split_fraction": 0.5,
+    "tiles": {
+      "count": 1,
+      "random_rotation": false,
+      "seed": 0
+    },
+    "workspace": "Generate"
+  }
+}

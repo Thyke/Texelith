@@ -1,0 +1,7257 @@
+{
+  "assets": [
+    {
+      "decoded_hash": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "id": 1,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-1.png"
+    },
+    {
+      "decoded_hash": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "id": 2,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-2.png"
+    },
+    {
+      "decoded_hash": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "id": 3,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-3.png"
+    },
+    {
+      "decoded_hash": [
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4
+      ],
+      "id": 4,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-4.png"
+    },
+    {
+      "decoded_hash": [
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5
+      ],
+      "id": 5,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-5.png"
+    }
+  ],
+  "export": {
+    "displacement": {
+      "midlevel": 0.5,
+      "scale": 1.0,
+      "units": "Unitless"
+    },
+    "naming": "T_{name}_{map}",
+    "outputs": [
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 207,
+                  "port": "Albedo"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Srgb"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 207,
+                  "port": "Albedo"
+                },
+                "G"
+              ]
+            },
+            "transfer": "Srgb"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 207,
+                  "port": "Albedo"
+                },
+                "B"
+              ]
+            },
+            "transfer": "Srgb"
+          }
+        ],
+        "format": "Png8",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Albedo"
+            },
+            {
+              "component": "G",
+              "usage": "Albedo"
+            },
+            {
+              "component": "B",
+              "usage": "Albedo"
+            }
+          ],
+          "color_tag": "Srgb",
+          "instructions": [
+            "Import as sRGB color texture."
+          ],
+          "normal_compression": false,
+          "normal_map": false
+        },
+        "name": "albedo",
+        "normal_has_negative_z": false,
+        "quantization": {
+          "clamp_max": 1.0,
+          "clamp_min": 0.0,
+          "dither": "None"
+        }
+      },
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "G"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "B"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "Png8",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Normal"
+            },
+            {
+              "component": "G",
+              "usage": "Normal"
+            },
+            {
+              "component": "B",
+              "usage": "Normal"
+            }
+          ],
+          "color_tag": "Linear",
+          "instructions": [
+            "DirectX normal green orientation.",
+            "Disable sRGB; import as a normal map."
+          ],
+          "normal_compression": true,
+          "normal_map": true
+        },
+        "name": "normal",
+        "normal_has_negative_z": false,
+        "quantization": {
+          "clamp_max": 1.0,
+          "clamp_min": 0.0,
+          "dither": "None"
+        }
+      },
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 6,
+                  "port": "Ao"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 207,
+                  "port": "Roughness"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 207,
+                  "port": "Metallic"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "Png8",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Occlusion"
+            },
+            {
+              "component": "G",
+              "usage": "Roughness"
+            },
+            {
+              "component": "B",
+              "usage": "Metallic"
+            }
+          ],
+          "color_tag": "Linear",
+          "instructions": [
+            "ORM RGB: ambient occlusion, roughness, metallic; linear data."
+          ],
+          "normal_compression": false,
+          "normal_map": false
+        },
+        "name": "orm",
+        "normal_has_negative_z": false,
+        "quantization": {
+          "clamp_max": 1.0,
+          "clamp_min": 0.0,
+          "dither": "None"
+        }
+      },
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 207,
+                  "port": "Height"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "Png16",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Height"
+            }
+          ],
+          "color_tag": "Linear",
+          "instructions": [
+            "Normalized height PNG16; displacement midlevel and scale are in the manifest."
+          ],
+          "normal_compression": false,
+          "normal_map": false
+        },
+        "name": "height",
+        "normal_has_negative_z": false,
+        "quantization": {
+          "clamp_max": 1.0,
+          "clamp_min": 0.0,
+          "dither": "None"
+        }
+      },
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "G"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "DdsBc5",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Normal"
+            }
+          ],
+          "color_tag": "Linear",
+          "instructions": [
+            "DDS BC5_UNORM; positive-Z normals only; sRGB off."
+          ],
+          "normal_compression": true,
+          "normal_map": true
+        },
+        "name": "normal_bc5",
+        "normal_has_negative_z": false,
+        "quantization": null
+      }
+    ],
+    "padding": "Repeat",
+    "profile": {
+      "engine_safe_srgb": true,
+      "id": "unreal-v1",
+      "normal_convention": "DirectX",
+      "revision": 1
+    },
+    "size": "Keep",
+    "source_extent": {
+      "height": 32,
+      "width": 48
+    }
+  },
+  "format": "texelith.project",
+  "graph": {
+    "graph": [
+      {
+        "id": 1,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 2,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 1,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 3,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 2,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 4,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 3,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 5,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 207,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 6,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 207,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 32.0,
+            "steps": 8
+          }
+        }
+      },
+      {
+        "id": 7,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 5,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 1.0,
+            "edge_scale": 1.0
+          }
+        }
+      },
+      {
+        "id": 8,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 2,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 9,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 2,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 10,
+        "inputs": [],
+        "params": {
+          "PaintMask": {
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "stroke_digest": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "id": 11,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 2,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 4,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 8,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 9,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 13,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 15,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 16,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 17,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 18,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 1,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 12,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2
+            ],
+            "extent": {
+              "height": 24,
+              "width": 18
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 13,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 12,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 14,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 13,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 15,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 14,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 16,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 13,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 17,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 13,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 18,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 20,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 19,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 4,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 20,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 19,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 21,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 11,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 11,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 11,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 11,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 23,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 25,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 26,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 27,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 28,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 2,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 22,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3
+            ],
+            "extent": {
+              "height": 24,
+              "width": 19
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 23,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 22,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 24,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 23,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 25,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 24,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 26,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 23,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 27,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 23,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 28,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 31,
+              "port": "Ao"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.9700000286102295,
+            "invert": false,
+            "low": 0.7200000286102295,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "AmbientOcclusion"
+          }
+        }
+      },
+      {
+        "id": 31,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 11,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 64.0,
+            "steps": 8
+          }
+        }
+      },
+      {
+        "id": 32,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 21,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 21,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 21,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 21,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 34,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 36,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 37,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 38,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 39,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 3,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 33,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4
+            ],
+            "extent": {
+              "height": 24,
+              "width": 20
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 34,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 33,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 35,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 34,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 36,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 35,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 37,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 34,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 38,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 34,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 39,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 41,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 40,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 21,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 41,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 40,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 42,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 32,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 32,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 32,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 32,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 44,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 46,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 47,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 48,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 49,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 4,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 43,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5
+            ],
+            "extent": {
+              "height": 24,
+              "width": 21
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 44,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 43,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 45,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 44,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 46,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 45,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 47,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 44,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 48,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 44,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 49,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 51,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 50,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 32,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 51,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 50,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 52,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 42,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 42,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 42,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 42,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 54,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 56,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 57,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 58,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 59,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 5,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 53,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2
+            ],
+            "extent": {
+              "height": 24,
+              "width": 18
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 54,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 53,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 55,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 54,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 56,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 55,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 57,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 54,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 58,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 54,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 59,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 62,
+              "port": "Ao"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.9700000286102295,
+            "invert": false,
+            "low": 0.7200000286102295,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "AmbientOcclusion"
+          }
+        }
+      },
+      {
+        "id": 62,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 42,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 64.0,
+            "steps": 8
+          }
+        }
+      },
+      {
+        "id": 63,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 52,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 52,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 52,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 52,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 65,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 67,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 68,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 69,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 70,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 6,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 64,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3
+            ],
+            "extent": {
+              "height": 24,
+              "width": 19
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 65,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 64,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 66,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 65,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 67,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 66,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 68,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 65,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 69,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 65,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 70,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 72,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 71,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 52,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 72,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 71,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 73,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 63,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 63,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 63,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 63,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 75,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 77,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 78,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 79,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 80,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 7,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 74,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4
+            ],
+            "extent": {
+              "height": 24,
+              "width": 20
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 75,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 74,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 76,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 75,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 77,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 76,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 78,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 75,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 79,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 75,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 80,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 82,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 81,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 63,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 82,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 81,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 83,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 73,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 73,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 73,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 73,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 85,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 87,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 88,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 89,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 90,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 8,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 84,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5
+            ],
+            "extent": {
+              "height": 24,
+              "width": 21
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 85,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 84,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 86,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 85,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 87,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 86,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 88,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 85,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 89,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 85,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 90,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 93,
+              "port": "Ao"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.9700000286102295,
+            "invert": false,
+            "low": 0.7200000286102295,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "AmbientOcclusion"
+          }
+        }
+      },
+      {
+        "id": 93,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 73,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 64.0,
+            "steps": 8
+          }
+        }
+      },
+      {
+        "id": 94,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 83,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 83,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 83,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 83,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 96,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 98,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 99,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 100,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 101,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 9,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 95,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2
+            ],
+            "extent": {
+              "height": 24,
+              "width": 18
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 96,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 95,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 97,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 96,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 98,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 97,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 99,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 96,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 100,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 96,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 101,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 103,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 102,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 83,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 103,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 102,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 104,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 94,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 94,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 94,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 94,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 106,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 108,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 109,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 110,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 111,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 10,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 105,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3
+            ],
+            "extent": {
+              "height": 24,
+              "width": 19
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 106,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 105,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 107,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 106,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 108,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 107,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 109,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 106,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 110,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 106,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 111,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 113,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 112,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 94,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 113,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 112,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 114,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 104,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 104,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 104,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 104,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 116,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 118,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 119,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 120,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 121,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 11,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 115,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4
+            ],
+            "extent": {
+              "height": 24,
+              "width": 20
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 116,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 115,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 117,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 116,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 118,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 117,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 119,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 116,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 120,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 116,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 121,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 124,
+              "port": "Ao"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.9700000286102295,
+            "invert": false,
+            "low": 0.7200000286102295,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "AmbientOcclusion"
+          }
+        }
+      },
+      {
+        "id": 124,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 104,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 64.0,
+            "steps": 8
+          }
+        }
+      },
+      {
+        "id": 125,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 114,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 114,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 114,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 114,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 127,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 129,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 130,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 131,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 132,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 12,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 126,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5
+            ],
+            "extent": {
+              "height": 24,
+              "width": 21
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 127,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 126,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 128,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 127,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 129,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 128,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 130,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 127,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 131,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 127,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 132,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 134,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 133,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 114,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 134,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 133,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 135,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 125,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 125,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 125,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 125,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 137,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 139,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 140,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 141,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 142,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 13,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 136,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2
+            ],
+            "extent": {
+              "height": 24,
+              "width": 18
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 137,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 136,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 138,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 137,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 139,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 138,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 140,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 137,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 141,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 137,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 142,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 144,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 143,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 125,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 144,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 143,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 145,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 135,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 135,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 135,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 135,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 147,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 149,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 150,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 151,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 152,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 14,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 146,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3
+            ],
+            "extent": {
+              "height": 24,
+              "width": 19
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 147,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 146,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 148,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 147,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 149,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 148,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 150,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 147,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 151,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 147,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 152,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 155,
+              "port": "Ao"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.9700000286102295,
+            "invert": false,
+            "low": 0.7200000286102295,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "AmbientOcclusion"
+          }
+        }
+      },
+      {
+        "id": 155,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 135,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 64.0,
+            "steps": 8
+          }
+        }
+      },
+      {
+        "id": 156,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 145,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 145,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 145,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 145,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 158,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 160,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 161,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 162,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 163,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 15,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 157,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4
+            ],
+            "extent": {
+              "height": 24,
+              "width": 20
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 158,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 157,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 159,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 158,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 160,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 159,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 161,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 158,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 162,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 158,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 163,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 165,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 164,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 145,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 165,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 164,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 166,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 156,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 156,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 156,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 156,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 168,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 170,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 171,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 172,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 173,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 16,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 167,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5
+            ],
+            "extent": {
+              "height": 24,
+              "width": 21
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 168,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 167,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 169,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 168,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 170,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 169,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 171,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 168,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 172,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 168,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 173,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 175,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 174,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 156,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 175,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 174,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 176,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 166,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 166,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 166,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 166,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 178,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 180,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 181,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 182,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 183,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 17,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 177,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2
+            ],
+            "extent": {
+              "height": 24,
+              "width": 18
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 178,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 177,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 179,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 178,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 180,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 179,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 181,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 178,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 182,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 178,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 183,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 186,
+              "port": "Ao"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.9700000286102295,
+            "invert": false,
+            "low": 0.7200000286102295,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "AmbientOcclusion"
+          }
+        }
+      },
+      {
+        "id": 186,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 166,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 64.0,
+            "steps": 8
+          }
+        }
+      },
+      {
+        "id": 187,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 176,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 176,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 176,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 176,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 189,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 191,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 192,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 193,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 194,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 18,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 188,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3,
+              3
+            ],
+            "extent": {
+              "height": 24,
+              "width": 19
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 189,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 188,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 190,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 189,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 191,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 190,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 192,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 189,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 193,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 189,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 194,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 196,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 195,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 176,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 196,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 195,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 197,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 187,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 187,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 187,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 187,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 199,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 201,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 202,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 203,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 204,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 19,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 198,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4
+            ],
+            "extent": {
+              "height": 24,
+              "width": 20
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 199,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 198,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 200,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 199,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 201,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 200,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 202,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 199,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 203,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 199,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 204,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 206,
+              "port": "Cavity"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.6000000238418579,
+            "invert": false,
+            "low": 0.20000000298023224,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "Cavities"
+          }
+        }
+      },
+      {
+        "id": 205,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 187,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0.0,
+              0.0,
+              0.0,
+              0.25,
+              0.75
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 206,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 205,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 0.05868322029709816,
+            "edge_scale": 0.06727170944213867
+          }
+        }
+      },
+      {
+        "id": 207,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 197,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Height",
+            "source": {
+              "node": 197,
+              "port": "Height"
+            }
+          },
+          {
+            "port": "Roughness",
+            "source": {
+              "node": 197,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": "Metallic",
+            "source": {
+              "node": 197,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Albedo"
+            },
+            "source": {
+              "node": 209,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Height"
+            },
+            "source": {
+              "node": 211,
+              "port": "Height"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Roughness"
+            },
+            "source": {
+              "node": 212,
+              "port": "Roughness"
+            }
+          },
+          {
+            "port": {
+              "LayerChannel": "Metallic"
+            },
+            "source": {
+              "node": 213,
+              "port": "Metallic"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 214,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "MaterialLayer": {
+            "cover_from_above": false,
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "height_blend": true,
+            "height_scale": 1.0,
+            "offset": 0.0,
+            "opacity": 1.0,
+            "ordinal": 20,
+            "softness": 0.25,
+            "visible": true
+          }
+        }
+      },
+      {
+        "id": 208,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5,
+              5
+            ],
+            "extent": {
+              "height": 24,
+              "width": 21
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 209,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 208,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 210,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 209,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0.0,
+              0.5,
+              1.0
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1.0,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 211,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 210,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 212,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 209,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0.0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1.0,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 213,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 209,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 214,
+        "inputs": [
+          {
+            "port": "Mask",
+            "source": {
+              "node": 217,
+              "port": "Ao"
+            }
+          }
+        ],
+        "params": {
+          "SmartMask": {
+            "breakup": 0.0,
+            "detail": 0.25,
+            "high": 0.9700000286102295,
+            "invert": false,
+            "low": 0.7200000286102295,
+            "noise_scale": 8,
+            "seed": 1,
+            "source": "AmbientOcclusion"
+          }
+        }
+      },
+      {
+        "id": 217,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 197,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 64.0,
+            "steps": 8
+          }
+        }
+      }
+    ],
+    "outputs": {
+      "Albedo": {
+        "node": 207,
+        "port": "Albedo"
+      },
+      "Ao": {
+        "node": 6,
+        "port": "Ao"
+      },
+      "Cavity": {
+        "node": 7,
+        "port": "Cavity"
+      },
+      "Curvature": {
+        "node": 7,
+        "port": "Curvature"
+      },
+      "Edge": {
+        "node": 7,
+        "port": "Edge"
+      },
+      "Height": {
+        "node": 207,
+        "port": "Height"
+      },
+      "Mask": {
+        "node": 10,
+        "port": "Mask"
+      },
+      "Metallic": {
+        "node": 207,
+        "port": "Metallic"
+      },
+      "Normal": {
+        "node": 5,
+        "port": "Normal"
+      },
+      "Roughness": {
+        "node": 207,
+        "port": "Roughness"
+      }
+    },
+    "schema_version": 2,
+    "selected_output": {
+      "node": 5,
+      "port": "Normal"
+    }
+  },
+  "schema_version": 1,
+  "view": {
+    "camera": {
+      "distance": 3.0,
+      "pitch": 0.0,
+      "target": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "yaw": 0.0
+    },
+    "light": {
+      "direction": [
+        -0.4000000059604645,
+        0.6000000238418579,
+        1.0
+      ],
+      "environment": null,
+      "intensity": 2.0
+    },
+    "maps": {},
+    "mesh": "PreviewBall",
+    "mode": "TwoD",
+    "pom": {
+      "enabled": false,
+      "scale": 0.0
+    },
+    "split_fraction": 0.5,
+    "tiles": {
+      "count": 1,
+      "random_rotation": false,
+      "seed": 0
+    },
+    "workspace": "Generate"
+  }
+}
