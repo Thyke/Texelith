@@ -72,7 +72,7 @@ pub(super) fn supports(node: &MaterialNode) -> bool {
 }
 pub(super) fn scratch(
     node: &MaterialNode,
-    _extent: Extent,
+    extent: Extent,
 ) -> std::result::Result<u64, MaterialError> {
     Ok(match &node.params {
         P::HorizonAo {
@@ -81,15 +81,18 @@ pub(super) fn scratch(
             radius_source_px,
             bias,
             boundary,
-        } => crate::AoParameters {
-            directions: *directions,
-            steps: *steps,
-            radius_source_px: *radius_source_px,
-            bias: *bias,
-            boundary: *boundary,
+        } => {
+            crate::AoParameters {
+                directions: *directions,
+                steps: *steps,
+                radius_source_px: *radius_source_px,
+                bias: *bias,
+                boundary: *boundary,
+            }
+            .scratch_bytes()
+            .map_err(|e| MaterialError::InvalidRequest(e.to_string()))?
+                + normal_filters::detail_scratch(node, extent)
         }
-        .scratch_bytes()
-        .map_err(|e| MaterialError::InvalidRequest(e.to_string()))?,
         _ => unreachable!("registered parameters"),
     })
 }
@@ -101,7 +104,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         ..
     } = *context;
     let input = context.input();
-    Ok(match node.params {
+    let ao = match node.params {
         P::HorizonAo {
             directions,
             steps,
@@ -121,5 +124,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             },
         )?,
         _ => unreachable!("registered parameters"),
-    })
+    };
+    // The final AO times the stack's AO channel (F-6), when the base has one.
+    normal_filters::combine_detail(runtime, context, ao)
 }

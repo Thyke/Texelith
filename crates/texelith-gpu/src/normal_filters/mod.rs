@@ -329,6 +329,72 @@ fn common(
         ],
     })
 }
+/// How a final map combines with the stack's detail channel (F-6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DetailCombine {
+    /// Reoriented normal mapping onto the height-derived normal.
+    Normal,
+    /// The height-derived AO times the AO channel.
+    Ao,
+}
+
+impl DetailCombine {
+    pub(crate) fn format(self) -> wgpu::TextureFormat {
+        match self {
+            Self::Normal => wgpu::TextureFormat::Rgba16Float,
+            Self::Ao => wgpu::TextureFormat::R32Float,
+        }
+    }
+}
+
+/// The combine pass: the final map on the common ABI, the detail channel as
+/// the one extra texture.
+pub(crate) fn detail_pipeline(
+    device: &wgpu::Device,
+    combine: DetailCombine,
+) -> wgpu::ComputePipeline {
+    let label = Some("final map detail combine");
+    let (storage, entry) = match combine {
+        DetailCombine::Normal => ("rgba16float", "rnm"),
+        DetailCombine::Ao => ("r32float", "multiply"),
+    };
+    let common = crate::executor::common_layout(device, combine.format());
+    let extra = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label,
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        }],
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label,
+        bind_group_layouts: &[Some(&common), Some(&extra)],
+        immediate_size: 0,
+    });
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label,
+        source: wgpu::ShaderSource::Wgsl(
+            include_str!("detail.wgsl")
+                .replace("OUTPUT_FORMAT", storage)
+                .into(),
+        ),
+    });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label,
+        layout: Some(&layout),
+        module: &module,
+        entry_point: Some(entry),
+        compilation_options: Default::default(),
+        cache: None,
+    })
+}
+
 pub(crate) fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
     let sampled = |binding| wgpu::BindGroupLayoutEntry {
         binding,

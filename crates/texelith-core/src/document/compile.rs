@@ -1,7 +1,7 @@
 //! Document to evaluation graph. Layers are wired bottom to top over the base
 //! material's stack channels, exactly as the stack has always been encoded.
 use super::{Layer, LayerDoc, LayerKind, MaskItem, PhotoGenerator, PrivateNode};
-use crate::layers::CHANNELS;
+use crate::layers::{CHANNELS, DETAIL_CHANNELS, detail_head};
 use crate::{
     CoreError, InputEdge, InputPort, LayerBlend, MAX_MATERIAL_NODES, MapKind, MaskSource,
     MaterialGraphDto, MaterialNode, MaterialNodeParams as P, OutputPort, OutputRef,
@@ -25,7 +25,10 @@ fn edge(port: InputPort, node: crate::NodeId, output: OutputPort) -> InputEdge {
 /// Compile a base material and its layer document into the evaluation graph,
 /// with nodes sorted by ID. Each layer reads the channels below it and becomes
 /// the named output of every stack channel; the base's derived maps (normal,
-/// AO, curvature) follow the height at the top of the stack (K4). The node
+/// AO, curvature) follow the height at the top of the stack (K4). Detail
+/// normal and AO channels (F-6) are wired the same way when the base reads
+/// them, and its final Normal and AO then read them from the top of the stack;
+/// a base without them compiles exactly as before. The node
 /// limit applies to the compiled graph. The result is validated when it
 /// becomes a `Graph`.
 ///
@@ -52,12 +55,27 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
     };
     dto.graph.extend_from_slice(&base.graph);
     let base_height = dto.outputs.get(&MapKind::Height).copied();
+    // Detail channels the base reads; a neutral one is absent and not wired.
+    let base_detail = DETAIL_CHANNELS.map(|port| detail_head(&base.graph, port));
+    let mut detail = base_detail;
     for layer in &doc.layers {
-        let mut inputs = Vec::with_capacity(6);
+        let mut inputs = Vec::with_capacity(10);
         for port in CHANNELS {
             if let Some(output) = dto.outputs.get_mut(&port.map_kind()) {
                 inputs.push(InputEdge {
                     port: port.input_port().expect("layer channel"),
+                    source: *output,
+                });
+                *output = OutputRef {
+                    node: layer.id.node(),
+                    port,
+                };
+            }
+        }
+        for (port, head) in DETAIL_CHANNELS.into_iter().zip(&mut detail) {
+            if let Some(output) = head {
+                inputs.push(InputEdge {
+                    port: port.stack_input().expect("detail channel"),
                     source: *output,
                 });
                 *output = OutputRef {
@@ -118,6 +136,19 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
         for node in &mut dto.graph[..base.graph.len()] {
             for edge in &mut node.inputs {
                 if edge.source == before {
+                    edge.source = after;
+                }
+            }
+        }
+    }
+    // The final Normal and AO combine with the detail channels at the top.
+    for ((port, before), after) in DETAIL_CHANNELS.into_iter().zip(base_detail).zip(detail) {
+        let (Some(before), Some(after)) = (before, after) else {
+            continue;
+        };
+        for node in &mut dto.graph[..base.graph.len()] {
+            for edge in &mut node.inputs {
+                if Some(edge.port) == port.stack_input() && edge.source == before {
                     edge.source = after;
                 }
             }

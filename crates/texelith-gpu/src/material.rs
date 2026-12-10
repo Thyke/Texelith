@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 use texelith_core::{
-    CacheKey, CacheRevisions, EvaluationSnapshot, Extent, Graph, InputPort, MapKind,
+    CacheKey, CacheRevisions, EvaluationSnapshot, Extent, Graph, InputPort, MapKind, MaterialNode,
     MaterialNodeParams, MaterialOutputs, NodeId, NormalConvention, OutputPort, OutputRef,
     material_node_cache_key,
 };
@@ -177,6 +177,18 @@ fn required_outputs(request: &MaterialRequest) -> Vec<OutputKey> {
         .collect()
 }
 
+/// A layer's detail normal or AO output (F-6). No layer writes those channels
+/// yet: the key aliases the channel below and the runtime returns its lease, so
+/// the output costs neither payload nor scratch.
+fn is_detail_passthrough(node: &MaterialNode, port: OutputPort) -> bool {
+    matches!(
+        node.params,
+        MaterialNodeParams::PaintLayer { .. }
+            | MaterialNodeParams::DecalLayer { .. }
+            | MaterialNodeParams::MaterialLayer { .. }
+    ) && matches!(port, OutputPort::Normal | OutputPort::Ao)
+}
+
 fn layer_photos(graph: &Graph) -> BTreeSet<NodeId> {
     graph
         .material_nodes()
@@ -250,14 +262,18 @@ impl MaterialPlan {
             }
             sizes.insert(
                 *output,
-                map_bytes(
-                    output.port.map_kind(),
-                    if is_color_source(node) && !private_photo {
-                        extent
-                    } else {
-                        request.extent
-                    },
-                ),
+                if is_detail_passthrough(node, output.port) {
+                    0
+                } else {
+                    map_bytes(
+                        output.port.map_kind(),
+                        if is_color_source(node) && !private_photo {
+                            extent
+                        } else {
+                            request.extent
+                        },
+                    )
+                },
             );
             if let Some(source) = source_descriptor(node) {
                 sources.insert(
@@ -269,6 +285,23 @@ impl MaterialPlan {
         for output in request.outputs.values() {
             last_use.insert((*output).into(), nodes.len());
         }
+        // A passthrough returns the lease of the channel below: that lease
+        // stays live for as long as the passthrough does. Walk top down so a
+        // chain of passthroughs reaches the source that owns the payload.
+        for output in nodes.iter().rev() {
+            let node = graph.material_node(output.node).expect("planned node");
+            if !is_detail_passthrough(node, output.port) {
+                continue;
+            }
+            let below = node
+                .inputs
+                .iter()
+                .find(|edge| Some(edge.port) == output.port.stack_input())
+                .expect("validated detail channel");
+            let end = last_use[output];
+            let source = last_use.entry(below.source.into()).or_insert(end);
+            *source = (*source).max(end);
+        }
         let source_bytes = sources.values().try_fold(0u64, |sum, n| add(sum, *n))?;
         let fixed = add(source_bytes, reservations.viewport_bytes)?;
         let mut live = 0u64;
@@ -276,9 +309,13 @@ impl MaterialPlan {
         for (index, output) in nodes.iter().enumerate() {
             let node = graph.material_node(output.node).expect("planned node");
             live = add(live, sizes[output])?;
-            let scratch = (node_registration(node)
-                .expect("validated registration")
-                .scratch)(node, request.extent)?;
+            let scratch = if is_detail_passthrough(node, output.port) {
+                0
+            } else {
+                (node_registration(node)
+                    .expect("validated registration")
+                    .scratch)(node, request.extent)?
+            };
             // Source conversion at full resolution precedes the proxy downsample.
             let full = if request.quality == Quality::Proxy
                 && !layer_photos.contains(&node.id)

@@ -17,6 +17,11 @@ pub fn material_node_cache_key(
     revisions: CacheRevisions,
 ) -> Result<CacheKey, CoreError> {
     validate_inputs(node, output, inputs, extent, source_extent)?;
+    // No layer kind writes the detail normal or AO channel yet (F-6): each
+    // passes it through, so it is the very channel below, with no GPU work.
+    if crate::layers::is_layer(node) && crate::layers::DETAIL_CHANNELS.contains(&output) {
+        return Ok(inputs[channel_index(node, output)]);
+    }
     if let MaterialNodeParams::PaintLayer {
         visible,
         opacity,
@@ -117,7 +122,7 @@ fn decal_value(
 fn channel_index(node: &MaterialNode, output: OutputPort) -> usize {
     node.inputs
         .iter()
-        .position(|e| Some(e.port) == output.input_port())
+        .position(|e| Some(e.port) == output.stack_input())
         .expect("validated layer channel")
 }
 
@@ -275,6 +280,10 @@ fn encode(
             InputPort::Roughness => 4,
             InputPort::Metallic => 5,
             InputPort::DecalImage => 6,
+            // Only a graph with a detail channel has these edges; without one
+            // the final Normal/AO bytes are exactly those of schema 2.
+            InputPort::DetailNormal => 7,
+            InputPort::DetailAo => 8,
             InputPort::LayerChannel(_) => unreachable!("material layers encode channels above"),
         });
         bytes.push(output_tag(edge.source.port));

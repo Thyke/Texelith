@@ -3,14 +3,51 @@
 //! order is carried by the channel edges independently of node IDs.
 use crate::{
     Graph, InputPort, MaterialGraphDto, MaterialNode, MaterialNodeParams, NodeId, OutputPort,
+    OutputRef,
 };
 
+/// The named stack channels: each is a named output of the base material,
+/// which every layer above takes over. Paint values, stroke digests and map
+/// locks are defined over exactly these four.
 pub(crate) const CHANNELS: [OutputPort; 4] = [
     OutputPort::Albedo,
     OutputPort::Height,
     OutputPort::Roughness,
     OutputPort::Metallic,
 ];
+
+/// The detail channels (F-6): a detail normal and an AO, read by layers on
+/// [`OutputPort::stack_input`]. They are not named outputs. The base carries
+/// one when its height-derived final map reads it: the source of the base's
+/// `DetailNormal` edge (on `NormalFromHeight`) or `DetailAo` edge (on
+/// `HorizonAo`), which the compiler moves to the top of the stack. A base
+/// without that edge has a neutral channel (normal (0, 0, 1), AO 1), which is
+/// not wired at all, exactly as a channel the base does not expose; the final
+/// maps, their nodes and their cache keys are then the ones they always were.
+pub(crate) const DETAIL_CHANNELS: [OutputPort; 2] = [OutputPort::Normal, OutputPort::Ao];
+
+/// Every stack channel, in the order a layer reads them.
+pub(crate) const STACK_CHANNELS: [OutputPort; 6] = [
+    OutputPort::Albedo,
+    OutputPort::Height,
+    OutputPort::Roughness,
+    OutputPort::Metallic,
+    OutputPort::Normal,
+    OutputPort::Ao,
+];
+
+/// The source a material graph's base reads a detail channel from: its first
+/// edge on the channel's stack input, if any. In a compiled graph with layers
+/// this is the top layer.
+pub(crate) fn detail_head(graph: &[MaterialNode], channel: OutputPort) -> Option<OutputRef> {
+    let input = channel.stack_input();
+    graph
+        .iter()
+        .filter(|node| !is_layer(node))
+        .flat_map(|node| &node.inputs)
+        .find(|edge| Some(edge.port) == input)
+        .map(|edge| edge.source)
+}
 
 pub(crate) fn is_layer(node: &MaterialNode) -> bool {
     matches!(

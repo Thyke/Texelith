@@ -5,7 +5,7 @@ use super::{
     HeightBlend, ImageSource, Layer, LayerDoc, LayerId, LayerKind, MaskItem, MaskStack,
     PhotoGenerator, PrivateNode,
 };
-use crate::layers::{CHANNELS, is_layer, stack};
+use crate::layers::{CHANNELS, DETAIL_CHANNELS, is_layer, stack};
 use crate::{
     Boundary, CoreError, InputPort, LayerBlend, MapKind, MaskSource, MaterialGraphDto,
     MaterialNode, MaterialNodeParams as P, NodeId,
@@ -137,6 +137,29 @@ pub fn decompile(dto: &MaterialGraphDto) -> Result<(MaterialGraphDto, LayerDoc),
         if let (Some(top), Some(below)) = (top_height, base_height) {
             for edge in base.graph.iter_mut().flat_map(|node| &mut node.inputs) {
                 if edge.source == top {
+                    edge.source = below;
+                }
+            }
+        }
+        // The base's final maps read the detail channels from the top layer;
+        // the bottom layer's detail inputs hold the sources they read below it.
+        let top_layer = *ids.last().expect("nonempty stack");
+        for port in DETAIL_CHANNELS {
+            let input = port.stack_input();
+            let Some(below) = index[bottom]
+                .inputs
+                .iter()
+                .find(|edge| Some(edge.port) == input)
+                .map(|edge| edge.source)
+            else {
+                continue;
+            };
+            let top = crate::OutputRef {
+                node: top_layer,
+                port,
+            };
+            for edge in base.graph.iter_mut().flat_map(|node| &mut node.inputs) {
+                if Some(edge.port) == input && edge.source == top {
                     edge.source = below;
                 }
             }

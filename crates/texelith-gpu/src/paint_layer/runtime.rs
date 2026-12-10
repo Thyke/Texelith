@@ -116,6 +116,10 @@ pub(super) fn scratch(
     let resize = *original != extent && strokes.iter().any(|s| s.clone.is_some());
     for edge in &node.inputs {
         let port = edge.source.port;
+        // Detail normal and AO channels pass through without a replay.
+        if matches!(port, OutputPort::Normal | OutputPort::Ao) {
+            continue;
+        }
         let count = strokes
             .iter()
             .filter(|s| s.clone.is_some() || channel(s.paint, port).is_some())
@@ -432,7 +436,8 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     };
     current(runtime, context.work)?;
     let port = context.output.port;
-    let input = port.input_port().expect("validated paint channel");
+    // Detail channels (F-6) are never painted: their keys alias below.
+    let input = port.stack_input().expect("validated paint channel");
     let edge = context
         .node
         .inputs

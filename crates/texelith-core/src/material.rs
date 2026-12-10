@@ -85,6 +85,14 @@ pub enum InputPort {
     Mask,
     Roughness,
     Metallic,
+    /// The stack's detail normal channel (F-6), read from a source port
+    /// `Normal`. A layer passes it up the stack; the base's `NormalFromHeight`
+    /// combines the height-derived normal with it. Distinct from `Normal`, which
+    /// is the normal a node derives from, so the two meanings never mix.
+    DetailNormal,
+    /// The stack's AO channel (F-6), read from a source port `Ao`. A layer
+    /// passes it up the stack; the base's `HorizonAo` multiplies by it.
+    DetailAo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +133,18 @@ impl OutputPort {
             Self::Mask => Some(InputPort::Mask),
             Self::Roughness => Some(InputPort::Roughness),
             Self::Metallic => Some(InputPort::Metallic),
+            _ => None,
+        }
+    }
+
+    /// The input on which a layer reads this stack channel from below, for the
+    /// six stack channels: the four named channels read on their semantic
+    /// input, the detail normal and AO channels on `DetailNormal`/`DetailAo`.
+    pub const fn stack_input(self) -> Option<InputPort> {
+        match self {
+            Self::Normal => Some(InputPort::DetailNormal),
+            Self::Ao => Some(InputPort::DetailAo),
+            Self::Albedo | Self::Height | Self::Roughness | Self::Metallic => self.input_port(),
             _ => None,
         }
     }
@@ -726,11 +746,11 @@ impl MaterialNode {
 
     pub fn has_output(&self, port: OutputPort) -> bool {
         if crate::layers::is_layer(self) {
-            return crate::layers::CHANNELS.contains(&port)
+            return crate::layers::STACK_CHANNELS.contains(&port)
                 && self
                     .inputs
                     .iter()
-                    .any(|edge| Some(edge.port) == port.input_port() && edge.source.port == port);
+                    .any(|edge| Some(edge.port) == port.stack_input() && edge.source.port == port);
         }
         self.primary_output() == port
             || (matches!(self.params, MaterialNodeParams::Curvature { .. })
@@ -769,9 +789,9 @@ impl MaterialNode {
             P::MaterialLayer { .. } => {
                 let (stack, material) = layer_inputs.split_at(layer_inputs.len().saturating_sub(4));
                 let mut channels = stack.iter().peekable();
-                for port in crate::layers::CHANNELS {
+                for port in crate::layers::STACK_CHANNELS {
                     let present = channels.next_if(|edge| {
-                        Some(edge.port) == port.input_port() && edge.source.port == port
+                        Some(edge.port) == port.stack_input() && edge.source.port == port
                     });
                     if port == OutputPort::Height && present.is_none() {
                         return Err(invalid("material layers require stack height"));
@@ -806,10 +826,10 @@ impl MaterialNode {
                     return Err(invalid("incorrect decal image or missing channel inputs"));
                 }
                 let mut edges = channels.iter().peekable();
-                for port in crate::layers::CHANNELS {
+                for port in crate::layers::STACK_CHANNELS {
                     let present = edges
                         .next_if(|edge| {
-                            edge.source.port == port && Some(edge.port) == port.input_port()
+                            edge.source.port == port && Some(edge.port) == port.stack_input()
                         })
                         .is_some();
                     let enabled = match port {
@@ -829,10 +849,10 @@ impl MaterialNode {
             }
             P::PaintLayer { ref strokes, .. } => {
                 let mut inputs = self.inputs.iter().peekable();
-                for port in crate::layers::CHANNELS {
+                for port in crate::layers::STACK_CHANNELS {
                     if inputs
                         .next_if(|edge| {
-                            edge.source.port == port && Some(edge.port) == port.input_port()
+                            edge.source.port == port && Some(edge.port) == port.stack_input()
                         })
                         .is_none()
                         && strokes.iter().any(|s| s.paint.channel(port).is_some())
@@ -851,11 +871,32 @@ impl MaterialNode {
             | P::NormalSource { .. }
             | P::PaintMask { .. } => (None, false),
             P::HeightFromAlbedo { .. } => (Some(InputPort::Color), false),
-            P::NormalFromHeight { .. }
-            | P::NormalizeHeight {}
-            | P::HorizonAo { .. }
-            | P::Levels { .. }
-            | P::Blur { .. } => (Some(InputPort::Height), false),
+            // The final Normal and AO maps: the height they derive from, then
+            // the stack detail channel they combine with, if the base has one.
+            P::NormalFromHeight { .. } | P::HorizonAo { .. } => {
+                let detail = match self.params {
+                    P::NormalFromHeight { .. } => OutputPort::Normal,
+                    _ => OutputPort::Ao,
+                };
+                let height = |edge: &InputEdge| {
+                    edge.port == InputPort::Height && edge.source.port == OutputPort::Height
+                };
+                let valid = match self.inputs.as_slice() {
+                    [h] => height(h),
+                    [h, d] => {
+                        height(h) && Some(d.port) == detail.stack_input() && d.source.port == detail
+                    }
+                    _ => return Err(invalid("incorrect material input arity")),
+                };
+                return if valid {
+                    Ok(())
+                } else {
+                    Err(invalid("incorrect material input semantic or port order"))
+                };
+            }
+            P::NormalizeHeight {} | P::Levels { .. } | P::Blur { .. } => {
+                (Some(InputPort::Height), false)
+            }
             P::HeightFromNormal { .. } | P::Curvature { .. } => (Some(InputPort::Normal), false),
             P::Roughness { .. } | P::Metallic { .. } => (Some(InputPort::Color), true),
             P::Seamless { .. } => {
@@ -1142,11 +1183,18 @@ impl Graph {
     ) -> Result<Option<NormalConvention>, CoreError> {
         if let Some(dto) = &self.material {
             dto.check_output(output)?;
-            return Ok(dto
-                .node(output.node)
-                .expect("checked output")
-                .params
-                .normal_convention());
+            let mut node = dto.node(output.node).expect("checked output");
+            // A layer passes the stack's detail normal through unchanged; its
+            // convention is the one of the detail source at the bottom.
+            while crate::layers::is_layer(node) {
+                let below = node
+                    .inputs
+                    .iter()
+                    .find(|edge| Some(edge.port) == output.port.stack_input())
+                    .expect("checked layer output");
+                node = dto.node(below.source.node).expect("validated input");
+            }
+            return Ok(node.params.normal_convention());
         }
         let node = self
             .node(output.node)
@@ -1494,6 +1542,12 @@ fn material_from_source_with_defaults(
             (height, Some(normal), None)
         }
     };
+    // Factory materials read no detail channel (F-6): their final Normal and
+    // AO are the derived (or imported) maps exactly. A typed normal import
+    // keeps its normal as the final map; its height integrates that normal, so
+    // the normal is not also a detail channel. An imported PBR set with its own
+    // height (F-4a) can give its normal to the final `NormalFromHeight` on
+    // `InputPort::DetailNormal` and its AO to `HorizonAo` on `DetailAo`.
     let normal = if let Some(normal) = imported_normal {
         normal
     } else {

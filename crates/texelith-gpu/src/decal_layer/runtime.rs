@@ -108,7 +108,8 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     };
     paint_layer::current(runtime, context.work)?;
     let port = context.output.port;
-    let input = port.input_port().expect("validated decal channel");
+    // Detail channels (F-6) pass through: their keys alias below.
+    let input = port.stack_input().expect("validated decal channel");
     let edge = context
         .node
         .inputs
