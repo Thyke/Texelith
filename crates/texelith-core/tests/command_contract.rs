@@ -74,6 +74,15 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             PayloadSchema::Import,
         ),
         (
+            CommandRequest::ReplaceDecalImage {
+                node: NodeId(2),
+                token: ImportToken(3),
+                source: OpaqueLocator("replacement-decal-token".into()),
+            },
+            "layer.replace_decal_image",
+            PayloadSchema::LayerImport,
+        ),
+        (
             CommandRequest::AddPaintLayer {},
             "layer.add_paint",
             PayloadSchema::Empty,

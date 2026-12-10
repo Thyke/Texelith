@@ -239,6 +239,228 @@ fn transform_gesture_is_one_edit_and_invalid_parameters_are_atomic() {
     }
 }
 
+#[test]
+fn transform_gesture_groups_same_node_edits_and_can_cancel() {
+    use ParameterId::*;
+    let mut s = session();
+    let node = add(&mut s);
+    s.dispatch(CommandRequest::AddPaintLayer {}).unwrap();
+    let other = s.view_state().selected_layer.unwrap();
+    let before = graph(&s);
+    let entries = s.history().undo_entries;
+    for (gesture, finish) in [
+        (
+            GestureId(1),
+            CommandRequest::CommitGesture {
+                gesture: GestureId(1),
+            },
+        ),
+        (
+            GestureId(2),
+            CommandRequest::CancelGesture {
+                gesture: GestureId(2),
+            },
+        ),
+    ] {
+        let address = |node, parameter| ParameterAddress { node, parameter };
+        let update = |node, parameter, value| CommandRequest::SetParameter {
+            address: address(node, parameter),
+            value: ParameterValue::Float(value),
+            gesture: Some(gesture),
+        };
+        s.dispatch(CommandRequest::BeginGesture {
+            gesture,
+            address: address(node, DecalCenterX),
+        })
+        .unwrap();
+        s.dispatch(update(node, DecalCenterX, 0.2)).unwrap();
+        s.dispatch(update(node, DecalCenterY, 0.7)).unwrap();
+        s.dispatch(update(node, DecalCenterX, 0.3)).unwrap();
+        s.dispatch(update(node, DecalWidth, 0.4)).unwrap();
+        let edited = graph(&s);
+        let history = s.history();
+        assert!(s.dispatch(update(node, DecalHeight, 0.0)).is_err());
+        assert_eq!(
+            s.dispatch(update(other, LayerOpacity, 0.4)).unwrap_err(),
+            CommandError::GestureAlreadyActive
+        );
+        assert_eq!(graph(&s), edited);
+        assert_eq!(s.history(), history);
+        let committed = matches!(finish, CommandRequest::CommitGesture { .. });
+        s.dispatch(finish).unwrap();
+        if committed {
+            assert_eq!(s.history().undo_entries, entries + 1);
+            s.dispatch(CommandRequest::Undo).unwrap();
+            assert_eq!(graph(&s), before);
+            s.dispatch(CommandRequest::Redo).unwrap();
+            assert_eq!(graph(&s), edited);
+            s.dispatch(CommandRequest::Undo).unwrap();
+        }
+        assert_eq!(graph(&s), before);
+        assert_eq!(s.history().undo_entries, entries);
+    }
+    assert_eq!(s.history().redo_entries, 1);
+}
+
+#[test]
+fn non_decal_gesture_rejects_a_second_address_on_the_same_node() {
+    let mut s = session();
+    let node = graph(&s)
+        .material_nodes()
+        .iter()
+        .find(|node| matches!(node.params, MaterialNodeParams::Roughness { .. }))
+        .unwrap()
+        .id;
+    s.dispatch(set(node, ParameterId::Invert, ParameterValue::Bool(true)))
+        .unwrap();
+    s.dispatch(CommandRequest::Undo).unwrap();
+    let gesture = GestureId(3);
+    s.dispatch(CommandRequest::BeginGesture {
+        gesture,
+        address: ParameterAddress {
+            node,
+            parameter: ParameterId::Curve,
+        },
+    })
+    .unwrap();
+    let before = s.snapshot();
+    let history = s.history();
+    assert_eq!(
+        s.dispatch(CommandRequest::SetParameter {
+            address: ParameterAddress {
+                node,
+                parameter: ParameterId::Invert,
+            },
+            value: ParameterValue::Bool(true),
+            gesture: Some(gesture),
+        })
+        .unwrap_err(),
+        CommandError::GestureAlreadyActive
+    );
+    assert_eq!(s.snapshot(), before);
+    assert_eq!(s.history(), history);
+    s.dispatch(CommandRequest::CancelGesture { gesture })
+        .unwrap();
+    assert_eq!(s.history().redo_entries, 1);
+}
+
+#[test]
+fn gesture_groups_the_enable_and_scalar_of_a_decal_channel() {
+    let mut s = session();
+    let node = add(&mut s);
+    let before = graph(&s);
+    let gesture = GestureId(5);
+    let enabled = ParameterAddress {
+        node,
+        parameter: ParameterId::DecalHeightEnabled,
+    };
+    s.dispatch(CommandRequest::BeginGesture {
+        gesture,
+        address: enabled,
+    })
+    .unwrap();
+    for (address, value) in [
+        (enabled, ParameterValue::Bool(true)),
+        (
+            ParameterAddress {
+                node,
+                parameter: ParameterId::DecalHeightValue,
+            },
+            ParameterValue::Float(0.8),
+        ),
+    ] {
+        s.dispatch(CommandRequest::SetParameter {
+            address,
+            value,
+            gesture: Some(gesture),
+        })
+        .unwrap();
+    }
+    let edited = graph(&s);
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), before);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), edited);
+}
+
+#[test]
+fn replacing_a_decal_is_token_checked_and_undoable_in_place() {
+    let mut s = session();
+    assert!(s.availability().contains(&CommandAvailability {
+        id: CommandId::ReplaceDecalImage,
+        enabled: false,
+    }));
+    let node = add(&mut s);
+    s.dispatch(set(
+        node,
+        ParameterId::DecalCenterX,
+        ParameterValue::Float(0.2),
+    ))
+    .unwrap();
+    s.dispatch(set(
+        node,
+        ParameterId::DecalWidth,
+        ParameterValue::Float(0.8),
+    ))
+    .unwrap();
+    let before = graph(&s);
+    let history = s.history();
+    let revision = s.document_revision();
+    let layer = before.material_node(node).unwrap();
+    let image = layer.inputs.last().unwrap().source.node;
+    let replace = |s: &mut Session, token| {
+        let locator = OpaqueLocator("new-decal.png".into());
+        let outcome = s
+            .dispatch(CommandRequest::ReplaceDecalImage {
+                node,
+                token,
+                source: locator.clone(),
+            })
+            .unwrap();
+        assert_eq!(
+            outcome.effects,
+            [Effect::LoadDecalImage {
+                token,
+                source: locator
+            }]
+        );
+    };
+    let stale = ImportToken(11);
+    let token = ImportToken(12);
+    let replacement = source(3, 10, 60);
+    replace(&mut s, stale);
+    replace(&mut s, token);
+    assert_eq!(
+        s.complete_decal_import(stale, replacement.clone())
+            .unwrap_err(),
+        CommandError::StaleImport(stale)
+    );
+    assert_eq!(graph(&s), before);
+    assert_eq!(s.history(), history);
+    assert_eq!(s.document_revision(), revision);
+    s.complete_decal_import(token, replacement.clone()).unwrap();
+    let edited = graph(&s);
+    assert_eq!(edited.material_node(node), Some(layer));
+    assert_eq!(
+        edited.material_node(image).unwrap().params,
+        MaterialNodeParams::ColorSource(replacement.clone())
+    );
+    assert_eq!(edited.material_nodes().len(), before.material_nodes().len());
+    assert_eq!(s.view_state().selected_layer, Some(node));
+    assert_eq!(s.history().undo_entries, history.undo_entries + 1);
+    replace(&mut s, ImportToken(13));
+    s.fail_import(ImportToken(13)).unwrap();
+    assert!(
+        s.complete_decal_import(ImportToken(13), replacement)
+            .is_err()
+    );
+    assert_eq!(graph(&s), edited);
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), before);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), edited);
+}
+
 fn keys(g: &Graph) -> BTreeMap<MapKind, CacheKey> {
     let mut keys = BTreeMap::new();
     for node in g.topological_material_nodes() {

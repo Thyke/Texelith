@@ -235,8 +235,14 @@ impl Controls {
                         self.preview.compare_enabled = true;
                     }
                     for effect in outcome.effects {
-                        if let Effect::LoadImage { token, .. } = &effect {
-                            self.batch_interactive_import = Some(*token);
+                        match &effect {
+                            Effect::LoadImage { token, source }
+                            | Effect::LoadDecalImage { token, source } => {
+                                self.batch_interactive_import = Some(*token);
+                                let path = self.paths.get(&source.0).cloned();
+                                self.remember_project_source(*token, path);
+                            }
+                            _ => {}
                         }
                         if matches!(effect, Effect::Export { .. }) {
                             self.export_native_options
@@ -299,7 +305,6 @@ impl Controls {
             .next_import
             .checked_add(1)
             .expect("import IDs exhausted");
-        self.remember_project_source(ImportToken(self.next_import), path.clone());
         let source = self.locator(path);
         self.action(UiAction::Request(CommandRequest::NewFromImage {
             token: ImportToken(self.next_import),
@@ -365,9 +370,9 @@ impl Controls {
         };
         if self.material_mode {
             self.session
-                .complete_material_import_with_convention(token, source, convention)
+                .complete_material_import_with_convention(token, source.clone(), convention)
         } else {
-            self.session.complete_import(token, source)
+            self.session.complete_import(token, source.clone())
         }
         .map_err(|e| e.to_string())?;
         if self.material_mode {
@@ -382,7 +387,7 @@ impl Controls {
                 ),
             }));
         }
-        self.commit_project_source(token);
+        self.commit_project_source(token, &source, true);
         if self.batch_interactive_import == Some(token) {
             self.batch_interactive_import = None;
         }
@@ -402,11 +407,33 @@ impl Controls {
         self.diagnostic = false;
         Ok(())
     }
-    pub fn fail_import(&mut self, token: ImportToken) {
-        let _ = self.session.fail_import(token);
+    pub(crate) fn complete_decal_import(
+        &mut self,
+        token: ImportToken,
+        source: SourceDescriptor,
+    ) -> Result<(), String> {
+        let outcome = self
+            .session
+            .complete_decal_import(token, source.clone())
+            .map_err(|e| e.to_string())?;
+        self.commit_project_source(token, &source, false);
         if self.batch_interactive_import == Some(token) {
             self.batch_interactive_import = None;
         }
+        if outcome.snapshot.is_some() {
+            self.adapter.sync(&self.session);
+            self.render_revision += 1;
+            self.render_quality = texelith_gpu::Quality::Full;
+        }
+        Ok(())
+    }
+    pub fn fail_import(&mut self, token: ImportToken) -> bool {
+        let failed = self.session.fail_import(token).is_ok();
+        self.discard_project_source(token);
+        if self.batch_interactive_import == Some(token) {
+            self.batch_interactive_import = None;
+        }
+        failed
     }
     fn invoke(&mut self, id: CommandId, origin: ActionOrigin) {
         if self.material_mode {

@@ -13,10 +13,13 @@ use std::{
     time::{Duration, Instant},
 };
 use texelith_core::{
-    CommandRequest, Effect, ImportToken, MapKind, NodeId, ParameterAddress, ParameterId,
-    ParameterValue,
+    CommandRequest, Effect, ImportToken, InputInterpretation, MapKind, NodeId, ParameterAddress,
+    ParameterId, ParameterValue, SourceDescriptor,
 };
-use texelith_gpu::{CompletedFrame, GpuWorker, Quality, RenderRequest, SourceUpload, WorkerEvent};
+use texelith_gpu::{
+    CompletedFrame, GpuWorker, Quality, RenderRequest, SourceUpload, TypedSourcePixels,
+    TypedSourceUpload, WorkerEvent,
+};
 
 struct Registered {
     id: egui::TextureId,
@@ -78,8 +81,10 @@ pub(crate) struct Integration {
     current: Option<Registered>,
     seen_revision: u64,
     latest_import: Option<ImportToken>,
+    loading_decal: bool,
     pending_load: Option<IoRequest>,
     decoded: Option<(ImportToken, SourceUpload)>,
+    pending_decal: Option<(ImportToken, SourceDescriptor)>,
     // Keep the immutable source allocation shared with upload requests.
     source: Option<SourceUpload>,
     source_ready: bool,
@@ -121,8 +126,10 @@ impl Integration {
             current: None,
             seen_revision: 0,
             latest_import: None,
+            loading_decal: false,
             pending_load: None,
             decoded: None,
+            pending_decal: None,
             source: None,
             source_ready: false,
             uploading: false,
@@ -150,7 +157,15 @@ impl Integration {
         }
         controls.poll_preset_io();
         if let Some(exports) = &mut self.exports {
-            if let Some(batch) = &mut self.batch {
+            if let Some(batch) = &mut self.batch
+                && !controls.project_has_uploads()
+                && self.pending_decal.is_none()
+                && !self.uploading
+                && !self
+                    .material
+                    .as_ref()
+                    .is_some_and(|m| m.import_upload_pending())
+            {
                 batch.tick(controls, exports);
             }
             exports.tick(controls);
@@ -158,11 +173,6 @@ impl Integration {
     }
     pub fn tick(&mut self, controls: &mut Controls) {
         controls.poll_project_io();
-        if let Some(upload) = controls.take_project_upload()
-            && let Err(error) = self.gpu.install_typed_source(upload)
-        {
-            controls.fail_project_upload(error.to_string());
-        }
         if let Some(path) = controls.projects.batch_recover.take()
             && let Some(batch) = &mut self.batch
         {
@@ -184,27 +194,36 @@ impl Integration {
         self.io.generation.store(generation, Ordering::Release);
         let mut saves = Vec::new();
         for effect in controls.take_effects() {
+            let decal = matches!(effect, Effect::LoadDecalImage { .. });
             match effect {
                 Effect::Export { .. }
                 | Effect::SaveProject { .. }
                 | Effect::CancelExport { .. }
                 | Effect::SaveExportPreset { .. } => {}
                 Effect::InspectSeams { .. } => {}
-                Effect::OpenProject { .. } => {}
-                Effect::LoadDecalImage { token, source } => {
-                    controls.take_path(source);
-                    controls.fail_import(token);
+                Effect::OpenProject { .. } => {
+                    self.latest_import = None;
+                    self.pending_load = None;
+                    self.decoded = None;
                 }
-                Effect::LoadImage { token, source } => {
+                Effect::LoadImage { token, source } | Effect::LoadDecalImage { token, source } => {
+                    self.latest_import = Some(token);
+                    self.loading_decal = decal;
+                    self.decoded = None;
+                    self.pending_load = None;
                     if let Some(path) = controls.take_path(source) {
-                        self.latest_import = Some(token);
-                        self.decoded = None;
                         self.pending_load = Some(IoRequest::Load {
                             token,
                             path,
-                            interpretation: controls.interpretation(),
+                            interpretation: if decal {
+                                InputInterpretation::SrgbPhoto
+                            } else {
+                                controls.interpretation()
+                            },
                         });
                         self.load_status = "Loading image… previous result retained".into();
+                    } else {
+                        self.fail_load(controls, token, "Missing image path".into());
                     }
                 }
                 Effect::SavePng {
@@ -224,12 +243,7 @@ impl Integration {
                 IoResult::Loaded { token, result } if Some(token) == self.latest_import => {
                     match result {
                         Ok(upload) => self.decoded = Some((token, upload)),
-                        Err(error) => {
-                            controls.fail_import(token);
-                            self.latest_import = None;
-                            self.load_status =
-                                format!("Load failed: {error}. Previous material retained.");
-                        }
+                        Err(error) => self.fail_load(controls, token, error),
                     }
                 }
                 IoResult::Loaded { .. } => {}
@@ -259,11 +273,46 @@ impl Integration {
                 Err(crossbeam_channel::TrySendError::Full(request)) => {
                     self.pending_load = Some(request)
                 }
+                Err(crossbeam_channel::TrySendError::Disconnected(IoRequest::Load {
+                    token,
+                    ..
+                })) => {
+                    self.fail_load(controls, token, "I/O worker closed".into());
+                }
                 Err(_) => self.error = Some("I/O worker closed".into()),
             }
         }
         while let Some(event) = self.gpu.try_event() {
             match event {
+                WorkerEvent::SourceReady { content_hash }
+                    if controls.ack_project_upload(content_hash) =>
+                {
+                    self.io.generation.store(
+                        controls.session().snapshot().map_or(0, |s| s.generation),
+                        Ordering::Release,
+                    );
+                }
+                WorkerEvent::SourceReady { content_hash }
+                    if self
+                        .pending_decal
+                        .as_ref()
+                        .is_some_and(|(_, source)| source.content_hash == content_hash) =>
+                {
+                    let (token, source) = self.pending_decal.take().unwrap();
+                    if self.latest_import == Some(token) {
+                        match controls.complete_decal_import(token, source) {
+                            Ok(()) => {
+                                self.latest_import = None;
+                                self.load_status.clear();
+                                self.io.generation.store(
+                                    controls.session().snapshot().unwrap().generation,
+                                    Ordering::Release,
+                                );
+                            }
+                            Err(error) => self.fail_load(controls, token, error),
+                        }
+                    }
+                }
                 WorkerEvent::SourceReady { content_hash } => {
                     self.uploading = false;
                     self.source_ready = self
@@ -274,6 +323,13 @@ impl Integration {
                         self.load_status.clear();
                     }
                 }
+                other if controls.project_upload_pending() => {
+                    controls.fail_project_upload(format!("{other:?}"));
+                }
+                other if self.pending_decal.is_some() => {
+                    let (token, _) = self.pending_decal.take().unwrap();
+                    self.fail_load(controls, token, format!("{other:?}"));
+                }
                 other => self.error = Some(format!("GPU: {other:?}")),
             }
         }
@@ -282,35 +338,61 @@ impl Integration {
             return;
         }
         if !self.uploading
+            && self.pending_decal.is_none()
+            && !controls.project_upload_pending()
             && let Some((token, upload)) = self.decoded.take()
         {
-            match self.gpu.install_source(upload.clone()) {
-                Ok(()) => match controls.complete_import(token, upload.descriptor.clone()) {
+            if self.loading_decal {
+                let descriptor = upload.descriptor.clone();
+                match self.gpu.install_typed_source(TypedSourceUpload {
+                    pixels: TypedSourcePixels::Rgba8 {
+                        pixels: upload.pixels.clone(),
+                        interpretation: descriptor.interpretation,
+                    },
+                    descriptor: descriptor.clone(),
+                }) {
                     Ok(()) => {
-                        if self.preview_height {
-                            controls.action(UiAction::Request(CommandRequest::SelectOutput {
-                                output: NodeId(3),
-                            }));
-                        }
-                        self.source = Some(upload);
-                        self.source_ready = false;
-                        self.uploading = true;
-                        self.latest_import = None;
-                        self.load_status =
-                            "Preparing source on GPU… previous result retained".into();
-                        self.io.generation.store(
-                            controls.session().snapshot().unwrap().generation,
-                            Ordering::Release,
-                        );
+                        self.pending_decal = Some((token, descriptor));
+                        self.load_status = "Uploading decal… previous result retained".into();
                     }
-                    Err(error) => self.error = Some(error),
-                },
-                Err(error) => self.error = Some(error.to_string()),
+                    Err(error) if error.0 == "source upload Busy" => {
+                        self.decoded = Some((token, upload));
+                    }
+                    Err(error) => self.fail_load(controls, token, error.to_string()),
+                }
+            } else {
+                match self.gpu.install_source(upload.clone()) {
+                    Ok(()) => match controls.complete_import(token, upload.descriptor.clone()) {
+                        Ok(()) => {
+                            if self.preview_height {
+                                controls.action(UiAction::Request(CommandRequest::SelectOutput {
+                                    output: NodeId(3),
+                                }));
+                            }
+                            self.source = Some(upload);
+                            self.source_ready = false;
+                            self.uploading = true;
+                            self.latest_import = None;
+                            self.load_status =
+                                "Preparing source on GPU… previous result retained".into();
+                            self.io.generation.store(
+                                controls.session().snapshot().unwrap().generation,
+                                Ordering::Release,
+                            );
+                        }
+                        Err(error) => self.error = Some(error),
+                    },
+                    Err(error) => self.error = Some(error.to_string()),
+                }
             }
+        }
+        if self.latest_import.is_none() && !self.uploading && self.pending_decal.is_none() {
+            controls.start_project_upload(&self.gpu);
         }
         if self.source_ready
             && self.seen_revision != controls.render_revision
             && let Some(snapshot) = controls.session().snapshot()
+            && !snapshot.graph.is_material()
         {
             let output = snapshot.graph.selected_output();
             match self
@@ -346,7 +428,10 @@ impl Integration {
             let Some(snapshot) = controls.session().snapshot() else {
                 continue;
             };
-            if !self.source_ready || snapshot.generation != generation {
+            if !self.source_ready
+                || snapshot.generation != generation
+                || snapshot.graph.is_material()
+            {
                 self.save_status = "Save cancelled: source is loading or document changed".into();
                 continue;
             }
@@ -407,6 +492,14 @@ impl Integration {
             }
         }
         self.receive_completed(controls);
+    }
+    fn fail_load(&mut self, controls: &mut Controls, token: ImportToken, error: String) {
+        if self.latest_import == Some(token) {
+            self.latest_import = None;
+            if controls.fail_import(token) {
+                self.load_status = format!("Load failed: {error}. Previous material retained.");
+            }
+        }
     }
     pub(crate) fn receive_completed(&mut self, controls: &Controls) {
         if self.material.is_some() || self.error.is_some() {

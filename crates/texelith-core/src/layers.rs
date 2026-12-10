@@ -2,6 +2,7 @@
 use crate::{
     Boundary, ChannelSource, CoreError, ExportPlan, Graph, InputEdge, MapKind, MaterialGraphDto,
     MaterialNode, MaterialNodeParams, MaterialOutputs, NodeId, OutputPort, OutputRef,
+    SourceDescriptor,
 };
 
 pub(crate) const CHANNELS: [OutputPort; 4] = [
@@ -28,6 +29,41 @@ fn image_edge(layer: &MaterialNode) -> Option<InputEdge> {
 
 pub(crate) fn decal_source(graph: &Graph, layer: &MaterialNode) -> Option<MaterialNode> {
     graph.material_node(image_edge(layer)?.source.node).cloned()
+}
+
+pub(crate) fn decal_image(
+    graph: &Graph,
+    layer: NodeId,
+) -> Result<(NodeId, &SourceDescriptor), CoreError> {
+    let image = graph
+        .material_node(layer)
+        .filter(|node| matches!(node.params, MaterialNodeParams::DecalLayer { .. }))
+        .and_then(image_edge)
+        .and_then(|edge| graph.material_node(edge.source.node))
+        .ok_or(CoreError::InvalidMaterial("target must be a decal layer"))?;
+    let MaterialNodeParams::ColorSource(descriptor) = &image.params else {
+        return Err(CoreError::InvalidMaterial(
+            "decal requires its own color source",
+        ));
+    };
+    Ok((image.id, descriptor))
+}
+
+pub(crate) fn replace_decal_source(
+    graph: &Graph,
+    image: NodeId,
+    descriptor: SourceDescriptor,
+) -> Result<Graph, CoreError> {
+    let mut dto = graph.material.clone().ok_or(CoreError::InvalidMaterial(
+        "decal layers require a material",
+    ))?;
+    let target = dto
+        .graph
+        .iter_mut()
+        .find(|node| node.id == image)
+        .ok_or(CoreError::MissingNode(image))?;
+    target.params = MaterialNodeParams::ColorSource(descriptor);
+    Graph::try_from(dto)
 }
 
 fn stack(dto: &MaterialGraphDto) -> Vec<NodeId> {

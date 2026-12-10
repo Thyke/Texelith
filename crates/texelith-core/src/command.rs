@@ -18,6 +18,8 @@ pub enum CommandId {
     AddPaintLayer,
     #[serde(rename = "layer.add_decal")]
     AddDecalLayer,
+    #[serde(rename = "layer.replace_decal_image")]
+    ReplaceDecalImage,
     #[serde(rename = "layer.remove")]
     RemoveLayer,
     #[serde(rename = "layer.move")]
@@ -109,6 +111,7 @@ impl CommandId {
         match self {
             Self::AddPaintLayer => "layer.add_paint",
             Self::AddDecalLayer => "layer.add_decal",
+            Self::ReplaceDecalImage => "layer.replace_decal_image",
             Self::RemoveLayer => "layer.remove",
             Self::MoveLayer => "layer.move",
             Self::SelectLayer => "layer.select",
@@ -217,6 +220,12 @@ pub enum CommandRequest {
     AddPaintLayer {},
     #[serde(rename = "layer.add_decal")]
     AddDecalLayer {
+        token: ImportToken,
+        source: OpaqueLocator,
+    },
+    #[serde(rename = "layer.replace_decal_image")]
+    ReplaceDecalImage {
+        node: NodeId,
         token: ImportToken,
         source: OpaqueLocator,
     },
@@ -351,6 +360,7 @@ impl CommandRequest {
             Self::SaveProjectAs { .. } => CommandId::SaveProjectAs,
             Self::AddPaintLayer { .. } => CommandId::AddPaintLayer,
             Self::AddDecalLayer { .. } => CommandId::AddDecalLayer,
+            Self::ReplaceDecalImage { .. } => CommandId::ReplaceDecalImage,
             Self::RemoveLayer { .. } => CommandId::RemoveLayer,
             Self::MoveLayer { .. } => CommandId::MoveLayer,
             Self::SelectLayer { .. } => CommandId::SelectLayer,
@@ -405,6 +415,7 @@ pub enum PayloadSchema {
     MaterialOptions,
     Toggle,
     Import,
+    LayerImport,
     ProjectOpen,
     ProjectSave,
     Parameter {
@@ -443,6 +454,7 @@ pub enum AvailabilityRequirement {
     ActiveGesture,
     PaintMask,
     Layer,
+    DecalLayer,
     PaintLayer,
     ActiveStroke,
     UndoHistory,
@@ -474,12 +486,19 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
     use CommandId as C;
     use PayloadSchema as P;
     use UndoPolicy as U;
-    static DESCRIPTORS: [CommandDescriptor; 44] = [
+    static DESCRIPTORS: [CommandDescriptor; 45] = [
         CommandDescriptor {
             id: C::AddDecalLayer,
             label: "layer.add_decal",
             payload: P::Import,
             availability: A::Document,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::ReplaceDecalImage,
+            label: "layer.replace_decal_image",
+            payload: P::LayerImport,
+            availability: A::DecalLayer,
             undo_policy: U::LayerDiff,
         },
         CommandDescriptor {

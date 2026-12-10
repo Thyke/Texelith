@@ -13,13 +13,14 @@ pub(super) enum Task {
         path: PathBuf,
         old: Option<PathBuf>,
         document: Box<ProjectFile>,
-        assets: BTreeMap<AssetId, PathBuf>,
+        source_paths: SourcePaths,
         revision: u64,
         view_revision: u64,
     },
 }
 pub(super) struct Saved {
     pub path: PathBuf,
+    pub assets: Vec<AssetRef>,
     pub revision: u64,
     pub view_revision: u64,
     pub warning: Option<String>,
@@ -43,7 +44,7 @@ impl Worker {
             let _reservation = crate::batch_jobs::memory::reserve();
             let result = match task {
                 Task::Open { token, path, overrides, accepted } => Reply::Opened(token, open(token,path,overrides,accepted).map(Box::new)),
-                Task::Save { path, old, document, assets, revision, view_revision } => Reply::Saved(save(path,old,*document,assets,revision,view_revision)),
+                Task::Save { path, old, document, source_paths, revision, view_revision } => Reply::Saved(save(path,old,*document,source_paths,revision,view_revision)),
             };
             select! { recv(stopped) -> _ => break, send(reply,result) -> r => if r.is_err() { break } }
         }).map_err(|e| e.to_string())?;
@@ -110,6 +111,7 @@ fn open(
     let convention = convention(&dto);
     let mut assets = BTreeMap::new();
     let mut uploads = VecDeque::new();
+    let mut replacements = HashMap::new();
     let mut issues = vec![];
     let mut changed = false;
     let mut retained = 0usize;
@@ -148,13 +150,17 @@ fn open(
             return Err(text("project-memory-limit"));
         }
         let old_hash = asset.decoded_hash;
+        let key = source_key(old_hash, asset.interpretation);
         let differs = old_hash != upload.descriptor.content_hash
             || dto
                 .graph
                 .graph
                 .iter_mut()
                 .filter_map(|n| source_mut(&mut n.params))
-                .any(|s| s.content_hash == old_hash && s.extent != upload.descriptor.extent);
+                .any(|s| {
+                    source_key(s.content_hash, s.interpretation) == key
+                        && s.extent != upload.descriptor.extent
+                });
         if differs && accepted.get(&asset.id) != Some(&upload.descriptor.content_hash) {
             issues.push(AssetIssue {
                 id: asset.id,
@@ -163,17 +169,9 @@ fn open(
                 decoded_hash: Some(upload.descriptor.content_hash),
             });
         } else {
-            for source in dto
-                .graph
-                .graph
-                .iter_mut()
-                .filter_map(|n| source_mut(&mut n.params))
-            {
-                if source.content_hash == old_hash && source.interpretation == asset.interpretation
-                {
-                    *source = upload.descriptor.clone();
-                }
-            }
+            replacements
+                .entry(key)
+                .or_insert_with(|| upload.descriptor.clone());
             changed |= differs || overrides.contains_key(&asset.id);
             asset.decoded_hash = upload.descriptor.content_hash;
             uploads.push_back(upload);
@@ -187,6 +185,18 @@ fn open(
         }
         for asset in &mut dto.assets {
             asset.relative_path = relative(path.parent().unwrap(), &assets[&asset.id])?;
+        }
+        for source in dto
+            .graph
+            .graph
+            .iter_mut()
+            .filter_map(|n| source_mut(&mut n.params))
+        {
+            if let Some(replacement) =
+                replacements.get(&source_key(source.content_hash, source.interpretation))
+            {
+                *source = replacement.clone();
+            }
         }
         validate_project(dto.clone()).map_err(err)?;
     } else {
@@ -222,7 +232,7 @@ fn save(
     path: PathBuf,
     old: Option<PathBuf>,
     mut document: ProjectFile,
-    assets: BTreeMap<AssetId, PathBuf>,
+    source_paths: SourcePaths,
     revision: u64,
     view_revision: u64,
 ) -> Result<Saved, String> {
@@ -236,34 +246,101 @@ fn save(
     {
         return Err(text("project-extension"));
     }
-    if document.assets.is_empty() {
-        let source = document
-            .graph
-            .graph
-            .iter_mut()
-            .find_map(|n| source_mut(&mut n.params))
-            .ok_or_else(|| text("project-no-relink"))?;
-        let target =
-            std::fs::canonicalize(assets.get(&1).ok_or_else(|| text("project-no-relink"))?)
-                .map_err(err)?;
+    let base = if let Some(old) = &old {
+        absolute(old)?
+    } else {
+        path.clone()
+    };
+    let sources: Vec<_> = document
+        .graph
+        .graph
+        .iter_mut()
+        .filter_map(|node| source_mut(&mut node.params))
+        .map(|source| (source.content_hash, source.interpretation))
+        .collect();
+    document
+        .assets
+        .retain(|asset| sources.contains(&(asset.decoded_hash, asset.interpretation)));
+    for (hash, interpretation) in sources {
+        if document
+            .assets
+            .iter()
+            .any(|asset| asset.decoded_hash == hash && asset.interpretation == interpretation)
+        {
+            continue;
+        }
+        let target = source_paths
+            .get(&source_key(hash, interpretation))
+            .ok_or_else(|| text("project-source-path-missing"))?;
+        let target = std::fs::canonicalize(target).map_err(err)?;
+        let id = (1..)
+            .find(|id| document.assets.iter().all(|asset| asset.id != *id))
+            .expect("finite asset list");
         document.assets.push(AssetRef {
-            id: 1,
-            relative_path: relative(path.parent().unwrap(), &target)?,
-            decoded_hash: source.content_hash,
-            interpretation: source.interpretation,
+            id,
+            relative_path: relative(base.parent().unwrap(), &target)?,
+            decoded_hash: hash,
+            interpretation,
         });
-    } else if let Some(old) = old {
-        document = io::rebase_project(&document, &old, &path).map_err(err)?;
     }
-    validate_project(document.clone()).map_err(err)?;
+    if base != path {
+        document = io::rebase_project(&document, &base, &path).map_err(err)?;
+    }
+    let document = validate_project(document).map_err(err)?.into_document();
     let warning = match io::save_project(&path, &document).map_err(err)? {
         io::SaveOutcome::Committed => None,
         io::SaveOutcome::CommittedWithCleanup { error, .. } => Some(error.to_string()),
     };
     Ok(Saved {
         path,
+        assets: document.assets,
         revision,
         view_revision,
         warning,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn save_uses_existing_asset_references_without_host_paths() {
+        let source = SourceDescriptor {
+            content_hash: [8; 32],
+            extent: Extent::new(16, 16).unwrap(),
+            interpretation: InputInterpretation::SrgbPhoto,
+        };
+        let graph = material_from_source(source.clone()).unwrap();
+        let export = BuiltinExportPresets
+            .find("unreal-v1", 1)
+            .unwrap()
+            .bind(&graph, &[])
+            .unwrap();
+        let asset = AssetRef {
+            id: 3,
+            relative_path: "images/input.png".into(),
+            decoded_hash: source.content_hash,
+            interpretation: source.interpretation,
+        };
+        let document = ProjectFile {
+            format: "texelith.project".into(),
+            schema_version: 1,
+            graph: graph.into(),
+            assets: vec![asset.clone()],
+            export,
+            view: ViewState::default().into(),
+        };
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/evidence/T-220");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join(format!(
+            "existing-assets-{}.texelith.json",
+            std::process::id()
+        ));
+        let saved = save(path, None, document, SourcePaths::new(), 1, 1).unwrap();
+        let reopened = io::read_project(&fs::read(&saved.path).unwrap()).unwrap();
+        assert_eq!(reopened.document().assets, [asset]);
+        fs::remove_file(saved.path).unwrap();
+    }
 }

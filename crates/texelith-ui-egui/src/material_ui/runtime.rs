@@ -25,6 +25,7 @@ struct PendingUpload {
     token: ImportToken,
     source: SourceDescriptor,
     convention: NormalConvention,
+    decal: bool,
 }
 enum Work {
     Load {
@@ -145,7 +146,9 @@ pub(crate) struct MaterialIntegration {
     source_hash: Option<[u8; 32]>,
     pending_upload: Option<PendingUpload>,
     latest_import: Option<ImportToken>,
+    loading_decal: bool,
     pending_load: Option<Work>,
+    decoded: Option<(ImportToken, TypedSourceUpload)>,
     convention: NormalConvention,
     heatmap: bool,
     seen_heatmap: bool,
@@ -198,7 +201,9 @@ impl MaterialIntegration {
             source_hash: None,
             pending_upload: None,
             latest_import: None,
+            loading_decal: false,
             pending_load: None,
+            decoded: None,
             convention: NormalConvention::OpenGl,
             heatmap: false,
             seen_heatmap: false,
@@ -234,23 +239,29 @@ impl MaterialIntegration {
             self.active = None;
         }
         for effect in c.take_effects() {
+            let decal = matches!(effect, Effect::LoadDecalImage { .. });
             match effect {
-                Effect::LoadDecalImage { token, source } => {
-                    c.take_path(source);
-                    c.fail_import(token);
-                }
-                Effect::LoadImage { token, source } => {
+                Effect::LoadImage { token, source } | Effect::LoadDecalImage { token, source } => {
+                    self.latest_import = Some(token);
+                    self.loading_decal = decal;
+                    self.pending_load = None;
+                    self.decoded = None;
                     if let Some(path) = c.take_path(source) {
-                        self.latest_import = Some(token);
                         self.pending_load = Some(Work::Load {
                             token,
                             path,
-                            kind: c.import_kind,
+                            kind: if decal {
+                                ImportKind::Photo
+                            } else {
+                                c.import_kind
+                            },
                             convention: c.normal_convention,
                         });
                         self.convention = c.normal_convention;
                         self.error = None;
                         self.status = "Loading... previous material retained".into();
+                    } else {
+                        self.fail_import(c, token, "Missing image path".into());
                     }
                 }
                 Effect::SavePng {
@@ -272,7 +283,11 @@ impl MaterialIntegration {
                     self.heatmap = enabled;
                     c.heatmap = enabled;
                 }
-                Effect::OpenProject { .. } => {}
+                Effect::OpenProject { .. } => {
+                    self.latest_import = None;
+                    self.pending_load = None;
+                    self.decoded = None;
+                }
                 Effect::CancelExport { .. }
                 | Effect::SaveExportPreset { .. }
                 | Effect::SaveProject { .. } => {}
@@ -284,9 +299,13 @@ impl MaterialIntegration {
         }
         while let Ok(event) = self.worker.recv.try_recv() {
             match event {
-                Event::Loaded { token, result } => {
-                    self.loaded(c, token, result);
+                Event::Loaded { token, result } if self.latest_import == Some(token) => {
+                    match result {
+                        Ok(upload) => self.decoded = Some((token, upload)),
+                        Err(error) => self.fail_import(c, token, error),
+                    }
                 }
+                Event::Loaded { .. } => {}
                 Event::Presented {
                     id,
                     generation,
@@ -357,8 +376,6 @@ impl MaterialIntegration {
                 WorkerEvent::SourceReady { content_hash } if c.ack_project_upload(content_hash) => {
                     self.source_hash = Some(content_hash);
                     self.ready = true;
-                    self.latest_import = None;
-                    self.pending_upload = None;
                     self.active = None;
                     self.seen = 0;
                     self.error = None;
@@ -371,13 +388,20 @@ impl MaterialIntegration {
                 {
                     let pending = self.pending_upload.take().unwrap();
                     if self.latest_import == Some(pending.token) {
-                        match c.complete_typed_import(
-                            pending.token,
-                            pending.source,
-                            pending.convention,
-                        ) {
+                        let result = if pending.decal {
+                            c.complete_decal_import(pending.token, pending.source)
+                        } else {
+                            c.complete_typed_import(
+                                pending.token,
+                                pending.source,
+                                pending.convention,
+                            )
+                        };
+                        match result {
                             Ok(()) => {
-                                self.source_hash = Some(content_hash);
+                                if !pending.decal {
+                                    self.source_hash = Some(content_hash);
+                                }
                                 self.ready = true;
                                 self.latest_import = None;
                                 self.active = None;
@@ -461,6 +485,7 @@ impl MaterialIntegration {
         if !self.presenting
             && self.active.is_none()
             && self.pending_upload.is_none()
+            && !c.project_upload_pending()
             && let Some(load) = self.pending_load.take()
         {
             match self.worker.send.try_send(load) {
@@ -472,6 +497,15 @@ impl MaterialIntegration {
                     }
                 }
             }
+        }
+        if self.latest_import.is_none() && self.pending_upload.is_none() {
+            c.start_project_upload(&self.gpu);
+        }
+        if self.pending_upload.is_none()
+            && !c.project_upload_pending()
+            && let Some((token, upload)) = self.decoded.take()
+        {
+            self.loaded(c, token, Ok(upload));
         }
         if !self.ready
             || c.project_busy()
@@ -566,8 +600,12 @@ impl MaterialIntegration {
                         token,
                         source: upload.descriptor,
                         convention: self.convention,
+                        decal: self.loading_decal,
                     });
                     self.status = "Uploading... previous material retained".into();
+                }
+                Err(e) if e.0 == "source upload Busy" => {
+                    self.decoded = Some((token, upload));
                 }
                 Err(e) => self.fail_import(c, token, e.to_string()),
             },
@@ -577,9 +615,10 @@ impl MaterialIntegration {
     fn fail_import(&mut self, c: &mut Controls, token: ImportToken, error: String) {
         // A newer queued import supersedes this result without consuming its token.
         if self.latest_import == Some(token) {
-            c.fail_import(token);
             self.latest_import = None;
-            self.status = format!("Import failed: {error}. Previous material retained.");
+            if c.fail_import(token) {
+                self.status = format!("Import failed: {error}. Previous material retained.");
+            }
         }
     }
     pub fn show(&mut self, ui: &mut egui::Ui, c: &mut Controls) {
@@ -680,6 +719,9 @@ impl MaterialIntegration {
             && !c.project_busy()
             && !c.batch_status.busy
             && !c.export_busy()
+    }
+    pub(crate) fn import_upload_pending(&self) -> bool {
+        self.pending_upload.is_some()
     }
     pub fn full_visible(&self) -> bool {
         self.texture.is_some()
