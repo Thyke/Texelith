@@ -407,6 +407,7 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams) {
     match params {
         MaterialNodeParams::SmartMask {
             source,
+            detail,
             invert,
             low,
             high,
@@ -423,7 +424,7 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams) {
                 MaskSource::Noise => 4,
             });
             bytes.push(u8::from(*invert));
-            floats(bytes, &[*low, *high, *breakup]);
+            floats(bytes, &[*low, *high, *breakup, *detail]);
             u32_bytes(bytes, *noise_scale);
             u32_bytes(bytes, *seed);
         }

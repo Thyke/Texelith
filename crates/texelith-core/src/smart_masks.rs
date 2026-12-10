@@ -2,7 +2,7 @@
 //! reads the owner's incoming height, even when named height moves up the stack.
 use crate::{
     CoreError, Graph, InputEdge, InputPort, MaskSource, MaterialGraphDto, MaterialNode,
-    MaterialNodeParams as P, NodeId, OutputPort, OutputRef, material,
+    MaterialNodeParams as P, NodeId, OutputPort, OutputRef, ParameterId, material,
 };
 
 pub(crate) fn supports_mask(layer: &MaterialNode) -> bool {
@@ -27,6 +27,90 @@ fn height(layer: &MaterialNode) -> Option<OutputRef> {
 
 fn invalid() -> CoreError {
     CoreError::InvalidMaterial("invalid private smart mask branch")
+}
+
+pub(crate) const fn default_detail() -> f32 {
+    0.25
+}
+
+fn default_levels(source: MaskSource) -> [f32; 2] {
+    match source {
+        MaskSource::AmbientOcclusion => [0.72, 0.97],
+        _ => [0.2, 0.6],
+    }
+}
+
+pub(crate) fn owns_detail_parameter(
+    dto: &MaterialGraphDto,
+    node: NodeId,
+    parameter: ParameterId,
+) -> bool {
+    matches!(
+        parameter,
+        ParameterId::ScaleWeights
+            | ParameterId::EdgeScale
+            | ParameterId::CavityScale
+            | ParameterId::RadiusSourcePx
+    ) && dto
+        .graph
+        .iter()
+        .filter(|mask| matches!(mask.params, P::SmartMask { .. }))
+        .any(|mask| branch(dto, mask.id).expect("validated mask branch")[1..].contains(&node))
+}
+
+/// Restore the derived settings of a validated graph, including legacy masks.
+pub(crate) fn sync_detail(dto: &mut MaterialGraphDto) {
+    let masks: Vec<_> = dto
+        .graph
+        .iter()
+        .filter(|node| matches!(node.params, P::SmartMask { .. }))
+        .map(|node| node.id)
+        .collect();
+    for mask in masks {
+        apply_detail(dto, mask);
+    }
+}
+
+/// Derive the private settings on every Detail edit and history replay.
+pub(crate) fn apply_detail(dto: &mut MaterialGraphDto, mask: NodeId) {
+    let P::SmartMask { detail, .. } = dto.node(mask).expect("validated smart mask").params else {
+        unreachable!("detail belongs to a smart mask")
+    };
+    let ids = branch(dto, mask).expect("validated mask branch");
+    for node in dto
+        .graph
+        .iter_mut()
+        .filter(|node| ids[1..].contains(&node.id))
+    {
+        match &mut node.params {
+            P::NormalFromHeight { scale_weights, .. } => {
+                // Blend adjacent Gaussian pyramid levels while scrubbing the control.
+                let level = 5.0 * (1.0 - detail);
+                let lower = level.floor() as usize;
+                scale_weights.clear();
+                scale_weights.resize(level.ceil() as usize + 1, 0.0);
+                scale_weights[lower] = 1.0 - level.fract();
+                if level.fract() != 0.0 {
+                    scale_weights[lower + 1] = level.fract();
+                }
+            }
+            P::Curvature {
+                edge_scale,
+                cavity_scale,
+                ..
+            } => {
+                // UV-space derivatives can be much larger than the mask's unit range.
+                *edge_scale = 0.04 * 8.0_f32.powf(detail);
+                *cavity_scale = 0.033 * 10.0_f32.powf(detail);
+            }
+            P::HorizonAo {
+                radius_source_px, ..
+            } => {
+                *radius_source_px = 128.0 * 0.0625_f32.powf(detail);
+            }
+            _ => unreachable!("validated private derivation"),
+        }
+    }
 }
 
 /// In consumer-to-source order, stopping before the shared stack input.
@@ -162,23 +246,28 @@ impl Diff {
             Ok::<_, CoreError>(NodeId(last_id))
         };
         let mask = match (edit, before.first()) {
-            (Edit::Add, None) => MaterialNode {
-                id: allocate()?,
-                inputs: vec![],
-                params: P::SmartMask {
-                    source: if stack_height.is_some() {
-                        MaskSource::Cavities
-                    } else {
-                        MaskSource::Noise
+            (Edit::Add, None) => {
+                let source = if stack_height.is_some() {
+                    MaskSource::Cavities
+                } else {
+                    MaskSource::Noise
+                };
+                let [low, high] = default_levels(source);
+                MaterialNode {
+                    id: allocate()?,
+                    inputs: vec![],
+                    params: P::SmartMask {
+                        source,
+                        detail: default_detail(),
+                        invert: false,
+                        low,
+                        high,
+                        breakup: 0.0,
+                        noise_scale: 8,
+                        seed: 1,
                     },
-                    invert: false,
-                    low: 0.2,
-                    high: 0.6,
-                    breakup: 0.0,
-                    noise_scale: 8,
-                    seed: 1,
-                },
-            },
+                }
+            }
             (Edit::Remove, Some(_)) => {
                 return Ok(Some(Self {
                     layer,
@@ -188,11 +277,20 @@ impl Diff {
             }
             (Edit::Source(source), Some(old)) => {
                 let mut mask = old.clone();
-                let P::SmartMask { source: prior, .. } = &mut mask.params else {
+                let P::SmartMask {
+                    source: prior,
+                    low,
+                    high,
+                    ..
+                } = &mut mask.params
+                else {
                     return Err(invalid());
                 };
                 if *prior == source {
                     return Ok(None);
+                }
+                if [*low, *high] == default_levels(*prior) {
+                    [*low, *high] = default_levels(source);
                 }
                 *prior = source;
                 mask.inputs.clear();

@@ -1,10 +1,15 @@
-//! Pointwise levels and breakup for a layer's procedural mask.
+//! Source filtering, levels and breakup for a layer's procedural mask.
 use crate::{NodeUniform, executor::common_layout};
 use texelith_core::{Extent, MaskSource, MaterialNodeParams};
 
-pub(crate) fn uniform(extent: Extent, params: &MaterialNodeParams) -> NodeUniform {
+pub(crate) fn uniform(
+    extent: Extent,
+    source_extent: Extent,
+    params: &MaterialNodeParams,
+) -> NodeUniform {
     let MaterialNodeParams::SmartMask {
         source,
+        detail,
         invert,
         low,
         high,
@@ -15,8 +20,8 @@ pub(crate) fn uniform(extent: Extent, params: &MaterialNodeParams) -> NodeUnifor
     else {
         unreachable!("registered smart mask")
     };
-    let mut uniform = NodeUniform::new(extent, extent);
-    uniform.parameters = [low, high, breakup, 0.0];
+    let mut uniform = NodeUniform::new(extent, source_extent);
+    uniform.parameters = [low, high, breakup, (1.0 - detail) * 5.0];
     uniform.flags = [
         match source {
             MaskSource::Edges | MaskSource::Cavities | MaskSource::Height => 0,

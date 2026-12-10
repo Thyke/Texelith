@@ -207,6 +207,7 @@ impl NodeParams {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParameterId {
+    MaskDetail,
     MaskLow,
     MaskHigh,
     MaskBreakup,
@@ -412,6 +413,11 @@ impl Graph {
         value: crate::ParameterValue,
     ) -> Result<(), CoreError> {
         if let Some(material) = &mut self.material {
+            if crate::smart_masks::owns_detail_parameter(material, node, parameter) {
+                return Err(CoreError::InvalidMaterial(
+                    "private mask derivation is controlled by mask detail",
+                ));
+            }
             let target = material
                 .graph
                 .iter_mut()
@@ -426,6 +432,9 @@ impl Graph {
                 }
             } else {
                 target.params = replacement;
+            }
+            if parameter == ParameterId::MaskDetail {
+                crate::smart_masks::apply_detail(material, node);
             }
             return Ok(());
         }

@@ -100,6 +100,7 @@ fn both_layer_kinds_own_the_entire_mask_in_history() {
             masked.material_node(id).unwrap().params,
             MaterialNodeParams::SmartMask {
                 source: MaskSource::Cavities,
+                detail: 0.25,
                 invert: false,
                 low: 0.2,
                 high: 0.6,
@@ -180,6 +181,20 @@ fn source_changes_replace_only_the_derivation_in_one_undo_step() {
         assert!(
             matches!(after.material_node(id).unwrap().params, MaterialNodeParams::SmartMask { seed: 51, source: s, .. } if s == source)
         );
+        let levels = if source == MaskSource::AmbientOcclusion {
+            [0.72, 0.97]
+        } else {
+            [0.2, 0.6]
+        };
+        let params = &after.material_node(id).unwrap().params;
+        assert_eq!(
+            params.parameter(ParameterId::MaskLow),
+            Ok(ParameterValue::Float(levels[0]))
+        );
+        assert_eq!(
+            params.parameter(ParameterId::MaskHigh),
+            Ok(ParameterValue::Float(levels[1]))
+        );
         assert_eq!(
             branch_height(&after, id),
             (source != MaskSource::Noise).then(|| input(&after, node, InputPort::Height))
@@ -187,6 +202,25 @@ fn source_changes_replace_only_the_derivation_in_one_undo_step() {
         assert_eq!(edit(&mut s, CommandRequest::Undo), before);
         assert_eq!(edit(&mut s, CommandRequest::Redo), after);
     }
+    edit(
+        &mut s,
+        set(id, ParameterId::MaskLow, ParameterValue::Float(0.3), None),
+    );
+    let changed = edit(
+        &mut s,
+        CommandRequest::SetMaskSource {
+            node,
+            source: MaskSource::AmbientOcclusion,
+        },
+    );
+    assert_eq!(
+        changed
+            .material_node(id)
+            .unwrap()
+            .params
+            .parameter(ParameterId::MaskLow),
+        Ok(ParameterValue::Float(0.3))
+    );
 }
 
 #[test]
@@ -199,6 +233,9 @@ fn parameter_limits_and_grouped_thresholds_survive_replay_across_the_old_interva
     let id = mask(&initial, node);
     let history = s.history().undo_entries;
     for (p, v) in [
+        (MaskDetail, Float(-0.01)),
+        (MaskDetail, Float(1.01)),
+        (MaskDetail, Float(f32::NAN)),
         (MaskLow, Float(-0.01)),
         (MaskLow, Float(0.6)),
         (MaskHigh, Float(0.2)),
@@ -338,6 +375,106 @@ fn key(g: &Graph, output: OutputRef) -> CacheKey {
         CacheRevisions::CURRENT,
     )
     .unwrap()
+}
+
+#[test]
+fn legacy_masks_default_detail_and_restore_the_private_settings() {
+    let mut s = session();
+    let node = add_layer(&mut s, true);
+    let initial = edit(&mut s, CommandRequest::AddMask { node });
+    let mask = mask(&initial, node);
+    let curve = input(&initial, mask, InputPort::Mask).node;
+    let normal = input(&initial, curve, InputPort::Normal).node;
+    let mut dto = MaterialGraphDto::from(initial.clone());
+    for node in &mut dto.graph {
+        match &mut node.params {
+            MaterialNodeParams::NormalFromHeight { scale_weights, .. } if node.id == normal => {
+                *scale_weights = vec![0.0, 0.0, 1.0];
+            }
+            MaterialNodeParams::Curvature {
+                edge_scale,
+                cavity_scale,
+                ..
+            } if node.id == curve => {
+                *edge_scale = 1.0;
+                *cavity_scale = 1.0;
+            }
+            _ => {}
+        }
+    }
+    let mut json = serde_json::to_value(dto).unwrap();
+    let params = json["graph"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find_map(|node| node["params"].get_mut("SmartMask"))
+        .unwrap();
+    assert_eq!(
+        params.as_object_mut().unwrap().remove("detail").unwrap(),
+        0.25
+    );
+    let decoded: MaterialGraphDto = serde_json::from_value(json).unwrap();
+    assert_eq!(Graph::try_from(decoded).unwrap(), initial);
+}
+
+#[test]
+fn detail_gesture_updates_private_derivations_and_cache_keys_in_one_undo_step() {
+    use ParameterId::MaskDetail;
+    use ParameterValue::Float;
+    let mut s = session();
+    let node = add_layer(&mut s, true);
+    edit(&mut s, CommandRequest::AddMask { node });
+    for source in [
+        MaskSource::Cavities,
+        MaskSource::Edges,
+        MaskSource::AmbientOcclusion,
+        MaskSource::Height,
+    ] {
+        let before = edit(&mut s, CommandRequest::SetMaskSource { node, source });
+        let output = input(&before, node, InputPort::Mask);
+        let parent = before.material_node(output.node).unwrap().inputs[0].source;
+        let derived_scale = match source {
+            MaskSource::Cavities => Some(ParameterId::CavityScale),
+            MaskSource::Edges => Some(ParameterId::EdgeScale),
+            MaskSource::AmbientOcclusion => Some(ParameterId::RadiusSourcePx),
+            _ => None,
+        };
+        if let Some(parameter) = derived_scale {
+            assert!(
+                s.dispatch(set(parent.node, parameter, Float(2.0), None))
+                    .is_err()
+            );
+        }
+        let history = s.history().undo_entries;
+        let gesture = GestureId(6);
+        edit(
+            &mut s,
+            CommandRequest::BeginGesture {
+                gesture,
+                address: ParameterAddress {
+                    node: output.node,
+                    parameter: MaskDetail,
+                },
+            },
+        );
+        for value in [0.0, 0.75, 1.0] {
+            edit(
+                &mut s,
+                set(output.node, MaskDetail, Float(value), Some(gesture)),
+            );
+        }
+        let after = edit(&mut s, CommandRequest::CommitGesture { gesture });
+        assert_eq!(s.history().undo_entries, history + 1);
+        assert_ne!(key(&before, output), key(&after, output));
+        assert_eq!(
+            key(&before, parent) == key(&after, parent),
+            source == MaskSource::Height
+        );
+        assert_eq!(material_options(&before), material_options(&after));
+        assert_eq!(edit(&mut s, CommandRequest::Undo), before);
+        assert_eq!(edit(&mut s, CommandRequest::Redo), after);
+        assert_eq!(edit(&mut s, CommandRequest::Undo), before);
+    }
 }
 
 #[test]

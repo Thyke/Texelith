@@ -180,6 +180,7 @@ map-metal = Metal
 mask-section = Mask
 mask-add = + Smart mask
 mask-source = Source
+mask-detail = Detail
 mask-edges = Edges
 mask-cavities = Cavities
 mask-ambient-occlusion = Ambient occlusion

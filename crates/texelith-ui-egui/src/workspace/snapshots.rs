@@ -352,23 +352,26 @@ impl Driver {
                         .expect("snapshot material layer");
                     if mask_properties {
                         c.action(UiAction::Request(CommandRequest::AddMask { node: layer }));
-                        c.action(UiAction::Request(CommandRequest::SetMaskSource {
-                            node: layer,
-                            source: MaskSource::Cavities,
-                        }));
+                        if let Some(source) = config.snapshot_mask_source {
+                            c.action(UiAction::Request(CommandRequest::SetMaskSource {
+                                node: layer,
+                                source,
+                            }));
+                        }
                     }
                     let snapshot = c.session().snapshot().expect("snapshot document");
                     let output = super::layers::layer_mask(&snapshot.graph, layer)
                         .expect("snapshot layer mask");
-                    if mask_properties {
+                    if mask_properties && let Some(breakup) = config.snapshot_mask_breakup {
                         c.action(UiAction::Change {
                             address: ParameterAddress {
                                 node: output.node,
                                 parameter: ParameterId::MaskBreakup,
                             },
-                            value: ParameterValue::Float(0.3),
+                            value: ParameterValue::Float(breakup),
                         });
-                    } else {
+                    }
+                    if mask_view {
                         c.select_mask_view(output);
                     }
                 } else if paint {

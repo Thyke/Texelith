@@ -16,7 +16,7 @@ use fixture::{Fixture, wait};
 use gpu::{Gpu, with_gpu};
 use texelith_core::{
     ParameterId::{
-        DecalHeight, DecalWidth, HeightBlend, Invert, MaskBreakup, MaskHigh, MaskLow,
+        DecalHeight, DecalWidth, HeightBlend, Invert, MaskBreakup, MaskDetail, MaskHigh, MaskLow,
         MaskNoiseScale, MaskSeed,
     },
     ParameterValue::{Bool, Float, UInt},
@@ -225,13 +225,14 @@ fn noise_is_periodic_and_resolution_independent() {
 fn cavity_mask_limits_material_to_the_groove() {
     with_gpu(|gpu| {
         let f = height_field(gpu, 128, 64, |x| {
-            let distance = ((x - 0.5).abs() * 6.0).min(1.0);
+            let distance = ((x - 0.5).abs() * 12.0).min(1.0);
             0.1 + 0.8 * distance * distance
         });
         let (mut session, node) = layer(&f, true, 255);
         set(&mut session, node, HeightBlend, Bool(false));
         let unmasked = session.snapshot().unwrap().graph;
         let mask = attach_mask(&mut session, node, MaskSource::Cavities);
+        set(&mut session, mask.node, MaskDetail, Float(1.0));
         let masked = session.snapshot().unwrap().graph;
         let mut request = f.request(&masked, &[MapKind::Albedo], 1, Quality::Full);
         request.outputs.insert(MapKind::Mask, mask);
@@ -259,6 +260,34 @@ fn cavity_mask_limits_material_to_the_groove() {
                 .iter()
                 .all(|p| *p == GREEN)
         );
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn cavity_detail_separates_a_wide_groove_from_fine_height_noise() {
+    with_gpu(|gpu| {
+        let width = 1024;
+        let f = height_field(gpu, width, 64, |x| {
+            let distance = ((x - 0.5).abs() * 19.0).min(1.0);
+            let noise = (x * 217.0 * std::f32::consts::TAU).sin() * 0.018;
+            0.1 + 0.88 * distance * distance + noise
+        });
+        let (mut session, node) = layer(&f, true, 255);
+        let mask = attach_mask(&mut session, node, MaskSource::Cavities);
+
+        let row_center = (32 * width + width / 2) as usize;
+        let mean = |samples: &[f64]| samples.iter().sum::<f64>() / samples.len() as f64;
+        let coarse = read_mask(gpu, &f, &session, mask, 1);
+        let coarse_flat = mean(&coarse[row_center - 400..row_center - 200]);
+        let groove = mean(&coarse[row_center - 8..row_center + 8]);
+        assert!(coarse_flat < 0.2, "coarse flat mean: {coarse_flat}");
+        assert!(groove > 0.6, "coarse groove mean: {groove}");
+
+        set(&mut session, mask.node, MaskDetail, Float(1.0));
+        let fine = read_mask(gpu, &f, &session, mask, 2);
+        let fine_flat = mean(&fine[row_center - 400..row_center - 200]);
+        assert!(fine_flat > coarse_flat + 0.2, "fine flat mean: {fine_flat}");
         f.worker.join().unwrap();
     });
 }

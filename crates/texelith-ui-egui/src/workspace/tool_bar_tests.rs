@@ -295,6 +295,34 @@ fn mask_value(studio: &Studio, mask: OutputRef, id: ParameterId) -> ParameterVal
 }
 
 #[test]
+fn smart_mask_detail_drag_uses_one_undo_step() {
+    let mut studio = Studio::new([1920., 1080.], 1.);
+    let layer = select_test_material(&mut studio);
+    let mask = add_smart_mask(&mut studio, layer);
+    let parameter = ParameterId::MaskDetail;
+    let history = studio.controls.session.history().undo_entries;
+    let before = mask_value(&studio, mask, parameter);
+    let slider = studio.controls.inspector_parameter_rects(ParameterAddress {
+        node: mask.node,
+        parameter,
+    })[0];
+
+    let from = slider.center();
+    let to = egui::pos2(slider.right() - 2., from.y);
+    studio.press(from, true);
+    for amount in [0.25, 0.5, 0.75, 1.] {
+        studio.frame(vec![Event::PointerMoved(from.lerp(to, amount))]);
+        assert_eq!(studio.controls.session.history().undo_entries, history);
+    }
+    studio.press(to, false);
+
+    assert_ne!(mask_value(&studio, mask, parameter), before);
+    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(mask_value(&studio, mask, parameter), before);
+}
+
+#[test]
 fn smart_mask_source_range_and_seed_each_use_one_undo_step() {
     let mut studio = Studio::new([1920., 1080.], 1.);
     let layer = select_test_material(&mut studio);
@@ -494,6 +522,7 @@ fn smart_mask_properties_fit_both_locales_at_compact_and_full_sizes() {
             let controls = studio.layout().mask_controls.unwrap();
             for rect in controls.into_iter().chain(
                 [
+                    ParameterId::MaskDetail,
                     ParameterId::MaskLow,
                     ParameterId::MaskHigh,
                     ParameterId::MaskBreakup,

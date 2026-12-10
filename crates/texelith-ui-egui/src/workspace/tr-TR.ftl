@@ -180,6 +180,7 @@ map-metal = Metal
 mask-section = Maske
 mask-add = + Akıllı maske
 mask-source = Kaynak
+mask-detail = Ayrıntı
 mask-edges = Kenarlar
 mask-cavities = Oyuklar
 mask-ambient-occlusion = Ortam gölgelemesi

@@ -113,6 +113,7 @@ pub(crate) fn layer_mask(graph: &Graph, layer: NodeId) -> Option<OutputRef> {
 
 pub(super) struct SmartMask {
     pub(super) source: MaskSource,
+    detail: f32,
     invert: bool,
     low: f32,
     high: f32,
@@ -124,6 +125,7 @@ pub(super) struct SmartMask {
 pub(super) fn smart_mask(graph: &Graph, output: OutputRef) -> Option<SmartMask> {
     let MaterialNodeParams::SmartMask {
         source,
+        detail,
         invert,
         low,
         high,
@@ -136,6 +138,7 @@ pub(super) fn smart_mask(graph: &Graph, output: OutputRef) -> Option<SmartMask> 
     };
     Some(SmartMask {
         source,
+        detail,
         invert,
         low,
         high,
@@ -690,6 +693,7 @@ impl Controls {
         };
         let Some(SmartMask {
             source,
+            detail,
             invert,
             low,
             high,
@@ -742,6 +746,25 @@ impl Controls {
                     .response
             })
             .inner;
+        let address = |parameter| ParameterAddress {
+            node: output.node,
+            parameter,
+        };
+        ui.add_enabled_ui(
+            matches!(
+                source,
+                MaskSource::Edges | MaskSource::Cavities | MaskSource::AmbientOcclusion
+            ),
+            |ui| {
+                self.layer_slider(
+                    ui,
+                    address(ParameterId::MaskDetail),
+                    "mask-detail",
+                    detail,
+                    0.0..=1.0,
+                );
+            },
+        );
         let invert_response = ui
             .horizontal(|ui| {
                 let text = label("mask-invert");
@@ -752,10 +775,6 @@ impl Controls {
                 .inner
             })
             .inner;
-        let address = |parameter| ParameterAddress {
-            node: output.node,
-            parameter,
-        };
         if invert_response.clicked() {
             self.action(UiAction::Change {
                 address: address(ParameterId::Invert),

@@ -69,7 +69,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         pass.set_bind_group(0, &common, &[]);
         pass.dispatch_workgroups(extent.width.div_ceil(8), extent.height.div_ceil(8), 1);
     }
-    let uniform = kernel::uniform(extent, &context.node.params);
+    let uniform = kernel::uniform(extent, context.source_extent, &context.node.params);
     paint_layer::current(runtime, context.work)?;
     runtime
         .queue

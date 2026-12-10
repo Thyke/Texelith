@@ -180,6 +180,8 @@ pub struct SeamlessPlan {
 pub enum MaterialNodeParams {
     SmartMask {
         source: MaskSource,
+        #[serde(default = "crate::smart_masks::default_detail")]
+        detail: f32,
         invert: bool,
         low: f32,
         high: f32,
@@ -432,12 +434,14 @@ impl MaterialNodeParams {
             }
             Self::NormalizeHeight {} => Ok(()),
             Self::SmartMask {
+                detail,
                 low,
                 high,
                 breakup,
                 noise_scale,
                 ..
             } => {
+                range(*detail, 0.0, 1.0)?;
                 range(*low, 0.0, 1.0)?;
                 range(*high, 0.0, 1.0)?;
                 if low >= high || !(1..=64).contains(noise_scale) {
@@ -1044,6 +1048,7 @@ impl TryFrom<MaterialGraphDto> for Graph {
                 *rotation = normalized_rotation(*rotation);
             }
         }
+        crate::smart_masks::sync_detail(&mut dto);
         dto.graph.sort_unstable_by_key(|node| node.id);
         Ok(Self::from_material(dto))
     }
