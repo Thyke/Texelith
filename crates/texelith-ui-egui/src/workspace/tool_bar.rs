@@ -84,6 +84,7 @@ impl Controls {
             ui.spacing_mut().item_spacing.x = theme::XS;
             ui.horizontal_wrapped(|ui| {
                 ui.strong(text("tool-transform"));
+                theme::separator(ui);
                 let w = f64::from(decal.extent.width);
                 let h = f64::from(decal.extent.height);
                 for (key, parameter, value, scale) in [

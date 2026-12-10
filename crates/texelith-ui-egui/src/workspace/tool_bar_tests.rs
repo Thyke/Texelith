@@ -103,9 +103,24 @@ fn decal_toolbar_fits_both_locales_at_compact_and_full_width() {
                     value: ParameterValue::Bool(true),
                 });
             }
-            studio.settle();
+            let output = studio.settle();
             let layout = studio.layout();
             let bar = layout.tool_options.unwrap();
+            let label = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    Shape::Text(shape)
+                        if shape.galley.text()
+                            == crate::workspace::labels::text("tool-transform") =>
+                    {
+                        let rect = shape.galley.rect.translate(shape.pos.to_vec2());
+                        bar.contains_rect(rect).then_some(rect)
+                    }
+                    _ => None,
+                })
+                .expect("transform label");
+            assert!(label.right() < layout.decal_options[0].left());
             assert!(bar.bottom() <= layout.center.unwrap().top());
             assert_eq!(layout.decal_fields.len(), 8);
             assert_eq!(layout.decal_options.len(), 10);

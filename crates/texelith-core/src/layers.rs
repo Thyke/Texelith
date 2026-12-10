@@ -203,7 +203,7 @@ pub(crate) fn attach(dto: &mut MaterialGraphDto, layers: Vec<MaterialNode>) {
     replace_height(dto, base_height, top_height);
 }
 
-fn layer_defaults(graph: &Graph) -> Result<(NodeId, u32, crate::Extent), CoreError> {
+fn layer_defaults(graph: &Graph, decal: bool) -> Result<(NodeId, u32, crate::Extent), CoreError> {
     let dto = graph.material.as_ref().ok_or(CoreError::InvalidMaterial(
         "paint layers require a material",
     ))?;
@@ -222,9 +222,9 @@ fn layer_defaults(graph: &Graph) -> Result<(NodeId, u32, crate::Extent), CoreErr
     let ordinal = dto
         .graph
         .iter()
-        .filter_map(|n| match n.params {
-            MaterialNodeParams::PaintLayer { ordinal, .. }
-            | MaterialNodeParams::DecalLayer { ordinal, .. } => Some(ordinal),
+        .filter_map(|n| match (&n.params, decal) {
+            (MaterialNodeParams::PaintLayer { ordinal, .. }, false)
+            | (MaterialNodeParams::DecalLayer { ordinal, .. }, true) => Some(*ordinal),
             _ => None,
         })
         .max()
@@ -238,7 +238,7 @@ pub(crate) fn new_decal(
     graph: &Graph,
     descriptor: crate::SourceDescriptor,
 ) -> Result<(MaterialNode, MaterialNode), CoreError> {
-    let (id, ordinal, extent) = layer_defaults(graph)?;
+    let (id, ordinal, extent) = layer_defaults(graph, true)?;
     let image_id = NodeId(
         id.0.checked_add(1)
             .ok_or(CoreError::InvalidMaterial("material node IDs exhausted"))?,
@@ -280,7 +280,7 @@ pub(crate) fn new_decal(
 }
 
 pub(crate) fn new_layer(graph: &Graph) -> Result<MaterialNode, CoreError> {
-    let (id, ordinal, extent) = layer_defaults(graph)?;
+    let (id, ordinal, extent) = layer_defaults(graph, false)?;
     Ok(MaterialNode {
         id,
         inputs: Vec::new(),

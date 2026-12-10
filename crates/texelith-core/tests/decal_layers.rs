@@ -56,6 +56,23 @@ fn plan(g: &Graph) -> ExportPlan {
 }
 
 #[test]
+fn paint_and_decal_ordinals_are_independent() {
+    let mut s = session();
+    s.dispatch(CommandRequest::AddPaintLayer {}).unwrap();
+    let decal = add(&mut s);
+    assert!(matches!(
+        graph(&s).material_node(decal).unwrap().params,
+        MaterialNodeParams::DecalLayer { ordinal: 1, .. }
+    ));
+    s.dispatch(CommandRequest::AddPaintLayer {}).unwrap();
+    let paint = s.view_state().selected_layer.unwrap();
+    assert!(matches!(
+        graph(&s).material_node(paint).unwrap().params,
+        MaterialNodeParams::PaintLayer { ordinal: 2, .. }
+    ));
+}
+
+#[test]
 fn import_defaults_stack_edits_and_history_keep_exact_node_identities() {
     let mut s = session();
     s.dispatch(CommandRequest::SetExportSettings {
@@ -94,7 +111,7 @@ fn import_defaults_stack_edits_and_history_keep_exact_node_identities() {
     };
     assert_eq!(
         (ordinal, opacity, visible, blend),
-        (3, 1.0, true, LayerBlend::Normal)
+        (1, 1.0, true, LayerBlend::Normal)
     );
     assert_eq!(extent, source(1, 60, 30).extent);
     assert_eq!(
