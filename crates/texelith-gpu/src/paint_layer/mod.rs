@@ -108,8 +108,16 @@ impl Kernels {
                 "accumulate",
                 &accumulation,
             ),
-            color: pipeline(formats[1], "composite", &[binding(1, texture)]),
-            scalar: pipeline(formats[0], "composite", &[binding(1, texture)]),
+            color: pipeline(
+                formats[1],
+                "composite",
+                &[binding(1, texture), binding(4, texture)],
+            ),
+            scalar: pipeline(
+                formats[0],
+                "composite",
+                &[binding(1, texture), binding(4, texture)],
+            ),
             resample: formats.map(|format| pipeline(format, "resample", &[])),
             blur: formats.map(|format| {
                 pipeline(

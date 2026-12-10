@@ -182,6 +182,26 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             PayloadSchema::LayerMove,
         ),
         (
+            CommandRequest::GroupLayers {
+                nodes: vec![NodeId(2)],
+            },
+            "layer.group",
+            PayloadSchema::LayerList,
+        ),
+        (
+            CommandRequest::UngroupLayer { node: NodeId(2) },
+            "layer.ungroup",
+            PayloadSchema::Layer,
+        ),
+        (
+            CommandRequest::SetClip {
+                node: NodeId(2),
+                clip: true,
+            },
+            "layer.set_clip",
+            PayloadSchema::LayerClip,
+        ),
+        (
             CommandRequest::SelectLayer { node: None },
             "layer.select",
             PayloadSchema::LayerSelection,

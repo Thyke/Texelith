@@ -42,14 +42,14 @@ fn edge(port: InputPort, node: crate::NodeId, output: OutputPort) -> InputEdge {
 ///
 /// [`LayerId`]: crate::LayerId
 pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphDto, CoreError> {
+    doc.validate_stack()?;
     let count = base.graph.len() + doc.node_count();
     if count == 0 || base.graph.len() > MAX_MATERIAL_NODES {
         return Err(node_limit());
     }
     let mut allocated = std::collections::BTreeSet::new();
     for id in base.graph.iter().map(|n| n.id).chain(
-        doc.layers
-            .iter()
+        doc.walk()
             .flat_map(|l| std::iter::once(l.id.node()).chain(l.owned_ids())),
     ) {
         if !allocated.insert(id) {
@@ -93,31 +93,80 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
     let base_detail = [0, 1].map(|i| {
         finals[i].and_then(|idx| crate::layers::detail_head(&base.graph[idx], DETAIL_CHANNELS[i]))
     });
-    let mut detail = base_detail;
-    for layer in &doc.layers {
-        let mut inputs = Vec::with_capacity(10);
-        for port in CHANNELS {
-            if let Some(output) = dto.outputs.get_mut(&port.map_kind()) {
-                inputs.push(InputEdge {
-                    port: port.input_port().expect("layer channel"),
-                    source: *output,
-                });
-                *output = OutputRef {
-                    node: layer.id.node(),
-                    port,
-                };
+    let mut detail = DetailStack {
+        heads: base_detail,
+        hidden: [false; 2],
+    };
+    compile_level(&doc.layers, &mut dto, &mut detail, finals, &mut temporary)?;
+    let top_height = dto.outputs.get(&MapKind::Height).copied();
+    if let (Some(before), Some(after)) = (base_height, top_height)
+        && before != after
+    {
+        for node in &mut dto.graph[..base.graph.len()] {
+            for edge in &mut node.inputs {
+                if edge.source == before {
+                    edge.source = after;
+                }
             }
         }
-        for (port, head) in DETAIL_CHANNELS.into_iter().zip(&mut detail) {
-            if let Some(output) = head {
+    }
+    // The final Normal and AO combine with the detail channels at the top.
+    for (i, ((port, idx), after)) in DETAIL_CHANNELS
+        .into_iter()
+        .zip(finals)
+        .zip(detail.heads)
+        .enumerate()
+    {
+        if detail.hidden[i] {
+            continue;
+        }
+        if let (Some(idx), Some(source)) = (idx, after) {
+            let inputs = &mut dto.graph[idx].inputs;
+            let port = port.stack_input().unwrap();
+            if let Some(edge) = inputs.iter_mut().find(|e| e.port == port) {
+                edge.source = source;
+            } else {
+                inputs.push(InputEdge { port, source });
+            }
+        }
+    }
+    dto.graph.sort_unstable_by_key(|node| node.id);
+    Ok(dto)
+}
+
+#[derive(Clone, Copy)]
+struct DetailStack {
+    heads: [Option<OutputRef>; 2],
+    /// A hidden group introduced this optional channel over a neutral base.
+    /// Its port can still be inspected, but final maps retain their original
+    /// single-input graph and key until a visible layer writes detail.
+    hidden: [bool; 2],
+}
+
+fn compile_level(
+    layers: &[Layer],
+    dto: &mut MaterialGraphDto,
+    detail: &mut DetailStack,
+    finals: [Option<usize>; 2],
+    temporary: &mut impl FnMut() -> crate::NodeId,
+) -> Result<(), CoreError> {
+    let mut base = None;
+    for layer in layers {
+        let mut inputs = Vec::with_capacity(10);
+        for port in CHANNELS {
+            if let Some(&source) = dto.outputs.get(&port.map_kind()) {
+                inputs.push(InputEdge {
+                    port: port.input_port().expect("layer channel"),
+                    source,
+                });
+            }
+        }
+        for (port, head) in DETAIL_CHANNELS.into_iter().zip(detail.heads.iter()) {
+            if let Some(source) = *head {
                 inputs.push(InputEdge {
                     port: port.stack_input().expect("detail channel"),
-                    source: *output,
+                    source,
                 });
-                *output = OutputRef {
-                    node: layer.id.node(),
-                    port,
-                };
             }
         }
         let incoming_height = inputs
@@ -125,6 +174,37 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
             .find(|edge| edge.port == InputPort::Height)
             .map(|edge| edge.source);
         match &layer.kind {
+            LayerKind::Group { children } => {
+                // The group reads the saved entering edges and the final child heads.
+                let entering = *detail;
+                compile_level(children, dto, detail, finals, temporary)?;
+                for port in CHANNELS {
+                    if let Some(&source) = dto.outputs.get(&port.map_kind()) {
+                        inputs.push(InputEdge {
+                            port: InputPort::LayerChannel(port),
+                            source,
+                        });
+                    }
+                }
+                for (i, port) in DETAIL_CHANNELS.into_iter().enumerate() {
+                    if let Some(source) = detail.heads[i] {
+                        if !layer.visible || layer.opacity == 0.0 {
+                            detail.hidden[i] = entering.hidden[i] || entering.heads[i].is_none();
+                        }
+                        inputs.push(InputEdge {
+                            port: InputPort::LayerChannel(port),
+                            source,
+                        });
+                    }
+                }
+                for (i, child) in children.iter().enumerate() {
+                    inputs.push(edge(
+                        InputPort::ChildCoverage(i as u32),
+                        child.id.node(),
+                        OutputPort::BlendMask,
+                    ));
+                }
+            }
             LayerKind::Paint { .. } => {}
             LayerKind::Decal { image, .. } => {
                 dto.graph.push(MaterialNode {
@@ -174,7 +254,10 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
                                 if finals[i].is_none() {
                                     continue;
                                 }
-                                detail[i] = Some(OutputRef {
+                                if layer.visible && layer.opacity > 0.0 {
+                                    detail.hidden[i] = false;
+                                }
+                                detail.heads[i] = Some(OutputRef {
                                     node: layer.id.node(),
                                     port,
                                 });
@@ -185,8 +268,33 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
                 }
             }
         }
+        for port in CHANNELS {
+            if let Some(head) = dto.outputs.get_mut(&port.map_kind()) {
+                *head = OutputRef {
+                    node: layer.id.node(),
+                    port,
+                };
+            }
+        }
+        for (port, head) in DETAIL_CHANNELS.into_iter().zip(detail.heads.iter_mut()) {
+            if head.is_some() {
+                *head = Some(OutputRef {
+                    node: layer.id.node(),
+                    port,
+                });
+            }
+        }
+        if layer.clip_to_below {
+            inputs.push(edge(
+                InputPort::Clip,
+                base.ok_or(CoreError::InvalidMaterial("missing clipping base"))?,
+                OutputPort::BlendMask,
+            ));
+        } else {
+            base = Some(layer.id.node());
+        }
         if let Some(mask) = &layer.mask {
-            let id = compile_mask(&mut dto.graph, layer, mask, incoming_height, &mut temporary)?;
+            let id = compile_mask(&mut dto.graph, layer, mask, incoming_height, temporary)?;
             inputs.push(edge(InputPort::Mask, id, OutputPort::Mask));
         }
         dto.graph.push(MaterialNode {
@@ -198,32 +306,7 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
             return Err(node_limit());
         }
     }
-    let top_height = dto.outputs.get(&MapKind::Height).copied();
-    if let (Some(before), Some(after)) = (base_height, top_height)
-        && before != after
-    {
-        for node in &mut dto.graph[..base.graph.len()] {
-            for edge in &mut node.inputs {
-                if edge.source == before {
-                    edge.source = after;
-                }
-            }
-        }
-    }
-    // The final Normal and AO combine with the detail channels at the top.
-    for ((port, idx), after) in DETAIL_CHANNELS.into_iter().zip(finals).zip(detail) {
-        if let (Some(idx), Some(source)) = (idx, after) {
-            let inputs = &mut dto.graph[idx].inputs;
-            let port = port.stack_input().unwrap();
-            if let Some(edge) = inputs.iter_mut().find(|e| e.port == port) {
-                edge.source = source;
-            } else {
-                inputs.push(InputEdge { port, source });
-            }
-        }
-    }
-    dto.graph.sort_unstable_by_key(|node| node.id);
-    Ok(dto)
+    Ok(())
 }
 
 fn private(node: &PrivateNode, inputs: Vec<InputEdge>) -> MaterialNode {
@@ -294,7 +377,7 @@ fn compile_mask(
 ) -> Result<crate::NodeId, CoreError> {
     if !layer.supports_mask() {
         return Err(CoreError::InvalidMaterial(
-            "smart masks require a material or decal layer",
+            "smart masks require a material layer, decal or group",
         ));
     }
     stack.validate()?;

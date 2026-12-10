@@ -24,6 +24,11 @@ struct StrokeDiff<T> {
 enum HistoryDiff {
     /// A layer inserted, removed, moved, or changed in place (its mask).
     Layer(Box<LayerDiff>),
+    Arrangement {
+        start: usize,
+        before: Box<Arrangement>,
+        after: Box<Arrangement>,
+    },
     MaterialOptions {
         before: (bool, bool),
         after: (bool, bool),
@@ -48,6 +53,14 @@ enum HistoryDiff {
     },
 }
 
+#[derive(Clone, Debug)]
+struct Arrangement {
+    layers: Vec<crate::Layer>,
+    output: crate::OutputRef,
+    selected: Option<NodeId>,
+    export: Option<ExportPlan>,
+}
+
 impl From<ParameterDiff> for HistoryDiff {
     fn from(diff: ParameterDiff) -> Self {
         Self::Parameter(diff)
@@ -60,6 +73,21 @@ impl HistoryDiff {
             + match self {
                 Self::MaterialOptions { .. } => 0,
                 Self::Layer(diff) => diff.byte_count(),
+                Self::Arrangement { before, after, .. } => {
+                    2 * size_of::<Arrangement>()
+                        + before
+                            .layers
+                            .iter()
+                            .chain(&after.layers)
+                            .map(crate::Layer::owned_bytes)
+                            .sum::<usize>()
+                        + before
+                            .export
+                            .iter()
+                            .chain(&after.export)
+                            .map(ExportPlan::owned_bytes)
+                            .sum::<usize>()
+                }
                 Self::Parameter(diff) => diff.byte_count() - size_of::<ParameterDiff>(),
                 Self::Parameters(diffs) => diffs.iter().map(ParameterDiff::byte_count).sum(),
                 Self::LayerImage { .. } => 0,
@@ -492,9 +520,9 @@ impl Session {
             CommandId::BeginGesture => self.document.is_some() && self.gesture.is_none() && self.stroke.is_none(),
             // Adding an item to a layer without a mask creates the mask.
             CommandId::EditMaskItem => self.stroke.is_none() && self.gesture.as_ref().is_none_or(|g| matches!(g.item, Some((Some(_), _)))) &&
-                self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l| l.supports_mask())),
+                self.material.as_ref().is_some_and(|m| m.layers.walk().any(|l| l.supports_mask())),
             CommandId::AddMask | CommandId::RemoveMask | CommandId::SetMaskSource => self.gesture.is_none() && self.stroke.is_none()
-                && self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l|
+                && self.material.as_ref().is_some_and(|m| m.layers.walk().any(|l|
                     l.supports_mask() && (l.mask.is_none() == (id == CommandId::AddMask)))),
             CommandId::CommitGesture | CommandId::CancelGesture => self.gesture.is_some(),
             CommandId::AddPaintLayer | CommandId::AddDecalLayer => self.gesture.is_none() && self.stroke.is_none()
@@ -506,19 +534,21 @@ impl Session {
                 && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter()
                     .any(|n| matches!(n.params, MaterialNodeParams::MaterialLayer { surface: crate::SurfaceBinding::Generated, .. }))),
             CommandId::ReplaceMaterialMap | CommandId::UpdateMaterialSet => self.gesture.is_none() && self.stroke.is_none()
-                && self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l| matches!(l.kind, LayerKind::Material { source: crate::SurfaceSource::Imported(_), .. }))),
+                && self.material.as_ref().is_some_and(|m| m.layers.walk().any(|l| matches!(l.kind, LayerKind::Material { source: crate::SurfaceSource::Imported(_), .. }))),
             CommandId::ReplaceDecalImage => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter()
                     .any(|node| matches!(node.params, MaterialNodeParams::DecalLayer { .. }))),
             CommandId::SelectLayer => self.document.as_ref().is_some_and(|d| d.graph.is_material()),
-            CommandId::RemoveLayer | CommandId::MoveLayer => self.gesture.is_none() && self.stroke.is_none()
+            CommandId::UngroupLayer => self.gesture.is_none() && self.stroke.is_none()
+                && self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l| matches!(l.kind, LayerKind::Group { .. }))),
+            CommandId::RemoveLayer | CommandId::MoveLayer | CommandId::GroupLayers | CommandId::SetClip => self.gesture.is_none() && self.stroke.is_none()
                 && self.material.as_ref().is_some_and(|m| !m.layers.is_empty()),
             CommandId::BeginPaintStroke =>
                 self.gesture.is_none() && self.stroke.is_none() && self.document.as_ref()
                     .is_some_and(|d| d.graph.material_nodes().iter().any(|n| matches!(n.params, MaterialNodeParams::PaintLayer { .. }))),
             CommandId::BeginStroke => self.gesture.is_none() && self.stroke.is_none() && self.document.as_ref().is_some_and(|snapshot| snapshot.graph.material_nodes().iter().any(|node| matches!(&node.params, MaterialNodeParams::PaintMask { stroke_digest, strokes, .. } if !strokes.is_empty() || *stroke_digest == [0; 32]))),
             CommandId::BeginMaskStroke => self.gesture.is_none() && self.stroke.is_none()
-                && self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l| l.mask.as_ref()
+                && self.material.as_ref().is_some_and(|m| m.layers.walk().any(|l| l.mask.as_ref()
                     .is_some_and(|s| s.items.iter().any(|i| s.paint_node(i.id).is_some())))),
             CommandId::AppendStroke | CommandId::CommitStroke | CommandId::CancelStroke => self.stroke.is_some(),
             CommandId::Undo => changed || !self.undo.is_empty(),
@@ -631,8 +661,13 @@ impl Session {
                 let grouped =
                     groups_parameters(self.require_document()?.graph.material_node(address.node));
                 let item = self.authored_mask_owner(address.node).map(|index| {
-                    let layer =
-                        self.material.as_ref().expect("mask owner").layers.layers[index].clone();
+                    let layer = self
+                        .material
+                        .as_ref()
+                        .expect("mask owner")
+                        .layers
+                        .at(index)
+                        .clone();
                     (
                         None,
                         Box::new(LayerDiff {
@@ -785,7 +820,7 @@ impl Session {
                     let diff = HistoryDiff::Layer(Box::new(LayerDiff {
                         from: Some(index),
                         to: Some(index),
-                        layer: material.layers.layers[index].clone(),
+                        layer: material.layers.at(index).clone(),
                         changed: Some(Box::new(changed)),
                     }));
                     self.change_diff(&diff, true)?;
@@ -813,6 +848,20 @@ impl Session {
                 })?;
                 self.view.selected_layer = Some(id);
                 true
+            }
+            CommandRequest::GroupLayers { .. }
+            | CommandRequest::UngroupLayer { .. }
+            | CommandRequest::SetClip { .. }
+            | CommandRequest::MoveLayerTo(_) => self.restructure(&request)?,
+            CommandRequest::RemoveLayer { .. } | CommandRequest::MoveLayer { .. }
+                if self.material.as_ref().is_some_and(|m| {
+                    m.layers
+                        .layers
+                        .iter()
+                        .any(|l| matches!(l.kind, LayerKind::Group { .. }))
+                }) =>
+            {
+                self.restructure(&request)?
             }
             CommandRequest::RemoveLayer { node } | CommandRequest::MoveLayer { node, .. } => {
                 self.require_document()?;
@@ -1279,19 +1328,7 @@ impl Session {
             .as_ref()
             .ok_or(CoreError::InvalidMaterial("layers require a material"))?;
         let layer = crate::document::new_surface(doc, &self.require_document()?.graph, source)?;
-        let index = self
-            .view
-            .selected_layer
-            .and_then(|id| doc.layers.position(LayerId(id.0)))
-            .map_or(doc.layers.layers.len(), |i| i + 1);
-        let id = layer.id.node();
-        self.edit_layer(LayerDiff {
-            from: None,
-            to: Some(index),
-            layer,
-            changed: None,
-        })?;
-        self.view.selected_layer = Some(id);
+        self.insert_above_selection(layer)?;
         Ok(())
     }
 
@@ -1304,7 +1341,7 @@ impl Session {
             .layers
             .position(LayerId(node.0))
             .ok_or(CoreError::MissingNode(node))?;
-        match &doc.layers.layers[index].kind {
+        match &doc.layers.at(index).kind {
             LayerKind::Material {
                 source: crate::SurfaceSource::Imported(maps),
                 ..
@@ -1344,7 +1381,7 @@ impl Session {
             self.require_surface_edit(CommandId::UpdateMaterialSet)?;
             let (index, _) = self.imported_maps(node)?;
             let doc = self.material.as_ref().unwrap();
-            let layer = doc.layers.layers[index].clone();
+            let layer = doc.layers.at(index).clone();
             let next = crate::document::replace_imported_surface(doc, index, &maps)?;
             let changed = next != layer;
             if changed {
@@ -1384,7 +1421,7 @@ impl Session {
             .1;
         let changed = target.source != source;
         if changed {
-            let layer = self.material.as_ref().unwrap().layers.layers[index].clone();
+            let layer = self.material.as_ref().unwrap().layers.at(index).clone();
             let mut next = layer.clone();
             next.images_mut()
                 .find(|i| i.node == target.node)
@@ -1496,24 +1533,11 @@ impl Session {
                 .material
                 .as_ref()
                 .ok_or(CoreError::InvalidMaterial("layers require a material"))?;
-            let stack = &material.layers;
-            let index = self
-                .view
-                .selected_layer
-                .and_then(|id| stack.position(LayerId(id.0)))
-                .map_or(stack.layers.len(), |i| i + 1);
             let layer = match kind {
                 PhotoKind::Decal => crate::document::new_decal(material, graph, descriptor)?,
                 PhotoKind::Material => crate::document::new_material(material, graph, descriptor)?,
             };
-            let id = layer.id.node();
-            self.edit_layer(LayerDiff {
-                from: None,
-                to: Some(index),
-                layer,
-                changed: None,
-            })?;
-            self.view.selected_layer = Some(id);
+            self.insert_above_selection(layer)?;
             true
         };
         self.pending_import = None;
@@ -1737,8 +1761,31 @@ impl Session {
                 .expect("updated node")
                 .params
                 .clone();
-            crate::document::write(material, node, params.clone())?;
-            graph.set_material_params(node, params)?;
+            let writes_detail = |params: &MaterialNodeParams| match params {
+                MaterialNodeParams::GroupLayer {
+                    visible, opacity, ..
+                }
+                | MaterialNodeParams::MaterialLayer {
+                    visible, opacity, ..
+                } => *visible && *opacity > 0.0,
+                _ => false,
+            };
+            if writes_detail(&old) != writes_detail(&params)
+                && material
+                    .layers
+                    .layers
+                    .iter()
+                    .any(|l| matches!(l.kind, LayerKind::Group { .. }))
+            {
+                // Crossing zero may add or remove a final normal/AO detail edge.
+                let mut candidate = material.clone();
+                crate::document::write(&mut candidate, node, params)?;
+                *graph = Graph::try_from(candidate.compile()?)?;
+                *material = candidate;
+            } else {
+                crate::document::write(material, node, params.clone())?;
+                graph.set_material_params(node, params)?;
+            }
             previous.push((node, old));
         }
         Ok(previous)
@@ -1753,6 +1800,15 @@ impl Session {
             graph
                 .set_material_params(node, params)
                 .expect("restored node");
+        }
+        if material
+            .layers
+            .layers
+            .iter()
+            .any(|l| matches!(l.kind, LayerKind::Group { .. }))
+        {
+            *graph = Graph::try_from(material.compile().expect("restored document"))
+                .expect("restored graph");
         }
     }
 
@@ -1825,6 +1881,103 @@ impl Session {
         Ok((changed, is_map, is_export))
     }
 
+    fn insert_above_selection(&mut self, layer: crate::Layer) -> Result<(), CommandError> {
+        let layers = &self
+            .material
+            .as_ref()
+            .ok_or(CommandError::NoDocument)?
+            .layers;
+        let (parent, index) = self
+            .view
+            .selected_layer
+            .and_then(|id| layers.location(id).ok())
+            .map_or((None, layers.layers.len()), |(parent, i)| (parent, i + 1));
+        let id = layer.id.node();
+        if parent.is_some() {
+            let mut next = layers.clone();
+            next.level_mut(parent)?.insert(index, layer);
+            self.record_arrangement(next, Some(id))?;
+        } else {
+            self.edit_layer(LayerDiff {
+                from: None,
+                to: Some(index),
+                layer,
+                changed: None,
+            })?;
+            self.view.selected_layer = Some(id);
+        }
+        Ok(())
+    }
+
+    fn restructure(&mut self, request: &CommandRequest) -> Result<bool, CommandError> {
+        let graph = &self.require_document()?.graph;
+        let material = self.material.as_ref().ok_or(CommandError::NoDocument)?;
+        let layers = crate::document::restructure(material, graph, request)?;
+        let selected = self
+            .view
+            .selected_layer
+            .filter(|id| layers.layer(LayerId(id.0)).is_some());
+        self.record_arrangement(layers, selected)
+    }
+
+    fn record_arrangement(
+        &mut self,
+        layers: crate::LayerDoc,
+        selected: Option<NodeId>,
+    ) -> Result<bool, CommandError> {
+        if self.gesture.is_some() || self.stroke.is_some() {
+            return Err(CommandError::GestureAlreadyActive);
+        }
+        let doc = self.material.as_ref().ok_or(CommandError::NoDocument)?;
+        if doc.layers == layers {
+            return Ok(false);
+        }
+        let graph = self
+            .require_document()?
+            .graph
+            .material
+            .as_ref()
+            .expect("material graph");
+        let compiled = crate::compile(&doc.base, &layers)?;
+        let output = crate::document::reselect(graph, &doc.base, &doc.layers.ids(), &compiled);
+        let mut export = self.export_settings.clone();
+        if let Some(plan) = &mut export {
+            crate::document::rebind_export(plan, &graph.outputs, &compiled)?;
+        }
+        // Only store the changed span. A clip toggle on a layer need not
+        // retain the paint strokes or private images of unrelated siblings.
+        let old = &doc.layers.layers;
+        let new = layers.layers;
+        let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+        let suffix = old[start..]
+            .iter()
+            .rev()
+            .zip(new[start..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let before = Arrangement {
+            layers: old[start..old.len() - suffix].to_vec(),
+            output: graph.selected_output,
+            selected: self.view.selected_layer,
+            export: self.export_settings.clone(),
+        };
+        let end = new.len() - suffix;
+        let after = Arrangement {
+            layers: new.into_iter().skip(start).take(end - start).collect(),
+            output,
+            selected,
+            export,
+        };
+        let diff = HistoryDiff::Arrangement {
+            start,
+            before: Box::new(before),
+            after: Box::new(after),
+        };
+        self.change_diff(&diff, true)?;
+        self.commit_diff(diff);
+        Ok(true)
+    }
+
     fn edit_layer(&mut self, diff: LayerDiff) -> Result<bool, CommandError> {
         if self.stroke.is_some() || self.gesture.is_some() {
             return Err(CommandError::GestureAlreadyActive);
@@ -1852,7 +2005,7 @@ impl Session {
             .layers
             .position(LayerId(node.0))
             .ok_or(CoreError::MissingNode(node))?;
-        let layer = &material.layers.layers[index];
+        let layer = material.layers.at(index);
         let mut diff = LayerDiff {
             from: Some(index),
             to: Some(index),
@@ -1907,7 +2060,7 @@ impl Session {
     fn authored_mask_owner(&self, node: NodeId) -> Option<usize> {
         let material = self.material.as_ref()?;
         let graph = &self.document.as_ref()?.graph;
-        material.layers.layers.iter().position(|layer| {
+        material.layers.walk().position(|layer| {
             layer.mask.as_ref().is_some_and(|s| {
                 (node == s.output.id
                     || s.items
@@ -1954,7 +2107,7 @@ impl Session {
         if self.parameter(address)? == value {
             return Ok(false);
         }
-        let layer = &self.material.as_ref().expect("mask owner").layers.layers[index];
+        let layer = self.material.as_ref().expect("mask owner").layers.at(index);
         let changed =
             crate::document::edit_stack_parameter(layer, address.node, address.parameter, value)?;
         self.apply_mask_diff(LayerDiff {
@@ -2054,8 +2207,8 @@ impl Session {
 
     /// The layer index and parameters of a mask Paint component's stroke node.
     fn mask_paint(&self, node: NodeId) -> Option<(usize, &MaterialNodeParams)> {
-        let layers = &self.material.as_ref()?.layers.layers;
-        layers.iter().enumerate().find_map(|(index, layer)| {
+        let layers = &self.material.as_ref()?.layers;
+        layers.walk().enumerate().find_map(|(index, layer)| {
             let stack = layer.mask.as_ref()?;
             stack
                 .items
@@ -2231,6 +2384,39 @@ impl Session {
 
     fn change_diff(&mut self, diff: &HistoryDiff, redo: bool) -> Result<bool, CommandError> {
         match diff {
+            HistoryDiff::Arrangement {
+                start,
+                before,
+                after,
+            } => {
+                let (old, next) = if redo {
+                    (before, after)
+                } else {
+                    (after, before)
+                };
+                let mut doc = self
+                    .material
+                    .as_ref()
+                    .ok_or(CommandError::NoDocument)?
+                    .clone();
+                let range = *start..start + old.layers.len();
+                if doc.layers.layers.get(range.clone()) != Some(&old.layers) {
+                    return Err(CoreError::InvalidMaterial("incorrect layer arrangement").into());
+                }
+                doc.layers.layers.splice(range, next.layers.iter().cloned());
+                doc.base.selected_output = next.output;
+                let graph = Graph::try_from(doc.compile()?)?;
+                let generation = self.next_generation()?;
+                if matches!(self.pending_import, Some((_, ImportPurpose::Layer { replace: Some(target), .. } | ImportPurpose::Map { node: target, .. } | ImportPurpose::Update { node: target, .. })) if doc.layers.layer(LayerId(target.0)).is_none())
+                {
+                    self.pending_import = None;
+                }
+                self.document = Some(EvaluationSnapshot { generation, graph });
+                self.material = Some(doc);
+                self.export_settings = next.export.clone();
+                self.view.selected_layer = next.selected;
+                Ok(true)
+            }
             HistoryDiff::Layer(diff) => {
                 self.change_layers(diff, redo)?;
                 Ok(true)
@@ -2453,8 +2639,7 @@ impl Session {
         } else {
             let masks = material
                 .layers
-                .layers
-                .iter()
+                .walk()
                 .flat_map(|l| &l.mask)
                 .flat_map(|s| &s.items)
                 .flat_map(|i| &i.derived);
@@ -2480,7 +2665,9 @@ impl Session {
             // The same graph a recompile gives: the paint node compiles
             // verbatim (when its item is evaluated) and the mask's output stage
             // records the whole stack.
-            let stack = material.layers.layers[index]
+            let stack = material
+                .layers
+                .at(index)
                 .mask
                 .as_ref()
                 .expect("mask paint owner");

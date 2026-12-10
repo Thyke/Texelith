@@ -280,13 +280,13 @@ impl super::LayerDoc {
     /// Remove the provenance the compiled graph cannot carry, by layer, so a
     /// stored document can be compared with its decompilation.
     pub(crate) fn take_provenance(&mut self) -> Vec<(super::LayerId, Box<SurfaceProvenance>)> {
-        self.layers
-            .iter_mut()
-            .filter_map(|layer| {
-                let id = layer.id;
-                Some((id, layer.provenance_mut()?.take()?))
-            })
-            .collect()
+        let mut saved = Vec::new();
+        self.visit_mut(|layer| {
+            if let Some(provenance) = layer.provenance_mut().and_then(Option::take) {
+                saved.push((layer.id, provenance));
+            }
+        });
+        saved
     }
 
     /// Put provenance taken by [`Self::take_provenance`] back on the imported
@@ -296,12 +296,7 @@ impl super::LayerDoc {
         saved: Vec<(super::LayerId, Box<SurfaceProvenance>)>,
     ) {
         for (id, provenance) in saved {
-            if let Some(slot) = self
-                .layers
-                .iter_mut()
-                .find(|layer| layer.id == id)
-                .and_then(Layer::provenance_mut)
-            {
+            if let Some(slot) = self.layer_mut(id).and_then(Layer::provenance_mut) {
                 *slot = Some(provenance);
             }
         }

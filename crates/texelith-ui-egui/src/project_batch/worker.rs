@@ -119,7 +119,7 @@ fn open(
         })
         .collect();
     let mut dto = validated.into_document();
-    let surface_set = dto.layers.layers.iter().any(|layer| {
+    let surface_set = dto.layers.walk().any(|layer| {
         matches!(
             layer.kind,
             LayerKind::Material {
@@ -279,7 +279,7 @@ fn restore_provenance(
     provenance: &[(LayerId, SurfaceProvenance)],
     folder: &std::path::Path,
 ) {
-    for layer in &mut document.layers.layers {
+    document.layers.visit_mut(|layer| {
         let saved = provenance.iter().find(|(id, _)| *id == layer.id);
         if let LayerKind::Material {
             source: SurfaceSource::Imported(maps),
@@ -293,7 +293,7 @@ fn restore_provenance(
             saved.relative_path = relative(folder, &source).ok();
             maps.provenance = Some(Box::new(saved));
         }
-    }
+    });
 }
 #[allow(clippy::too_many_arguments)]
 fn save(
@@ -482,6 +482,8 @@ mod tests {
                 .unwrap();
             s.complete_material_set_import(token, maps).unwrap();
         }
+        let nodes = layer_stack(&s.snapshot().unwrap().graph);
+        s.dispatch(CommandRequest::GroupLayers { nodes }).unwrap();
         let graph = s.snapshot().unwrap().graph;
         let doc = ProjectFile {
             format: "texelith.project".into(),
@@ -500,8 +502,7 @@ mod tests {
             .layer_document()
             .unwrap()
             .layers
-            .layers
-            .iter()
+            .walk()
             .filter_map(|layer| Some((layer.id, layer.provenance()?.clone())))
             .collect();
         assert_eq!(provenance.len(), 1);
@@ -519,8 +520,7 @@ mod tests {
         let linked: Vec<_> = stored
             .document()
             .layers
-            .layers
-            .iter()
+            .walk()
             .filter_map(|layer| layer.provenance())
             .collect();
         assert_eq!(linked.len(), 1);
@@ -550,8 +550,7 @@ mod tests {
             opened
                 .document
                 .layers
-                .layers
-                .iter()
+                .walk()
                 .any(|layer| layer.provenance().is_some_and(|p| p.digest == [5; 32]))
         );
         assert_eq!(validate_project(opened.document).unwrap().graph(), &graph);

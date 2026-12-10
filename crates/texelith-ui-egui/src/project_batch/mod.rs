@@ -316,7 +316,7 @@ impl Controls {
                     .session
                     .layer_document()
                     .into_iter()
-                    .flat_map(|doc| &doc.layers.layers)
+                    .flat_map(|doc| doc.layers.walk())
                     .filter_map(|layer| Some((layer.id, layer.provenance()?.clone())))
                     .collect();
                 self.project_enqueue(worker::Task::Save {

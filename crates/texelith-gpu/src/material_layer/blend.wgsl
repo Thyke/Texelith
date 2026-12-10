@@ -37,6 +37,7 @@ struct NodeUniform {
 @group(1) @binding(1) var base_height: texture_2d<f32>;
 @group(1) @binding(2) var layer_height: texture_2d<f32>;
 @group(1) @binding(3) var mask: texture_2d<f32>;
+@group(1) @binding(4) var clipping_base: texture_2d<f32>;
 
 fn flag(bits: u32) -> bool { return (u.flags.z & bits) != 0u; }
 
@@ -98,7 +99,24 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if flag(1u) {
         weight *= textureLoad(mask, p, 0).r;
     }
-    if u.flags.w == 3u {
+    if flag(64u) { weight *= textureLoad(clipping_base, p, 0).r; }
+    if u.flags.w == 4u {
+        // Mix group channels in a common tangent frame for normal maps.
+        var below = bitcast<vec3<f32>>(u.reserved.xyz);
+        if flag(8u) { below = textureLoad(base, p, 0).rgb; }
+        var above = textureLoad(layer, p, 0).rgb;
+        if flag(16u) { below.y = -below.y; }
+        if flag(32u) { above.y = -above.y; }
+        textureStore(output, p, vec4<f32>(mix(below, above, weight), 1.0));
+    } else if u.flags.w == 5u {
+        var value = 0.0;
+        if flag(8u) { value = textureLoad(base, p, 0).r; }
+        if flag(2u) {
+            let sample = textureLoad(layer, p, 0);
+            value = max(value, select(sample.r, sample.a, flag(128u)));
+        }
+        textureStore(output, p, vec4<f32>(value * weight));
+    } else if u.flags.w == 3u {
         textureStore(output, p, vec4<f32>(weight, 0.0, 0.0, 1.0));
     } else if u.flags.w == 1u {
         let base_h = textureLoad(base_height, p, 0).r;

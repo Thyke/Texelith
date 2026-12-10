@@ -96,6 +96,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         size,
         rotation,
         wrap,
+        visible,
         opacity,
         blend,
         roughness,
@@ -109,7 +110,8 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     paint_layer::current(runtime, context.work)?;
     let port = context.output.port;
     // Detail channels (F-6) pass through: their keys alias below.
-    let input = port.stack_input().expect("validated decal channel");
+    let diagnostic = port == OutputPort::BlendMask;
+    let input = port.stack_input().unwrap_or(InputPort::DecalImage);
     let edge = context
         .node
         .inputs
@@ -117,7 +119,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         .find(|edge| edge.port == input)
         .expect("validated channel input");
     let base = context.input_at(input).expect("live channel input");
-    if context.plan.keys[&context.output.into()] == context.plan.keys[&edge.source.into()] {
+    if !diagnostic
+        && context.plan.keys[&context.output.into()] == context.plan.keys[&edge.source.into()]
+    {
         return Ok(base);
     }
 
@@ -135,7 +139,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         unreachable!("validated decal color source")
     };
     let value = match port {
-        OutputPort::Albedo => 0.0,
+        OutputPort::Albedo | OutputPort::BlendMask => 0.0,
         OutputPort::Roughness => roughness.expect("enabled roughness"),
         OutputPort::Metallic => metallic.expect("enabled metallic"),
         OutputPort::Height => height.expect("enabled height"),
@@ -152,5 +156,15 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     ];
     params.reserved = [cos.to_bits(), sin.to_bits(), 0, 0];
     let coverage = rasterize(runtime, context, source, params)?;
+    if diagnostic {
+        return material_layer::coverage(
+            runtime,
+            context,
+            None,
+            Some(coverage),
+            true,
+            Some(if visible { opacity } else { 0.0 }),
+        );
+    }
     paint_layer::composite(runtime, context, base, coverage, opacity, blend)
 }

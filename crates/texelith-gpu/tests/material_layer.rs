@@ -241,6 +241,404 @@ fn imported_six_maps_share_coverage_and_resample_across_tile_boundary() {
         for pixel in read(gpu, &result, MapKind::Normal) {
             near(pixel, [n[0], n[1], n[2], 1.0]);
         }
+
+        // These are the stack's detail channels, before final height-derived
+        // normal composition and AO multiplication.
+        let details = |graph: &Graph, node, id| {
+            let mut request = f.request(graph, &[MapKind::Normal, MapKind::Ao], id, Quality::Full);
+            for output in request.outputs.values_mut() {
+                output.node = node;
+            }
+            f.evaluate(request)
+        };
+        let child = details(&graph, node, 3);
+        s.dispatch(CommandRequest::GroupLayers { nodes: vec![node] })
+            .unwrap();
+        let group = layer_stack(&s.snapshot().unwrap().graph)[0];
+        set(
+            &mut s,
+            group,
+            ParameterId::LayerOpacity,
+            ParameterValue::Float(0.5),
+        );
+        let grouped = details(&s.snapshot().unwrap().graph, group, 4);
+        for (map, neutral) in [
+            (MapKind::Normal, [0., 0., 1., 1.]),
+            (MapKind::Ao, [1., 0., 0., 1.]),
+        ] {
+            let upper = read(gpu, &child, map);
+            for (i, p) in read(gpu, &grouped, map).into_iter().enumerate() {
+                near(p, mix(neutral, upper[i], 0.5));
+            }
+        }
+        let keys = |graph: &Graph| {
+            MaterialPlan::new(
+                &f.request(graph, &kinds, 5, Quality::Full),
+                u64::MAX,
+                Default::default(),
+            )
+            .unwrap()
+            .output_keys()
+            .clone()
+        };
+        let visible_keys = keys(&s.snapshot().unwrap().graph);
+        set(
+            &mut s,
+            group,
+            ParameterId::LayerVisible,
+            ParameterValue::Bool(false),
+        );
+        assert_eq!(keys(&s.snapshot().unwrap().graph), keys(&f.base));
+        s.dispatch(CommandRequest::Undo).unwrap();
+        assert_eq!(keys(&s.snapshot().unwrap().graph), visible_keys);
+        f.worker.join().unwrap();
+    });
+}
+
+fn set(s: &mut Session, node: NodeId, parameter: ParameterId, value: ParameterValue) {
+    s.dispatch(CommandRequest::SetParameter {
+        address: ParameterAddress { node, parameter },
+        value,
+        gesture: None,
+    })
+    .unwrap();
+}
+
+fn coverage_pixels(f: &Fixture, gpu: &Gpu, graph: &Graph, node: NodeId, id: u64) -> Vec<[f64; 4]> {
+    let mut r = f.request(graph, &ALBEDO, id, Quality::Full);
+    r.outputs.clear();
+    r.outputs.insert(
+        MapKind::Mask,
+        OutputRef {
+            node,
+            port: OutputPort::BlendMask,
+        },
+    );
+    read(gpu, &f.evaluate(r), MapKind::Mask)
+}
+
+#[test]
+fn group_mix_mask_clip_and_hidden_passthrough() {
+    with_gpu(|gpu| {
+        let f = ramp(gpu, 32, 32);
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: f.base.clone(),
+        });
+        let solid = |s: &mut Session, values| {
+            s.dispatch(CommandRequest::AddMaterialSolid { values })
+                .unwrap();
+            s.view_state().selected_layer.unwrap()
+        };
+        let base = solid(
+            &mut s,
+            SolidValues {
+                height: 0.5,
+                ..Default::default()
+            },
+        );
+        set(
+            &mut s,
+            base,
+            ParameterId::HeightSoftness,
+            ParameterValue::Float(0.0),
+        );
+        let entering = s.snapshot().unwrap().graph;
+        let first = solid(
+            &mut s,
+            SolidValues {
+                albedo: [1., 0., 0.],
+                height: 0.2,
+                metallic: 0.6,
+                roughness: 0.1,
+            },
+        );
+        let second = solid(
+            &mut s,
+            SolidValues {
+                albedo: [0., 1., 0.],
+                height: 0.8,
+                metallic: 0.2,
+                roughness: 0.8,
+            },
+        );
+        for node in [first, second] {
+            set(
+                &mut s,
+                node,
+                ParameterId::HeightBlend,
+                ParameterValue::Bool(false),
+            );
+        }
+        set(
+            &mut s,
+            second,
+            ParameterId::LayerOpacity,
+            ParameterValue::Float(0.5),
+        );
+        let children = s.snapshot().unwrap().graph;
+        s.dispatch(CommandRequest::GroupLayers {
+            nodes: vec![first, second],
+        })
+        .unwrap();
+        let group = *layer_stack(&s.snapshot().unwrap().graph).last().unwrap();
+        set(
+            &mut s,
+            group,
+            ParameterId::LayerOpacity,
+            ParameterValue::Float(0.5),
+        );
+        let verify = |s: &Session, id, expected: &dyn Fn(usize) -> f64| {
+            let maps = [
+                MapKind::Albedo,
+                MapKind::Height,
+                MapKind::Roughness,
+                MapKind::Metallic,
+            ];
+            let before = full(&f, &entering, &maps, id);
+            let after = full(&f, &children, &maps, id + 1);
+            let graph = s.snapshot().unwrap().graph;
+            let result = full(&f, &graph, &maps, id + 2);
+            for map in maps {
+                let a = read(gpu, &before, map);
+                let b = read(gpu, &after, map);
+                for (i, pixel) in read(gpu, &result, map).into_iter().enumerate() {
+                    near(pixel, mix(a[i], b[i], expected(i)));
+                }
+            }
+            for (i, p) in coverage_pixels(&f, gpu, &graph, group, id + 3)
+                .into_iter()
+                .enumerate()
+            {
+                assert!((p[0] - expected(i)).abs() < 1e-5);
+            }
+        };
+        verify(&s, 1, &|_| 0.5);
+        s.dispatch(CommandRequest::EditMaskItem {
+            node: group,
+            edit: MaskItemEdit::Add {
+                id: 1,
+                index: 0,
+                kind: MaskItemKind::Component {
+                    source: MaskComponent::Height,
+                    op: MaskOp::Normal,
+                    opacity: 1.0,
+                },
+            },
+        })
+        .unwrap();
+        let entering_height = read(
+            gpu,
+            &full(&f, &entering, &[MapKind::Height], 5),
+            MapKind::Height,
+        );
+        verify(&s, 6, &|i| 0.5 * entering_height[i][0]);
+        s.dispatch(CommandRequest::SetClip {
+            node: group,
+            clip: true,
+        })
+        .unwrap();
+        verify(&s, 10, &|i| if i % 32 < 16 { 0.25 } else { 0.0 });
+        set(
+            &mut s,
+            group,
+            ParameterId::LayerVisible,
+            ParameterValue::Bool(false),
+        );
+        verify(&s, 14, &|_| 0.0);
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn clipped_decals_share_the_material_base() {
+    with_gpu(|gpu| {
+        let f = ramp(gpu, 32, 32);
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: f.base.clone(),
+        });
+        s.dispatch(CommandRequest::AddMaterialSolid {
+            values: SolidValues {
+                height: 0.5,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        let base = s.view_state().selected_layer.unwrap();
+        set(
+            &mut s,
+            base,
+            ParameterId::HeightSoftness,
+            ParameterValue::Float(0.0),
+        );
+        let src = install(&f, 1, 1, |_, _| [255, 0, 0, 255]);
+        let below = full(&f, &s.snapshot().unwrap().graph, &ALBEDO, 1);
+        let before = read(gpu, &below, MapKind::Albedo);
+        for id in 2..=3 {
+            let token = ImportToken(id);
+            s.dispatch(CommandRequest::AddDecalLayer {
+                token,
+                source: OpaqueLocator("decal".into()),
+            })
+            .unwrap();
+            s.complete_decal_import(token, src.clone()).unwrap();
+            let decal = s.view_state().selected_layer.unwrap();
+            for p in [ParameterId::DecalWidth, ParameterId::DecalHeight] {
+                set(&mut s, decal, p, ParameterValue::Float(1.0));
+            }
+            set(
+                &mut s,
+                decal,
+                ParameterId::LayerOpacity,
+                ParameterValue::Float(0.5),
+            );
+            s.dispatch(CommandRequest::SetClip {
+                node: decal,
+                clip: true,
+            })
+            .unwrap();
+            let graph = s.snapshot().unwrap().graph;
+            for (i, p) in coverage_pixels(&f, gpu, &graph, decal, 2 * id)
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(p[0], if i % 32 < 16 { 0.5 } else { 0.0 });
+            }
+        }
+        let result = full(&f, &s.snapshot().unwrap().graph, &ALBEDO, 7);
+        for (i, p) in read(gpu, &result, MapKind::Albedo).into_iter().enumerate() {
+            near(
+                p,
+                mix(
+                    before[i],
+                    [1., 0., 0., 1.],
+                    if i % 32 < 16 { 0.75 } else { 0.0 },
+                ),
+            );
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn group_coverage_clips_material_and_paint_without_chaining_their_weights() {
+    with_gpu(|gpu| {
+        let f = ramp(gpu, 32, 32);
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: f.base.clone(),
+        });
+        let mut children = Vec::new();
+        for alpha in [0.25, 0.5] {
+            s.dispatch(CommandRequest::AddMaterialSolid {
+                values: Default::default(),
+            })
+            .unwrap();
+            let node = s.view_state().selected_layer.unwrap();
+            set(
+                &mut s,
+                node,
+                ParameterId::HeightBlend,
+                ParameterValue::Bool(false),
+            );
+            set(
+                &mut s,
+                node,
+                ParameterId::LayerOpacity,
+                ParameterValue::Float(alpha),
+            );
+            children.push(node);
+        }
+        s.dispatch(CommandRequest::GroupLayers { nodes: children })
+            .unwrap();
+        let group = layer_stack(&s.snapshot().unwrap().graph)[0];
+        set(
+            &mut s,
+            group,
+            ParameterId::LayerOpacity,
+            ParameterValue::Float(0.5),
+        );
+        s.dispatch(CommandRequest::SelectLayer { node: Some(group) })
+            .unwrap();
+        s.dispatch(CommandRequest::AddMaterialSolid {
+            values: SolidValues {
+                albedo: [0., 1., 0.],
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        let material = s.view_state().selected_layer.unwrap();
+        set(
+            &mut s,
+            material,
+            ParameterId::HeightBlend,
+            ParameterValue::Bool(false),
+        );
+        s.dispatch(CommandRequest::SetClip {
+            node: material,
+            clip: true,
+        })
+        .unwrap();
+        let graph = s.snapshot().unwrap().graph;
+        assert!(
+            coverage_pixels(&f, gpu, &graph, material, 1)
+                .iter()
+                .all(|p| p[0] == 0.25)
+        );
+        let under = read(gpu, &full(&f, &graph, &ALBEDO, 2), MapKind::Albedo);
+        s.dispatch(CommandRequest::AddPaintLayer {}).unwrap();
+        let paint = s.view_state().selected_layer.unwrap();
+        let mut stroke = fixture::color(1, [0.5, 0.5], [1., 0., 0.]);
+        stroke.stroke.points[0].pressure = 1.0;
+        stroke.stroke.brush.opacity = 0.5;
+        s.dispatch(CommandRequest::BeginPaintStroke {
+            node: paint,
+            stroke_id: stroke.stroke.id,
+            brush: stroke.stroke.brush,
+            sample: stroke.stroke.points[0],
+            paint: stroke.paint,
+            erase: false,
+            clone: None,
+        })
+        .unwrap();
+        s.dispatch(CommandRequest::CommitStroke {
+            stroke_id: stroke.stroke.id,
+        })
+        .unwrap();
+        s.dispatch(CommandRequest::SetClip {
+            node: paint,
+            clip: true,
+        })
+        .unwrap();
+        let graph = s.snapshot().unwrap().graph;
+        let weights = coverage_pixels(&f, gpu, &graph, paint, 3);
+        let result = full(&f, &graph, &ALBEDO, 4);
+        assert_eq!(weights[16 * 32 + 16][0], 0.125);
+        for (i, p) in read(gpu, &result, MapKind::Albedo).into_iter().enumerate() {
+            near(p, mix(under[i], [1., 0., 0., 1.], weights[i][0]));
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn paint_coverage_uses_maximum_channel_alpha() {
+    with_gpu(|gpu| {
+        let f = ramp(gpu, 32, 32);
+        let mut a = fixture::color(1, [0.5, 0.5], [1., 0., 0.]);
+        a.stroke.points[0].pressure = 1.0;
+        a.stroke.brush.opacity = 0.5;
+        let mut b = a.clone();
+        b.stroke.id = StrokeId(2);
+        b.paint = PaintValues {
+            height: Some(1.0),
+            ..Default::default()
+        };
+        let graph = f.layer(&[a, b], 0.75, true);
+        let p = coverage_pixels(&f, gpu, &graph, layer_stack(&graph)[0], 1);
+        assert_eq!(p[16 * 32 + 16][0], 0.375);
+        assert_eq!(p[0][0], 0.0);
         f.worker.join().unwrap();
     });
 }

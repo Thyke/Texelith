@@ -510,7 +510,7 @@ pub fn validate_export_for_graph(plan: &ExportPlan, graph: &Graph) -> Result<(),
     validate_export(plan)?;
     let private: Vec<_> = crate::MaterialDocument::from_graph(graph)
         .iter()
-        .flat_map(|document| &document.layers.layers)
+        .flat_map(|document| document.layers.walk())
         .flat_map(crate::Layer::export_private_ids)
         .collect();
     let mut referenced = false;

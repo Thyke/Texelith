@@ -18,12 +18,19 @@
 //! Intermediate evaluation stages receive temporary IDs. The last stage always
 //! takes the mask's persistent output ID, including when the compiler fuses it.
 //!
-//! # Growth
+//! # Coverage and clipping
 //!
-//! The shape leaves room for later layer features without another migration of
-//! these types: groups become a `LayerKind::Group { children, .. }` variant,
-//! clipping and texture-set targeting become defaulted `Layer` fields, extra
-//! channels extend the channel set the compiler wires.
+//! Coverage is the per-pixel weight a layer applied. Material layers use the
+//! height blend weight and decals use their sampled alpha. Paint uses the
+//! maximum accumulated alpha actually applied to any channel at the pixel.
+//! Two half-alpha strokes on different channels therefore cover half a pixel.
+//! A group uses the maximum coverage of its children. Opacity, mask and
+//! clipping each multiply the weight once. A hidden layer has zero coverage.
+//! Consecutive clipped siblings share the nearest unclipped sibling below.
+//!
+//! Each group adds one multi-output node, with one mix pass per requested
+//! channel. For example, the 10-node photo base with 10 paint layers and three
+//! nested, unmasked groups compiles to 23 nodes. Clip edges add no nodes.
 
 mod compile;
 mod decompile;
@@ -65,29 +72,159 @@ impl LayerDoc {
     }
 
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {
-        self.layers.iter().find(|layer| layer.id == id)
+        self.walk().find(|layer| layer.id == id)
+    }
+
+    /// Visit each group before its children and siblings in bottom-to-top order.
+    pub fn walk(&self) -> impl Iterator<Item = &Layer> {
+        let mut levels = vec![self.layers.iter()];
+        std::iter::from_fn(move || {
+            loop {
+                match levels.last_mut()?.next() {
+                    Some(layer) => {
+                        if !layer.children().is_empty() {
+                            levels.push(layer.children().iter());
+                        }
+                        return Some(layer);
+                    }
+                    None => {
+                        levels.pop();
+                    }
+                }
+            }
+        })
+    }
+
+    /// Edit each layer in the order returned by [`Self::walk`].
+    pub fn visit_mut(&mut self, mut visit: impl FnMut(&mut Layer)) {
+        fn level(layers: &mut [Layer], visit: &mut impl FnMut(&mut Layer)) {
+            for layer in layers {
+                visit(layer);
+                if let LayerKind::Group { children } = &mut layer.kind {
+                    level(children, visit);
+                }
+            }
+        }
+        level(&mut self.layers, &mut visit);
+    }
+
+    pub(crate) fn validate_stack(&self) -> Result<(), CoreError> {
+        fn level(layers: &[Layer], depth: usize) -> Result<(), CoreError> {
+            for (index, layer) in layers.iter().enumerate() {
+                if index == 0 && layer.clip_to_below {
+                    return Err(CoreError::InvalidMaterial(
+                        "clipped layer requires a base in its stack",
+                    ));
+                }
+                if let LayerKind::Group { children } = &layer.kind {
+                    if depth >= 3 {
+                        return Err(CoreError::InvalidMaterial(
+                            "groups may nest three levels deep",
+                        ));
+                    }
+                    if layer.blend != LayerBlend::Normal {
+                        return Err(CoreError::InvalidMaterial("groups require normal blending"));
+                    }
+                    level(children, depth + 1)?;
+                }
+            }
+            Ok(())
+        }
+        level(&self.layers, 0)
     }
 
     pub fn position(&self, id: LayerId) -> Option<usize> {
-        self.layers.iter().position(|layer| layer.id == id)
+        self.walk().position(|layer| layer.id == id)
     }
 
-    /// Layer node IDs bottom to top, as `layer_stack` reports them.
+    pub(crate) fn at(&self, index: usize) -> &Layer {
+        self.walk().nth(index).expect("known layer position")
+    }
+
+    pub(crate) fn level_mut(
+        &mut self,
+        parent: Option<NodeId>,
+    ) -> Result<&mut Vec<Layer>, CoreError> {
+        match parent {
+            None => Ok(&mut self.layers),
+            Some(id) => match &mut self
+                .layer_mut(LayerId(id.0))
+                .ok_or(CoreError::MissingNode(id))?
+                .kind
+            {
+                LayerKind::Group { children } => Ok(children),
+                _ => Err(CoreError::InvalidMaterial("target parent must be a group")),
+            },
+        }
+    }
+
+    pub(crate) fn location(&self, id: NodeId) -> Result<(Option<NodeId>, usize), CoreError> {
+        fn find(
+            layers: &[Layer],
+            parent: Option<NodeId>,
+            id: NodeId,
+        ) -> Option<(Option<NodeId>, usize)> {
+            for (i, layer) in layers.iter().enumerate() {
+                if layer.id.node() == id {
+                    return Some((parent, i));
+                }
+                if let Some(found) = find(layer.children(), Some(layer.id.node()), id) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        find(&self.layers, None, id).ok_or(CoreError::MissingNode(id))
+    }
+
+    pub(crate) fn layer_mut(&mut self, id: LayerId) -> Option<&mut Layer> {
+        fn find(layers: &mut [Layer], id: LayerId) -> Option<&mut Layer> {
+            for layer in layers {
+                if layer.id == id {
+                    return Some(layer);
+                }
+                if let LayerKind::Group { children } = &mut layer.kind
+                    && let Some(found) = find(children, id)
+                {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        find(&mut self.layers, id)
+    }
+
+    pub(crate) fn at_mut(&mut self, index: usize) -> &mut Layer {
+        let id = self.at(index).id;
+        self.layer_mut(id).expect("known layer position")
+    }
+
+    /// Layer IDs in document order. Each group precedes its bottom-to-top children.
     pub fn ids(&self) -> Vec<NodeId> {
-        self.layers.iter().map(|layer| layer.id.node()).collect()
+        self.walk().map(|layer| layer.id.node()).collect()
     }
 
     /// All linked decal and surface images. The base material's sources are
     /// nodes of the base graph.
     pub fn sources_mut(&mut self) -> impl Iterator<Item = &mut SourceDescriptor> {
-        self.layers
-            .iter_mut()
-            .flat_map(Layer::images_mut)
-            .map(|image| &mut image.source)
+        fn collect<'a>(layers: &'a mut [Layer], sources: &mut Vec<&'a mut SourceDescriptor>) {
+            for layer in layers {
+                if !matches!(layer.kind, LayerKind::Group { .. }) {
+                    sources.extend(layer.images_mut().map(|image| &mut image.source));
+                    continue;
+                }
+                if let LayerKind::Group { children } = &mut layer.kind {
+                    collect(children, sources);
+                }
+            }
+        }
+        let mut sources = Vec::new();
+        collect(&mut self.layers, &mut sources);
+        sources.into_iter()
     }
 
     pub(crate) fn node_count(&self) -> usize {
-        self.layers.iter().map(Layer::node_count).sum()
+        self.walk().map(Layer::node_count).sum()
     }
 }
 
@@ -99,12 +236,15 @@ pub struct Layer {
     pub ordinal: u32,
     pub visible: bool,
     pub opacity: f32,
+    /// Multiply this layer's weight by the coverage of its clipping base.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clip_to_below: bool,
     /// Paint and decal layers. Material layers blend by height and stay `Normal`.
     #[serde(default, skip_serializing_if = "LayerBlend::is_normal")]
     pub blend: LayerBlend,
     pub extent: Extent,
     pub kind: LayerKind,
-    /// Material and decal layers only.
+    /// Material, decal and group layers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask: Option<MaskStack>,
 }
@@ -112,6 +252,8 @@ pub struct Layer {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum LayerKind {
+    /// Ordered children operate on the channels entering the group.
+    Group { children: Vec<Layer> },
     /// Vector strokes replayed over the channels below (K3).
     Paint {
         boundary: Boundary,
@@ -676,6 +818,13 @@ impl MaskStack {
 }
 
 impl Layer {
+    pub(crate) fn children(&self) -> &[Layer] {
+        match &self.kind {
+            LayerKind::Group { children } => children,
+            _ => &[],
+        }
+    }
+
     /// The compiled layer node's parameters.
     pub fn node_params(&self) -> crate::MaterialNodeParams {
         let (ordinal, opacity, visible, blend, extent) = (
@@ -686,6 +835,13 @@ impl Layer {
             self.extent,
         );
         match &self.kind {
+            LayerKind::Group { children } => P::GroupLayer {
+                ordinal,
+                visible,
+                opacity,
+                extent,
+                children: children.iter().map(|l| l.id.node()).collect(),
+            },
             LayerKind::Paint {
                 boundary,
                 stroke_digest,
@@ -749,6 +905,18 @@ impl Layer {
         params: crate::MaterialNodeParams,
     ) -> Result<(), CoreError> {
         match (&mut self.kind, params) {
+            (
+                LayerKind::Group { .. },
+                P::GroupLayer {
+                    ordinal,
+                    opacity,
+                    visible,
+                    extent,
+                    ..
+                },
+            ) => {
+                self.set_common(ordinal, opacity, visible, LayerBlend::Normal, extent);
+            }
             (
                 LayerKind::Paint {
                     boundary,
@@ -953,6 +1121,9 @@ impl Layer {
 
     /// Decal rotations are stored reduced; masks keep Detail-derived settings.
     pub(crate) fn normalize(&mut self) {
+        if let LayerKind::Group { children } = &mut self.kind {
+            children.iter_mut().for_each(Layer::normalize);
+        }
         if let LayerKind::Decal { rotation, .. } = &mut self.kind {
             *rotation = crate::material::normalized_rotation(*rotation);
         }
@@ -980,6 +1151,11 @@ impl Layer {
             _ => 0,
         };
         size_of::<Self>()
+            + self
+                .children()
+                .iter()
+                .map(Layer::owned_bytes)
+                .sum::<usize>()
             + images
             + strokes
             + self
@@ -1077,7 +1253,7 @@ impl MaterialDocument {
 
     /// The layer or base node that compiles to `id`.
     pub(crate) fn owner(&self, id: NodeId) -> Option<Owner> {
-        for (index, layer) in self.layers.layers.iter().enumerate() {
+        for (index, layer) in self.layers.walk().enumerate() {
             if layer.id.node() == id {
                 return Some(Owner::Layer(index));
             }
@@ -1093,7 +1269,7 @@ impl MaterialDocument {
             .graph
             .iter()
             .map(|node| node.id.0)
-            .chain(self.layers.layers.iter().map(Layer::max_id))
+            .chain(self.layers.walk().map(Layer::max_id))
             .max()
             .unwrap_or(0)
     }

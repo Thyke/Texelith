@@ -22,6 +22,7 @@ pub(crate) fn next_id(doc: &MaterialDocument) -> Result<u64, CoreError> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
+    Group,
     Paint,
     Decal,
     Material,
@@ -29,6 +30,7 @@ enum Kind {
 
 fn kind(layer: &Layer) -> Kind {
     match layer.kind {
+        LayerKind::Group { .. } => Kind::Group,
         LayerKind::Paint { .. } => Kind::Paint,
         LayerKind::Decal { .. } => Kind::Decal,
         LayerKind::Material { .. } => Kind::Material,
@@ -50,8 +52,7 @@ fn defaults(
         .ok_or(CoreError::InvalidMaterial("material has no stack channels"))?;
     let ordinal = doc
         .layers
-        .layers
-        .iter()
+        .walk()
         .filter(|layer| kind(layer) == new)
         .map(|layer| layer.ordinal)
         .max()
@@ -70,12 +71,85 @@ fn common(id: u64, ordinal: u32, extent: Extent, kind: LayerKind) -> Layer {
         id: LayerId(id),
         ordinal,
         visible: true,
+        clip_to_below: false,
         opacity: 1.0,
         blend: LayerBlend::Normal,
         extent,
         kind,
         mask: None,
     }
+}
+
+/// Apply to a private candidate. Compilation validates the resulting sibling
+/// clips and group depth before the session installs it or records history.
+pub(crate) fn restructure(
+    doc: &MaterialDocument,
+    graph: &Graph,
+    request: &crate::CommandRequest,
+) -> Result<LayerDoc, CoreError> {
+    use crate::{CommandRequest as C, LayerMoveTarget};
+    let mut next = doc.layers.clone();
+    match request {
+        C::GroupLayers { nodes } => {
+            let (id, ordinal, extent) = defaults(doc, graph, Kind::Group)?;
+            let mut positions = nodes
+                .iter()
+                .map(|n| next.location(*n))
+                .collect::<Result<Vec<_>, _>>()?;
+            positions.sort_unstable();
+            let &(parent, start) = positions
+                .first()
+                .ok_or(CoreError::InvalidMaterial("select layers to group"))?;
+            if !positions
+                .iter()
+                .enumerate()
+                .all(|(i, &pos)| pos == (parent, start + i))
+            {
+                return Err(CoreError::InvalidMaterial(
+                    "group requires contiguous siblings",
+                ));
+            }
+            let level = next.level_mut(parent)?;
+            let children = level.drain(start..start + nodes.len()).collect();
+            level.insert(
+                start,
+                common(id, ordinal, extent, LayerKind::Group { children }),
+            );
+        }
+        C::UngroupLayer { node } => {
+            let (parent, i) = next.location(*node)?;
+            let level = next.level_mut(parent)?;
+            let LayerKind::Group { children } = level.remove(i).kind else {
+                return Err(CoreError::InvalidMaterial("target must be a group"));
+            };
+            level.splice(i..i, children);
+        }
+        C::SetClip { node, clip } => {
+            next.layer_mut(LayerId(node.0))
+                .ok_or(CoreError::MissingNode(*node))?
+                .clip_to_below = *clip;
+        }
+        C::MoveLayerTo(LayerMoveTarget::Parent { node, index, .. })
+        | C::MoveLayer { node, index } => {
+            let (current, i) = next.location(*node)?;
+            let parent = match request {
+                C::MoveLayerTo(LayerMoveTarget::Parent { parent, .. }) => *parent,
+                _ => current,
+            };
+            let layer = next.level_mut(current)?.remove(i);
+            let target = next.level_mut(parent)?;
+            if *index > target.len() {
+                return Err(CoreError::InvalidMaterial("layer index out of range"));
+            }
+            target.insert(*index, layer);
+        }
+        C::RemoveLayer { node } => {
+            let (parent, i) = next.location(*node)?;
+            next.level_mut(parent)?.remove(i);
+        }
+        _ => unreachable!("structural layer edit"),
+    }
+    Ok(next)
 }
 
 pub(crate) fn new_paint(doc: &MaterialDocument, graph: &Graph) -> Result<Layer, CoreError> {
@@ -211,7 +285,7 @@ pub(crate) fn replace_imported_surface(
     index: usize,
     maps: &super::SurfaceMaps<SourceDescriptor>,
 ) -> Result<Layer, CoreError> {
-    let mut layer = doc.layers.layers[index].clone();
+    let mut layer = doc.layers.at(index).clone();
     let LayerKind::Material {
         source: super::SurfaceSource::Imported(old),
         ..
@@ -248,14 +322,14 @@ pub(crate) fn edit_mask(
 ) -> Result<Option<Layer>, CoreError> {
     let Some(owner) = doc.layers.layer(LayerId(layer.0)) else {
         return Err(if doc.owner(layer).is_some() {
-            CoreError::InvalidMaterial("smart masks require a material or decal layer")
+            CoreError::InvalidMaterial("smart masks require a material layer, decal or group")
         } else {
             CoreError::MissingNode(layer)
         });
     };
     if !owner.supports_mask() {
         return Err(CoreError::InvalidMaterial(
-            "smart masks require a material or decal layer",
+            "smart masks require a material layer, decal or group",
         ));
     }
     let stack_height = doc.base.outputs.contains_key(&MapKind::Height);
@@ -447,7 +521,7 @@ pub(crate) fn edit_item(
         // same step. The output keeps the inspector's defaults (`MaskEdit::Add`).
         if !changed.supports_mask() {
             return Err(CoreError::InvalidMaterial(
-                "smart masks require a material or decal layer",
+                "smart masks require a material layer, decal or group",
             ));
         }
         let stack_height = doc.base.outputs.contains_key(&MapKind::Height);
@@ -802,7 +876,7 @@ pub(crate) fn configure(
             }
         }
     }
-    for layer in &mut doc.layers.layers {
+    doc.layers.visit_mut(|layer| {
         if let LayerKind::Material {
             source: super::SurfaceSource::Generated { photo, generator },
             ..
@@ -819,7 +893,7 @@ pub(crate) fn configure(
                 *selected = if seamless { stage } else { color };
             }
         }
-    }
+    });
     Ok(doc)
 }
 
@@ -834,7 +908,9 @@ pub(crate) fn parameter_updates(
 ) -> Result<Vec<(NodeId, crate::MaterialNodeParams)>, CoreError> {
     let owner = doc.owner(node).ok_or(CoreError::MissingNode(node))?;
     let mask = match owner {
-        Owner::Private(index) => doc.layers.layers[index]
+        Owner::Private(index) => doc
+            .layers
+            .at(index)
             .mask
             .as_ref()
             .and_then(MaskStack::smart),
@@ -894,9 +970,9 @@ pub(crate) fn write(
                 .map_err(|_| CoreError::MissingNode(node))?;
             doc.base.graph[index].params = params;
         }
-        Owner::Layer(index) => doc.layers.layers[index].set_node_params(params)?,
+        Owner::Layer(index) => doc.layers.at_mut(index).set_node_params(params)?,
         Owner::Private(index) => {
-            let layer = &mut doc.layers.layers[index];
+            let layer = doc.layers.at_mut(index);
             if let Some(stack) = &mut layer.mask
                 && stack.output.id == node
             {
@@ -953,9 +1029,7 @@ pub(crate) fn set_image(
 ) -> Result<SourceDescriptor, CoreError> {
     let image = doc
         .layers
-        .layers
-        .iter_mut()
-        .find(|l| l.id.node() == layer)
+        .layer_mut(LayerId(layer.0))
         .and_then(Layer::image_mut)
         .ok_or(CoreError::InvalidMaterial(
             "target must be a decal or material layer",
@@ -994,6 +1068,13 @@ impl LayerDiff {
 
     /// Validates both indices before changing the document.
     pub(crate) fn apply(&self, doc: &mut LayerDoc, redo: bool) -> Result<(), CoreError> {
+        if let Some(changed) = &self.changed {
+            let slot = doc
+                .layer_mut(self.layer.id)
+                .ok_or(CoreError::MissingNode(self.layer.id.node()))?;
+            *slot = if redo { changed.as_ref() } else { &self.layer }.clone();
+            return Ok(());
+        }
         let (from, to, inserted) = if redo {
             (
                 self.from,
@@ -1042,7 +1123,10 @@ pub(crate) fn reselect(
     if before.outputs.get(&map) == Some(&selected) {
         return after.outputs[&map];
     }
-    if after.node(selected.node).is_some() {
+    if after
+        .node(selected.node)
+        .is_some_and(|n| n.has_output(selected.port))
+    {
         return selected;
     }
     if stack.contains(&selected.node)
@@ -1074,7 +1158,10 @@ pub(crate) fn rebind_export(
             if before.get(&map) == Some(reference) {
                 // A layer edit preserves the set of named channels.
                 *reference = after.outputs[&map];
-            } else if after.node(reference.node).is_none() {
+            } else if after
+                .node(reference.node)
+                .is_none_or(|n| !n.has_output(reference.port))
+            {
                 return Err(CoreError::LayerOutputUsedByExport(*reference));
             }
         }

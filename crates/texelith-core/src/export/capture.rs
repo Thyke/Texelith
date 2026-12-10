@@ -30,6 +30,15 @@ impl ExportCapture {
         let mut hash = blake3::Hasher::new();
         hash.update(b"texelith.export-graph\0\x01");
         if graph.is_material() {
+            // Coverage keys are dependencies of clips and group unions. Keep the
+            // capture hash of older documents with no coverage edges unchanged.
+            let coverage: std::collections::BTreeSet<_> = graph
+                .material_nodes()
+                .iter()
+                .flat_map(|n| &n.inputs)
+                .filter(|e| e.source.port == OutputPort::BlendMask)
+                .map(|e| e.source.node)
+                .collect();
             for node in graph.topological_material_nodes() {
                 match &node.params {
                     MaterialNodeParams::LegacySource(source)
@@ -62,8 +71,11 @@ impl ExportCapture {
                     OutputPort::Roughness,
                     OutputPort::Metallic,
                     OutputPort::Mask,
+                    OutputPort::BlendMask,
                 ] {
-                    if !node.has_output(port) {
+                    if (port == OutputPort::BlendMask && !coverage.contains(&node.id))
+                        || !node.has_output(port)
+                    {
                         continue;
                     }
                     let reference = OutputRef {

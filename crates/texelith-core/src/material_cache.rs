@@ -17,6 +17,40 @@ pub fn material_node_cache_key(
     revisions: CacheRevisions,
 ) -> Result<CacheKey, CoreError> {
     validate_inputs(node, output, inputs, extent, source_extent)?;
+    if let MaterialNodeParams::GroupLayer {
+        opacity, visible, ..
+    } = node.params
+        && let Some(i) = node
+            .inputs
+            .iter()
+            .position(|e| Some(e.port) == output.stack_input())
+    {
+        let result = node
+            .inputs
+            .iter()
+            .position(|e| e.port == InputPort::LayerChannel(output));
+        if !visible || opacity == 0.0 || result.is_some_and(|j| inputs[i] == inputs[j]) {
+            return Ok(inputs[i]);
+        }
+    }
+    if matches!(
+        node.params,
+        MaterialNodeParams::GroupLayer {
+            visible: true,
+            opacity: 1.0,
+            ..
+        }
+    ) && !node
+        .inputs
+        .iter()
+        .any(|e| matches!(e.port, InputPort::Mask | InputPort::Clip))
+        && let Some(i) = node
+            .inputs
+            .iter()
+            .position(|e| e.port == InputPort::LayerChannel(output))
+    {
+        return Ok(inputs[i]);
+    }
     if node.detail_passthrough(output) {
         return Ok(inputs[channel_index(node, output)]);
     }
@@ -26,6 +60,7 @@ pub fn material_node_cache_key(
         strokes,
         ..
     } = &node.params
+        && output != OutputPort::BlendMask
         && (!visible
             || *opacity == 0.0
             || !strokes
@@ -55,7 +90,9 @@ pub fn material_node_cache_key(
     } = &node.params
     {
         let value = decal_value(output, *roughness, *metallic, *height);
-        if !visible || *opacity == 0.0 || (output != OutputPort::Albedo && value.is_none()) {
+        if output != OutputPort::BlendMask
+            && (!visible || *opacity == 0.0 || (output != OutputPort::Albedo && value.is_none()))
+        {
             return Ok(inputs[channel_index(node, output)]);
         }
     }
@@ -143,6 +180,39 @@ fn encode(
     u32_bytes(&mut bytes, revisions.color_policy);
     bytes.push(node_tag(&node.params));
     bytes.push(output_tag(output));
+    if let Some(i) = node.inputs.iter().position(|e| e.port == InputPort::Clip) {
+        bytes.extend_from_slice(b"clip-v1");
+        bytes.extend_from_slice(&inputs[i].0);
+    }
+    if let MaterialNodeParams::GroupLayer {
+        visible, opacity, ..
+    } = node.params
+    {
+        bytes.push(u8::from(visible));
+        float_bytes(&mut bytes, opacity);
+        for (edge, key) in node.inputs.iter().zip(inputs) {
+            let relevant = match edge.port {
+                InputPort::Mask => true,
+                InputPort::ChildCoverage(_) => {
+                    output == OutputPort::BlendMask && visible && opacity > 0.0
+                }
+                InputPort::LayerChannel(p) => p == output,
+                port => Some(port) == output.stack_input(),
+            };
+            if relevant {
+                bytes.push(match edge.port {
+                    InputPort::Mask => 1,
+                    InputPort::ChildCoverage(_) => 2,
+                    InputPort::LayerChannel(_) => 3,
+                    _ => 4,
+                });
+                bytes.extend_from_slice(&key.0);
+            }
+        }
+        extent_bytes(&mut bytes, extent);
+        extent_bytes(&mut bytes, source_extent);
+        return bytes;
+    }
     bytes.push(match output.map_kind().format() {
         MapFormat::R32Float => 0,
         MapFormat::Rgba16Float => 1,
@@ -153,9 +223,24 @@ fn encode(
         opacity,
         blend,
         strokes,
+        visible,
+        stroke_digest,
         ..
     } = &node.params
     {
+        if output == OutputPort::BlendMask {
+            bytes.push(u8::from(*visible));
+            bytes.extend_from_slice(stroke_digest);
+            boundary(&mut bytes, *mode);
+            float_bytes(&mut bytes, *opacity);
+            for port in crate::layers::CHANNELS {
+                bytes.push(u8::from(node.has_output(port)));
+            }
+            extent_bytes(&mut bytes, *layer_extent);
+            extent_bytes(&mut bytes, extent);
+            extent_bytes(&mut bytes, source_extent);
+            return bytes;
+        }
         boundary(&mut bytes, *mode);
         extent_bytes(&mut bytes, *layer_extent);
         float_bytes(&mut bytes, *opacity);
@@ -206,7 +291,9 @@ fn encode(
         ..
     } = &node.params
     {
-        bytes.extend_from_slice(&inputs[channel_index(node, output)].0);
+        if output != OutputPort::BlendMask {
+            bytes.extend_from_slice(&inputs[channel_index(node, output)].0);
+        }
         for (edge, key) in node.inputs.iter().zip(inputs) {
             if matches!(edge.port, InputPort::DecalImage | InputPort::Mask) {
                 bytes.extend_from_slice(&key.0);
@@ -326,7 +413,9 @@ fn encode(
             InputPort::DetailNormal => 7,
             InputPort::DetailAo => 8,
             InputPort::MaskField => 9,
-            InputPort::LayerChannel(_) => unreachable!("material layers encode channels above"),
+            InputPort::LayerChannel(_) | InputPort::Clip | InputPort::ChildCoverage(_) => {
+                unreachable!("layers encode channels above")
+            }
         });
         bytes.push(output_tag(edge.source.port));
         bytes.extend_from_slice(&key.0);
@@ -360,6 +449,7 @@ fn node_tag(params: &MaterialNodeParams) -> u8 {
         MaterialNodeParams::SmartMask { .. } => 19,
         MaterialNodeParams::ScalarSource { .. } => 20,
         MaterialNodeParams::MaskStage { .. } => 21,
+        MaterialNodeParams::GroupLayer { .. } => 22,
     }
 }
 
@@ -544,7 +634,8 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams) {
             u32_bytes(bytes, if samples_noise { *noise_scale } else { 8 });
             u32_bytes(bytes, if samples_noise { *seed } else { 1 });
         }
-        MaterialNodeParams::PaintLayer { .. }
+        MaterialNodeParams::GroupLayer { .. }
+        | MaterialNodeParams::PaintLayer { .. }
         | MaterialNodeParams::DecalLayer { .. }
         | MaterialNodeParams::MaterialLayer { .. } => {
             unreachable!("layer parameters are per output")

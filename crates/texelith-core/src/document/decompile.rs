@@ -50,9 +50,12 @@ impl Private {
 pub fn decompile(dto: &MaterialGraphDto) -> Result<(MaterialGraphDto, LayerDoc), CoreError> {
     let index: Index = dto.graph.iter().map(|node| (node.id, node)).collect();
     let ids = stack(dto);
-    if ids.len() != dto.graph.iter().filter(|node| is_layer(node)).count() {
-        return Err(stack_error());
-    }
+    let all_ids: Vec<_> = dto
+        .graph
+        .iter()
+        .filter(|n| is_layer(n))
+        .map(|n| n.id)
+        .collect();
     let mut owned: BTreeMap<NodeId, Private> = BTreeMap::new();
     let mut claim = |id: NodeId, kind: Private| {
         if owned.insert(id, kind).is_some() {
@@ -61,8 +64,8 @@ pub fn decompile(dto: &MaterialGraphDto) -> Result<(MaterialGraphDto, LayerDoc),
             Ok(())
         }
     };
-    let mut layers = Vec::with_capacity(ids.len());
-    for id in &ids {
+    let mut by_id = BTreeMap::new();
+    for id in &all_ids {
         let node = index[id];
         let layer = layer(&index, node)?;
         for image in layer.images() {
@@ -86,9 +89,34 @@ pub fn decompile(dto: &MaterialGraphDto) -> Result<(MaterialGraphDto, LayerDoc),
             };
             claim(id, kind)?;
         }
-        layers.push(layer);
+        by_id.insert(*id, layer);
     }
-    let layer_ids: BTreeSet<_> = ids.iter().copied().collect();
+    fn take_level(
+        ids: &[NodeId],
+        index: &Index,
+        by_id: &mut BTreeMap<NodeId, Layer>,
+        depth: usize,
+    ) -> Result<Vec<Layer>, CoreError> {
+        ids.iter()
+            .map(|id| {
+                let mut layer = by_id.remove(id).ok_or_else(stack_error)?;
+                if let P::GroupLayer { children, .. } = &index[id].params {
+                    if depth >= 3 {
+                        return Err(stack_error());
+                    }
+                    layer.kind = LayerKind::Group {
+                        children: take_level(children, index, by_id, depth + 1)?,
+                    };
+                }
+                Ok(layer)
+            })
+            .collect()
+    }
+    let layers = take_level(&ids, &index, &mut by_id, 0)?;
+    if !by_id.is_empty() {
+        return Err(stack_error());
+    }
+    let layer_ids: BTreeSet<_> = all_ids.into_iter().collect();
     for node in &dto.graph {
         if matches!(node.params, P::MaskStage { .. }) {
             owned.entry(node.id).or_insert(Private::Mask);
@@ -228,6 +256,9 @@ fn image(node: Option<&MaterialNode>) -> Option<ImageSource> {
 
 fn layer(index: &Index, node: &MaterialNode) -> Result<Layer, CoreError> {
     let kind = match &node.params {
+        P::GroupLayer { .. } => LayerKind::Group {
+            children: Vec::new(),
+        },
         P::PaintLayer { .. } => LayerKind::Paint {
             boundary: Boundary::Repeat,
             stroke_digest: [0; 32],
@@ -327,6 +358,7 @@ fn layer(index: &Index, node: &MaterialNode) -> Result<Layer, CoreError> {
         id: LayerId(node.id.0),
         ordinal: 0,
         visible: true,
+        clip_to_below: node.inputs.iter().any(|edge| edge.port == InputPort::Clip),
         opacity: 1.0,
         blend: LayerBlend::Normal,
         extent: crate::Extent {

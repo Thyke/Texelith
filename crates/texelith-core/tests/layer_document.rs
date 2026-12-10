@@ -816,6 +816,157 @@ fn schema_1_projects_migrate_open_evaluate_and_resave_identically() {
 }
 
 #[test]
+fn moving_the_last_child_out_leaves_an_empty_passthrough_group() {
+    let mut r = Runner::new(InputInterpretation::SrgbPhoto);
+    r.dispatch(CommandRequest::AddPaintLayer {});
+    let child = layer_stack(&r.graph())[0];
+    r.dispatch(CommandRequest::GroupLayers { nodes: vec![child] });
+    let group = layer_stack(&r.graph())[0];
+    r.dispatch(CommandRequest::MoveLayerTo(LayerMoveTarget::Parent {
+        node: child,
+        index: 1,
+        parent: None,
+    }));
+    let graph = r.graph();
+    let empty = graph.material_node(group).unwrap();
+    let inputs: Vec<_> = empty
+        .inputs
+        .iter()
+        .map(|e| CacheKey([e.source.node.0 as u8; 32]))
+        .collect();
+    for (i, e) in empty
+        .inputs
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| Some(e.port) == e.source.port.stack_input())
+    {
+        let extent = graph.material_output_extent(e.source).unwrap();
+        assert_eq!(
+            material_node_cache_key(
+                empty,
+                e.source.port,
+                &inputs,
+                extent,
+                extent,
+                CacheRevisions::CURRENT
+            )
+            .unwrap(),
+            inputs[i]
+        );
+    }
+    assert_document_compiles(&r.session);
+}
+
+#[test]
+fn nested_groups_preserve_ids_and_validate_clipping_per_level() {
+    let mut runner = Runner::new(InputInterpretation::SrgbPhoto);
+    let base_nodes = runner.graph().material_nodes().len();
+    for _ in 0..10 {
+        runner.dispatch(CommandRequest::AddPaintLayer {});
+    }
+    let leaves = layer_stack(&runner.graph());
+    let group = |runner: &mut Runner, nodes: Vec<NodeId>| {
+        runner.dispatch(CommandRequest::GroupLayers { nodes });
+        layer_stack(&runner.graph())[0]
+    };
+    assert!(
+        runner
+            .session
+            .dispatch(CommandRequest::SetClip {
+                node: leaves[0],
+                clip: true
+            })
+            .is_err()
+    );
+    for &node in &leaves[1..3] {
+        runner.dispatch(CommandRequest::SetClip { node, clip: true });
+    }
+    assert!(
+        runner
+            .session
+            .dispatch(CommandRequest::GroupLayers {
+                nodes: vec![leaves[0], leaves[3]]
+            })
+            .is_err()
+    );
+    let inner = group(&mut runner, leaves[..3].to_vec());
+    let middle = group(&mut runner, vec![inner, leaves[3]]);
+    let outer = group(&mut runner, vec![middle, leaves[4]]);
+    assert_eq!(base_nodes, 10);
+    assert_eq!(runner.graph().material_nodes().len(), base_nodes + 13);
+    assert!(
+        runner
+            .session
+            .dispatch(CommandRequest::GroupLayers { nodes: vec![outer] })
+            .is_err()
+    );
+    assert!(
+        runner
+            .session
+            .dispatch(CommandRequest::SetClip {
+                node: inner,
+                clip: true
+            })
+            .is_err()
+    );
+    assert_document_compiles(&runner.session);
+    for &node in &leaves[1..3] {
+        let graph = runner.graph();
+        let clip = graph
+            .material_node(node)
+            .unwrap()
+            .inputs
+            .iter()
+            .find(|e| e.port == InputPort::Clip)
+            .unwrap();
+        assert_eq!(
+            clip.source,
+            OutputRef {
+                node: leaves[0],
+                port: OutputPort::BlendMask
+            }
+        );
+    }
+
+    let before = runner.session.layer_document().unwrap().clone();
+    let move_to = |parent| {
+        serde_json::from_value::<CommandRequest>(json!({
+            "id": "layer.move", "payload": {"node": leaves[9], "index": 1, "parent": parent}
+        }))
+        .unwrap()
+    };
+    runner.dispatch(move_to(Some(outer)));
+    let moved = runner.session.layer_document().unwrap().clone();
+    assert_ne!(before, moved);
+    assert_document_compiles(&runner.session);
+    runner.dispatch(CommandRequest::Undo);
+    assert_eq!(runner.session.layer_document().unwrap(), &before);
+    runner.dispatch(CommandRequest::Redo);
+    assert_eq!(runner.session.layer_document().unwrap(), &moved);
+    runner.dispatch(move_to(None));
+    assert_eq!(layer_stack(&runner.graph())[1], leaves[9]);
+    let grouped = runner.session.layer_document().unwrap().clone();
+    runner.dispatch(CommandRequest::UngroupLayer { node: middle });
+    let ungrouped = runner.session.layer_document().unwrap().clone();
+    runner.dispatch(CommandRequest::Undo);
+    assert_eq!(runner.session.layer_document().unwrap(), &grouped);
+    runner.dispatch(CommandRequest::Redo);
+    assert_eq!(runner.session.layer_document().unwrap(), &ungrouped);
+    assert_document_compiles(&runner.session);
+    let opened = validate_project(serde_json::from_value(runner.project()).unwrap()).unwrap();
+    let wire = serde_json::to_vec(opened.document()).unwrap();
+    let reopened = validate_project(serde_json::from_slice(&wire).unwrap()).unwrap();
+    assert_eq!(reopened.graph(), &runner.graph());
+    let snapshot = runner.session.snapshot().unwrap();
+    ExportCapture::new(
+        &snapshot,
+        runner.session.document_revision(),
+        &reopened.document().export,
+    )
+    .unwrap();
+}
+
+#[test]
 fn schema_2_rejects_documents_that_are_not_canonical() {
     let v1 = fixture("photo-mixed.v1.texelith.json");
     let document = validate_project(serde_json::from_value(v1).unwrap())

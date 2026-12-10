@@ -15,13 +15,25 @@ impl State {
 }
 
 pub(super) fn supports(node: &MaterialNode) -> bool {
-    matches!(node.params, MaterialNodeParams::MaterialLayer { .. })
+    matches!(
+        node.params,
+        MaterialNodeParams::MaterialLayer { .. } | MaterialNodeParams::GroupLayer { .. }
+    )
 }
 
 pub(super) fn scratch(
     node: &MaterialNode,
     extent: Extent,
 ) -> std::result::Result<u64, MaterialError> {
+    if let MaterialNodeParams::GroupLayer { extent: tile, .. } = node.params {
+        // A proxy mix may need to restrict both incoming and child colors.
+        let proxies = if extent != tile {
+            2 * crate::material::map_bytes(MapKind::Albedo, extent)
+        } else {
+            0
+        };
+        return Ok(128 + proxies);
+    }
     let MaterialNodeParams::MaterialLayer {
         visible,
         opacity,
@@ -47,7 +59,177 @@ pub(super) fn scratch(
     base_proxy.checked_add(128).ok_or(MaterialError::Overflow)
 }
 
+/// Reduce scalar coverage or accumulated paint alpha into the same R32 output.
+pub(super) fn coverage(
+    runtime: &mut Runtime,
+    context: &NodeContext<'_>,
+    previous: Option<Lease>,
+    sample: Option<Lease>,
+    alpha: bool,
+    weight: Option<f32>,
+) -> Result<Lease> {
+    let mut params = NodeUniform::new(context.extent, context.extent);
+    params.flags[3] = 5;
+    params.flags[2] = (u32::from(previous.is_some()) << 3)
+        | (u32::from(sample.is_some()) << 1)
+        | (u32::from(alpha) << 7);
+    params.parameters[0] = weight.unwrap_or(1.0);
+    mix_pass(runtime, context, previous, sample, params, weight.is_some())
+}
+
+fn mix_pass(
+    runtime: &mut Runtime,
+    context: &NodeContext<'_>,
+    below: Option<Lease>,
+    above: Option<Lease>,
+    mut params: NodeUniform,
+    weighted: bool,
+) -> Result<Lease> {
+    let extent = context.extent;
+    let port = context.output.port;
+    let color = matches!(port, OutputPort::Normal | OutputPort::Albedo);
+    let format = if color {
+        wgpu::TextureFormat::Rgba16Float
+    } else {
+        wgpu::TextureFormat::R32Float
+    };
+    let mut base = below.unwrap_or_else(|| context.input());
+    let mut result = above.unwrap_or_else(|| base.clone());
+    if port == OutputPort::Albedo {
+        for lease in [&mut base, &mut result] {
+            if (lease.texture().width(), lease.texture().height()) != (extent.width, extent.height)
+            {
+                *lease = runtime.compare_color_proxy(context.work, lease.clone(), extent)?;
+            }
+        }
+    }
+    let mask = (weighted && matches!(context.node.params, MaterialNodeParams::GroupLayer { .. }))
+        .then(|| context.input_at(InputPort::Mask))
+        .flatten();
+    let clip = weighted
+        .then(|| context.input_at(InputPort::Clip))
+        .flatten();
+    params.flags[2] |= u32::from(mask.is_some()) | (u32::from(clip.is_some()) << 6);
+    let mut leases = runtime.allocate(&[
+        texture_desc(extent, format),
+        AllocationDesc::Buffer { bytes: 64 },
+        AllocationDesc::Staging { bytes: 64 },
+    ])?;
+    let state = &mut runtime.nodes.material_layer;
+    let pipeline = (if color {
+        &mut state.color
+    } else {
+        &mut state.scalar
+    })
+    .get_or_insert_with(|| crate::material_layer::pipeline(&runtime.device, format));
+    let views = [
+        result.view(),
+        base.view(),
+        base.view(),
+        mask.as_ref().unwrap_or(&base).view(),
+        clip.as_ref().unwrap_or(&base).view(),
+    ];
+    let extra = [0, 1, 2, 3, 4].map(|binding| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(views[binding as usize]),
+    });
+    let mut encoder = runtime.device.create_command_encoder(&Default::default());
+    Blend {
+        pipeline,
+        input: base.view(),
+        output: leases[0].view(),
+        uniform: leases[1].buffer(),
+        extra: &extra,
+    }
+    .encode(&runtime.device, &runtime.queue, &mut encoder, params);
+    leases.extend([base, result]);
+    leases.extend(mask);
+    leases.extend(clip);
+    paint_layer::submit(runtime, context.work, encoder, &leases)?;
+    Ok(leases.remove(0))
+}
+
+fn group(
+    runtime: &mut Runtime,
+    context: &NodeContext<'_>,
+    weight: f32,
+    children: usize,
+) -> Result<Lease> {
+    let port = context.output.port;
+    if port == OutputPort::BlendMask {
+        let mut reduced = None;
+        if weight != 0.0 {
+            for i in 0..children {
+                let sample = context.input_at(InputPort::ChildCoverage(i as u32));
+                reduced = Some(coverage(
+                    runtime,
+                    context,
+                    reduced,
+                    sample,
+                    false,
+                    (i + 1 == children).then_some(weight),
+                )?);
+            }
+        }
+        return match reduced {
+            Some(result) => Ok(result),
+            None => coverage(runtime, context, None, None, false, Some(0.0)),
+        };
+    }
+    let input = port.stack_input().expect("group channel");
+    let below = context.input_at(input);
+    let edge = |p| context.node.inputs.iter().find(|e| e.port == p);
+    if let Some(e) = edge(input)
+        && context.plan.keys[&context.output.into()] == context.plan.keys[&e.source.into()]
+    {
+        return Ok(below.expect("group alias"));
+    }
+    let result = InputPort::LayerChannel(port);
+    let above = context.input_at(result);
+    if let Some(e) = edge(result)
+        && context.plan.keys[&context.output.into()] == context.plan.keys[&e.source.into()]
+    {
+        return Ok(above.expect("group result alias"));
+    }
+    let mut params = NodeUniform::new(context.extent, context.extent);
+    params.parameters[0] = weight;
+    params.flags[2] = u32::from(below.is_some()) << 3;
+    params.flags[3] = 4;
+    let neutral = if port == OutputPort::Normal {
+        [0., 0., 1., 0.]
+    } else {
+        [1., 1., 1., 0.]
+    };
+    params.reserved = neutral.map(f32::to_bits);
+    if port == OutputPort::Normal {
+        let graph = &context.work.request.snapshot.graph;
+        for (p, bit) in [(input, 4), (InputPort::LayerChannel(port), 5)] {
+            if let Some(e) = edge(p)
+                && graph.output_normal_convention(e.source)?
+                    == Some(texelith_core::NormalConvention::DirectX)
+            {
+                params.flags[2] |= 1 << bit;
+            }
+        }
+    }
+    mix_pass(runtime, context, below, above, params, true)
+}
+
 pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Result<Lease> {
+    if let MaterialNodeParams::GroupLayer {
+        visible,
+        opacity,
+        ref children,
+        ..
+    } = context.node.params
+    {
+        return group(
+            runtime,
+            context,
+            if visible { opacity } else { 0.0 },
+            children.len(),
+        );
+    }
     let MaterialNodeParams::MaterialLayer {
         opacity,
         height_blend,
@@ -96,6 +278,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     let layer = context.input_at(InputPort::LayerChannel(port));
     let layer_height = context.input_at(InputPort::LayerChannel(OutputPort::Height));
     let mask = context.input_at(InputPort::Mask);
+    let clip = context.input_at(InputPort::Clip);
     let color = matches!(port, OutputPort::Albedo | OutputPort::Normal);
     let format = if color {
         wgpu::TextureFormat::Rgba16Float
@@ -153,7 +336,8 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     let mut flags = u32::from(mask.is_some())
         | (u32::from(layer.is_some()) << 1)
         | (u32::from(layer_height.is_some()) << 2)
-        | (u32::from(has_below) << 3);
+        | (u32::from(has_below) << 3)
+        | (u32::from(clip.is_some()) << 6);
     if port == OutputPort::Normal {
         flags |= (u32::from(directx(input)?) << 4)
             | (u32::from(directx(InputPort::LayerChannel(port))?) << 5);
@@ -174,8 +358,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         base_height.view(),
         layer_height.as_ref().unwrap_or(&base_height).view(),
         mask.as_ref().unwrap_or(&base_height).view(),
+        clip.as_ref().unwrap_or(&base_height).view(),
     ];
-    let extra = [0, 1, 2, 3].map(|binding| wgpu::BindGroupEntry {
+    let extra = [0, 1, 2, 3, 4].map(|binding| wgpu::BindGroupEntry {
         binding,
         resource: wgpu::BindingResource::TextureView(views[binding as usize]),
     });
@@ -193,6 +378,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     leases.extend(layer);
     leases.extend(layer_height);
     leases.extend(mask);
+    leases.extend(clip);
     paint_layer::submit(runtime, context.work, encoder, &leases)?;
     Ok(leases.remove(0))
 }

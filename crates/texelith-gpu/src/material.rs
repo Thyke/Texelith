@@ -148,6 +148,37 @@ pub(crate) fn map_bytes(kind: MapKind, extent: Extent) -> u64 {
 }
 // Visit named outputs, not just node IDs: secondary outputs have their own
 // cache identities, payload reservations and last consumers.
+pub(crate) fn reads_input(
+    node: &texelith_core::MaterialNode,
+    output: OutputPort,
+    edge: &texelith_core::InputEdge,
+) -> bool {
+    let MaterialNodeParams::GroupLayer {
+        visible, opacity, ..
+    } = node.params
+    else {
+        return true;
+    };
+    if Some(edge.port) == output.stack_input() {
+        return true;
+    }
+    if (!visible || opacity == 0.0)
+        && node
+            .inputs
+            .iter()
+            .any(|e| Some(e.port) == output.stack_input())
+    {
+        return false;
+    }
+    match edge.port {
+        InputPort::ChildCoverage(_) => output == OutputPort::BlendMask && visible && opacity > 0.0,
+        InputPort::LayerChannel(p) => p == output,
+        InputPort::Mask | InputPort::Clip => true,
+        // A neutral detail input or an empty union needs a dummy sampled view.
+        _ => node.inputs.first() == Some(edge),
+    }
+}
+
 fn required_outputs(request: &MaterialRequest) -> Vec<OutputKey> {
     let graph = &request.snapshot.graph;
     let mut needed = BTreeSet::new();
@@ -162,7 +193,12 @@ fn required_outputs(request: &MaterialRequest) -> Vec<OutputKey> {
             let node = graph
                 .material_node(output.node)
                 .expect("validated output ancestry");
-            stack.extend(node.inputs.iter().map(|edge| OutputKey::from(edge.source)));
+            stack.extend(
+                node.inputs
+                    .iter()
+                    .filter(|e| reads_input(node, output.port, e))
+                    .map(|e| OutputKey::from(e.source)),
+            );
         }
     }
     graph
@@ -222,6 +258,7 @@ impl MaterialPlan {
         let mut keys = BTreeMap::new();
         let mut last_use = BTreeMap::new();
         let mut sizes = BTreeMap::new();
+        let mut aliases = BTreeMap::new();
         // Installed sources remain resident. Conservatively allow the largest typed
         // upload representation (RGBA16); actual registry occupancy is charged by the pool.
         let mut sources = BTreeMap::new();
@@ -241,7 +278,13 @@ impl MaterialPlan {
             let inputs: Vec<_> = node
                 .inputs
                 .iter()
-                .map(|e| keys[&OutputKey::from(e.source)])
+                .map(|e| {
+                    if reads_input(node, output.port, e) {
+                        keys[&OutputKey::from(e.source)]
+                    } else {
+                        CacheKey([0; 32])
+                    }
+                })
                 .collect();
             keys.insert(
                 *output,
@@ -255,12 +298,33 @@ impl MaterialPlan {
                 )?,
             );
             last_use.insert(*output, index);
-            for edge in &node.inputs {
+            for edge in node
+                .inputs
+                .iter()
+                .filter(|e| reads_input(node, output.port, e))
+            {
                 last_use.insert(edge.source.into(), index);
+            }
+            if node.detail_passthrough(output.port)
+                || matches!(node.params, MaterialNodeParams::GroupLayer { .. })
+            {
+                for edge in node
+                    .inputs
+                    .iter()
+                    .filter(|e| reads_input(node, output.port, e))
+                {
+                    if (Some(edge.port) == output.port.stack_input()
+                        || edge.port == InputPort::LayerChannel(output.port))
+                        && keys[output] == keys[&OutputKey::from(edge.source)]
+                    {
+                        aliases.insert(*output, OutputKey::from(edge.source));
+                        break;
+                    }
+                }
             }
             sizes.insert(
                 *output,
-                if node.detail_passthrough(output.port) {
+                if aliases.contains_key(output) {
                     0
                 } else {
                     map_bytes(
@@ -287,17 +351,11 @@ impl MaterialPlan {
         // stays live for as long as the passthrough does. Walk top down so a
         // chain of passthroughs reaches the source that owns the payload.
         for output in nodes.iter().rev() {
-            let node = graph.material_node(output.node).expect("planned node");
-            if !node.detail_passthrough(output.port) {
+            let Some(below) = aliases.get(output) else {
                 continue;
-            }
-            let below = node
-                .inputs
-                .iter()
-                .find(|edge| Some(edge.port) == output.port.stack_input())
-                .expect("validated detail channel");
+            };
             let end = last_use[output];
-            let source = last_use.entry(below.source.into()).or_insert(end);
+            let source = last_use.entry(*below).or_insert(end);
             *source = (*source).max(end);
         }
         let source_bytes = sources.values().try_fold(0u64, |sum, n| add(sum, *n))?;
@@ -307,7 +365,24 @@ impl MaterialPlan {
         for (index, output) in nodes.iter().enumerate() {
             let node = graph.material_node(output.node).expect("planned node");
             live = add(live, sizes[output])?;
-            let scratch = if node.detail_passthrough(output.port) {
+            let scratch = if output.port == OutputPort::BlendMask {
+                let regular = (node_registration(node).expect("layer registration").scratch)(
+                    node,
+                    request.extent,
+                )?;
+                match node.params {
+                    MaterialNodeParams::PaintLayer { .. } => {
+                        add(regular.max(128), map_bytes(MapKind::Mask, request.extent))?
+                    }
+                    MaterialNodeParams::GroupLayer { .. } => {
+                        add(128, map_bytes(MapKind::Mask, request.extent))?
+                    }
+                    MaterialNodeParams::DecalLayer { .. } => {
+                        add(128, map_bytes(MapKind::Albedo, request.extent))?
+                    }
+                    _ => regular.max(128),
+                }
+            } else if aliases.contains_key(output) {
                 0
             } else {
                 (node_registration(node)

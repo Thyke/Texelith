@@ -11,6 +11,7 @@ struct NodeUniform {
 @group(1) @binding(1) var accumulation: texture_2d<f32>;
 @group(1) @binding(2) var layer_input: texture_2d<f32>;
 @group(1) @binding(3) var low_input: texture_2d<f32>;
+@group(1) @binding(4) var clipping_base: texture_2d<f32>;
 
 fn wrapped_load(tex: texture_2d<f32>, p: vec2<i32>) -> vec3<f32> {
     let size = vec2<i32>(textureDimensions(tex));
@@ -102,7 +103,8 @@ fn composite(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= u.dimensions.xy) { return; }
     let base = base_at(id.xy);
     let paint = textureLoad(accumulation, id.xy, 0);
-    let opacity = u.parameters.x;
+    var opacity = u.parameters.x;
+    if u.flags.z != 0u { opacity *= textureLoad(clipping_base, id.xy, 0).r; }
     if paint.a == 0.0 {
         textureStore(output, id.xy, vec4<f32>(base, 1.0));
         return;

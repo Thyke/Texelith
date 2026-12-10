@@ -429,6 +429,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         boundary,
         opacity,
         blend,
+        visible,
         ..
     } = &context.node.params
     else {
@@ -436,6 +437,57 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     };
     current(runtime, context.work)?;
     let port = context.output.port;
+    if port == OutputPort::BlendMask {
+        let mut reduced = None;
+        if *visible && *opacity > 0.0 {
+            for channel_port in [
+                OutputPort::Albedo,
+                OutputPort::Height,
+                OutputPort::Roughness,
+                OutputPort::Metallic,
+            ] {
+                let Some(edge) = context
+                    .node
+                    .inputs
+                    .iter()
+                    .find(|e| Some(e.port) == channel_port.stack_input())
+                else {
+                    continue;
+                };
+                if !strokes
+                    .iter()
+                    .any(|s| s.clone.is_some() || channel(s.paint, channel_port).is_some())
+                {
+                    continue;
+                }
+                let replay_context = NodeContext {
+                    output: texelith_core::OutputRef {
+                        port: channel_port,
+                        ..context.output
+                    },
+                    ..*context
+                };
+                let base = context.live[&edge.source.into()].clone();
+                let full = accumulated(
+                    runtime,
+                    &replay_context,
+                    strokes,
+                    *boundary,
+                    &base,
+                    context.plan.keys[&edge.source.into()],
+                )?;
+                reduced = Some(material_layer::coverage(
+                    runtime,
+                    context,
+                    reduced,
+                    Some(full),
+                    true,
+                    None,
+                )?);
+            }
+        }
+        return material_layer::coverage(runtime, context, reduced, None, false, Some(*opacity));
+    }
     // Detail channels (F-6) are never painted: their keys alias below.
     let input = port.stack_input().expect("validated paint channel");
     let edge = context
@@ -450,17 +502,36 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     if context.plan.keys[&context.output.into()] == context.plan.keys[&edge.source.into()] {
         return Ok(base);
     }
+    let full = accumulated(
+        runtime,
+        context,
+        strokes,
+        *boundary,
+        &base,
+        context.plan.keys[&edge.source.into()],
+    )?;
+    composite(runtime, context, base, full, *opacity, *blend)
+}
+
+fn accumulated(
+    runtime: &mut Runtime,
+    context: &NodeContext<'_>,
+    strokes: &[PaintStroke],
+    boundary: Boundary,
+    base: &Lease,
+    input_key: CacheKey,
+) -> Result<Lease> {
+    let port = context.output.port;
     let extent = context.extent;
     let slot = (
         context.node.id,
         port.map_kind(),
         extent.width,
         extent.height,
-        *boundary == Boundary::Repeat,
+        boundary == Boundary::Repeat,
     );
     let strokes = replay(strokes, port);
     debug_assert!(strokes.iter().any(|s| !s.erase), "unaliased paint channel");
-    let input_key = context.plan.keys[&edge.source.into()];
     let digest = checkpoint_digest(&strokes, input_key)?;
     let cached = runtime.nodes.paint_layer.checkpoints.get(&slot);
     let full = if let Some(hit) = cached.filter(|c| c.full_digest == digest) {
@@ -487,9 +558,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         let (prefix, full) = accumulate(
             runtime,
             context,
-            &base,
+            base,
             &strokes[start..],
-            *boundary,
+            boundary,
             previous,
         )?;
         runtime.nodes.paint_layer.checkpoints.insert(
@@ -503,7 +574,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         );
         full
     };
-    composite(runtime, context, base, full, *opacity, *blend)
+    Ok(full)
 }
 
 pub(super) fn composite(
@@ -538,6 +609,8 @@ pub(super) fn composite(
         LayerBlend::Add => 4,
     };
     params.flags[1] = u32::from(port != OutputPort::Height);
+    let clip = context.input_at(texelith_core::InputPort::Clip);
+    params.flags[2] = u32::from(clip.is_some());
     let mut encoder = runtime.device.create_command_encoder(&Default::default());
     Blend {
         pipeline: if port == OutputPort::Albedo {
@@ -548,13 +621,20 @@ pub(super) fn composite(
         input: base.view(),
         output: leases[0].view(),
         uniform: leases[1].buffer(),
-        extra: &[wgpu::BindGroupEntry {
-            binding: 1,
-            resource: wgpu::BindingResource::TextureView(accumulation.view()),
-        }],
+        extra: &[
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(accumulation.view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(clip.as_ref().unwrap_or(&base).view()),
+            },
+        ],
     }
     .encode(&runtime.device, &runtime.queue, &mut encoder, params);
     leases.extend([base, accumulation]);
+    leases.extend(clip);
     submit(runtime, context.work, encoder, &leases)?;
     Ok(leases.remove(0))
 }

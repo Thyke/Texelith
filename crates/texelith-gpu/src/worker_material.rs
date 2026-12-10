@@ -231,7 +231,12 @@ impl Runtime {
                 self.shared.lock().unwrap().cache_hits += 1;
             } else {
                 self.shared.lock().unwrap().cache_misses += 1;
-                stack.extend(node.inputs.iter().map(|e| OutputKey::from(e.source)));
+                stack.extend(
+                    node.inputs
+                        .iter()
+                        .filter(|e| crate::material::reads_input(node, id.port, e))
+                        .map(|e| OutputKey::from(e.source)),
+                );
             }
         }
         for (index, id) in plan.nodes.iter().enumerate() {

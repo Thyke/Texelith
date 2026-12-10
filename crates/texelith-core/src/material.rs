@@ -95,6 +95,8 @@ pub enum InputPort {
     DetailAo,
     /// The generated field in a binary mask operation.
     MaskField,
+    Clip,
+    ChildCoverage(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,10 +111,8 @@ pub enum OutputPort {
     Roughness,
     Metallic,
     Mask,
-    /// Diagnostic output of a material layer: its final blend weight (opacity,
-    /// height comparison and mask) as a greyscale map. It is not a stack
-    /// channel and carries no inputs of its own; it is evaluated only when a
-    /// request names it.
+    /// Per-pixel layer coverage after opacity, mask and clipping. Paint uses
+    /// the maximum accumulated channel alpha. Groups use maximum child coverage.
     BlendMask,
 }
 
@@ -288,6 +288,13 @@ pub enum MaterialNodeParams {
         threshold: f32,
         feather: f32,
         mask_mode: MaskMode,
+    },
+    GroupLayer {
+        ordinal: u32,
+        opacity: f32,
+        visible: bool,
+        extent: Extent,
+        children: Vec<NodeId>,
     },
     MaterialLayer {
         #[serde(default, skip_serializing_if = "crate::SurfaceBinding::is_generated")]
@@ -648,6 +655,18 @@ impl MaterialNodeParams {
                 range(*threshold, 0.0, 1.0)?;
                 range(*feather, 0.0, f32::MAX)
             }
+            Self::GroupLayer {
+                ordinal,
+                opacity,
+                extent,
+                ..
+            } => {
+                if *ordinal == 0 {
+                    return Err(invalid("group ordinals start at one"));
+                }
+                extent.validate()?;
+                range(*opacity, 0.0, 1.0)
+            }
             Self::MaterialLayer {
                 ordinal,
                 opacity,
@@ -787,6 +806,7 @@ impl MaterialNodeParams {
             | Self::NormalSource { source, .. } => Some(source.extent),
             Self::PaintMask { extent, .. }
             | Self::MaskStage { extent, .. }
+            | Self::GroupLayer { extent, .. }
             | Self::PaintLayer { extent, .. }
             | Self::MaterialLayer { extent, .. }
             | Self::DecalLayer { extent, .. } => Some(*extent),
@@ -821,7 +841,9 @@ impl MaterialNode {
                 .any(|e| e.port == InputPort::LayerChannel(port))
                 || matches!(
                     self.params,
-                    MaterialNodeParams::MaterialLayer { visible: false, .. }
+                    MaterialNodeParams::GroupLayer { visible: false, .. }
+                        | MaterialNodeParams::GroupLayer { opacity: 0.0, .. }
+                        | MaterialNodeParams::MaterialLayer { visible: false, .. }
                         | MaterialNodeParams::MaterialLayer { opacity: 0.0, .. }
                 ))
     }
@@ -881,7 +903,7 @@ impl MaterialNode {
     pub fn has_output(&self, port: OutputPort) -> bool {
         if crate::layers::is_layer(self) {
             if port == OutputPort::BlendMask {
-                return matches!(self.params, MaterialNodeParams::MaterialLayer { .. });
+                return true;
             }
             return crate::layers::STACK_CHANNELS.contains(&port)
                 && self.inputs.iter().any(|edge| {
@@ -909,7 +931,58 @@ impl MaterialNode {
             }
             _ => &self.inputs,
         };
+        let layer_inputs = match layer_inputs.split_last() {
+            Some((clip, rest))
+                if clip.port == InputPort::Clip && clip.source.port == OutputPort::BlendMask =>
+            {
+                rest
+            }
+            _ => layer_inputs,
+        };
         let (required, optional_mask) = match self.params {
+            P::GroupLayer { ref children, .. } => {
+                let mut edges = layer_inputs.iter().peekable();
+                let mut incoming = Vec::new();
+                for port in crate::layers::STACK_CHANNELS {
+                    if edges
+                        .next_if(|e| Some(e.port) == port.stack_input() && e.source.port == port)
+                        .is_some()
+                    {
+                        incoming.push(port);
+                    }
+                }
+                if incoming.is_empty() {
+                    return Err(invalid("group requires incoming channels"));
+                }
+                for port in crate::layers::STACK_CHANNELS {
+                    if edges
+                        .next_if(|e| {
+                            e.port == InputPort::LayerChannel(port) && e.source.port == port
+                        })
+                        .is_none()
+                        && incoming.contains(&port)
+                    {
+                        return Err(invalid("group requires matching result channels"));
+                    }
+                }
+                for (i, id) in children.iter().enumerate() {
+                    if edges
+                        .next_if(|e| {
+                            e.port == InputPort::ChildCoverage(i as u32)
+                                && e.source.node == *id
+                                && e.source.port == OutputPort::BlendMask
+                        })
+                        .is_none()
+                    {
+                        return Err(invalid("incorrect group child coverage"));
+                    }
+                }
+                return if edges.next().is_none() {
+                    Ok(())
+                } else {
+                    Err(invalid("incorrect group inputs"))
+                };
+            }
             P::MaskStage { kernel, .. } => {
                 use crate::{CurvatureMode, MaskComponent as C};
                 let matches_input = |i: usize, port, source| {
@@ -1043,7 +1116,14 @@ impl MaterialNode {
                 return Ok(());
             }
             P::PaintLayer { ref strokes, .. } => {
-                let mut inputs = self.inputs.iter().peekable();
+                if self
+                    .inputs
+                    .last()
+                    .is_some_and(|e| e.port == InputPort::Mask)
+                {
+                    return Err(invalid("paint layers do not support authored masks"));
+                }
+                let mut inputs = layer_inputs.iter().peekable();
                 for port in crate::layers::STACK_CHANNELS {
                     if inputs
                         .next_if(|edge| {
@@ -1055,7 +1135,7 @@ impl MaterialNode {
                         return Err(invalid("painted channel has no input"));
                     }
                 }
-                if self.inputs.is_empty() || inputs.next().is_some() {
+                if layer_inputs.is_empty() || inputs.next().is_some() {
                     return Err(invalid("incorrect paint layer input semantics or order"));
                 }
                 return Ok(());
@@ -1296,7 +1376,7 @@ impl TryFrom<MaterialGraphDto> for Graph {
 
     fn try_from(mut dto: MaterialGraphDto) -> Result<Self, Self::Error> {
         let (base, mut layers) = dto.checked()?;
-        if layers.layers.iter().any(|l| l.mask.is_some()) {
+        if layers.walk().any(|l| l.mask.is_some()) {
             layers.layers.iter_mut().for_each(crate::Layer::normalize);
             return Ok(Self::from_material(crate::compile(&base, &layers)?));
         }
@@ -1373,6 +1453,19 @@ impl Graph {
             // A passthrough retains its parent's convention. A material
             // blend canonicalizes both inputs and outputs OpenGL normals.
             while crate::layers::is_layer(node) {
+                if matches!(node.params, MaterialNodeParams::GroupLayer { .. })
+                    && !node.detail_passthrough(output.port)
+                {
+                    // A child that writes detail produces OpenGL. If every
+                    // child aliases the entering detail, its convention survives.
+                    let result = node
+                        .inputs
+                        .iter()
+                        .find(|e| e.port == InputPort::LayerChannel(output.port))
+                        .expect("checked group result");
+                    node = dto.node(result.source.node).expect("validated input");
+                    continue;
+                }
                 if !node.detail_passthrough(output.port) {
                     return Ok(Some(NormalConvention::OpenGl));
                 }

@@ -207,12 +207,12 @@ pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 65] = [
     decal(ParameterId::DecalHeightValue, float(0.0, 1.0, 0.5)),
     MaterialParameterDescriptor {
         id: ParameterId::LayerOpacity,
-        node_kinds: &["PaintLayer", "DecalLayer", "MaterialLayer"],
+        node_kinds: &["PaintLayer", "DecalLayer", "MaterialLayer", "GroupLayer"],
         value_schema: float(0.0, 1.0, 1.0),
     },
     MaterialParameterDescriptor {
         id: ParameterId::LayerVisible,
-        node_kinds: &["PaintLayer", "DecalLayer", "MaterialLayer"],
+        node_kinds: &["PaintLayer", "DecalLayer", "MaterialLayer", "GroupLayer"],
         value_schema: ParameterSchema::Bool { default: true },
     },
     MaterialParameterDescriptor {
@@ -522,6 +522,8 @@ material_parameters! {
     (MaterialLayer, wrap, HeightWrap, Float),
     (MaterialLayer, preserve_details, PreserveDetails, Float),
     (MaterialLayer, cover_from_above, CoverFromAbove, Bool),
+    (GroupLayer, opacity, LayerOpacity, Float),
+    (GroupLayer, visible, LayerVisible, Bool),
     (MaterialLayer, opacity, LayerOpacity, Float),
     (MaterialLayer, visible, LayerVisible, Bool),
     (DecalLayer, center[0], DecalCenterX, Float),

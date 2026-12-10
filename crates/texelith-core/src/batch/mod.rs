@@ -37,7 +37,7 @@ pub fn instantiate_recipe(recipe: &Graph, source: SourceDescriptor) -> Result<Gr
                 "batch recipe must have exactly one source",
             ));
         }
-        for layer in &mut document.layers.layers {
+        document.layers.visit_mut(|layer| {
             layer.extent = source.extent;
             // Mask paint strokes stay in UV units; their raster follows the layer.
             let masks = layer.mask.iter_mut().flat_map(|s| &mut s.items);
@@ -46,7 +46,7 @@ pub fn instantiate_recipe(recipe: &Graph, source: SourceDescriptor) -> Result<Gr
                     *extent = source.extent;
                 }
             }
-        }
+        });
         Graph::try_from(document.compile()?)
     } else {
         let mut nodes = recipe.nodes().to_vec();

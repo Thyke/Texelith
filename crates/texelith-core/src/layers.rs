@@ -49,7 +49,8 @@ pub(crate) fn detail_head(node: &MaterialNode, channel: OutputPort) -> Option<Ou
 pub(crate) fn is_layer(node: &MaterialNode) -> bool {
     matches!(
         node.params,
-        MaterialNodeParams::PaintLayer { .. }
+        MaterialNodeParams::GroupLayer { .. }
+            | MaterialNodeParams::PaintLayer { .. }
             | MaterialNodeParams::DecalLayer { .. }
             | MaterialNodeParams::MaterialLayer { .. }
     )
@@ -58,7 +59,9 @@ pub(crate) fn is_layer(node: &MaterialNode) -> bool {
 pub(crate) fn supports_mask(layer: &MaterialNode) -> bool {
     matches!(
         layer.params,
-        MaterialNodeParams::MaterialLayer { .. } | MaterialNodeParams::DecalLayer { .. }
+        MaterialNodeParams::MaterialLayer { .. }
+            | MaterialNodeParams::DecalLayer { .. }
+            | MaterialNodeParams::GroupLayer { .. }
     )
 }
 

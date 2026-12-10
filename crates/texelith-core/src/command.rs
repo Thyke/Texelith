@@ -45,6 +45,12 @@ pub enum CommandId {
     RemoveLayer,
     #[serde(rename = "layer.move")]
     MoveLayer,
+    #[serde(rename = "layer.group")]
+    GroupLayers,
+    #[serde(rename = "layer.ungroup")]
+    UngroupLayer,
+    #[serde(rename = "layer.set_clip")]
+    SetClip,
     #[serde(rename = "layer.select")]
     SelectLayer,
     #[serde(rename = "layer.begin_paint_stroke")]
@@ -147,6 +153,9 @@ impl CommandId {
             Self::ReplaceDecalImage => "layer.replace_decal_image",
             Self::RemoveLayer => "layer.remove",
             Self::MoveLayer => "layer.move",
+            Self::GroupLayers => "layer.group",
+            Self::UngroupLayer => "layer.ungroup",
+            Self::SetClip => "layer.set_clip",
             Self::SelectLayer => "layer.select",
             Self::BeginPaintStroke => "layer.begin_paint_stroke",
             Self::ConfigureMaterial => "material.configure",
@@ -346,6 +355,12 @@ pub enum CommandRequest {
     RemoveLayer { node: NodeId },
     #[serde(rename = "layer.move")]
     MoveLayer { node: NodeId, index: usize },
+    #[serde(rename = "layer.group")]
+    GroupLayers { nodes: Vec<NodeId> },
+    #[serde(rename = "layer.ungroup")]
+    UngroupLayer { node: NodeId },
+    #[serde(rename = "layer.set_clip")]
+    SetClip { node: NodeId, clip: bool },
     #[serde(rename = "layer.select")]
     SelectLayer { node: Option<NodeId> },
     #[serde(rename = "layer.begin_paint_stroke")]
@@ -477,6 +492,20 @@ pub enum CommandRequest {
         destination: OpaqueLocator,
         map: MapKind,
     },
+    /// Parent-aware payload of the same layer.move command.
+    #[serde(untagged)]
+    MoveLayerTo(LayerMoveTarget),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "id", content = "payload", deny_unknown_fields)]
+pub enum LayerMoveTarget {
+    #[serde(rename = "layer.move")]
+    Parent {
+        node: NodeId,
+        index: usize,
+        parent: Option<NodeId>,
+    },
 }
 
 impl CommandRequest {
@@ -499,7 +528,10 @@ impl CommandRequest {
             Self::AddDecalLayer { .. } => CommandId::AddDecalLayer,
             Self::ReplaceDecalImage { .. } => CommandId::ReplaceDecalImage,
             Self::RemoveLayer { .. } => CommandId::RemoveLayer,
-            Self::MoveLayer { .. } => CommandId::MoveLayer,
+            Self::MoveLayer { .. } | Self::MoveLayerTo(_) => CommandId::MoveLayer,
+            Self::GroupLayers { .. } => CommandId::GroupLayers,
+            Self::UngroupLayer { .. } => CommandId::UngroupLayer,
+            Self::SetClip { .. } => CommandId::SetClip,
             Self::SelectLayer { .. } => CommandId::SelectLayer,
             Self::BeginPaintStroke { .. } => CommandId::BeginPaintStroke,
             Self::ConfigureMaterial { .. } => CommandId::ConfigureMaterial,
@@ -553,6 +585,8 @@ pub enum PayloadSchema {
     MaskSource,
     Layer,
     LayerMove,
+    LayerList,
+    LayerClip,
     LayerSelection,
     BeginPaintStroke,
     MaterialOptions,
@@ -732,6 +766,27 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             id: C::RemoveLayer,
             label: "layer.remove",
             payload: P::Layer,
+            availability: A::Layer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::GroupLayers,
+            label: "layer.group",
+            payload: P::LayerList,
+            availability: A::Layer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::UngroupLayer,
+            label: "layer.ungroup",
+            payload: P::Layer,
+            availability: A::Layer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::SetClip,
+            label: "layer.set_clip",
+            payload: P::LayerClip,
             availability: A::Layer,
             undo_policy: U::LayerDiff,
         },
