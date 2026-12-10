@@ -60,7 +60,7 @@ fn decal_add_and_replace_buttons_use_the_picked_image_and_keep_the_layer_selecte
     assert_eq!(texelith_core::layer_stack(&after.graph), [node]);
 }
 
-fn complete_test_material(studio: &mut Studio, hash: u8) -> texelith_core::NodeId {
+pub(super) fn complete_test_material(studio: &mut Studio, hash: u8) -> texelith_core::NodeId {
     let [effect]: [Effect; 1] = studio
         .controls
         .take_effects()
@@ -88,7 +88,13 @@ fn complete_test_material(studio: &mut Studio, hash: u8) -> texelith_core::NodeI
 #[test]
 fn material_layer_menu_adds_above_paint_and_replace_keeps_the_layer_selected() {
     let mut studio = Studio::new([1920., 1080.], 1.);
-    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.click(
+        studio
+            .layout()
+            .workspace_tab(WorkspaceMode::Mix)
+            .unwrap()
+            .center(),
+    );
     studio.controls.add_paint_layer();
     let paint = studio.controls.session.view_state().selected_layer.unwrap();
     assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
@@ -184,7 +190,13 @@ fn material_set_submenu_confirms_corrected_mapping_and_replaces_a_channel() {
     use texelith_core::{NormalConvention, OutputPort};
 
     let mut studio = Studio::new([1920., 1080.], 1.);
-    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.click(
+        studio
+            .layout()
+            .workspace_tab(WorkspaceMode::Mix)
+            .unwrap()
+            .center(),
+    );
     studio.settle();
     studio.controls.native_files.set_picker_paths =
         vec!["rock_nor_dx_2k.png".into(), "detail.png".into()];
@@ -258,7 +270,13 @@ fn material_set_submenu_confirms_corrected_mapping_and_replaces_a_channel() {
 #[test]
 fn material_solid_submenu_adds_defaults_and_drag_is_one_undo_step() {
     let mut studio = Studio::new([960., 600.], 1.);
-    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.click(
+        studio
+            .layout()
+            .workspace_tab(WorkspaceMode::Mix)
+            .unwrap()
+            .center(),
+    );
     studio.settle();
     studio.click(studio.layout().add_layer.unwrap().center());
     let menu = studio.settle();
@@ -293,7 +311,13 @@ fn material_solid_submenu_adds_defaults_and_drag_is_one_undo_step() {
 }
 
 fn select_test_material(studio: &mut Studio) -> texelith_core::NodeId {
-    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.click(
+        studio
+            .layout()
+            .workspace_tab(WorkspaceMode::Mix)
+            .unwrap()
+            .center(),
+    );
     studio
         .controls
         .request_layer_photo(LayerPhotoKind::Material, "rock.jpg".into(), None);
@@ -392,7 +416,7 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
             let mut studio = Studio::new(size, 1.);
             let node = select_test_material(&mut studio);
             let layout = studio.layout();
-            let area = layout.layer_list_area.unwrap();
+            let area = layout.mix_panel.unwrap();
             let parameters = [
                 ParameterId::LayerOpacity,
                 ParameterId::HeightOffset,
@@ -427,7 +451,12 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
 fn add_smart_mask(studio: &mut Studio, layer: NodeId) -> OutputRef {
     let history = studio.controls.session.history().undo_entries;
     let frame = studio.settle();
-    studio.click(workspace_item(&frame, "mask-add"));
+    // Mix keeps the mask behind "+ Mask" and opens its view; Paint (decals) shows it inline.
+    let in_mix = studio.controls.session.view_state().workspace == WorkspaceMode::Mix;
+    studio.click(workspace_item(
+        &frame,
+        if in_mix { "mix-mask-add" } else { "mask-add" },
+    ));
     studio.settle();
     let snapshot = studio.controls.session.snapshot().unwrap();
     assert_eq!(studio.controls.session.history().undo_entries, history + 1);
@@ -648,6 +677,9 @@ fn smart_mask_view_uses_the_private_output_and_restores_the_previous_map() {
     studio.settle();
     studio.click(studio.layout().mask_view.unwrap().center());
     studio.settle();
+    // The mask controls sit behind the mask thumbnail in Mix.
+    studio.click(studio.layout().mask_thumbs[&layer].center());
+    studio.settle();
     studio.click(studio.layout().mask_controls.unwrap()[3].center());
     studio.settle();
     let snapshot = studio.controls.session.snapshot().unwrap();
@@ -672,7 +704,7 @@ fn smart_mask_properties_fit_both_locales_at_compact_and_full_sizes() {
                 studio.settle();
                 assert!(studio.controls.mask_view_active());
             }
-            let area = studio.layout().layer_list_area.unwrap();
+            let area = studio.layout().mix_panel.unwrap();
             let controls = studio.layout().mask_controls.unwrap();
             for rect in controls.into_iter().chain(
                 [
@@ -714,7 +746,7 @@ fn smart_mask_properties_fit_both_locales_at_compact_and_full_sizes() {
                 let layout = studio.layout();
                 assert!(
                     layout
-                        .layer_list_area
+                        .mix_panel
                         .unwrap()
                         .contains_rect(layout.mask_controls.unwrap()[3])
                 );

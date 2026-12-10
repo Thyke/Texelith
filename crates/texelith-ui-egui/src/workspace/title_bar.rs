@@ -5,7 +5,7 @@ use egui::{
 use std::path::Path;
 use texelith_core::{CommandRequest, WorkspaceMode};
 
-use super::{labels::text, studio};
+use super::{Layout, labels::text, studio};
 use crate::{controls::Controls, theme};
 
 impl Controls {
@@ -67,6 +67,7 @@ impl Controls {
                 "workspace-paint",
                 "workspace-paint-tip",
             ),
+            (WorkspaceMode::Mix, "workspace-mix", "workspace-mix-tip"),
             (
                 WorkspaceMode::Export,
                 "workspace-export",
@@ -85,6 +86,12 @@ impl Controls {
         let mut widths = text_widths.map(|w| (w + pad * 2.).ceil().max(theme::XL * 3.));
         if icon_export && widths.iter().sum::<f32>() > end - ui.cursor().left() - theme::XS {
             pad = theme::XS;
+            widths = text_widths.map(|w| (w + pad * 2.).ceil().max(theme::XL));
+        }
+        // Five tabs in the narrowest windows (960 px at 200%): trim the padding
+        // once more before the row would run into the search button.
+        if widths.iter().sum::<f32>() > end - ui.cursor().left() - theme::XS {
+            pad = theme::XS / 2.;
             widths = text_widths.map(|w| (w + pad * 2.).ceil().max(theme::XL));
         }
         let width: f32 = widths.iter().sum();
@@ -139,7 +146,7 @@ impl Controls {
             let response = tabs
                 .add_enabled(enabled, button)
                 .on_hover_text(text(tooltip));
-            self.workspace.layout.workspace_tabs[index] = Some(response.rect);
+            self.workspace.layout.workspace_tabs[Layout::tab_slot(mode)] = Some(response.rect);
             if response.clicked() {
                 self.workspace.inspector_open = Some(true);
                 self.action(crate::command_adapter::UiAction::Request(
@@ -176,7 +183,7 @@ impl Controls {
                 ui.ctx().send_viewport_cmd(command);
             }
         }
-        // Reserve the logo, search and interface buttons, and four full-width tabs.
+        // Reserve the logo, search and interface buttons, and five full-width tabs.
         // Keep the Export label as long as they fit with the document hidden.
         let gap = ui.spacing().item_spacing.x;
         let label_width = ui
@@ -193,7 +200,7 @@ impl Controls {
         let reserved = theme::SM * 2.
             + logo_width
             + theme::CHROME_CONTROL_HEIGHT * 2.
-            + theme::XL * 12.
+            + theme::XL * 15.
             + gap * 6.;
         let icon_export =
             compact && ui.available_width() < reserved + label_width.max(theme::XL * 2.);

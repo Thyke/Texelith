@@ -42,7 +42,10 @@ impl Controls {
                                 (width / 16.).clamp(theme::XL, theme::XL * 4.);
                             match self.session.view_state().workspace {
                                 WorkspaceMode::Paint => self.paint_options(ui, width),
-                                WorkspaceMode::Generate => {
+                                WorkspaceMode::Mix if self.active_paint_tool().is_some() => {
+                                    self.paint_options(ui, width)
+                                }
+                                WorkspaceMode::Generate | WorkspaceMode::Mix => {
                                     if let Some(s) = self.session.snapshot() {
                                         let map = s.graph.selected_output_ref().port.map_kind();
                                         ui.weak(material_ui::labels::text(material_ui::map_label(

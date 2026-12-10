@@ -14,10 +14,17 @@ pub enum InputAction {
     Request(CommandRequest),
     Palette,
     OpenProject,
-    SaveProject { save_as: bool },
+    SaveProject {
+        save_as: bool,
+    },
     SelectPaintTool(PaintTool),
-    AdjustBrush { increase: bool, hardness: bool },
+    AdjustBrush {
+        increase: bool,
+        hardness: bool,
+    },
     ToggleInterface,
+    /// Show or hide the Mix library (L); other workspaces have none.
+    ToggleLibrary,
 }
 
 pub fn shortcut(
@@ -78,6 +85,7 @@ pub(crate) fn shortcut_with_physical_key(
         Key::S => return Some(InputAction::SelectPaintTool(PaintTool::Clone)),
         Key::V => return Some(InputAction::SelectPaintTool(PaintTool::Transform)),
         Key::Tab => return Some(InputAction::ToggleInterface),
+        Key::L => return Some(InputAction::ToggleLibrary),
         _ => {}
     }
     [

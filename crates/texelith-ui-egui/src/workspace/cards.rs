@@ -190,7 +190,15 @@ impl Controls {
         if inspector_open {
             self.workspace.layout.inspector = Some(panel.response.rect);
         }
-        if self.session.view_state().workspace == texelith_core::WorkspaceMode::Paint {
+        // The library is declared first so it sits outermost; the tool rail
+        // then lands between it and the viewport.
+        let mode = self.session.view_state().workspace;
+        if mode == texelith_core::WorkspaceMode::Mix {
+            self.show_library(root);
+        }
+        if mode == texelith_core::WorkspaceMode::Paint
+            || (mode == texelith_core::WorkspaceMode::Mix && self.mix_tools_available())
+        {
             self.show_tool_rail(root);
         }
     }

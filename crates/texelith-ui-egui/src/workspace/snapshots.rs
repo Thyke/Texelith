@@ -172,7 +172,7 @@ impl Driver {
                 + if config.readme_snapshots {
                     8 + usize::from(config.snapshot_decal.is_some())
                         + usize::from(config.snapshot_material.is_some())
-                        + 2 * usize::from(config.snapshot_mask)
+                        + 5 * usize::from(config.snapshot_mask)
                 } else {
                     1
                 }
@@ -206,7 +206,12 @@ impl Driver {
             .filter(|_| state == material_stage);
         let mask_properties = config.snapshot_mask && state == material_stage + 1;
         let mask_view = config.snapshot_mask && state == material_stage + 2;
-        let mask_stage = mask_properties || mask_view;
+        // Three Mix captures follow the mask ones, on the same material layer and mask.
+        let mix_default = config.snapshot_mask && state == material_stage + 3;
+        let mix_collapsed = config.snapshot_mask && state == material_stage + 4;
+        let mix_mask_view = config.snapshot_mask && state == material_stage + 5;
+        let mix_stage = mix_default || mix_collapsed || mix_mask_view;
+        let mask_stage = mask_properties || mask_view || mix_stage;
         let layer_photo = decal.is_some() || material_photo.is_some();
         let review =
             config.readme_snapshots && state >= map_states + 4 && !layer_photo && !mask_stage;
@@ -247,6 +252,9 @@ impl Driver {
                         "workspace-material-set"
                     }
                     _ if material_photo.is_some() => "workspace-material",
+                    _ if mix_default => "workspace-mix",
+                    _ if mix_collapsed => "workspace-mix-library-collapsed",
+                    _ if mix_mask_view => "workspace-mix-maskview",
                     _ if mask_properties => "workspace-mask",
                     _ if mask_view => "workspace-maskview",
                     _ if review => [
@@ -334,6 +342,8 @@ impl Driver {
                         WorkspaceMode::Paint,
                         WorkspaceMode::Export,
                     ][state - map_states - 4]
+                } else if mix_stage {
+                    WorkspaceMode::Mix
                 } else if paint {
                     WorkspaceMode::Paint
                 } else if state == 3 {
@@ -376,6 +386,10 @@ impl Driver {
                     }
                     if mask_view {
                         c.select_mask_view(output);
+                    }
+                    if mix_stage {
+                        c.workspace.library_open = Some(!mix_collapsed);
+                        c.workspace.mix_mask_view = mix_mask_view.then_some(layer);
                     }
                 } else if paint {
                     if let Some(path) = material_photo {
@@ -436,7 +450,13 @@ impl Driver {
         } else if self.requested {
             if captures.lock().unwrap().contains_key(&name) {
                 self.last_capture_at = Some(Instant::now());
-                let keep_layer = config.snapshot_mask && (material_photo.is_some() || mask_stage);
+                // The last Mix capture removes the layer the earlier ones share.
+                let keep_layer = config.snapshot_mask
+                    && (material_photo.is_some() || (mask_stage && !mix_mask_view));
+                if mix_stage {
+                    c.workspace.library_open = None;
+                    c.workspace.mix_mask_view = None;
+                }
                 if paint
                     && !keep_layer
                     && let Some(node) = c.session().view_state().selected_layer

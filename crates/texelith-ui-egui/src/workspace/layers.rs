@@ -14,6 +14,8 @@ use texelith_core::{
     SurfaceMaps, SurfaceSource, layer_stack,
 };
 
+mod mix;
+
 const PAINT_CHANNELS: [(OutputPort, &str); 4] = [
     (OutputPort::Albedo, "C"),
     (OutputPort::Roughness, "R"),
@@ -398,7 +400,7 @@ pub(crate) fn max_diameter_px(extent: Extent) -> u32 {
 }
 
 impl Controls {
-    fn browse_layer_photo(&mut self, kind: LayerPhotoKind, replace: Option<NodeId>) {
+    pub(super) fn browse_layer_photo(&mut self, kind: LayerPhotoKind, replace: Option<NodeId>) {
         #[cfg(test)]
         if let Some(path) = self.workspace.layer_photo_picker_path.take() {
             self.request_layer_photo(kind, path, replace);
@@ -475,138 +477,143 @@ impl Controls {
         Some(labels::format("painting-status", Some(&args)))
     }
 
-    /// Returns true when the selected layer has editable properties.
-    pub(crate) fn show_layers(&mut self, ui: &mut egui::Ui) -> bool {
-        let snapshot = self.session.snapshot();
-        let stack = snapshot
-            .as_ref()
-            .map(|s| layer_stack(&s.graph))
-            .unwrap_or_default();
-        let selected = self.session.view_state().selected_layer;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = theme::XS;
-            ui.add_enabled_ui(snapshot.is_some(), |ui| {
-                let (menu, _) =
-                    egui::containers::menu::MenuButton::new(format!("+ {}", label("add-layer")))
-                        .ui(ui, |ui| {
-                            if ui.button(label("paint-layer-type")).clicked() {
-                                self.add_paint_layer();
-                                ui.close();
-                            }
-                            if ui.button(label("decal-layer-type")).clicked() {
-                                ui.close();
-                                self.browse_layer_photo(LayerPhotoKind::Decal, None);
-                            }
-                            let available = self.session.availability().iter().any(|command| {
-                                command.id == CommandId::AddMaterialLayer && command.enabled
-                            });
-                            let material = ui
-                                .add_enabled_ui(available, |ui| {
-                                    ui.menu_button(label("material-layer-type"), |ui| {
-                                        if ui.button(label("material-from-photo")).clicked() {
-                                            ui.close();
-                                            self.browse_layer_photo(LayerPhotoKind::Material, None);
-                                        }
-                                        if ui.button(label("material-from-set")).clicked() {
-                                            ui.close();
-                                            self.browse_material_set();
-                                        }
-                                        if ui.button(label("material-source-solid")).clicked() {
-                                            ui.close();
-                                            self.action(UiAction::Request(
-                                                CommandRequest::AddMaterialSolid {
-                                                    values: SolidValues::default(),
-                                                },
-                                            ));
-                                        }
-                                    })
-                                    .response
-                                })
-                                .inner;
-                            let has_height = snapshot.as_ref().is_some_and(|s| {
-                                s.graph
-                                    .material_outputs()
-                                    .is_some_and(|outputs| outputs.contains_key(&MapKind::Height))
-                            });
-                            let material = if has_height {
-                                material.on_disabled_hover_text(label("material-layer-finish-edit"))
-                            } else {
-                                material
-                                    .on_disabled_hover_text(label("material-layer-needs-height"))
-                            };
-                            #[cfg(test)]
-                            {
-                                self.workspace.layout.add_material_enabled = material.enabled();
-                            }
-                            #[cfg(not(test))]
-                            let _ = material;
-                        });
-                #[cfg(test)]
-                {
-                    self.workspace.layout.add_layer = Some(menu.rect);
-                }
-                #[cfg(not(test))]
-                let _ = menu;
-            });
-            for (icon, key) in [
-                (Icon::Duplicate, "duplicate-layer"),
-                (Icon::Folder, "folder-layer"),
-            ] {
-                ui.add_enabled_ui(false, |ui| {
-                    studio::small_button(ui, icon, &label(key), false)
-                })
-                .inner
-                .on_disabled_hover_text(label("faz2-tooltip"));
-            }
-            let delete = ui
-                .add_enabled_ui(selected.is_some(), |ui| {
-                    studio::small_button(ui, Icon::Delete, &label("delete-layer"), false)
-                })
-                .inner;
-            if delete.clicked()
-                && let Some(node) = selected
-            {
-                self.action(UiAction::Request(CommandRequest::RemoveLayer { node }));
-            }
-            let more = ui
-                .add_enabled_ui(selected.is_some() && stack.len() > 1, |ui| {
-                    studio::small_button(ui, Icon::More, &label("more-layer"), false)
-                })
-                .inner;
-            if let Some(node) = selected
-                && let Some(index) = stack.iter().position(|id| *id == node)
-            {
-                egui::Popup::menu(&more).show(|ui| {
-                    for (key, target) in [
-                        (
-                            "move-layer-up",
-                            (index + 1 < stack.len()).then_some(index + 1),
-                        ),
-                        ("move-layer-down", index.checked_sub(1)),
-                    ] {
-                        if ui
-                            .add_enabled(target.is_some(), egui::Button::new(label(key)))
-                            .clicked()
-                            && let Some(index) = target
-                        {
-                            self.action(UiAction::Request(CommandRequest::MoveLayer {
-                                node,
-                                index,
-                            }));
-                            ui.close();
-                        }
-                    }
-                });
-            }
+    pub(super) fn material_layer_available(&self) -> bool {
+        self.session
+            .availability()
+            .iter()
+            .any(|command| command.id == CommandId::AddMaterialLayer && command.enabled)
+    }
+
+    /// Why a material layer cannot be added right now.
+    pub(super) fn material_layer_unavailable_hint(&self) -> String {
+        let has_height = self.session.snapshot().is_some_and(|s| {
+            s.graph
+                .material_outputs()
+                .is_some_and(|outputs| outputs.contains_key(&MapKind::Height))
         });
-        let Some(snapshot) = snapshot else {
-            ui.add_enabled(false, egui::Label::new(label("base-layer")));
-            blend_picker(ui, None);
-            return false;
-        };
+        label(if has_height {
+            "material-layer-finish-edit"
+        } else {
+            "material-layer-needs-height"
+        })
+    }
+
+    pub(super) fn add_material_solid(&mut self) {
+        self.action(UiAction::Request(CommandRequest::AddMaterialSolid {
+            values: SolidValues::default(),
+        }));
+    }
+
+    /// The "+ Layer" menu shared by Paint and Mix: one list of layer kinds.
+    pub(super) fn add_layer_menu(&mut self, ui: &mut egui::Ui) {
+        let (menu, _) = egui::containers::menu::MenuButton::new(format!(
+            "+ {}",
+            label("add-layer")
+        ))
+        .ui(ui, |ui| {
+            if ui.button(label("paint-layer-type")).clicked() {
+                self.add_paint_layer();
+                ui.close();
+            }
+            if ui.button(label("decal-layer-type")).clicked() {
+                ui.close();
+                self.browse_layer_photo(LayerPhotoKind::Decal, None);
+            }
+            let material = ui
+                .add_enabled_ui(self.material_layer_available(), |ui| {
+                    ui.menu_button(label("material-layer-type"), |ui| {
+                        if ui.button(label("material-from-photo")).clicked() {
+                            ui.close();
+                            self.browse_layer_photo(LayerPhotoKind::Material, None);
+                        }
+                        if ui.button(label("material-from-set")).clicked() {
+                            ui.close();
+                            self.browse_material_set();
+                        }
+                        if ui.button(label("material-source-solid")).clicked() {
+                            ui.close();
+                            self.add_material_solid();
+                        }
+                    })
+                    .response
+                })
+                .inner;
+            let material = material.on_disabled_hover_text(self.material_layer_unavailable_hint());
+            #[cfg(test)]
+            {
+                self.workspace.layout.add_material_enabled = material.enabled();
+            }
+            #[cfg(not(test))]
+            let _ = material;
+        });
+        #[cfg(test)]
+        {
+            self.workspace.layout.add_layer = Some(menu.rect);
+        }
+        #[cfg(not(test))]
+        let _ = menu;
+    }
+
+    /// Delete and the Move up/down menu, shared by Paint and Mix.
+    pub(super) fn layer_selection_tools(&mut self, ui: &mut egui::Ui, stack: &[NodeId]) {
+        let selected = self.session.view_state().selected_layer;
+        let delete = ui
+            .add_enabled_ui(selected.is_some(), |ui| {
+                studio::small_button(ui, Icon::Delete, &label("delete-layer"), false)
+            })
+            .inner;
+        #[cfg(test)]
+        {
+            self.workspace.layout.delete_layer = Some(delete.rect);
+        }
+        if delete.clicked()
+            && let Some(node) = selected
+        {
+            self.action(UiAction::Request(CommandRequest::RemoveLayer { node }));
+        }
+        let more = ui
+            .add_enabled_ui(selected.is_some() && stack.len() > 1, |ui| {
+                studio::small_button(ui, Icon::More, &label("more-layer"), false)
+            })
+            .inner;
+        if let Some(node) = selected
+            && let Some(index) = stack.iter().position(|id| *id == node)
+        {
+            egui::Popup::menu(&more).show(|ui| {
+                for (key, target) in [
+                    (
+                        "move-layer-up",
+                        (index + 1 < stack.len()).then_some(index + 1),
+                    ),
+                    ("move-layer-down", index.checked_sub(1)),
+                ] {
+                    if ui
+                        .add_enabled(target.is_some(), egui::Button::new(label(key)))
+                        .clicked()
+                        && let Some(index) = target
+                    {
+                        self.action(UiAction::Request(CommandRequest::MoveLayer { node, index }));
+                        ui.close();
+                    }
+                }
+            });
+        }
+    }
+
+    /// Layer rows from the top of the stack down to the base, with drag reordering.
+    /// `mix` selects the Mix row design (mask thumbnail, "base" row).
+    pub(super) fn layer_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        snapshot: &texelith_core::EvaluationSnapshot,
+        stack: &[NodeId],
+        mix: bool,
+    ) {
         for (index, &node) in stack.iter().enumerate().rev() {
             if let Some(data) = LayerRow::read(&snapshot.graph, &self.session, node) {
-                let row = self.layer_row(ui, Some((node, &data)), false);
+                let mask = (mix && !matches!(data, LayerRow::Paint(_)))
+                    .then(|| layer_mask(&snapshot.graph, node).is_some());
+                let row = self.layer_row(ui, Some((node, &data)), false, mix, mask);
                 if let Some(source) = row.dnd_hover_payload::<LayerDrag>()
                     && source.node != node
                     && source.document_revision == self.session.document_revision()
@@ -634,7 +641,37 @@ impl Controls {
             .get(&map)
             .copied()
             .unwrap_or_default();
-        self.layer_row(ui, None, state.visible);
+        self.layer_row(ui, None, state.visible, mix, None);
+    }
+
+    /// Returns true when the selected layer has editable properties.
+    pub(crate) fn show_layers(&mut self, ui: &mut egui::Ui) -> bool {
+        let snapshot = self.session.snapshot();
+        let stack = snapshot
+            .as_ref()
+            .map(|s| layer_stack(&s.graph))
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::XS;
+            ui.add_enabled_ui(snapshot.is_some(), |ui| self.add_layer_menu(ui));
+            for (icon, key) in [
+                (Icon::Duplicate, "duplicate-layer"),
+                (Icon::Folder, "folder-layer"),
+            ] {
+                ui.add_enabled_ui(false, |ui| {
+                    studio::small_button(ui, icon, &label(key), false)
+                })
+                .inner
+                .on_disabled_hover_text(label("faz2-tooltip"));
+            }
+            self.layer_selection_tools(ui, &stack);
+        });
+        let Some(snapshot) = snapshot else {
+            ui.add_enabled(false, egui::Label::new(label("base-layer")));
+            blend_picker(ui, None);
+            return false;
+        };
+        self.layer_rows(ui, &snapshot, &stack, false);
         theme::separator(ui);
         theme::section_label(ui, label("paint-properties"));
         if !self.message.is_empty() {
@@ -648,6 +685,11 @@ impl Controls {
             return false;
         };
         self.inspectors.parameter_rects.clear();
+        if matches!(data, LayerRow::Material(_)) {
+            // Blending and masks live in Mix; Paint keeps one place for each edit.
+            self.edit_in_mix_link(ui);
+            return true;
+        }
         let (_, _, opacity, _, _) = data.metadata();
         self.layer_slider(
             ui,
@@ -675,7 +717,8 @@ impl Controls {
             LayerRow::Decal(decal) => {
                 self.layer_photo_properties(ui, node, LayerPhotoKind::Decal, decal.image);
             }
-            LayerRow::Material(material) => self.material_layer_properties(ui, node, material),
+            // Returned above: material layers are edited in Mix.
+            LayerRow::Material(_) => {}
         }
         if supports_mask {
             self.mask_properties(ui, &snapshot.graph, node);
@@ -896,6 +939,7 @@ impl Controls {
             MaterialPropertiesSource::Solid(values) => self.solid_properties(ui, node, *values),
         }
         theme::separator(ui);
+        ui.strong(label("mix-blend-section"));
         let height_blend = ui
             .horizontal(|ui| {
                 let text = label("material-height-blend");
@@ -984,6 +1028,8 @@ impl Controls {
                 }
             }
         });
+        // F-8d: "Wrap" and "Preserve details" belong here, directly under the
+        // Fill from below / Cover from above choice and before the mask row.
     }
 
     fn material_map_properties(
@@ -1120,10 +1166,15 @@ impl Controls {
         ui: &mut egui::Ui,
         layer: Option<(NodeId, &LayerRow<'_>)>,
         base_visible: bool,
+        mix: bool,
+        mask: Option<bool>,
     ) -> egui::Response {
         let node = layer.map(|(node, _)| node);
         let (name, visible, opacity, icon) = layer.map_or_else(
-            || (label("base-layer"), base_visible, 1., None),
+            || {
+                let base = if mix { "mix-base-name" } else { "base-layer" };
+                (label(base), base_visible, 1., None)
+            },
             |(_, data)| {
                 let (key, ordinal, opacity, visible, icon) = data.metadata();
                 (layer_name(ordinal, key), visible, opacity, icon)
@@ -1157,6 +1208,39 @@ impl Controls {
                             visible: !visible,
                         }));
                     }
+                }
+                if mix {
+                    let mask_open = node.is_some() && self.workspace.mix_mask_view == node;
+                    mix_thumbnail(ui, layer.map(|(_, data)| data));
+                    let mask_rect = mask
+                        .unwrap_or(false)
+                        .then(|| mix_mask_thumbnail(ui, mask_open));
+                    let grip = ui
+                        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let grip = node.map(|_| {
+                                ui.allocate_exact_size(
+                                    egui::Vec2::splat(theme::ICON),
+                                    egui::Sense::hover(),
+                                )
+                                .0
+                            });
+                            if node.is_some() {
+                                ui.weak(format!("{:.0}%", opacity * 100.));
+                            }
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(egui::Label::new(&name).truncate());
+                                },
+                            );
+                            grip
+                        })
+                        .inner;
+                    return RowParts {
+                        eye_right: eye.rect.right(),
+                        grip,
+                        mask: mask_rect,
+                    };
                 }
                 if node.is_some() {
                     let (rect, _) =
@@ -1194,7 +1278,11 @@ impl Controls {
                     })
                     .inner
                 });
-                (eye.rect.right(), grip)
+                RowParts {
+                    eye_right: eye.rect.right(),
+                    grip,
+                    mask: None,
+                }
             })
             .inner
         });
@@ -1207,8 +1295,8 @@ impl Controls {
             );
         }
         let mut select_rect = row.response.rect;
-        select_rect.min.x = row.inner.0;
-        if let Some(grip) = row.inner.1 {
+        select_rect.min.x = row.inner.eye_right;
+        if let Some(grip) = row.inner.grip {
             select_rect.max.x = grip.left();
         }
         let response = ui.interact(
@@ -1216,6 +1304,25 @@ impl Controls {
             ui.scope_id().with(("layer-row", node)),
             egui::Sense::click(),
         );
+        // Created after the row, so it takes the click where the two overlap.
+        if let (Some(node), Some(rect)) = (node, row.inner.mask) {
+            let thumb = ui
+                .interact(
+                    rect,
+                    ui.scope_id().with(("mask-thumb", node)),
+                    egui::Sense::click(),
+                )
+                .on_hover_text(label("mix-mask-edit"))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            thumb.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, label("mix-mask-edit"))
+            });
+            if thumb.clicked() {
+                self.open_mask_view(node);
+            }
+            #[cfg(test)]
+            self.workspace.layout.mask_thumbs.insert(node, rect);
+        }
         response
             .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name));
         if response.has_focus() {
@@ -1234,7 +1341,7 @@ impl Controls {
         } else if let Some((_, LayerRow::Material(material))) = layer {
             response.on_hover_text(label(material.source.label()));
         }
-        if let (Some(node), Some(rect)) = (node, row.inner.1) {
+        if let (Some(node), Some(rect)) = (node, row.inner.grip) {
             let grip = ui.interact(
                 rect,
                 ui.scope_id().with(("layer-grip", node)),
@@ -1291,6 +1398,70 @@ fn layer_switch(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response 
 struct LayerDrag {
     node: NodeId,
     document_revision: u64,
+}
+
+/// Rects a layer row reports for hit testing after the row is laid out.
+struct RowParts {
+    eye_right: f32,
+    grip: Option<egui::Rect>,
+    mask: Option<egui::Rect>,
+}
+
+const MIX_THUMB: f32 = theme::XL;
+
+/// Placeholder thumbnail: a solid layer shows its colour, others a kind icon.
+/// Real previews arrive with the library thumbnails (F-8b).
+fn mix_thumbnail(ui: &mut egui::Ui, data: Option<&LayerRow<'_>>) -> egui::Rect {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(MIX_THUMB), egui::Sense::hover());
+    let solid = match data {
+        Some(LayerRow::Material(MaterialLayer {
+            source: MaterialPropertiesSource::Solid(values),
+            ..
+        })) => Some(values.albedo),
+        _ => None,
+    };
+    if let Some([r, g, b]) = solid {
+        let color = egui::Color32::from(egui::Rgba::from_rgb(r, g, b));
+        ui.painter().rect_filled(rect, 4, color);
+    } else {
+        ui.painter().rect_filled(rect, 4, theme::RAISED);
+        let icon = match data {
+            None => Icon::Layers,
+            Some(row) => row.metadata().4.unwrap_or(Icon::Brush),
+        };
+        studio::paint_icon(ui, icon, rect.center(), theme::ICON, theme::SECONDARY);
+    }
+    ui.painter().rect_stroke(
+        rect,
+        4,
+        egui::Stroke::new(1., theme::SEPARATOR),
+        egui::StrokeKind::Inside,
+    );
+    rect
+}
+
+/// Placeholder mask thumbnail: a grey ramp, outlined while the mask view is open.
+fn mix_mask_thumbnail(ui: &mut egui::Ui, open: bool) -> egui::Rect {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(MIX_THUMB), egui::Sense::hover());
+    let cell = MIX_THUMB / 4.;
+    for y in 0..4 {
+        for x in 0..4 {
+            let min = rect.min + egui::vec2(x as f32, y as f32) * cell;
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(min, egui::Vec2::splat(cell)),
+                0.,
+                egui::Color32::from_gray(30 + 32 * (x + y) as u8),
+            );
+        }
+    }
+    let stroke = if open {
+        egui::Stroke::new(1.5, theme::ACCENT)
+    } else {
+        egui::Stroke::new(1., theme::SEPARATOR)
+    };
+    ui.painter()
+        .rect_stroke(rect, 2, stroke, egui::StrokeKind::Inside);
+    rect
 }
 
 fn channel_dots(ui: &mut egui::Ui, painted: [bool; 4]) {

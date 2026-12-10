@@ -24,6 +24,9 @@ pub enum WorkspaceMode {
     Generate,
     Tile,
     Paint,
+    /// Library, layer blending and masks. Variants are stored by name, so
+    /// projects saved before this mode existed keep loading unchanged.
+    Mix,
     Export,
 }
 

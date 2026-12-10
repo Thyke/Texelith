@@ -1,8 +1,10 @@
 use super::*;
 use crate::{input_locale::labels as input_labels, material_ui::ImportKind};
 use egui::{Event, FullOutput, Key, Modifiers, PointerButton, Pos2, Rect, Shape, ViewportCommand};
-use texelith_core::{CommandId, MapKind, NormalConvention, ViewMode};
+use texelith_core::{CommandId, MapKind, NormalConvention, ViewMode, WorkspaceMode};
 
+#[path = "mix_tests.rs"]
+mod mix_tests;
 #[path = "mode_tests.rs"]
 mod mode_tests;
 #[path = "tool_bar_tests.rs"]
@@ -471,7 +473,9 @@ fn assert_title_bar_fits() {
                 layout.workspace_tabs[0],
                 layout.workspace_tabs[1],
                 layout.workspace_tabs[2],
-                layout.workspace_tabs[3],
+                // Mix is shown before Export but keeps the later slot.
+                layout.workspace_tab(WorkspaceMode::Mix),
+                layout.workspace_tab(WorkspaceMode::Export),
                 layout.command_field,
                 layout.hide_ui,
                 layout.title_bar_export,

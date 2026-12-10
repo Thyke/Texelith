@@ -44,6 +44,30 @@ impl Controls {
                 self.palette = false;
             }
         }
+        let has_document = self.session.snapshot().is_some();
+        let in_mix = self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix;
+        for (key, action, enabled) in [
+            (
+                "command-workspace-mix",
+                InputAction::Request(CommandRequest::SetWorkspace {
+                    mode: texelith_core::WorkspaceMode::Mix,
+                }),
+                has_document,
+            ),
+            ("command-toggle-library", InputAction::ToggleLibrary, in_mix),
+        ] {
+            let label = text(key);
+            if label.to_lowercase().contains(&self.search.to_lowercase())
+                && ui.add_enabled(enabled, egui::Button::new(label)).clicked()
+            {
+                if matches!(action, InputAction::Request(_)) {
+                    // Like its tab, Mix needs the right-hand column open.
+                    self.workspace.inspector_open = Some(true);
+                }
+                self.input_action(action);
+                self.palette = false;
+            }
+        }
     }
 
     pub fn input_action(&mut self, action: InputAction) {
@@ -59,6 +83,7 @@ impl Controls {
             InputAction::AdjustBrush { increase, hardness } => {
                 self.adjust_brush(increase, hardness);
             }
+            InputAction::ToggleLibrary => self.toggle_library(),
             InputAction::ToggleInterface => {
                 self.workspace.interface_hidden = !self.workspace.interface_hidden;
             }
@@ -248,6 +273,7 @@ impl Controls {
                         InputAction::SelectPaintTool(_)
                             | InputAction::AdjustBrush { .. }
                             | InputAction::ToggleInterface
+                            | InputAction::ToggleLibrary
                     )
                 {
                     continue;

@@ -288,7 +288,7 @@ impl Controls {
             let entering_paint = matches!(
                 request,
                 CommandRequest::SetWorkspace {
-                    mode: texelith_core::WorkspaceMode::Paint
+                    mode: texelith_core::WorkspaceMode::Paint | texelith_core::WorkspaceMode::Mix
                 }
             );
             if matches!(request, CommandRequest::BatchCancel {}) && self.batch_status.busy {

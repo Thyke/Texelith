@@ -11,7 +11,9 @@ pub struct Layout {
     pub title_bar: Option<egui::Rect>,
     pub logo_menu: Option<egui::Rect>,
     pub document_name: Option<egui::Rect>,
-    pub workspace_tabs: [Option<egui::Rect>; 4],
+    /// Indexed by `Layout::tab_slot`, not by position: Export keeps slot 3 so
+    /// older callers still find it; Mix, shown before Export, takes slot 4.
+    pub workspace_tabs: [Option<egui::Rect>; 5],
     pub command_field: Option<egui::Rect>,
     pub title_bar_export: Option<egui::Rect>,
     /// Minimize, maximize/restore, and close, in visual order.
@@ -49,6 +51,21 @@ pub struct Layout {
     pub map_properties: Option<egui::Rect>,
     pub tile_tools: Option<egui::Rect>,
     pub layer_list_area: Option<egui::Rect>,
+    /// Mix: the scrolling layers and properties column.
+    pub mix_panel: Option<egui::Rect>,
+    pub library: Option<egui::Rect>,
+    /// The chevron that hides the library, or restores it when collapsed.
+    pub library_toggle: Option<egui::Rect>,
+    /// "+ From photo", "+ PBR set", "+ Solid".
+    pub library_buttons: [Option<egui::Rect>; 3],
+    pub edit_in_mix: Option<egui::Rect>,
+    /// Properties row that adds a mask or opens the mask view.
+    pub mask_button: Option<egui::Rect>,
+    pub mask_back: Option<egui::Rect>,
+    #[cfg(test)]
+    pub(crate) mask_thumbs: BTreeMap<texelith_core::NodeId, egui::Rect>,
+    #[cfg(test)]
+    pub(crate) delete_layer: Option<egui::Rect>,
     #[cfg(test)]
     pub(crate) add_layer: Option<egui::Rect>,
     #[cfg(test)]
@@ -114,6 +131,12 @@ pub(crate) struct Workspace {
     pub maps_open: Option<bool>,
     pub inspector_open: Option<bool>,
     pub inspector_toggle_id: Option<egui::Id>,
+    /// Mix library panel; open unless the person hid it (L or the chevron).
+    pub library_open: Option<bool>,
+    pub library_query: String,
+    pub library_filter: super::library::LibraryFilter,
+    /// The layer whose mask is shown in Mix Properties instead of the layer.
+    pub mix_mask_view: Option<texelith_core::NodeId>,
     pub thumbnails: BTreeMap<MapKind, Thumbnail>,
     pub status: String,
     pub busy: bool,
@@ -124,6 +147,24 @@ pub(crate) struct Workspace {
     pub view_settings: bool,
     pub last_width: Option<f32>,
     pub export_maps: Option<std::collections::BTreeSet<MapKind>>,
+}
+
+impl Layout {
+    /// Slot of a workspace tab in `workspace_tabs`.
+    pub fn tab_slot(mode: texelith_core::WorkspaceMode) -> usize {
+        use texelith_core::WorkspaceMode::*;
+        match mode {
+            Generate => 0,
+            Tile => 1,
+            Paint => 2,
+            Export => 3,
+            Mix => 4,
+        }
+    }
+
+    pub fn workspace_tab(&self, mode: texelith_core::WorkspaceMode) -> Option<egui::Rect> {
+        self.workspace_tabs[Self::tab_slot(mode)]
+    }
 }
 
 impl Workspace {

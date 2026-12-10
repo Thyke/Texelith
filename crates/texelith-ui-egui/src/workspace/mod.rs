@@ -4,6 +4,7 @@ pub(crate) mod labels;
 mod layer_tests;
 pub(crate) mod layers;
 mod layout;
+mod library;
 mod modes;
 pub(crate) mod snapshots;
 pub(crate) mod studio;

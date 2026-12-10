@@ -220,3 +220,5 @@ native-folder-required = Choose an export folder.
 native-overwrite-png = Replace this PNG file?
 
 export-options = Export options
+command-workspace-mix = Open Mix
+command-toggle-library = Show or hide library

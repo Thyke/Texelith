@@ -12,8 +12,23 @@ impl Controls {
             .filter(|tool| self.paint_tool_enabled(*tool))
     }
     pub(crate) fn paint_tool_enabled(&self, tool: PaintTool) -> bool {
-        self.session.view_state().workspace == WorkspaceMode::Paint
-            && self.paint_tool_hint(tool).is_none()
+        let place = match self.session.view_state().workspace {
+            WorkspaceMode::Paint => true,
+            // Mix only offers tools while a paint or decal layer is selected.
+            WorkspaceMode::Mix => self.mix_tools_available(),
+            _ => false,
+        };
+        place && self.paint_tool_hint(tool).is_none()
+    }
+
+    /// Whether the selected layer is one the paint and decal tools act on.
+    pub(crate) fn mix_tools_available(&self) -> bool {
+        let Some(node) = self.session.view_state().selected_layer else {
+            return false;
+        };
+        self.session.snapshot().is_some_and(|s| {
+            layers::layer(&s.graph, node).is_some() || layers::decal(&s.graph, node).is_some()
+        })
     }
 
     pub(crate) fn paint_tool_hint(&self, tool: PaintTool) -> Option<&'static str> {
@@ -52,10 +67,17 @@ impl Controls {
         {
             return;
         }
-        if self.session.view_state().workspace != WorkspaceMode::Paint {
-            self.action(UiAction::Request(CommandRequest::SetWorkspace {
+        match self.session.view_state().workspace {
+            WorkspaceMode::Paint => {}
+            WorkspaceMode::Mix if self.mix_tools_available() => {}
+            WorkspaceMode::Mix => {
+                // Stay in Mix: the tools belong to paint and decal layers there.
+                self.message = labels::text("mix-tools-need-layer");
+                return;
+            }
+            _ => self.action(UiAction::Request(CommandRequest::SetWorkspace {
                 mode: WorkspaceMode::Paint,
-            }));
+            })),
         }
         self.set_paint_tool(Some(tool));
         if self.active_paint_tool() == Some(tool) {

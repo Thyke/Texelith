@@ -266,3 +266,37 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectOpenToken(pub u64);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_view_keeps_the_mix_workspace_and_older_names_still_load() {
+        let view = ViewState {
+            workspace: WorkspaceMode::Mix,
+            ..ViewState::default()
+        };
+        let saved = serde_json::to_value(SavedView::from(view)).unwrap();
+        assert_eq!(saved["workspace"], "Mix");
+        let reopened: SavedView = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(ViewState::from(reopened).workspace, WorkspaceMode::Mix);
+
+        for (name, mode) in [
+            ("Generate", WorkspaceMode::Generate),
+            ("Tile", WorkspaceMode::Tile),
+            ("Paint", WorkspaceMode::Paint),
+            ("Export", WorkspaceMode::Export),
+        ] {
+            let mut older = saved.clone();
+            older["workspace"] = name.into();
+            let view: SavedView = serde_json::from_value(older).unwrap();
+            assert_eq!(view.workspace, mode);
+        }
+        // A project written before workspaces existed has no field at all.
+        let mut oldest = saved;
+        oldest.as_object_mut().unwrap().remove("workspace");
+        let view: SavedView = serde_json::from_value(oldest).unwrap();
+        assert_eq!(view.workspace, WorkspaceMode::Generate);
+    }
+}

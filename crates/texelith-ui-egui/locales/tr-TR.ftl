@@ -220,3 +220,5 @@ native-folder-required = Dışa aktarma klasörünü seçin.
 native-overwrite-png = Bu PNG dosyası değiştirilsin mi?
 
 export-options = D??a aktarma se?enekleri
+command-workspace-mix = Karıştır'ı aç
+command-toggle-library = Kütüphaneyi göster veya gizle
