@@ -6,12 +6,13 @@ use crate::material_ui;
 use crate::theme;
 use fluent_bundle::FluentArgs;
 use labels::text as label;
+use std::collections::BTreeSet;
 use studio::Icon;
 use texelith_core::{
     CloneMode, CommandId, CommandRequest, Extent, Graph, InputPort, LayerBlend, LayerId, LayerKind,
-    MapKind, MaterialNodeParams, NodeId, OutputPort, OutputRef, PaintStroke, ParameterAddress,
-    ParameterId, ParameterSchema, ParameterValue, SolidValues, SourceDescriptor, SurfaceMaps,
-    SurfaceSource, layer_stack,
+    LayerMoveTarget, MapKind, MaterialNodeParams, NodeId, OutputPort, OutputRef, PaintStroke,
+    ParameterAddress, ParameterId, ParameterSchema, ParameterValue, SolidValues, SourceDescriptor,
+    SurfaceMaps, SurfaceSource,
 };
 
 mod mix;
@@ -255,10 +256,28 @@ enum LayerRow<'a> {
     Paint(Layer<'a>),
     Decal(Decal<'a>),
     Material(MaterialLayer),
+    Group {
+        ordinal: u32,
+        opacity: f32,
+        visible: bool,
+    },
 }
 
 impl<'a> LayerRow<'a> {
     fn read(graph: &'a Graph, session: &texelith_core::Session, id: NodeId) -> Option<Self> {
+        if let MaterialNodeParams::GroupLayer {
+            ordinal,
+            opacity,
+            visible,
+            ..
+        } = &graph.material_node(id)?.params
+        {
+            return Some(Self::Group {
+                ordinal: *ordinal,
+                opacity: *opacity,
+                visible: *visible,
+            });
+        }
         layer(graph, id)
             .map(Self::Paint)
             .or_else(|| decal(graph, id).map(Self::Decal))
@@ -288,7 +307,159 @@ impl<'a> LayerRow<'a> {
                 data.visible,
                 Some(Icon::Layers),
             ),
+            Self::Group {
+                ordinal,
+                opacity,
+                visible,
+            } => (
+                "group-layer-name",
+                *ordinal,
+                *opacity,
+                *visible,
+                Some(Icon::Folder),
+            ),
         }
+    }
+}
+
+const MAX_GROUP_DEPTH: usize = 3;
+
+/// The part of the document tree needed during layout, without copying layer
+/// sources or paint strokes. The session can change as a row handles input.
+struct LayerEntry {
+    node: NodeId,
+    clipped: bool,
+    children: Option<Vec<Self>>,
+}
+
+impl LayerEntry {
+    fn read(layers: &[texelith_core::Layer]) -> Vec<Self> {
+        layers
+            .iter()
+            .map(|layer| Self {
+                node: layer.id.node(),
+                clipped: layer.clip_to_below,
+                children: match &layer.kind {
+                    LayerKind::Group { children } => Some(Self::read(children)),
+                    _ => None,
+                },
+            })
+            .collect()
+    }
+
+    fn group_depth(&self) -> usize {
+        self.children.as_ref().map_or(0, |children| {
+            1 + children.iter().map(Self::group_depth).max().unwrap_or(0)
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct LayerLevel<'a> {
+    entries: &'a [LayerEntry],
+    parent: Option<NodeId>,
+    depth: usize,
+}
+
+impl<'a> LayerLevel<'a> {
+    fn root(entries: &'a [LayerEntry]) -> Self {
+        Self {
+            entries,
+            parent: None,
+            depth: 0,
+        }
+    }
+
+    fn find(self, node: NodeId) -> Option<LayerPosition<'a>> {
+        self.entries.iter().enumerate().find_map(|(index, entry)| {
+            let position = LayerPosition { level: self, index };
+            if entry.node == node {
+                Some(position)
+            } else {
+                position.children()?.find(node)
+            }
+        })
+    }
+
+    fn index_of(self, node: NodeId) -> Option<usize> {
+        self.entries.iter().position(|entry| entry.node == node)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct LayerPosition<'a> {
+    level: LayerLevel<'a>,
+    index: usize,
+}
+
+impl<'a> LayerPosition<'a> {
+    fn entry(self) -> &'a LayerEntry {
+        &self.level.entries[self.index]
+    }
+
+    fn children(self) -> Option<LayerLevel<'a>> {
+        Some(LayerLevel {
+            entries: self.entry().children.as_deref()?,
+            parent: Some(self.entry().node),
+            depth: self.level.depth + 1,
+        })
+    }
+
+    fn removal_breaks_clip(self) -> bool {
+        self.index == 0 && self.level.entries.get(1).is_some_and(|entry| entry.clipped)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct LayerTreeState {
+    collapsed: BTreeSet<NodeId>,
+    selected: BTreeSet<NodeId>,
+    primary: Option<NodeId>,
+    anchor: Option<NodeId>,
+}
+
+impl LayerTreeState {
+    fn sync_selection(&mut self, primary: Option<NodeId>) {
+        if self.primary != primary {
+            self.select_single(primary);
+        }
+    }
+
+    fn select_single(&mut self, node: Option<NodeId>) {
+        self.primary = node;
+        self.anchor = node;
+        self.selected = node.into_iter().collect();
+    }
+
+    fn select(&mut self, position: LayerPosition<'_>, modifiers: egui::Modifiers) {
+        let node = position.entry().node;
+        let level = position.level;
+        let same_level = self.primary.and_then(|id| level.index_of(id)).is_some();
+        if !same_level {
+            self.select_single(Some(node));
+            return;
+        }
+        self.selected.retain(|&id| level.index_of(id).is_some());
+        if modifiers.shift {
+            let anchor = self
+                .anchor
+                .and_then(|id| level.index_of(id))
+                .unwrap_or(position.index);
+            let start = anchor.min(position.index);
+            let end = anchor.max(position.index);
+            self.selected = level.entries[start..=end]
+                .iter()
+                .map(|row| row.node)
+                .collect();
+        } else if modifiers.command || modifiers.ctrl || modifiers.mac_cmd {
+            if !self.selected.remove(&node) {
+                self.selected.insert(node);
+            }
+            self.anchor = Some(node);
+        } else {
+            self.select_single(Some(node));
+        }
+        self.primary = Some(node);
     }
 }
 
@@ -512,11 +683,206 @@ impl Controls {
         let _ = menu;
     }
 
-    /// Delete and the Move up/down menu, shared by Paint and Mix.
-    pub(super) fn layer_selection_tools(&mut self, ui: &mut egui::Ui, stack: &[NodeId]) {
+    fn layer_tree(&self) -> Vec<LayerEntry> {
+        self.session
+            .layer_document()
+            .map_or_else(Vec::new, |doc| LayerEntry::read(&doc.layers.layers))
+    }
+
+    fn layer_edit_busy(&self) -> bool {
+        let history = self.session.history();
+        history.active_gesture.is_some() || history.active_stroke.is_some()
+    }
+
+    fn group_nodes(
+        &self,
+        root: LayerLevel<'_>,
+        node_count: usize,
+    ) -> Result<Vec<NodeId>, &'static str> {
+        let Some(position) = self
+            .session
+            .view_state()
+            .selected_layer
+            .and_then(|id| root.find(id))
+        else {
+            return Err("group-layer-select");
+        };
+        let selection = &self.workspace.layer_tree;
+        let level = position.level;
+        let indices: Vec<_> = if selection.primary == Some(position.entry().node) {
+            level
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| selection.selected.contains(&entry.node))
+                .map(|(index, _)| index)
+                .collect()
+        } else {
+            vec![position.index]
+        };
+        let (Some(&first), Some(&last)) = (indices.first(), indices.last()) else {
+            return Err("group-layer-select");
+        };
+        if last - first + 1 != indices.len() {
+            return Err("group-layer-contiguous");
+        }
+        let entries = &level.entries[first..=last];
+        if entries
+            .iter()
+            .any(|entry| level.depth + 1 + entry.group_depth() > MAX_GROUP_DEPTH)
+        {
+            return Err("group-layer-depth");
+        }
+        if entries[0].clipped {
+            return Err("group-layer-clipped-first");
+        }
+        if self.layer_edit_busy() {
+            return Err("layer-finish-edit");
+        }
+        if node_count >= texelith_core::MAX_MATERIAL_NODES {
+            return Err("group-layer-limit");
+        }
+        Ok(entries.iter().map(|entry| entry.node).collect())
+    }
+
+    fn dispatch_group(&mut self, nodes: Vec<NodeId>) {
+        let first = nodes[0];
+        self.action(UiAction::Request(CommandRequest::GroupLayers { nodes }));
+        if !self.message.is_empty() {
+            return;
+        }
+        let group = self.session.layer_document().and_then(|doc| {
+            doc.layers.walk().find_map(|layer| match &layer.kind {
+                LayerKind::Group { children }
+                    if children
+                        .first()
+                        .is_some_and(|child| child.id.node() == first) =>
+                {
+                    Some(layer.id.node())
+                }
+                _ => None,
+            })
+        });
+        if let Some(group) = group {
+            self.workspace.layer_tree.collapsed.remove(&group);
+            self.select_single_layer(Some(group));
+        }
+    }
+
+    pub(crate) fn layer_group_shortcut(&mut self, ungroup: bool) {
+        if !matches!(
+            self.session.view_state().workspace,
+            texelith_core::WorkspaceMode::Paint | texelith_core::WorkspaceMode::Mix
+        ) {
+            return;
+        }
+        let tree = self.layer_tree();
+        let root = LayerLevel::root(&tree);
+        if ungroup {
+            if let Some(position) = self
+                .session
+                .view_state()
+                .selected_layer
+                .and_then(|id| root.find(id))
+                && self.ungroup_disabled(position).is_none()
+                && position.children().is_some()
+            {
+                self.ungroup(position.entry().node);
+            }
+        } else if let Some(snapshot) = self.session.snapshot()
+            && let Ok(nodes) = self.group_nodes(root, snapshot.graph.material_nodes().len())
+        {
+            self.dispatch_group(nodes);
+        }
+    }
+
+    fn select_single_layer(&mut self, node: Option<NodeId>) {
+        if self.session.view_state().selected_layer != node {
+            self.action(UiAction::Request(CommandRequest::SelectLayer { node }));
+        }
+        if self.session.view_state().selected_layer == node {
+            self.workspace.layer_tree.select_single(node);
+        }
+    }
+
+    fn select_layer_row(&mut self, position: LayerPosition<'_>, modifiers: egui::Modifiers) {
+        let primary = self.session.view_state().selected_layer;
+        let node = Some(position.entry().node);
+        if primary != node {
+            self.action(UiAction::Request(CommandRequest::SelectLayer { node }));
+        }
+        if self.session.view_state().selected_layer == node {
+            let selection = &mut self.workspace.layer_tree;
+            selection.sync_selection(primary);
+            selection.select(position, modifiers);
+        }
+    }
+
+    fn ungroup_disabled(&self, position: LayerPosition<'_>) -> Option<&'static str> {
+        if self.layer_edit_busy() {
+            return Some("layer-finish-edit");
+        }
+        (position
+            .children()
+            .is_some_and(|level| level.entries.is_empty())
+            && position.removal_breaks_clip())
+        .then_some("layer-would-break-clip")
+    }
+
+    fn ungroup(&mut self, node: NodeId) {
+        self.action(UiAction::Request(CommandRequest::UngroupLayer { node }));
+        if self.message.is_empty() {
+            self.workspace.layer_tree.collapsed.remove(&node);
+        }
+    }
+
+    fn clip_disabled(&self, position: LayerPosition<'_>) -> Option<&'static str> {
+        if position.index == 0 {
+            Some("clip-needs-layer-below")
+        } else {
+            self.layer_edit_busy().then_some("layer-finish-edit")
+        }
+    }
+
+    fn toggle_clip(&mut self, position: LayerPosition<'_>) {
+        self.action(UiAction::Request(CommandRequest::SetClip {
+            node: position.entry().node,
+            clip: !position.entry().clipped,
+        }));
+    }
+
+    /// Group and delete controls shared by the layer panels.
+    pub(super) fn layer_selection_tools(&mut self, ui: &mut egui::Ui, node_count: usize) {
+        let tree = self.layer_tree();
+        let root = LayerLevel::root(&tree);
+        let nodes = self.group_nodes(root, node_count);
+        let group = ui
+            .add_enabled_ui(nodes.is_ok(), |ui| {
+                studio::small_button(ui, Icon::Folder, &label("group-layer-shortcut"), false)
+            })
+            .inner;
+        #[cfg(test)]
+        {
+            self.workspace.layout.group_layers = Some((group.rect, group.enabled()));
+        }
+        match nodes {
+            Ok(nodes) if group.clicked() => self.dispatch_group(nodes),
+            Err(hint) => {
+                group.on_disabled_hover_text(label(hint));
+            }
+            _ => {}
+        }
         let selected = self.session.view_state().selected_layer;
+        let selected_position = selected.and_then(|id| root.find(id));
+        let delete_hint = if self.layer_edit_busy() {
+            Some("layer-finish-edit")
+        } else if selected_position.is_some_and(LayerPosition::removal_breaks_clip) {
+            Some("layer-would-break-clip")
+        } else {
+            None
+        };
         let delete = ui
-            .add_enabled_ui(selected.is_some(), |ui| {
+            .add_enabled_ui(selected_position.is_some() && delete_hint.is_none(), |ui| {
                 studio::small_button(ui, Icon::Delete, &label("delete-layer"), false)
             })
             .inner;
@@ -524,70 +890,129 @@ impl Controls {
         {
             self.workspace.layout.delete_layer = Some(delete.rect);
         }
-        if delete.clicked()
+        if let Some(hint) = delete_hint {
+            delete.on_disabled_hover_text(label(hint));
+        } else if delete.clicked()
             && let Some(node) = selected
         {
             self.action(UiAction::Request(CommandRequest::RemoveLayer { node }));
         }
-        let more = ui
-            .add_enabled_ui(selected.is_some() && stack.len() > 1, |ui| {
-                studio::small_button(ui, Icon::More, &label("more-layer"), false)
-            })
-            .inner;
-        if let Some(node) = selected
-            && let Some(index) = stack.iter().position(|id| *id == node)
-        {
-            egui::Popup::menu(&more).show(|ui| {
-                for (key, target) in [
-                    (
-                        "move-layer-up",
-                        (index + 1 < stack.len()).then_some(index + 1),
-                    ),
-                    ("move-layer-down", index.checked_sub(1)),
-                ] {
-                    if ui
-                        .add_enabled(target.is_some(), egui::Button::new(label(key)))
-                        .clicked()
-                        && let Some(index) = target
-                    {
-                        self.action(UiAction::Request(CommandRequest::MoveLayer { node, index }));
-                        ui.close();
-                    }
-                }
-            });
-        }
     }
 
-    /// Layer rows from the top of the stack down to the base, with drag reordering.
-    /// `mix` selects the Mix row design (mask thumbnail, "base" row).
-    pub(super) fn layer_rows(
+    fn layer_more_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        position: LayerPosition<'_>,
+    ) -> egui::Response {
+        let node = position.entry().node;
+        let more = studio::small_button(ui, Icon::More, &label("more-layer"), false);
+        egui::Popup::menu(&more).show(|ui| {
+            let clipped = position.entry().clipped;
+            if layer_menu_button(ui, clip_label(clipped), self.clip_disabled(position)) {
+                self.toggle_clip(position);
+                ui.close();
+            }
+            if position.children().is_some()
+                && layer_menu_button(ui, "ungroup-layer", self.ungroup_disabled(position))
+            {
+                self.ungroup(node);
+                ui.close();
+            }
+            for (key, index) in [
+                (
+                    "move-layer-up",
+                    (position.index + 1 < position.level.entries.len())
+                        .then_some(position.index + 1),
+                ),
+                ("move-layer-down", position.index.checked_sub(1)),
+            ] {
+                let request = if self.layer_edit_busy() {
+                    Err("layer-finish-edit")
+                } else {
+                    index
+                        .ok_or("layer-move-boundary")
+                        .and_then(|index| layer_move(position, position.level, index))
+                };
+                if layer_menu_button(ui, key, request.as_ref().err().copied())
+                    && let Ok(request) = request
+                {
+                    self.action(UiAction::Request(request));
+                    ui.close();
+                }
+            }
+        });
+        more
+    }
+
+    /// Layer rows from the top of each level down to the base.
+    fn layer_rows(
         &mut self,
         ui: &mut egui::Ui,
         snapshot: &texelith_core::EvaluationSnapshot,
-        stack: &[NodeId],
         mix: bool,
     ) {
-        for (index, &node) in stack.iter().enumerate().rev() {
+        let tree = self.layer_tree();
+        let root = LayerLevel::root(&tree);
+        let primary = self.session.view_state().selected_layer;
+        let selection = &mut self.workspace.layer_tree;
+        selection.sync_selection(primary);
+        if let Some(position) = primary.and_then(|node| root.find(node)) {
+            selection
+                .selected
+                .retain(|&node| position.level.index_of(node).is_some());
+        }
+        self.layer_level_rows(ui, snapshot, root, root, mix);
+        if tree
+            .iter()
+            .any(|entry| entry.children.as_ref().is_some_and(|rows| !rows.is_empty()))
+        {
+            let (_, drop_area) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), theme::MD),
+                egui::Sense::hover(),
+            );
+            if let Some(drag) = self.layer_drag(&drop_area)
+                && let Some(source) = root.find(drag.node)
+                && source.level.parent.is_some()
+                && let Ok(request) = layer_move(source, root, 0)
+            {
+                self.layer_drop(ui, &drop_area, DropPlacement::Above, request);
+            }
+        }
+        let map = self.map_under_mask(snapshot.graph.selected_output_ref());
+        let state = self
+            .session
+            .view_state()
+            .maps
+            .get(&map)
+            .copied()
+            .unwrap_or_default();
+        self.layer_row(ui, None, state.visible, mix, None);
+    }
+
+    fn layer_level_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        snapshot: &texelith_core::EvaluationSnapshot,
+        root: LayerLevel<'_>,
+        level: LayerLevel<'_>,
+        mix: bool,
+    ) {
+        for (index, entry) in level.entries.iter().enumerate().rev() {
+            let node = entry.node;
+            let position = LayerPosition { level, index };
             if let Some(data) = LayerRow::read(&snapshot.graph, &self.session, node) {
                 let mask = (mix && !matches!(data, LayerRow::Paint(_)))
                     .then(|| layer_mask(&snapshot.graph, node).is_some());
-                let row = self.layer_row(ui, Some((node, &data)), false, mix, mask);
-                if let Some(source) = row.dnd_hover_payload::<LayerDrag>()
-                    && source.node != node
-                    && source.document_revision == self.session.document_revision()
+                let row = self.layer_row(ui, Some((position, &data)), false, mix, mask);
+                if let Some(drag) = self.layer_drag(&row)
+                    && let Some(source) = root.find(drag.node)
+                    && let Some(pointer) = ui.input(|input| input.pointer.interact_pos())
+                    && let Some((placement, request)) =
+                        drop_on_layer(source, position, row.rect, pointer.y)
+                    && self.layer_drop(ui, &row, placement, request)
+                    && placement == DropPlacement::Into
                 {
-                    ui.painter().rect_stroke(
-                        row.rect,
-                        theme::RADIUS,
-                        egui::Stroke::new(1., theme::ACCENT),
-                        egui::StrokeKind::Inside,
-                    );
-                    if row.dnd_release_payload::<LayerDrag>().is_some() {
-                        self.action(UiAction::Request(CommandRequest::MoveLayer {
-                            node: source.node,
-                            index,
-                        }));
-                    }
+                    self.workspace.layer_tree.collapsed.remove(&node);
                 }
                 // A library tile dropped on a row goes above that row.
                 if mix
@@ -605,46 +1030,80 @@ impl Controls {
                     }
                 }
             }
+            if let Some(children) = position.children()
+                && !self.workspace.layer_tree.collapsed.contains(&node)
+            {
+                self.layer_level_rows(ui, snapshot, root, children, mix);
+            }
         }
-        let map = self.map_under_mask(snapshot.graph.selected_output_ref());
-        let state = self
-            .session
-            .view_state()
-            .maps
-            .get(&map)
-            .copied()
-            .unwrap_or_default();
-        self.layer_row(ui, None, state.visible, mix, None);
+    }
+
+    fn layer_drag(&self, response: &egui::Response) -> Option<std::sync::Arc<LayerDrag>> {
+        response.dnd_hover_payload::<LayerDrag>().filter(|drag| {
+            drag.document_revision == self.session.document_revision() && !self.layer_edit_busy()
+        })
+    }
+
+    fn layer_drop(
+        &mut self,
+        ui: &egui::Ui,
+        row: &egui::Response,
+        placement: DropPlacement,
+        request: CommandRequest,
+    ) -> bool {
+        let stroke = egui::Stroke::new(2., theme::ACCENT);
+        match placement {
+            DropPlacement::Above => ui
+                .painter()
+                .hline(row.rect.x_range(), row.rect.top(), stroke),
+            DropPlacement::Below => {
+                ui.painter()
+                    .hline(row.rect.x_range(), row.rect.bottom(), stroke)
+            }
+            DropPlacement::Into => ui.painter().rect_stroke(
+                row.rect,
+                theme::RADIUS,
+                egui::Stroke::new(1., theme::ACCENT),
+                egui::StrokeKind::Inside,
+            ),
+        };
+        if row.dnd_release_payload::<LayerDrag>().is_some() {
+            self.action(UiAction::Request(request));
+            return self.message.is_empty();
+        }
+        false
     }
 
     /// Returns true when the selected layer has editable properties.
     pub(crate) fn show_layers(&mut self, ui: &mut egui::Ui) -> bool {
+        let revision = self.session.document_revision();
         let snapshot = self.session.snapshot();
-        let stack = snapshot
-            .as_ref()
-            .map(|s| layer_stack(&s.graph))
-            .unwrap_or_default();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = theme::XS;
             ui.add_enabled_ui(snapshot.is_some(), |ui| self.add_layer_menu(ui));
-            for (icon, key) in [
-                (Icon::Duplicate, "duplicate-layer"),
-                (Icon::Folder, "folder-layer"),
-            ] {
-                ui.add_enabled_ui(false, |ui| {
-                    studio::small_button(ui, icon, &label(key), false)
-                })
-                .inner
-                .on_disabled_hover_text(label("faz2-tooltip"));
-            }
-            self.layer_selection_tools(ui, &stack);
+            ui.add_enabled_ui(false, |ui| {
+                studio::small_button(ui, Icon::Duplicate, &label("duplicate-layer"), false)
+            })
+            .inner
+            .on_disabled_hover_text(label("faz2-tooltip"));
+            self.layer_selection_tools(
+                ui,
+                snapshot
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.graph.material_nodes().len()),
+            );
         });
+        let snapshot = if self.session.document_revision() != revision {
+            self.session.snapshot()
+        } else {
+            snapshot
+        };
         let Some(snapshot) = snapshot else {
             ui.add_enabled(false, egui::Label::new(label("base-layer")));
             blend_picker(ui, None);
             return false;
         };
-        self.layer_rows(ui, &snapshot, &stack, false);
+        let snapshot = self.layer_rows_snapshot(ui, snapshot, false);
         theme::separator(ui);
         theme::section_label(ui, label("paint-properties"));
         if !self.message.is_empty() {
@@ -677,30 +1136,40 @@ impl Controls {
         let blend = match &data {
             LayerRow::Paint(paint) => Some(paint.blend),
             LayerRow::Decal(decal) => Some(decal.blend),
-            LayerRow::Material(_) => None,
+            LayerRow::Material(_) | LayerRow::Group { .. } => None,
         };
         if let Some(blend) = blend
             && let Some(request) = blend_picker(ui, Some((node, blend))).inner
         {
             self.action(UiAction::Request(request));
         }
-        match data {
-            LayerRow::Paint(_) => {}
-            LayerRow::Decal(decal) => {
-                self.layer_photo_properties(ui, node, LayerPhotoKind::Decal, decal.image);
-                // The decal's transform and channel values stay here; its mask
-                // is edited in Mix like every other mask.
-                theme::separator(ui);
-                theme::section_label(ui, label("mask-section"));
-                self.edit_in_mix_link(ui);
-            }
-            // Returned above: material layers are edited in Mix.
-            LayerRow::Material(_) => {}
+        if let LayerRow::Decal(decal) = data {
+            self.layer_photo_properties(ui, node, LayerPhotoKind::Decal, decal.image);
+        }
+        if matches!(data, LayerRow::Decal(_) | LayerRow::Group { .. }) {
+            theme::separator(ui);
+            theme::section_label(ui, label("mask-section"));
+            self.edit_in_mix_link(ui);
         }
         if self.active_paint_tool() == Some(PaintTool::Clone) {
             ui.weak(label("clone-source-hint"));
         }
         true
+    }
+
+    fn layer_rows_snapshot(
+        &mut self,
+        ui: &mut egui::Ui,
+        snapshot: texelith_core::EvaluationSnapshot,
+        mix: bool,
+    ) -> texelith_core::EvaluationSnapshot {
+        let revision = self.session.document_revision();
+        self.layer_rows(ui, &snapshot, mix);
+        if self.session.document_revision() != revision {
+            self.session.snapshot().unwrap_or(snapshot)
+        } else {
+            snapshot
+        }
     }
 
     fn layer_slider(
@@ -1057,12 +1526,15 @@ impl Controls {
     fn layer_row(
         &mut self,
         ui: &mut egui::Ui,
-        layer: Option<(NodeId, &LayerRow<'_>)>,
+        layer: Option<(LayerPosition<'_>, &LayerRow<'_>)>,
         base_visible: bool,
         mix: bool,
         mask: Option<bool>,
     ) -> egui::Response {
-        let node = layer.map(|(node, _)| node);
+        let position = layer.map(|(position, _)| position);
+        let node = position.map(|position| position.entry().node);
+        let group = position.and_then(LayerPosition::children);
+        let clipped = position.is_some_and(|position| position.entry().clipped);
         let (name, visible, opacity, icon) = layer.map_or_else(
             || {
                 // Mix names the base after the project file when there is one.
@@ -1077,11 +1549,11 @@ impl Controls {
                 };
                 (name, base_visible, 1., None)
             },
-            |(node, data)| {
+            |(position, data)| {
                 let (key, ordinal, opacity, visible, icon) = data.metadata();
                 // A layer baked from a library project carries its name.
                 let name = mix
-                    .then(|| self.layer_source_name(node))
+                    .then(|| self.layer_source_name(position.entry().node))
                     .flatten()
                     .unwrap_or_else(|| layer_name(ordinal, key));
                 (name, visible, opacity, icon)
@@ -1093,9 +1565,12 @@ impl Controls {
             .filter(|state| *state != crate::library::SourceState::Current);
         let channels = layer.and_then(|(_, data)| match data {
             LayerRow::Paint(paint) => Some(paint.painted_channels()),
-            LayerRow::Decal(_) | LayerRow::Material(_) => None,
+            _ => None,
         });
-        let selected = self.session.view_state().selected_layer == node;
+        let selected = node.map_or_else(
+            || self.session.view_state().selected_layer.is_none(),
+            |node| self.workspace.layer_tree.selected.contains(&node),
+        );
         let mut frame = egui::Frame::group(ui.style()).inner_margin(theme::XS);
         if selected {
             frame.fill = theme::HOVER;
@@ -1103,6 +1578,28 @@ impl Controls {
         let row = frame.show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = theme::XS;
+                let clip = position.map(|position| {
+                    let hint = self.clip_disabled(position);
+                    let response = ui
+                        .add_enabled_ui(hint.is_none(), |ui| {
+                            ui.allocate_exact_size(
+                                egui::Vec2::splat(theme::MD),
+                                egui::Sense::click(),
+                            )
+                            .1
+                        })
+                        .inner;
+                    let indent = theme::MD * position.level.depth as f32
+                        + if clipped { theme::XS } else { 0. };
+                    if indent > 0. {
+                        ui.add_space(indent);
+                    }
+                    (response, hint)
+                });
+                if let Some(children) = group {
+                    self.group_disclosure(ui, children);
+                }
                 let eye = studio::small_button(ui, Icon::Eye, &label("visible"), visible);
                 if eye.clicked() {
                     if let Some(node) = node {
@@ -1120,42 +1617,13 @@ impl Controls {
                         }));
                     }
                 }
-                if mix {
-                    let mask_open = node.is_some() && self.workspace.mix_mask_view == node;
+                if group.is_some() {
+                    let (rect, _) = ui
+                        .allocate_exact_size(egui::Vec2::splat(theme::ICON), egui::Sense::hover());
+                    studio::paint_icon(ui, Icon::Folder, rect.center(), theme::ICON, theme::TEXT);
+                } else if mix {
                     mix_thumbnail(ui, layer.map(|(_, data)| data));
-                    let mask_rect =
-                        mask.map(|has_mask| mix_mask_thumbnail(ui, mask_open, has_mask));
-                    let grip = ui
-                        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let grip = node.map(|_| {
-                                ui.allocate_exact_size(
-                                    egui::Vec2::splat(theme::ICON),
-                                    egui::Sense::hover(),
-                                )
-                                .0
-                            });
-                            if node.is_some() {
-                                ui.weak(format!("{:.0}%", opacity * 100.));
-                            }
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    if let Some(state) = source_state {
-                                        source_dot(ui, state);
-                                    }
-                                    ui.add(egui::Label::new(&name).truncate());
-                                },
-                            );
-                            grip
-                        })
-                        .inner;
-                    return RowParts {
-                        eye_right: eye.rect.right(),
-                        grip,
-                        mask: mask_rect,
-                    };
-                }
-                if node.is_some() {
+                } else if node.is_some() {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::Vec2::splat(20.), egui::Sense::hover());
                     for y in 0..4 {
@@ -1169,32 +1637,64 @@ impl Controls {
                         }
                     }
                 }
-                if let Some(icon) = icon {
+                if !mix
+                    && group.is_none()
+                    && let Some(icon) = icon
+                {
                     let (rect, _) = ui
                         .allocate_exact_size(egui::Vec2::splat(theme::ICON), egui::Sense::hover());
                     studio::paint_icon(ui, icon, rect.center(), theme::ICON, theme::TEXT);
                 }
-                if let Some(channels) = channels {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.;
-                        ui.label(&name);
-                        channel_dots(ui, channels);
-                    });
-                } else {
-                    ui.label(&name);
-                }
-                ui.weak(format!("{:.0}%", opacity * 100.));
-                let grip = node.map(|_| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.allocate_exact_size(egui::Vec2::splat(theme::ICON), egui::Sense::hover())
+                let mask_open = node.is_some() && self.workspace.mix_mask_view == node;
+                let mask_rect = mask.map(|has_mask| mix_mask_thumbnail(ui, mask_open, has_mask));
+                let (grip, more_left) = ui
+                    .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let grip = node.map(|_| {
+                            ui.allocate_exact_size(
+                                egui::Vec2::splat(theme::ICON),
+                                egui::Sense::hover(),
+                            )
                             .0
+                        });
+                        let more_left =
+                            position.map(|position| self.layer_more_menu(ui, position).rect.left());
+                        if node.is_some() || !mix {
+                            ui.weak(format!("{:.0}%", opacity * 100.));
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            if clipped {
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::Vec2::splat(theme::MD),
+                                    egui::Sense::hover(),
+                                );
+                                paint_clip_arrow(ui, rect, theme::ACCENT);
+                                #[cfg(test)]
+                                if let Some(node) = node {
+                                    self.workspace.layout.layer_clip_marks.insert(node);
+                                }
+                            }
+                            if let Some(state) = source_state {
+                                source_dot(ui, state);
+                            }
+                            if let Some(channels) = channels.filter(|_| !mix) {
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 0.;
+                                    ui.add(egui::Label::new(&name).truncate());
+                                    channel_dots(ui, channels);
+                                });
+                            } else {
+                                ui.add(egui::Label::new(&name).truncate());
+                            }
+                        });
+                        (grip, more_left)
                     })
-                    .inner
-                });
+                    .inner;
                 RowParts {
                     eye_right: eye.rect.right(),
                     grip,
-                    mask: None,
+                    more_left,
+                    mask: mask_rect,
+                    clip,
                 }
             })
             .inner
@@ -1209,14 +1709,17 @@ impl Controls {
         }
         let mut select_rect = row.response.rect;
         select_rect.min.x = row.inner.eye_right;
-        if let Some(grip) = row.inner.grip {
-            select_rect.max.x = grip.left();
+        if let Some(more_left) = row.inner.more_left {
+            select_rect.max.x = more_left;
         }
         let response = ui.interact(
             select_rect,
             ui.scope_id().with(("layer-row", node)),
             egui::Sense::click(),
         );
+        if let (Some(position), Some((button, hint))) = (position, row.inner.clip) {
+            self.clip_button(ui, position, button, hint, row.response.contains_pointer());
+        }
         // Created after the row, so it takes the click where the two overlap.
         if let (Some(node), Some(rect), Some(has_mask)) = (node, row.inner.mask, mask) {
             let action = label(if has_mask {
@@ -1253,8 +1756,12 @@ impl Controls {
                 egui::StrokeKind::Inside,
             );
         }
-        if response.clicked() && !selected {
-            self.action(UiAction::Request(CommandRequest::SelectLayer { node }));
+        if response.clicked() {
+            if let Some(position) = position {
+                self.select_layer_row(position, ui.input(|input| input.modifiers));
+            } else {
+                self.select_single_layer(None);
+            }
         }
         if let Some(channels) = channels {
             response.on_hover_text(channel_tooltip(channels));
@@ -1292,6 +1799,219 @@ impl Controls {
             .insert(node, row.response.rect);
         row.response
     }
+
+    fn group_disclosure(&mut self, ui: &mut egui::Ui, children: LayerLevel<'_>) {
+        let node = children.parent.expect("group children have a parent");
+        let expanded = !self.workspace.layer_tree.collapsed.contains(&node);
+        let action = label(if expanded {
+            "collapse-group"
+        } else {
+            "expand-group"
+        });
+        let (rect, response) =
+            ui.allocate_exact_size(egui::Vec2::splat(theme::MD), egui::Sense::click());
+        let response = response.on_hover_text(&action);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &action));
+        let points = if expanded {
+            [
+                egui::vec2(-4., -2.),
+                egui::vec2(4., -2.),
+                egui::vec2(0., 3.),
+            ]
+        } else {
+            [
+                egui::vec2(-2., -4.),
+                egui::vec2(-2., 4.),
+                egui::vec2(3., 0.),
+            ]
+        };
+        ui.painter().add(egui::Shape::convex_polygon(
+            points
+                .into_iter()
+                .map(|offset| rect.center() + offset)
+                .collect(),
+            ui.style().interact(&response).fg_stroke.color,
+            egui::Stroke::NONE,
+        ));
+        #[cfg(test)]
+        self.workspace.layout.layer_disclosures.insert(node, rect);
+        if response.clicked() && expanded {
+            self.workspace.layer_tree.collapsed.insert(node);
+            if self
+                .session
+                .view_state()
+                .selected_layer
+                .is_some_and(|id| children.find(id).is_some())
+            {
+                self.select_single_layer(Some(node));
+            }
+        } else if response.clicked() {
+            self.workspace.layer_tree.collapsed.remove(&node);
+        }
+    }
+
+    fn clip_button(
+        &mut self,
+        ui: &egui::Ui,
+        position: LayerPosition<'_>,
+        button: egui::Response,
+        hint: Option<&'static str>,
+        row_hovered: bool,
+    ) {
+        let entry = position.entry();
+        let action = label(clip_label(entry.clipped));
+        button.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::CheckBox,
+                button.enabled(),
+                entry.clipped,
+                &action,
+            )
+        });
+        if row_hovered || entry.clipped || button.has_focus() {
+            let color = if entry.clipped {
+                theme::ACCENT
+            } else {
+                ui.style().interact(&button).fg_stroke.color
+            };
+            paint_clip_arrow(ui, button.rect, color);
+        }
+        #[cfg(test)]
+        self.workspace
+            .layout
+            .layer_clips
+            .insert(entry.node, (button.rect, button.enabled()));
+        if let Some(hint) = hint {
+            button.on_disabled_hover_text(label(hint));
+        } else if button.on_hover_text(action).clicked() {
+            self.toggle_clip(position);
+        }
+    }
+}
+
+fn clip_label(clipped: bool) -> &'static str {
+    if clipped {
+        "unclip-layer"
+    } else {
+        "clip-to-below"
+    }
+}
+
+fn paint_clip_arrow(ui: &egui::Ui, rect: egui::Rect, color: egui::Color32) {
+    let center = rect.center();
+    let stroke = egui::Stroke::new(theme::ICON_STROKE, color);
+    let tip = center + egui::vec2(4., 2.);
+    ui.painter().add(egui::Shape::line(
+        vec![
+            center + egui::vec2(-3., -4.),
+            center + egui::vec2(-3., 2.),
+            tip,
+        ],
+        stroke,
+    ));
+    ui.painter().add(egui::Shape::line(
+        vec![tip + egui::vec2(-3., -3.), tip, tip + egui::vec2(-3., 3.)],
+        stroke,
+    ));
+}
+
+fn layer_menu_button(ui: &mut egui::Ui, key: &str, disabled: Option<&str>) -> bool {
+    let button = ui.add_enabled(disabled.is_none(), egui::Button::new(label(key)));
+    if let Some(disabled) = disabled {
+        button.on_disabled_hover_text(label(disabled));
+        false
+    } else {
+        button.clicked()
+    }
+}
+
+/// The target index is measured after the source has been removed.
+fn layer_move(
+    source: LayerPosition<'_>,
+    target: LayerLevel<'_>,
+    index: usize,
+) -> Result<CommandRequest, &'static str> {
+    let entry = source.entry();
+    let same_level = source.level.parent == target.parent;
+    if target.depth + entry.group_depth() > MAX_GROUP_DEPTH
+        || target.parent.is_some_and(|parent| {
+            parent == entry.node
+                || source
+                    .children()
+                    .is_some_and(|children| children.find(parent).is_some())
+        })
+    {
+        return Err("group-layer-depth");
+    }
+    if (index == 0 && entry.clipped)
+        || (source.removal_breaks_clip() && (!same_level || index != 0))
+    {
+        return Err("layer-would-break-clip");
+    }
+    let node = entry.node;
+    if same_level {
+        if index == source.index {
+            return Err("layer-move-boundary");
+        }
+        Ok(CommandRequest::MoveLayer { node, index })
+    } else {
+        Ok(CommandRequest::MoveLayerTo(LayerMoveTarget::Parent {
+            node,
+            index,
+            parent: target.parent,
+        }))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DropPlacement {
+    Above,
+    Below,
+    Into,
+}
+
+fn drop_on_layer(
+    source: LayerPosition<'_>,
+    target: LayerPosition<'_>,
+    rect: egui::Rect,
+    y: f32,
+) -> Option<(DropPlacement, CommandRequest)> {
+    if source.entry().node == target.entry().node {
+        return None;
+    }
+    let edge = theme::SM.min(rect.height() / 3.);
+    let same_level = source.level.parent == target.level.parent;
+    let (placement, level, index) = if y < rect.top() + edge {
+        (DropPlacement::Above, target.level, target.index + 1)
+    } else if y > rect.bottom() - edge {
+        (DropPlacement::Below, target.level, target.index)
+    } else if let Some(children) = target.children() {
+        (DropPlacement::Into, children, children.entries.len())
+    } else if same_level {
+        // A center drop on a regular sibling keeps the original reorder behavior.
+        let placement = if source.index < target.index {
+            DropPlacement::Above
+        } else {
+            DropPlacement::Below
+        };
+        return layer_move(source, target.level, target.index)
+            .ok()
+            .map(|request| (placement, request));
+    } else {
+        (DropPlacement::Below, target.level, target.index)
+    };
+    let index = index - usize::from(source.level.parent == level.parent && source.index < index);
+    let request = layer_move(source, level, index).ok()?;
+    let request = if placement == DropPlacement::Into {
+        CommandRequest::MoveLayerTo(LayerMoveTarget::Parent {
+            node: source.entry().node,
+            index,
+            parent: level.parent,
+        })
+    } else {
+        request
+    };
+    Some((placement, request))
 }
 
 /// The row dot of a project-linked layer: accent when its source project
@@ -1340,7 +2060,9 @@ struct LayerDrag {
 struct RowParts {
     eye_right: f32,
     grip: Option<egui::Rect>,
+    more_left: Option<f32>,
     mask: Option<egui::Rect>,
+    clip: Option<(egui::Response, Option<&'static str>)>,
 }
 
 const MIX_THUMB: f32 = theme::XL;

@@ -94,6 +94,7 @@ impl Controls {
                 self.adjust_brush(increase, hardness);
             }
             InputAction::ToggleLibrary => self.toggle_library(),
+            InputAction::GroupLayers { ungroup } => self.layer_group_shortcut(ungroup),
             InputAction::AddPaintMask { white } => self.add_paint_mask(white),
             InputAction::ToggleInterface => {
                 self.workspace.interface_hidden = !self.workspace.interface_hidden;
@@ -273,6 +274,12 @@ impl Controls {
                 && !self.projects.save_picker
                 && self.project_asset_issues().is_empty()
             {
+                // Grouping is available when a layer row has keyboard focus.
+                let editing = if key == egui::Key::G {
+                    ctx.text_edit_focused()
+                } else {
+                    editing
+                };
                 let Some(action) =
                     shortcut_with_physical_key(key, physical_key, modifiers, editing, self.palette)
                 else {
@@ -285,6 +292,7 @@ impl Controls {
                             | InputAction::AdjustBrush { .. }
                             | InputAction::ToggleInterface
                             | InputAction::ToggleLibrary
+                            | InputAction::GroupLayers { .. }
                             | InputAction::AddPaintMask { .. }
                     )
                 {

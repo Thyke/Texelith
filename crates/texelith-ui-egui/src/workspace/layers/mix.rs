@@ -51,18 +51,24 @@ struct MaskDrag {
 
 impl Controls {
     pub(in crate::workspace) fn mix_panel(&mut self, ui: &mut egui::Ui) {
+        let revision = self.session.document_revision();
         let Some(snapshot) = self.session.snapshot() else {
             return;
         };
-        let stack = layer_stack(&snapshot.graph);
         self.sync_mask_view(&snapshot.graph);
         theme::section_label(ui, label("layers"));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = theme::XS;
             self.add_layer_menu(ui);
-            self.layer_selection_tools(ui, &stack);
+            self.layer_selection_tools(ui, snapshot.graph.material_nodes().len());
         });
-        self.layer_rows(ui, &snapshot, &stack, true);
+        let snapshot = if self.session.document_revision() != revision {
+            self.session.snapshot().unwrap_or(snapshot)
+        } else {
+            snapshot
+        };
+        let snapshot = self.layer_rows_snapshot(ui, snapshot, true);
+        self.sync_mask_view(&snapshot.graph);
         theme::separator(ui);
         if self.workspace.mix_mask_view.is_some() {
             self.mix_mask_panel(ui, &snapshot.graph);
@@ -246,7 +252,7 @@ impl Controls {
         let blend = match &data {
             LayerRow::Paint(paint) => Some(paint.blend),
             LayerRow::Decal(decal) => Some(decal.blend),
-            LayerRow::Material(_) => None,
+            LayerRow::Material(_) | LayerRow::Group { .. } => None,
         };
         if let Some(blend) = blend
             && let Some(request) = blend_picker(ui, Some((node, blend))).inner
@@ -264,6 +270,7 @@ impl Controls {
                 self.layer_photo_properties(ui, node, LayerPhotoKind::Decal, decal.image);
             }
             LayerRow::Material(material) => self.material_layer_properties(ui, node, material),
+            LayerRow::Group { .. } => {}
         }
         if supports_mask {
             self.mix_mask_row(ui, graph, node);

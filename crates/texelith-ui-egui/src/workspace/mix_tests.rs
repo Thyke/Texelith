@@ -97,6 +97,163 @@ fn drag_in_one_gesture(studio: &mut Studio, from: egui::Pos2, to: egui::Pos2) {
     studio.settle();
 }
 
+fn group_selected(studio: &mut Studio) -> NodeId {
+    let history = undo_entries(studio);
+    studio.key(Key::G, Modifiers::CTRL);
+    studio.settle();
+    assert_eq!(undo_entries(studio), history + 1);
+    let group = selected(studio).unwrap();
+    assert!(studio.layout().layer_disclosures.contains_key(&group));
+    group
+}
+
+fn group_children(studio: &Studio, group: NodeId) -> Vec<NodeId> {
+    let doc = studio.controls.session.layer_document().unwrap();
+    let texelith_core::LayerKind::Group { children } =
+        &doc.layers.layer(LayerId(group.0)).unwrap().kind
+    else {
+        panic!("expected group");
+    };
+    children.iter().map(|child| child.id.node()).collect()
+}
+
+fn drag_layer(studio: &mut Studio, source: NodeId, target: Pos2) {
+    let grip = studio.layout().layer_grips[&source].center();
+    studio.frame(vec![Event::PointerMoved(grip)]);
+    drag_in_one_gesture(studio, grip, target);
+}
+
+#[test]
+fn group_disclosure_and_mask_slot_work_in_mix() {
+    let mut studio = mix_studio([1280., 800.], 1.);
+    let layer = add_solid(&mut studio);
+    let group = group_selected(&mut studio);
+    assert_eq!(group_children(&studio, group), [layer]);
+    assert!(
+        studio.layout().layer_rows[&Some(group)].top()
+            < studio.layout().layer_rows[&Some(layer)].top()
+    );
+
+    let history = undo_entries(&studio);
+    studio.click(studio.layout().layer_disclosures[&group].center());
+    studio.settle();
+    assert!(!studio.layout().layer_rows.contains_key(&Some(layer)));
+    studio.click(studio.layout().layer_disclosures[&group].center());
+    studio.settle();
+    assert!(studio.layout().layer_rows.contains_key(&Some(layer)));
+    assert_eq!(undo_entries(&studio), history);
+
+    let thumb = studio.layout().mask_thumbs[&group];
+    studio.click(thumb.center());
+    studio.settle();
+    let doc = studio.controls.session.layer_document().unwrap();
+    assert!(doc.layers.layer(LayerId(group.0)).unwrap().mask.is_some());
+    assert_eq!(studio.controls.workspace.mix_mask_view, Some(group));
+    assert_eq!(undo_entries(&studio), history + 1);
+}
+
+#[test]
+fn dragging_onto_group_middle_and_top_level_edge_changes_parent() {
+    let mut studio = mix_studio([1280., 800.], 1.);
+    let anchor = add_solid(&mut studio);
+    let child = add_solid(&mut studio);
+    let group = group_selected(&mut studio);
+    let loose = add_solid(&mut studio);
+    let history = undo_entries(&studio);
+    let revision = studio.controls.render_revision;
+
+    let target = studio.layout().layer_rows[&Some(group)].center();
+    drag_layer(&mut studio, loose, target);
+    assert_eq!(stack(&studio), [anchor, group]);
+    assert_eq!(group_children(&studio, group), [child, loose]);
+    assert_eq!(undo_entries(&studio), history + 1);
+    assert_eq!(studio.controls.render_revision, revision + 1);
+
+    let row = studio.layout().layer_rows[&Some(group)];
+    drag_layer(
+        &mut studio,
+        loose,
+        Pos2::new(row.center().x, row.top() + 2.),
+    );
+    assert_eq!(stack(&studio), [anchor, group, loose]);
+    assert_eq!(group_children(&studio, group), [child]);
+    assert_eq!(undo_entries(&studio), history + 2);
+    assert_eq!(studio.controls.render_revision, revision + 2);
+}
+
+#[test]
+fn the_bottom_sibling_cannot_clip_and_clipped_rows_share_the_base() {
+    let mut studio = mix_studio([1280., 800.], 1.);
+    add_solid(&mut studio);
+    let bottom = add_solid(&mut studio);
+    let middle = add_solid(&mut studio);
+    let top = add_solid(&mut studio);
+    studio
+        .controls
+        .action(UiAction::Request(CommandRequest::GroupLayers {
+            nodes: vec![bottom, middle, top],
+        }));
+    studio.settle();
+    let history = undo_entries(&studio);
+    let revision = studio.controls.render_revision;
+    let (clip, enabled) = studio.layout().layer_clips[&bottom];
+    assert!(!enabled);
+    studio.click(clip.center());
+    studio.settle();
+    assert_eq!(undo_entries(&studio), history);
+    assert!(studio.controls.message.is_empty());
+
+    for node in [middle, top] {
+        let (clip, enabled) = studio.layout().layer_clips[&node];
+        assert!(enabled);
+        studio.click(clip.center());
+        studio.settle();
+        assert!(studio.layout().layer_clip_marks.contains(&node));
+        let snapshot = studio.controls.session.snapshot().unwrap();
+        let clip = snapshot
+            .graph
+            .material_node(node)
+            .unwrap()
+            .inputs
+            .iter()
+            .find(|edge| edge.port == texelith_core::InputPort::Clip)
+            .expect("clipping edge");
+        assert_eq!(clip.source.node, bottom);
+    }
+    assert_eq!(undo_entries(&studio), history + 2);
+    assert_eq!(studio.controls.render_revision, revision + 2);
+}
+
+#[test]
+fn a_third_level_group_rejects_grouping_its_child_and_receiving_a_group() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let child = add_solid(&mut studio);
+    let inner = group_selected(&mut studio);
+    let middle = group_selected(&mut studio);
+    let outer = group_selected(&mut studio);
+    add_solid(&mut studio);
+    let loose_group = group_selected(&mut studio);
+    let history = undo_entries(&studio);
+
+    studio
+        .controls
+        .action(UiAction::Request(CommandRequest::SelectLayer {
+            node: Some(child),
+        }));
+    studio.settle();
+    assert!(!studio.layout().group_layers.unwrap().1);
+    studio.key(Key::G, Modifiers::CTRL);
+    assert_eq!(undo_entries(&studio), history);
+
+    let target = studio.layout().layer_rows[&Some(inner)].center();
+    drag_layer(&mut studio, loose_group, target);
+    assert_eq!(undo_entries(&studio), history);
+    assert_eq!(stack(&studio), [outer, loose_group]);
+    assert_eq!(group_children(&studio, inner), [child]);
+    assert_eq!(group_children(&studio, middle), [inner]);
+    assert!(studio.controls.message.is_empty());
+}
+
 #[test]
 fn mix_tab_switches_mode_and_the_project_view_keeps_it() {
     let mut studio = Studio::new([1280., 800.], 1.);

@@ -106,6 +106,14 @@ pub struct Layout {
     pub(crate) layer_rows: BTreeMap<Option<texelith_core::NodeId>, egui::Rect>,
     #[cfg(test)]
     pub(crate) layer_grips: BTreeMap<texelith_core::NodeId, egui::Rect>,
+    #[cfg(test)]
+    pub(crate) group_layers: Option<(egui::Rect, bool)>,
+    #[cfg(test)]
+    pub(crate) layer_disclosures: BTreeMap<texelith_core::NodeId, egui::Rect>,
+    #[cfg(test)]
+    pub(crate) layer_clips: BTreeMap<texelith_core::NodeId, (egui::Rect, bool)>,
+    #[cfg(test)]
+    pub(crate) layer_clip_marks: std::collections::BTreeSet<texelith_core::NodeId>,
     pub export: Option<egui::Rect>,
     pub center: Option<egui::Rect>,
     pub cards: BTreeMap<MapKind, Card>,
@@ -138,6 +146,7 @@ pub(crate) struct Thumbnail {
 #[derive(Default)]
 pub(crate) struct Workspace {
     pub layout: Layout,
+    pub(super) layer_tree: super::layers::LayerTreeState,
     #[cfg(test)]
     pub layer_photo_picker_path: Option<std::path::PathBuf>,
     #[cfg(test)]
@@ -204,6 +213,7 @@ impl Workspace {
     pub fn clear_thumbnails(&mut self) {
         self.thumbnails.clear();
         self.library_previews.clear();
+        self.layer_tree = Default::default();
     }
 }
 

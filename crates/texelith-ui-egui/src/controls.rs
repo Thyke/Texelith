@@ -353,6 +353,7 @@ impl Controls {
                 request,
                 CommandRequest::RemoveMask { .. }
                     | CommandRequest::RemoveLayer { .. }
+                    | CommandRequest::UngroupLayer { .. }
                     | CommandRequest::ConfigureMaterial { .. }
                     | CommandRequest::Undo
                     | CommandRequest::Redo
@@ -376,6 +377,10 @@ impl Controls {
                     | CommandRequest::EditMaskItem { .. }
                     | CommandRequest::RemoveLayer { .. }
                     | CommandRequest::MoveLayer { .. }
+                    | CommandRequest::MoveLayerTo(_)
+                    | CommandRequest::GroupLayers { .. }
+                    | CommandRequest::UngroupLayer { .. }
+                    | CommandRequest::SetClip { .. }
                     | CommandRequest::BeginPaintStroke { .. }
                     | CommandRequest::BeginStroke { .. }
                     | CommandRequest::AppendStroke { .. }

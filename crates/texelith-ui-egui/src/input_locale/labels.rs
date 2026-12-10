@@ -104,9 +104,10 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
         for key in &keys {
             let mut args = FluentArgs::new();
             match key.as_str() {
-                "paint-layer-name" | "decal-layer-name" | "material-layer-name" => {
-                    args.set("ordinal", 1)
-                }
+                "paint-layer-name"
+                | "decal-layer-name"
+                | "material-layer-name"
+                | "group-layer-name" => args.set("ordinal", 1),
                 "decal-image" | "material-photo" => args.set("filename", "layer.png"),
                 "material-map-file" => {
                     args.set("channel", "Roughness");

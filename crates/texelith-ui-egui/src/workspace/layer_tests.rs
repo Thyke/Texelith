@@ -37,6 +37,167 @@ fn add(c: &mut Controls) -> NodeId {
     c.session.view_state().selected_layer.unwrap()
 }
 
+struct PaintLayers {
+    controls: Controls,
+    context: egui::Context,
+}
+
+impl PaintLayers {
+    fn new() -> Self {
+        let context = egui::Context::default();
+        studio::theme(&context);
+        Self {
+            controls: material(),
+            context,
+        }
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) {
+        self.controls.workspace.layout = Default::default();
+        let mut output = self.context.run_ui(
+            egui::RawInput {
+                focused: true,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(360., 600.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                self.controls.global_input(ui.ctx());
+                egui::CentralPanel::default().show(ui, |ui| self.controls.show_layers(ui));
+            },
+        );
+        output.textures_delta.clear();
+    }
+
+    fn click(&mut self, pos: egui::Pos2, modifiers: egui::Modifiers) {
+        self.frame(vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            self.frame(vec![
+                egui::Event::ModifiersChanged(modifiers),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers,
+                },
+            ]);
+        }
+        self.frame(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
+    }
+
+    fn select(&mut self, node: NodeId, modifiers: egui::Modifiers) {
+        self.click(
+            self.controls.workspace.layout.layer_rows[&Some(node)].center(),
+            modifiers,
+        );
+    }
+}
+
+#[test]
+fn group_adjacent_paint_rows_and_restore_them_with_one_undo() {
+    use egui::Modifiers;
+
+    let mut panel = PaintLayers::new();
+    let bottom = add(&mut panel.controls);
+    let top = add(&mut panel.controls);
+    panel.frame(vec![]);
+    panel.select(bottom, Modifiers::NONE);
+    panel.select(top, Modifiers::CTRL);
+    assert_eq!(
+        panel.controls.session.view_state().selected_layer,
+        Some(top)
+    );
+    let before = panel.controls.session.history().undo_entries;
+    let revision = panel.controls.render_revision;
+    let (button, enabled) = panel.controls.workspace.layout.group_layers.unwrap();
+    assert!(enabled);
+    panel.click(button.center(), Modifiers::NONE);
+
+    let session = &panel.controls.session;
+    let root = &session.layer_document().unwrap().layers.layers;
+    let [group] = root.as_slice() else {
+        panic!("expected one group");
+    };
+    assert_eq!(session.view_state().selected_layer, Some(group.id.node()));
+    let LayerKind::Group { children } = &group.kind else {
+        panic!("expected group children");
+    };
+    assert_eq!(
+        children
+            .iter()
+            .map(|child| child.id.node())
+            .collect::<Vec<_>>(),
+        [bottom, top]
+    );
+    assert_eq!(session.history().undo_entries, before + 1);
+    assert_eq!(panel.controls.render_revision, revision + 1);
+    assert!(panel.controls.workspace.layout.edit_in_mix.is_some());
+    panel.controls.action(UiAction::UndoShortcut);
+    assert_eq!(panel.controls.session.history().undo_entries, before);
+    assert_eq!(
+        layer_stack(&panel.controls.session.snapshot().unwrap().graph),
+        [bottom, top]
+    );
+}
+
+#[test]
+fn group_rejects_gaps_and_accepts_a_shift_range() {
+    use egui::{Event, Key, Modifiers};
+
+    let mut panel = PaintLayers::new();
+    let bottom = add(&mut panel.controls);
+    add(&mut panel.controls);
+    let top = add(&mut panel.controls);
+    panel.frame(vec![]);
+    panel.select(bottom, Modifiers::NONE);
+    panel.select(top, Modifiers::CTRL);
+    let before = panel.controls.session.history().undo_entries;
+    let (button, enabled) = panel.controls.workspace.layout.group_layers.unwrap();
+    assert!(!enabled);
+    panel.click(button.center(), Modifiers::NONE);
+    assert_eq!(panel.controls.session.history().undo_entries, before);
+    assert!(panel.controls.message.is_empty());
+
+    panel.select(bottom, Modifiers::NONE);
+    panel.select(top, Modifiers::SHIFT);
+    assert!(panel.controls.workspace.layout.group_layers.unwrap().1);
+    let shortcut = |shift| Event::Key {
+        key: Key::G,
+        physical_key: Some(Key::G),
+        repeat: false,
+        pressed: true,
+        modifiers: Modifiers {
+            shift,
+            ..Modifiers::CTRL
+        },
+    };
+    panel.frame(vec![shortcut(false)]);
+    assert_eq!(panel.controls.session.history().undo_entries, before + 1);
+    panel.frame(vec![Event::Key {
+        key: Key::G,
+        physical_key: Some(Key::G),
+        repeat: false,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    panel.frame(vec![shortcut(true)]);
+    assert_eq!(panel.controls.session.history().undo_entries, before + 2);
+    assert_eq!(
+        panel
+            .controls
+            .session
+            .layer_document()
+            .unwrap()
+            .layers
+            .layers
+            .len(),
+        3
+    );
+}
+
 pub(super) fn complete_test_decal(c: &mut Controls, hash: u8) -> NodeId {
     let Some(Effect::LoadDecalImage { token, .. }) = c
         .take_effects()
