@@ -172,6 +172,8 @@ impl Integration {
         }
     }
     pub fn tick(&mut self, controls: &mut Controls) {
+        controls.projects.source_quota = Some(self.gpu.source_quota());
+        controls.release_project_upload_pins(&self.gpu);
         controls.poll_project_io();
         if let Some(path) = controls.projects.batch_recover.take()
             && let Some(batch) = &mut self.batch

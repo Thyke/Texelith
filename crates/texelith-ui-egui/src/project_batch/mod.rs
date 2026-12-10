@@ -67,6 +67,8 @@ pub(crate) struct State {
     latest: Option<ProjectOpenToken>,
     opened: Option<Opened>,
     uploading: Option<(ProjectOpenToken, [u8; 32])>,
+    upload_pins: Option<ProjectOpenToken>,
+    pub(crate) source_quota: Option<texelith_gpu::SourceQuota>,
     pub path: Option<PathBuf>,
     source_paths: SourcePaths,
     pub feedback: String,
@@ -133,14 +135,18 @@ impl Controls {
             .is_some_and(|(t, _)| *t == token)
         {
             let (_, path) = self.projects.pending_source.take().unwrap();
-            self.projects
-                .source_paths
-                .insert(source_key(source.content_hash, source.interpretation), path);
+            self.record_project_source(source, path);
         }
         if new_document {
             self.projects.path = None;
             self.projects.document_id += 1;
         }
+    }
+
+    pub(crate) fn record_project_source(&mut self, source: &SourceDescriptor, path: PathBuf) {
+        self.projects
+            .source_paths
+            .insert(source_key(source.content_hash, source.interpretation), path);
     }
 
     pub(crate) fn project_source_path(
@@ -261,6 +267,7 @@ impl Controls {
                             path,
                             overrides: BTreeMap::new(),
                             accepted: BTreeMap::new(),
+                            source_quota: self.projects.source_quota,
                         })
                     })
             }
@@ -390,6 +397,22 @@ impl Controls {
         Some(upload)
     }
     pub(crate) fn start_project_upload(&mut self, gpu: &texelith_gpu::GpuWorker) {
+        self.release_project_upload_pins(gpu);
+        if self.projects.upload_pins.is_none()
+            && let Some(opened) = &self.projects.opened
+            && opened.issues.is_empty()
+            && !opened.uploads.is_empty()
+        {
+            gpu.pin_sources(
+                ImportToken(opened.token.0),
+                opened
+                    .uploads
+                    .iter()
+                    .map(|u| u.descriptor.content_hash)
+                    .collect(),
+            );
+            self.projects.upload_pins = Some(opened.token);
+        }
         let Some(upload) = self.take_project_upload() else {
             return;
         };
@@ -405,6 +428,19 @@ impl Controls {
                     .push_front(upload);
             }
             Err(error) => self.fail_project_upload(error.to_string()),
+        }
+    }
+
+    pub(crate) fn release_project_upload_pins(&mut self, gpu: &texelith_gpu::GpuWorker) {
+        if let Some(token) = self.projects.upload_pins
+            && self
+                .projects
+                .opened
+                .as_ref()
+                .is_none_or(|opened| opened.token != token)
+        {
+            gpu.unpin_sources(ImportToken(token.0));
+            self.projects.upload_pins = None;
         }
     }
     pub fn ack_project_upload(&mut self, hash: [u8; 32]) -> bool {
@@ -514,6 +550,7 @@ impl Controls {
             path: opened.path.clone(),
             overrides,
             accepted,
+            source_quota: self.projects.source_quota,
         };
         self.projects.opened = None;
         self.project_enqueue(task)

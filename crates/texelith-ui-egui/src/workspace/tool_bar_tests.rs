@@ -98,6 +98,8 @@ fn material_layer_menu_adds_above_paint_and_replace_keeps_the_layer_selected() {
     let popup = studio.settle();
     assert!(studio.layout().add_material_enabled);
     studio.click(workspace_item(&popup, "material-layer-type"));
+    let submenu = studio.settle();
+    studio.click(workspace_item(&submenu, "material-from-photo"));
     let node = complete_test_material(&mut studio, 55);
     studio.settle();
     assert!(studio.layout().layer_rows.contains_key(&Some(node)));
@@ -116,9 +118,12 @@ fn material_layer_menu_adds_above_paint_and_replace_keeps_the_layer_selected() {
             Some("material-layer-tools-disabled")
         );
     }
-    let state = layers::material_layer(&before.graph, node).unwrap();
+    let state = layers::material_layer(&studio.controls.session, node).unwrap();
+    let layers::MaterialPropertiesSource::Photo(photo) = state.source else {
+        panic!("expected photo")
+    };
     assert_eq!(
-        studio.controls.project_source_path(state.photo),
+        studio.controls.project_source_path(&photo),
         Some(std::path::Path::new("rock.jpg"))
     );
 
@@ -145,10 +150,13 @@ fn material_layer_menu_adds_above_paint_and_replace_keeps_the_layer_selected() {
     assert_eq!(studio.controls.session.history().undo_entries, history + 1);
     let after = studio.controls.session.snapshot().unwrap();
     assert_eq!(texelith_core::layer_stack(&after.graph), [paint, node]);
-    let replacement = layers::material_layer(&after.graph, node).unwrap();
-    assert_eq!(replacement.photo.content_hash, [56; 32]);
+    let replacement = layers::material_layer(&studio.controls.session, node).unwrap();
+    let layers::MaterialPropertiesSource::Photo(photo) = replacement.source else {
+        panic!("expected photo")
+    };
+    assert_eq!(photo.content_hash, [56; 32]);
     assert_eq!(
-        studio.controls.project_source_path(replacement.photo),
+        studio.controls.project_source_path(&photo),
         Some(std::path::Path::new("moss.png"))
     );
 }
@@ -171,6 +179,119 @@ fn material_layer_menu_disables_import_without_height() {
     assert!(studio.controls.workspace.layer_photo_picker_path.is_some());
 }
 
+#[test]
+fn material_set_submenu_confirms_corrected_mapping_and_replaces_a_channel() {
+    use texelith_core::{NormalConvention, OutputPort};
+
+    let mut studio = Studio::new([1920., 1080.], 1.);
+    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.settle();
+    studio.controls.native_files.set_picker_paths =
+        vec!["rock_nor_dx_2k.png".into(), "detail.png".into()];
+    studio.click(studio.layout().add_layer.unwrap().center());
+    let menu = studio.settle();
+    studio.click(workspace_item(&menu, "material-layer-type"));
+    let submenu = studio.settle();
+    studio.click(workspace_item(&submenu, "material-from-set"));
+    let confirm = studio.settle();
+    assert!(studio.controls.take_effects().is_empty());
+    studio.click(input_item(&confirm, "native-material-ignore"));
+    let choices = studio.settle();
+    studio.click(material_item(&choices, "m1-roughness"));
+    let confirm = studio.settle();
+    studio.click(input_item(&confirm, "native-material-add"));
+    let [Effect::LoadMaterialSet { token, files }]: [Effect; 1] =
+        studio.controls.take_effects().try_into().unwrap()
+    else {
+        panic!("expected material set load");
+    };
+    assert_eq!(files.normal.as_ref().unwrap().1, NormalConvention::DirectX);
+    assert_eq!(files.iter().count(), 2);
+    let decoded = files
+        .try_map(|channel, file| {
+            let path = studio.controls.take_path(file.clone()).unwrap();
+            let (hash, interpretation) = if channel == OutputPort::Normal {
+                assert_eq!(path, std::path::Path::new("rock_nor_dx_2k.png"));
+                (71, InputInterpretation::LinearNormal)
+            } else {
+                assert_eq!(channel, OutputPort::Roughness);
+                assert_eq!(path, std::path::Path::new("detail.png"));
+                (72, InputInterpretation::LinearHeight)
+            };
+            Ok::<_, ()>((
+                path,
+                SourceDescriptor {
+                    content_hash: [hash; 32],
+                    extent: Extent::new(64, 64).unwrap(),
+                    interpretation,
+                },
+            ))
+        })
+        .unwrap();
+    studio
+        .controls
+        .complete_material_surface(
+            token,
+            crate::material_ui::SurfaceImport::Set(Box::new(decoded)),
+        )
+        .unwrap();
+    studio.settle();
+    studio.controls.native_files.map_picker_path = Some("new-normal.jpg".into());
+    studio.click(studio.layout().replace_material_maps[&MapKind::Normal].center());
+    let [
+        Effect::LoadMaterialMap {
+            channel: OutputPort::Normal,
+            convention: Some(NormalConvention::DirectX),
+            source,
+            ..
+        },
+    ]: [Effect; 1] = studio.controls.take_effects().try_into().unwrap()
+    else {
+        panic!("expected DirectX normal replacement");
+    };
+    assert_eq!(
+        studio.controls.take_path(source).unwrap(),
+        std::path::Path::new("new-normal.jpg")
+    );
+}
+
+#[test]
+fn material_solid_submenu_adds_defaults_and_drag_is_one_undo_step() {
+    let mut studio = Studio::new([960., 600.], 1.);
+    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.settle();
+    studio.click(studio.layout().add_layer.unwrap().center());
+    let menu = studio.settle();
+    studio.click(workspace_item(&menu, "material-layer-type"));
+    let submenu = studio.settle();
+    studio.click(workspace_item(&submenu, "material-source-solid"));
+    let node = studio.controls.session.view_state().selected_layer.unwrap();
+    let values = |studio: &Studio| {
+        let material = layers::material_layer(&studio.controls.session, node).unwrap();
+        let layers::MaterialPropertiesSource::Solid(values) = material.source else {
+            panic!("expected solid material")
+        };
+        values
+    };
+    assert_eq!(values(&studio), texelith_core::SolidValues::default());
+    studio.settle();
+    let history = studio.controls.session.history().undo_entries;
+    let slider = studio.controls.inspector_parameter_rects(ParameterAddress {
+        node,
+        parameter: ParameterId::SolidRoughness,
+    })[0];
+    let from = slider.center();
+    let to = egui::pos2(slider.right() - 4.0, from.y);
+    studio.press(from, true);
+    studio.frame(vec![Event::PointerMoved(from.lerp(to, 0.5))]);
+    studio.frame(vec![Event::PointerMoved(to)]);
+    studio.press(to, false);
+    assert!(values(&studio).roughness > 0.5);
+    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(values(&studio), texelith_core::SolidValues::default());
+}
+
 fn select_test_material(studio: &mut Studio) -> texelith_core::NodeId {
     studio.click(studio.layout().workspace_tabs[2].unwrap().center());
     studio
@@ -186,8 +307,7 @@ fn material_layer_height_properties_use_one_undo_step_per_edit() {
     let mut studio = Studio::new([1920., 1080.], 1.);
     let node = select_test_material(&mut studio);
     let values = |studio: &Studio| {
-        let snapshot = studio.controls.session.snapshot().unwrap();
-        let data = layers::material_layer(&snapshot.graph, node).unwrap();
+        let data = layers::material_layer(&studio.controls.session, node).unwrap();
         (
             data.offset,
             data.softness,
@@ -236,8 +356,7 @@ fn material_layer_height_scale_drag_uses_one_undo_step_and_stays_enabled() {
     let mut studio = Studio::new([1920., 1080.], 1.);
     let node = select_test_material(&mut studio);
     let height_scale = |studio: &Studio| {
-        let snapshot = studio.controls.session.snapshot().unwrap();
-        layers::material_layer(&snapshot.graph, node)
+        layers::material_layer(&studio.controls.session, node)
             .unwrap()
             .height_scale
     };

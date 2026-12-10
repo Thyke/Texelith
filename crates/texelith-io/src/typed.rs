@@ -36,14 +36,33 @@ pub enum TypedImage {
 }
 
 /// Decodes numeric maps without color conversion. Only grayscale PNG16, single-channel
-/// float32 EXR (uncompressed or RLE) and RGB8 PNG normals are accepted.
+/// float32 EXR (uncompressed or RLE) are accepted for height. PNG and JPEG
+/// normals are decoded as linear RGB8.
 pub fn decode_typed_bytes(bytes: &[u8], intent: TypedIntent) -> Result<TypedImage, IoError> {
     if bytes.len() as u64 > MAX_INPUT {
         return Err(IoError::LimitExceeded {
             reason: "compressed input",
         });
     }
-    match image::guess_format(bytes).map_err(|_| IoError::UnsupportedFormat)? {
+    let format = image::guess_format(bytes).map_err(|_| IoError::UnsupportedFormat)?;
+    if let TypedIntent::Normal(convention) = intent
+        && (format == ImageFormat::Jpeg
+            || (format == ImageFormat::Png && bytes.get(24..26) != Some(&[8, 2])))
+    {
+        let mut image = crate::decode_bytes(bytes, crate::ColorIntent::LinearHeight)?;
+        // Strip alpha in place to stay inside the existing decoder budget.
+        for pixel in 0..image.rgba8.len() / 4 {
+            image.rgba8.copy_within(pixel * 4..pixel * 4 + 3, pixel * 3);
+        }
+        image.rgba8.truncate(image.rgba8.len() / 4 * 3);
+        return Ok(TypedImage::NormalRgb8 {
+            width: image.width,
+            height: image.height,
+            values: image.rgba8,
+            convention,
+        });
+    }
+    match format {
         ImageFormat::Png => decode_png(bytes, intent),
         ImageFormat::OpenExr if intent == TypedIntent::Height => decode_exr(bytes),
         _ => Err(IoError::UnsupportedFormat),
@@ -276,4 +295,46 @@ fn exr_block_scratch(header: &exr::meta::header::Header) -> Result<u64, IoError>
         });
     }
     Ok(bytes + 4 * expanded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jpeg_normal_uses_linear_rgb_and_preserves_the_convention() {
+        let mut bytes = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 100)
+            .encode(
+                &[32, 128, 240].repeat(64),
+                8,
+                8,
+                image::ExtendedColorType::Rgb8,
+            )
+            .unwrap();
+        let TypedImage::NormalRgb8 {
+            width,
+            height,
+            values,
+            convention,
+        } = decode_typed_bytes(&bytes, TypedIntent::Normal(NormalConvention::DirectX)).unwrap()
+        else {
+            panic!("expected an RGB normal map");
+        };
+        let rgba = crate::decode_bytes(&bytes, crate::ColorIntent::LinearHeight)
+            .unwrap()
+            .rgba8;
+        assert_eq!(
+            (width, height, convention),
+            (8, 8, NormalConvention::DirectX)
+        );
+        assert_eq!(
+            values,
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|pixel| pixel[..3].iter().copied())
+                .collect::<Vec<_>>()
+        );
+    }
 }

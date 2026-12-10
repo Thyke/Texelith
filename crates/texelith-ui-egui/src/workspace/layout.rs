@@ -54,6 +54,8 @@ pub struct Layout {
     #[cfg(test)]
     pub(crate) replace_layer_photo: Option<egui::Rect>,
     #[cfg(test)]
+    pub(crate) replace_material_maps: BTreeMap<MapKind, egui::Rect>,
+    #[cfg(test)]
     pub(crate) add_material_enabled: bool,
     #[cfg(test)]
     pub(crate) height_blend: Option<egui::Rect>,

@@ -108,6 +108,11 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
                     args.set("ordinal", 1)
                 }
                 "decal-image" | "material-photo" => args.set("filename", "layer.png"),
+                "material-map-file" => {
+                    args.set("channel", "Roughness");
+                    args.set("filename", "rock_rough.png");
+                }
+                "material-import-failed" => args.set("error", "Invalid image"),
                 "transform-status" => args.set("layer", "Decal 1"),
                 "erasing-status" | "cloning-status" | "healing-status" => {
                     args.set("layer", "Paint 1")

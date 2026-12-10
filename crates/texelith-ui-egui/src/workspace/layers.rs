@@ -8,9 +8,10 @@ use fluent_bundle::FluentArgs;
 use labels::text as label;
 use studio::Icon;
 use texelith_core::{
-    CloneMode, CommandId, CommandRequest, Extent, Graph, InputPort, LayerBlend, MapKind,
-    MaskSource, MaterialNodeParams, NodeId, OutputPort, OutputRef, PaintStroke, ParameterAddress,
-    ParameterId, ParameterSchema, ParameterValue, SourceDescriptor, layer_stack,
+    CloneMode, CommandId, CommandRequest, Extent, Graph, InputPort, LayerBlend, LayerId, LayerKind,
+    MapKind, MaskSource, MaterialNodeParams, NodeId, OutputPort, OutputRef, PaintStroke,
+    ParameterAddress, ParameterId, ParameterSchema, ParameterValue, SolidValues, SourceDescriptor,
+    SurfaceMaps, SurfaceSource, layer_stack,
 };
 
 const PAINT_CHANNELS: [(OutputPort, &str); 4] = [
@@ -197,7 +198,23 @@ pub(crate) fn decal(graph: &Graph, node: NodeId) -> Option<Decal<'_>> {
     })
 }
 
-pub(crate) struct MaterialLayer<'a> {
+pub(crate) enum MaterialPropertiesSource {
+    Photo(SourceDescriptor),
+    Set(Box<SurfaceMaps<SourceDescriptor>>),
+    Solid(SolidValues),
+}
+
+impl MaterialPropertiesSource {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Photo(_) => "material-source-photo",
+            Self::Set(_) => "material-source-set",
+            Self::Solid(_) => "material-source-solid",
+        }
+    }
+}
+
+pub(crate) struct MaterialLayer {
     pub ordinal: u32,
     pub opacity: f32,
     pub visible: bool,
@@ -206,45 +223,41 @@ pub(crate) struct MaterialLayer<'a> {
     pub softness: f32,
     pub height_scale: f32,
     pub cover_from_above: bool,
-    pub photo: &'a SourceDescriptor,
+    pub source: MaterialPropertiesSource,
 }
 
-pub(crate) fn material_layer(graph: &Graph, node: NodeId) -> Option<MaterialLayer<'_>> {
-    let node = graph.material_node(node)?;
-    let MaterialNodeParams::MaterialLayer {
-        ordinal,
-        opacity,
-        visible,
+pub(crate) fn material_layer(
+    session: &texelith_core::Session,
+    node: NodeId,
+) -> Option<MaterialLayer> {
+    let layer = session.layer_document()?.layers.layer(LayerId(node.0))?;
+    let LayerKind::Material {
+        source,
         height_blend,
-        offset,
-        softness,
-        height_scale,
-        cover_from_above,
-        ..
-    } = &node.params
+    } = &layer.kind
     else {
         return None;
     };
-    let edge = node
-        .inputs
-        .iter()
-        .find(|edge| edge.port == InputPort::LayerChannel(OutputPort::Albedo))?;
-    let albedo = graph.material_node(edge.source.node)?;
-    // Core validates this edge as the color source or its seamless stage.
-    let photo = photo_source(&albedo.params).or_else(|| {
-        let input = albedo.inputs.first()?;
-        photo_source(&graph.material_node(input.source.node)?.params)
-    })?;
+    let source = match source {
+        SurfaceSource::Generated { photo, .. } => {
+            MaterialPropertiesSource::Photo(photo.source.clone())
+        }
+        SurfaceSource::Imported(maps) => MaterialPropertiesSource::Set(Box::new(
+            maps.try_map(|_, image| Ok::<_, std::convert::Infallible>(image.source.clone()))
+                .unwrap(),
+        )),
+        SurfaceSource::Solid(values) => MaterialPropertiesSource::Solid(*values),
+    };
     Some(MaterialLayer {
-        ordinal: *ordinal,
-        opacity: *opacity,
-        visible: *visible,
-        height_blend: *height_blend,
-        offset: *offset,
-        softness: *softness,
-        height_scale: *height_scale,
-        cover_from_above: *cover_from_above,
-        photo,
+        ordinal: layer.ordinal,
+        opacity: layer.opacity,
+        visible: layer.visible,
+        height_blend: height_blend.enabled,
+        offset: height_blend.offset,
+        softness: height_blend.softness,
+        height_scale: height_blend.scale,
+        cover_from_above: height_blend.cover_from_above,
+        source,
     })
 }
 
@@ -253,9 +266,7 @@ impl Controls {
         let Some(node) = self.session.view_state().selected_layer else {
             return false;
         };
-        self.session
-            .snapshot()
-            .is_some_and(|s| material_layer(&s.graph, node).is_some())
+        material_layer(&self.session, node).is_some()
     }
 }
 
@@ -282,15 +293,15 @@ fn layer_name(ordinal: u32, key: &str) -> String {
 enum LayerRow<'a> {
     Paint(Layer<'a>),
     Decal(Decal<'a>),
-    Material(MaterialLayer<'a>),
+    Material(MaterialLayer),
 }
 
 impl<'a> LayerRow<'a> {
-    fn read(graph: &'a Graph, id: NodeId) -> Option<Self> {
+    fn read(graph: &'a Graph, session: &texelith_core::Session, id: NodeId) -> Option<Self> {
         layer(graph, id)
             .map(Self::Paint)
             .or_else(|| decal(graph, id).map(Self::Decal))
-            .or_else(|| material_layer(graph, id).map(Self::Material))
+            .or_else(|| material_layer(session, id).map(Self::Material))
     }
 
     fn metadata(&self) -> (&'static str, u32, f32, bool, Option<Icon>) {
@@ -474,47 +485,64 @@ impl Controls {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = theme::XS;
             ui.add_enabled_ui(snapshot.is_some(), |ui| {
-                let menu = egui::ComboBox::from_id_salt("add-layer")
-                    .width(90.)
-                    .selected_text(format!("+ {}", label("add-layer")))
-                    .show_ui(ui, |ui| {
-                        if ui.button(label("paint-layer-type")).clicked() {
-                            self.add_paint_layer();
-                            ui.close();
-                        }
-                        if ui.button(label("decal-layer-type")).clicked() {
-                            ui.close();
-                            self.browse_layer_photo(LayerPhotoKind::Decal, None);
-                        }
-                        let available = self.session.availability().iter().any(|command| {
-                            command.id == CommandId::AddMaterialLayer && command.enabled
+                let (menu, _) =
+                    egui::containers::menu::MenuButton::new(format!("+ {}", label("add-layer")))
+                        .ui(ui, |ui| {
+                            if ui.button(label("paint-layer-type")).clicked() {
+                                self.add_paint_layer();
+                                ui.close();
+                            }
+                            if ui.button(label("decal-layer-type")).clicked() {
+                                ui.close();
+                                self.browse_layer_photo(LayerPhotoKind::Decal, None);
+                            }
+                            let available = self.session.availability().iter().any(|command| {
+                                command.id == CommandId::AddMaterialLayer && command.enabled
+                            });
+                            let material = ui
+                                .add_enabled_ui(available, |ui| {
+                                    ui.menu_button(label("material-layer-type"), |ui| {
+                                        if ui.button(label("material-from-photo")).clicked() {
+                                            ui.close();
+                                            self.browse_layer_photo(LayerPhotoKind::Material, None);
+                                        }
+                                        if ui.button(label("material-from-set")).clicked() {
+                                            ui.close();
+                                            self.browse_material_set();
+                                        }
+                                        if ui.button(label("material-source-solid")).clicked() {
+                                            ui.close();
+                                            self.action(UiAction::Request(
+                                                CommandRequest::AddMaterialSolid {
+                                                    values: SolidValues::default(),
+                                                },
+                                            ));
+                                        }
+                                    })
+                                    .response
+                                })
+                                .inner;
+                            let has_height = snapshot.as_ref().is_some_and(|s| {
+                                s.graph
+                                    .material_outputs()
+                                    .is_some_and(|outputs| outputs.contains_key(&MapKind::Height))
+                            });
+                            let material = if has_height {
+                                material.on_disabled_hover_text(label("material-layer-finish-edit"))
+                            } else {
+                                material
+                                    .on_disabled_hover_text(label("material-layer-needs-height"))
+                            };
+                            #[cfg(test)]
+                            {
+                                self.workspace.layout.add_material_enabled = material.enabled();
+                            }
+                            #[cfg(not(test))]
+                            let _ = material;
                         });
-                        let material = ui.add_enabled(
-                            available,
-                            egui::Button::new(label("material-layer-type")),
-                        );
-                        let has_height = snapshot.as_ref().is_some_and(|s| {
-                            s.graph
-                                .material_outputs()
-                                .is_some_and(|outputs| outputs.contains_key(&MapKind::Height))
-                        });
-                        let material = if has_height {
-                            material.on_disabled_hover_text(label("material-layer-finish-edit"))
-                        } else {
-                            material.on_disabled_hover_text(label("material-layer-needs-height"))
-                        };
-                        #[cfg(test)]
-                        {
-                            self.workspace.layout.add_material_enabled = material.enabled();
-                        }
-                        if material.clicked() {
-                            ui.close();
-                            self.browse_layer_photo(LayerPhotoKind::Material, None);
-                        }
-                    });
                 #[cfg(test)]
                 {
-                    self.workspace.layout.add_layer = Some(menu.response.rect);
+                    self.workspace.layout.add_layer = Some(menu.rect);
                 }
                 #[cfg(not(test))]
                 let _ = menu;
@@ -576,7 +604,7 @@ impl Controls {
             return false;
         };
         for (index, &node) in stack.iter().enumerate().rev() {
-            if let Some(data) = LayerRow::read(&snapshot.graph, node) {
+            if let Some(data) = LayerRow::read(&snapshot.graph, &self.session, node) {
                 let row = self.layer_row(ui, Some((node, &data)), false);
                 if let Some(source) = row.dnd_hover_payload::<LayerDrag>()
                     && source.node != node
@@ -608,12 +636,12 @@ impl Controls {
         self.layer_row(ui, None, state.visible);
         theme::separator(ui);
         theme::section_label(ui, label("paint-properties"));
-        let Some((node, data)) = self
-            .session
-            .view_state()
-            .selected_layer
-            .and_then(|id| LayerRow::read(&snapshot.graph, id).map(|data| (id, data)))
-        else {
+        if !self.message.is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, &self.message);
+        }
+        let Some((node, data)) = self.session.view_state().selected_layer.and_then(|id| {
+            LayerRow::read(&snapshot.graph, &self.session, id).map(|data| (id, data))
+        }) else {
             blend_picker(ui, None);
             self.paint_tools(ui);
             return false;
@@ -653,9 +681,6 @@ impl Controls {
         }
         if self.active_paint_tool() == Some(PaintTool::Clone) {
             ui.weak(label("clone-source-hint"));
-        }
-        if !self.message.is_empty() {
-            ui.colored_label(ui.visuals().error_fg_color, &self.message);
         }
         true
     }
@@ -855,8 +880,16 @@ impl Controls {
         &mut self,
         ui: &mut egui::Ui,
         node: NodeId,
-        material: MaterialLayer<'_>,
+        material: MaterialLayer,
     ) {
+        match &material.source {
+            MaterialPropertiesSource::Photo(photo) => {
+                self.layer_photo_properties(ui, node, LayerPhotoKind::Material, photo)
+            }
+            MaterialPropertiesSource::Set(maps) => self.material_map_properties(ui, node, maps),
+            MaterialPropertiesSource::Solid(values) => self.solid_properties(ui, node, *values),
+        }
+        theme::separator(ui);
         let height_blend = ui
             .horizontal(|ui| {
                 let text = label("material-height-blend");
@@ -945,7 +978,96 @@ impl Controls {
                 }
             }
         });
-        self.layer_photo_properties(ui, node, LayerPhotoKind::Material, material.photo);
+    }
+
+    fn material_map_properties(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        maps: &SurfaceMaps<SourceDescriptor>,
+    ) {
+        ui.weak(label("material-source-set"));
+        for (channel, source) in maps.iter() {
+            let channel_name =
+                material_ui::labels::text(material_ui::map_label(channel.map_kind()));
+            let filename = self.source_filename(source);
+            let mut args = FluentArgs::new();
+            args.set("channel", channel_name);
+            args.set("filename", filename);
+            let text = labels::format("material-map-file", Some(&args));
+            ui.push_id(channel.map_kind(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let replace = ui.button(label("layer-photo-replace"));
+                        #[cfg(test)]
+                        self.workspace
+                            .layout
+                            .replace_material_maps
+                            .insert(channel.map_kind(), replace.rect);
+                        if replace.clicked() {
+                            self.browse_material_map(node, channel);
+                        }
+                        ui.add_sized(
+                            [ui.available_width(), theme::XL],
+                            egui::Label::new(&text).truncate().halign(egui::Align::Min),
+                        )
+                        .on_hover_text(text);
+                    });
+                });
+            });
+        }
+    }
+
+    fn solid_properties(&mut self, ui: &mut egui::Ui, node: NodeId, values: SolidValues) {
+        let mut color = values.albedo;
+        let address = |parameter| ParameterAddress { node, parameter };
+        ui.push_id((node, "solid-color"), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(label("paint-color"));
+                let hex_id = ui.scope_id().with("hex");
+                let mut hex = ui
+                    .data(|data| data.get_temp::<String>(hex_id))
+                    .unwrap_or_else(|| color_hex(color));
+                let response = color_swatch(ui, &mut color, &mut hex);
+                if egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response)) {
+                    ui.data_mut(|data| data.insert_temp(hex_id, hex));
+                } else {
+                    ui.data_mut(|data| data.remove::<String>(hex_id));
+                }
+            });
+        });
+        if color != values.albedo {
+            self.action(UiAction::Change {
+                address: address(ParameterId::SolidAlbedo),
+                value: ParameterValue::Color(color),
+            });
+        }
+        for (parameter, key, value) in [
+            (
+                ParameterId::SolidRoughness,
+                "material-solid-roughness",
+                values.roughness,
+            ),
+            (
+                ParameterId::SolidMetallic,
+                "material-solid-metallic",
+                values.metallic,
+            ),
+            (
+                ParameterId::SolidHeight,
+                "material-solid-height",
+                values.height,
+            ),
+        ] {
+            self.layer_slider(ui, address(parameter), key, value, 0.0..=1.0);
+        }
+    }
+
+    fn source_filename(&self, image: &SourceDescriptor) -> String {
+        self.project_source_path(image)
+            .and_then(std::path::Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| label("layer-photo-unknown"))
     }
 
     fn layer_photo_properties(
@@ -956,11 +1078,7 @@ impl Controls {
         image: &SourceDescriptor,
     ) {
         theme::separator(ui);
-        let filename = self
-            .project_source_path(image)
-            .and_then(std::path::Path::file_name)
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| label("layer-photo-unknown"));
+        let filename = self.source_filename(image);
         let mut args = FluentArgs::new();
         args.set("filename", filename);
         let image_label = labels::format(
@@ -1107,6 +1225,8 @@ impl Controls {
         }
         if let Some(channels) = channels {
             response.on_hover_text(channel_tooltip(channels));
+        } else if let Some((_, LayerRow::Material(material))) = layer {
+            response.on_hover_text(label(material.source.label()));
         }
         if let (Some(node), Some(rect)) = (node, row.inner.1) {
             let grip = ui.interact(
@@ -1203,7 +1323,16 @@ fn channel_tooltip(painted: [bool; 4]) -> String {
 }
 
 pub(super) fn paint_color(ui: &mut egui::Ui, paint: &mut PaintSettings) -> egui::Response {
-    let mut color = egui::Rgba::from_rgb(paint.color[0], paint.color[1], paint.color[2]).into();
+    color_swatch(ui, &mut paint.color, &mut paint.hex)
+}
+
+fn color_hex(rgb: [f32; 3]) -> String {
+    let [r, g, b] = rgb.map(egui::ecolor::gamma_u8_from_linear_f32);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+fn color_swatch(ui: &mut egui::Ui, rgb: &mut [f32; 3], hex: &mut String) -> egui::Response {
+    let mut color = egui::Rgba::from_rgb(rgb[0], rgb[1], rgb[2]).into();
     let response = ui
         .add(
             egui::Button::new(" ")
@@ -1220,27 +1349,26 @@ pub(super) fn paint_color(ui: &mut egui::Ui, paint: &mut PaintSettings) -> egui:
                 egui::color_picker::Alpha::Opaque,
             ) {
                 let [r, g, b, _] = color.to_array();
-                paint.color = [r, g, b].map(egui::ecolor::linear_f32_from_gamma_u8);
-                paint.hex = format!("#{r:02x}{g:02x}{b:02x}");
+                *rgb = [r, g, b].map(egui::ecolor::linear_f32_from_gamma_u8);
+                *hex = format!("#{r:02x}{g:02x}{b:02x}");
             }
             let field = ui.add(
-                egui::TextEdit::singleline(&mut paint.hex)
+                egui::TextEdit::singleline(hex)
                     .desired_width(72.)
                     .char_limit(7),
             );
             if field.changed() {
-                let hex = paint.hex.strip_prefix('#').unwrap_or(&paint.hex);
+                let hex = hex.strip_prefix('#').unwrap_or(hex);
                 if hex.len() == 6
                     && hex.bytes().all(|b| b.is_ascii_hexdigit())
-                    && let Ok(rgb) = u32::from_str_radix(hex, 16)
+                    && let Ok(parsed) = u32::from_str_radix(hex, 16)
                 {
-                    let [_, r, g, b] = rgb.to_be_bytes();
-                    paint.color = [r, g, b].map(egui::ecolor::linear_f32_from_gamma_u8);
+                    let [_, r, g, b] = parsed.to_be_bytes();
+                    *rgb = [r, g, b].map(egui::ecolor::linear_f32_from_gamma_u8);
                 }
             }
             if field.lost_focus() {
-                let [r, g, b] = paint.color.map(egui::ecolor::gamma_u8_from_linear_f32);
-                paint.hex = format!("#{r:02x}{g:02x}{b:02x}");
+                *hex = color_hex(*rgb);
             }
         });
     response

@@ -1,6 +1,110 @@
 use super::*;
 use crate::input_locale::labels::text;
 use std::path::{Path, PathBuf};
+use texelith_core::{NodeId, NormalConvention, OutputPort, SurfaceMaps};
+
+const CHANNELS: [OutputPort; 6] = [
+    OutputPort::Albedo,
+    OutputPort::Normal,
+    OutputPort::Height,
+    OutputPort::Roughness,
+    OutputPort::Metallic,
+    OutputPort::Ao,
+];
+
+#[derive(Debug)]
+pub(crate) struct MaterialSetPicker {
+    rows: Vec<(PathBuf, Option<OutputPort>)>,
+    convention: NormalConvention,
+}
+
+fn detect_map(path: &Path) -> (Option<OutputPort>, Option<NormalConvention>) {
+    use OutputPort::*;
+    let stem = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    let tokens: Vec<_> = stem
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let channel = tokens.iter().rev().find_map(|token| {
+        Some(match *token {
+            "occlusion" | "ao" | "ambientocclusion" => Ao,
+            "albedo" | "basecolor" | "diffuse" | "diff" | "color" | "col" => Albedo,
+            "normal" | "nor" | "nrm" | "norm" | "normalgl" | "normaldx" => Normal,
+            "height" | "disp" | "displacement" | "bump" => Height,
+            "roughness" | "rough" | "rgh" => Roughness,
+            "metallic" | "metalness" | "metal" | "mtl" => Metallic,
+            _ => return None,
+        })
+    });
+    let convention = tokens.iter().rev().find_map(|token| match *token {
+        "gl" | "opengl" | "normalgl" => Some(NormalConvention::OpenGl),
+        "dx" | "directx" | "normaldx" => Some(NormalConvention::DirectX),
+        _ => None,
+    });
+    (channel, convention.filter(|_| channel == Some(Normal)))
+}
+
+fn is_material_map(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "exr"
+            )
+        })
+}
+
+fn channel_label(channel: Option<OutputPort>) -> String {
+    channel.map_or_else(
+        || text("native-material-ignore"),
+        |port| crate::material_ui::labels::text(crate::material_ui::map_label(port.map_kind())),
+    )
+}
+
+impl MaterialSetPicker {
+    fn new(paths: Vec<PathBuf>) -> Self {
+        let mut channels = std::collections::HashSet::new();
+        let mut convention = NormalConvention::OpenGl;
+        let rows = paths
+            .into_iter()
+            .map(|path| {
+                let (channel, hint) = detect_map(&path);
+                let channel = channel.filter(|port| channels.insert(port.map_kind()));
+                if channel == Some(OutputPort::Normal) {
+                    convention = hint.unwrap_or(NormalConvention::OpenGl);
+                }
+                (path, channel)
+            })
+            .collect();
+        Self { rows, convention }
+    }
+
+    fn maps(&self) -> Option<SurfaceMaps<PathBuf>> {
+        let mut maps = SurfaceMaps::default();
+        let mut used = std::collections::HashSet::new();
+        for (path, channel) in &self.rows {
+            let Some(channel) = channel else { continue };
+            if !used.insert(channel.map_kind()) {
+                return None;
+            }
+            match channel {
+                OutputPort::Albedo => maps.albedo = Some(path.clone()),
+                OutputPort::Normal => maps.normal = Some((path.clone(), self.convention)),
+                OutputPort::Height => maps.height = Some(path.clone()),
+                OutputPort::Roughness => maps.roughness = Some(path.clone()),
+                OutputPort::Metallic => maps.metallic = Some(path.clone()),
+                OutputPort::Ao => maps.ao = Some(path.clone()),
+                _ => unreachable!("material set channel"),
+            }
+        }
+        (!used.is_empty()).then_some(maps)
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -9,6 +113,11 @@ pub(crate) struct State {
     pub folder_base: Option<PathBuf>,
     pub toast: Option<(String, std::time::Instant)>,
     pub export_detail: String,
+    material_set: Option<MaterialSetPicker>,
+    #[cfg(test)]
+    pub(crate) set_picker_paths: Vec<PathBuf>,
+    #[cfg(test)]
+    pub(crate) map_picker_path: Option<PathBuf>,
 }
 
 pub(crate) fn default_export_folder(name: &str) -> PathBuf {
@@ -39,6 +148,153 @@ pub(crate) fn absolute_destination(path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Controls {
+    pub(crate) fn browse_material_set(&mut self) {
+        #[cfg(test)]
+        if !self.native_files.set_picker_paths.is_empty() {
+            let paths = std::mem::take(&mut self.native_files.set_picker_paths);
+            self.native_files.material_set = Some(MaterialSetPicker::new(paths));
+            return;
+        }
+        if self.native_files.enabled
+            && let Some(paths) = rfd::FileDialog::new()
+                .set_title(text("native-material-set"))
+                .add_filter("PNG / JPEG / EXR", &["png", "jpg", "jpeg", "exr"])
+                .pick_files()
+        {
+            self.native_files.material_set = Some(MaterialSetPicker::new(paths));
+        }
+    }
+
+    pub(crate) fn browse_material_map(&mut self, node: NodeId, channel: OutputPort) {
+        #[cfg(test)]
+        if let Some(path) = self.native_files.map_picker_path.take() {
+            self.replace_material_map(node, channel, path);
+            return;
+        }
+        if self.native_files.enabled {
+            let dialog = rfd::FileDialog::new().set_title(text("native-material-map"));
+            let dialog = match channel {
+                OutputPort::Albedo | OutputPort::Normal => {
+                    dialog.add_filter("PNG / JPEG", &["png", "jpg", "jpeg"])
+                }
+                _ => dialog.add_filter("PNG / JPEG / EXR", &["png", "jpg", "jpeg", "exr"]),
+            };
+            if let Some(path) = dialog.pick_file() {
+                self.replace_material_map(node, channel, path);
+            }
+        }
+    }
+
+    pub(crate) fn offer_dropped_material_set(&mut self, paths: &[PathBuf]) -> bool {
+        if !self.material_mode
+            || self.input.pending.is_some()
+            || self.project_busy()
+            || self.native_files.material_set.is_some()
+            || paths.len() < 2
+            || !paths.iter().all(|path| is_material_map(path))
+            || !self
+                .session
+                .availability()
+                .iter()
+                .any(|c| c.id == CommandId::AddMaterialSet && c.enabled)
+        {
+            return false;
+        }
+        let picker = MaterialSetPicker::new(paths.to_vec());
+        if picker
+            .rows
+            .iter()
+            .filter(|(_, channel)| channel.is_some())
+            .count()
+            < 2
+        {
+            return false;
+        }
+        self.native_files.material_set = Some(picker);
+        true
+    }
+
+    pub(crate) fn show_material_set_picker(&mut self, ctx: &egui::Context) {
+        let Some(picker) = self.native_files.material_set.as_mut() else {
+            return;
+        };
+        let modal = egui::Modal::new(egui::Id::unique("confirm-material-set")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.heading(text("native-material-set"));
+            egui::ScrollArea::vertical()
+                .max_height(250.0)
+                .show(ui, |ui| {
+                    for (i, (path, channel)) in picker.rows.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt(i)
+                                .width(118.0)
+                                .selected_text(channel_label(*channel))
+                                .show_ui(ui, |ui| {
+                                    for choice in std::iter::once(None).chain(CHANNELS.map(Some)) {
+                                        ui.selectable_value(channel, choice, channel_label(choice));
+                                    }
+                                });
+                            let name = path.file_name().unwrap_or_default().to_string_lossy();
+                            ui.add(egui::Label::new(name.as_ref()).truncate())
+                                .on_hover_text(path.display().to_string());
+                        });
+                    }
+                });
+            if picker
+                .rows
+                .iter()
+                .any(|(_, channel)| *channel == Some(OutputPort::Normal))
+            {
+                ui.horizontal(|ui| {
+                    ui.label(text("native-material-normal"));
+                    ui.selectable_value(&mut picker.convention, NormalConvention::OpenGl, "OpenGL");
+                    ui.selectable_value(
+                        &mut picker.convention,
+                        NormalConvention::DirectX,
+                        "DirectX",
+                    );
+                });
+            }
+            let mapping = picker.maps();
+            if mapping.is_none() {
+                ui.weak(text("native-material-map-unique"));
+            }
+            ui.horizontal(|ui| {
+                let add = ui
+                    .add_enabled(
+                        mapping.is_some(),
+                        egui::Button::new(text("native-material-add")),
+                    )
+                    .clicked();
+                let cancel = ui.button(text("native-material-cancel")).clicked();
+                (if add { mapping } else { None }, cancel)
+            })
+            .inner
+        });
+        let dismiss = modal.should_close();
+        let (maps, cancel) = modal.inner;
+        if let Some(maps) = maps {
+            self.native_files.material_set = None;
+            self.request_material_set(maps);
+        } else if cancel || dismiss {
+            self.native_files.material_set = None;
+        }
+    }
+
+    pub(crate) fn request_snapshot_material_set(&mut self, folder: &Path) -> Result<(), String> {
+        let mut paths = std::fs::read_dir(folder)
+            .map_err(|e| e.to_string())?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        paths.retain(|p| p.is_file() && is_material_map(p));
+        paths.sort();
+        let maps = MaterialSetPicker::new(paths)
+            .maps()
+            .ok_or_else(|| text("native-material-map-unique"))?;
+        self.request_material_set(maps);
+        Ok(())
+    }
     /// Native hosts opt in; embedded/headless hosts never open system windows.
     pub fn enable_native_dialogs(&mut self) {
         self.native_files.enabled = true;
@@ -210,6 +466,33 @@ fn open_folder(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn material_set_filename_matching() {
+        use OutputPort::*;
+        for (name, channel, convention) in [
+            ("rock_diff_2k.jpg", Some(Albedo), None),
+            (
+                "rock_nor_gl_2k.png",
+                Some(Normal),
+                Some(NormalConvention::OpenGl),
+            ),
+            ("rock_rough_2k.jpg", Some(Roughness), None),
+            ("rock_disp_2k.png", Some(Height), None),
+            ("rock_ao_2k.jpg", Some(Ao), None),
+            ("CONCRETE_BASE_COLOR.JPG", Some(Albedo), None),
+            (
+                "Concrete-NRM-DirectX.jpg",
+                Some(Normal),
+                Some(NormalConvention::DirectX),
+            ),
+            ("steel_MTL.png", Some(Metallic), None),
+            ("stone.AmbientOcclusion.1001.png", Some(Ao), None),
+            ("ash-patio.jpg", None, None),
+        ] {
+            assert_eq!(detect_map(Path::new(name)), (channel, convention), "{name}");
+        }
+    }
 
     #[test]
     fn default_folder_is_absolute_and_scoped_to_named_material() {

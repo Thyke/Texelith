@@ -193,6 +193,17 @@ batch-cancelled = Cancelled
 
 # Native file and export flow
 native-open-image = Open image…
+native-material-set = Import PBR set
+native-material-map = Replace material map
+native-material-ignore = Ignore
+native-material-normal = Normal convention
+native-material-map-unique = Assign at least one map and use each channel once.
+native-material-add = Add layer
+native-material-cancel = Cancel
+native-material-quota = The decoded maps exceed the GPU source limit. Try smaller maps or fewer channels.
+native-material-missing-map = A material map path is missing.
+native-material-loading = Decoding material maps…
+native-material-uploading = Uploading material maps…
 native-browse = Browse…
 native-drop-hint = Or drop a PNG / JPEG photo here. Ctrl+O to open an image.
 native-folder = Folder…

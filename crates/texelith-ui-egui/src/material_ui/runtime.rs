@@ -2,7 +2,8 @@ use super::{ImportKind, presenter};
 use crate::controls::{Controls, LayerPhotoKind};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use std::{
-    path::PathBuf,
+    collections::{HashSet, VecDeque},
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -27,12 +28,140 @@ struct PendingUpload {
     convention: NormalConvention,
     layer_photo: Option<LayerPhotoKind>,
 }
+
+pub(crate) enum SurfaceImport<T> {
+    Set(Box<SurfaceMaps<T>>),
+    Map {
+        channel: OutputPort,
+        convention: Option<NormalConvention>,
+        item: T,
+    },
+}
+
+impl<T> SurfaceImport<T> {
+    pub(crate) fn items(&self) -> impl Iterator<Item = &T> {
+        let (maps, single) = match self {
+            Self::Set(maps) => (Some(maps), None),
+            Self::Map { item, .. } => (None, Some(item)),
+        };
+        maps.into_iter()
+            .flat_map(|maps| maps.iter().map(|(_, item)| item))
+            .chain(single)
+    }
+
+    fn try_map<U, E>(
+        &self,
+        mut f: impl FnMut(OutputPort, NormalConvention, &T) -> Result<U, E>,
+    ) -> Result<SurfaceImport<U>, E> {
+        Ok(match self {
+            Self::Set(maps) => {
+                let convention = maps
+                    .normal
+                    .as_ref()
+                    .map(|(_, c)| *c)
+                    .unwrap_or(NormalConvention::OpenGl);
+                SurfaceImport::Set(Box::new(
+                    maps.try_map(|port, item| f(port, convention, item))?,
+                ))
+            }
+            Self::Map {
+                channel,
+                convention,
+                item,
+            } => SurfaceImport::Map {
+                channel: *channel,
+                convention: *convention,
+                item: f(
+                    *channel,
+                    convention.unwrap_or(NormalConvention::OpenGl),
+                    item,
+                )?,
+            },
+        })
+    }
+}
+
+type DecodedSurface = SurfaceImport<(PathBuf, TypedSourceUpload)>;
+
+struct SurfaceInstall {
+    result: SurfaceImport<(PathBuf, SourceDescriptor)>,
+    uploads: VecDeque<(PathBuf, TypedSourceUpload)>,
+    uploading_path: Option<PathBuf>,
+}
+
+pub(crate) fn decode_source(
+    path: &Path,
+    kind: ImportKind,
+    convention: NormalConvention,
+    imported_scalar: bool,
+) -> Result<TypedSourceUpload, String> {
+    match presenter::decode(path, kind, convention) {
+        Err(error) if imported_scalar && kind == ImportKind::Height => {
+            let decoded = texelith_io::decode_path(path, texelith_io::ColorIntent::LinearHeight)
+                .map_err(|e| format!("{error} / {e}"))?;
+            let pixels = TypedSourcePixels::Rgba8 {
+                pixels: decoded.rgba8.into(),
+                interpretation: InputInterpretation::LinearHeight,
+            };
+            let extent = Extent::new(decoded.width, decoded.height).map_err(|e| e.to_string())?;
+            let descriptor = pixels.descriptor(extent).map_err(|e| e.to_string())?;
+            Ok(TypedSourceUpload { descriptor, pixels })
+        }
+        result => result,
+    }
+}
+
+fn decode_surface(
+    paths: &SurfaceImport<PathBuf>,
+    quota: SourceQuota,
+) -> Result<DecodedSurface, String> {
+    let mut seen = HashSet::new();
+    let mut bytes = 0;
+    let mut errors = Vec::new();
+    let decoded = paths.try_map(|channel, convention, path| {
+        let kind = match channel {
+            OutputPort::Albedo => ImportKind::Photo,
+            OutputPort::Normal => ImportKind::Normal,
+            _ => ImportKind::Height,
+        };
+        match decode_source(path, kind, convention, true) {
+            Ok(upload) => {
+                if seen.insert(upload.descriptor.content_hash) {
+                    let extent = upload.descriptor.extent;
+                    bytes += u64::from(extent.width) * u64::from(extent.height) * 4;
+                    if bytes > quota.max_bytes || seen.len() > quota.max_count {
+                        return Err(crate::input_locale::labels::text("native-material-quota"));
+                    }
+                }
+                Ok(Some((path.clone(), upload)))
+            }
+            Err(error) => {
+                errors.push(format!("{}: {error}", path.display()));
+                Ok(None)
+            }
+        }
+    })?;
+    if errors.is_empty() {
+        decoded.try_map(|_, _, item| {
+            item.clone()
+                .ok_or_else(|| crate::input_locale::labels::text("native-material-missing-map"))
+        })
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+
 enum Work {
     Load {
         token: ImportToken,
         path: PathBuf,
         kind: ImportKind,
         convention: NormalConvention,
+    },
+    LoadSurface {
+        token: ImportToken,
+        paths: SurfaceImport<PathBuf>,
+        quota: SourceQuota,
     },
     Present {
         bundle: CompletedMaterial,
@@ -45,6 +174,10 @@ enum Event {
     Loaded {
         token: ImportToken,
         result: Result<TypedSourceUpload, String>,
+    },
+    SurfaceLoaded {
+        token: ImportToken,
+        result: Result<DecodedSurface, String>,
     },
     Presented {
         id: u64,
@@ -89,6 +222,10 @@ impl Worker {
                             }
                             Event::Loaded { token, result }
                         },
+                        Work::LoadSurface { token, paths, quota } => {
+                            let _cpu = crate::batch_jobs::memory::reserve();
+                            Event::SurfaceLoaded { token, result: decode_surface(&paths, quota) }
+                        }
                         Work::Present { bundle, map, heatmap, save } => {
                             let start = trace_import.then(Instant::now);
                             let id = bundle.request_id;
@@ -147,8 +284,10 @@ pub(crate) struct MaterialIntegration {
     pending_upload: Option<PendingUpload>,
     latest_import: Option<ImportToken>,
     loading_layer_photo: Option<LayerPhotoKind>,
+    loading_surface: bool,
     pending_load: Option<Work>,
     decoded: Option<(ImportToken, TypedSourceUpload)>,
+    surface: Option<(ImportToken, SurfaceInstall)>,
     convention: NormalConvention,
     heatmap: bool,
     seen_heatmap: bool,
@@ -202,8 +341,10 @@ impl MaterialIntegration {
             pending_upload: None,
             latest_import: None,
             loading_layer_photo: None,
+            loading_surface: false,
             pending_load: None,
             decoded: None,
+            surface: None,
             convention: NormalConvention::OpenGl,
             heatmap: false,
             seen_heatmap: false,
@@ -244,10 +385,9 @@ impl MaterialIntegration {
                 Effect::LoadImage { token, source }
                 | Effect::LoadDecalImage { token, source }
                 | Effect::LoadLayerPhoto { token, source } => {
+                    self.clear_import();
                     self.latest_import = Some(token);
                     self.loading_layer_photo = layer_photo;
-                    self.pending_load = None;
-                    self.decoded = None;
                     if let Some(path) = c.take_path(source) {
                         self.pending_load = Some(Work::Load {
                             token,
@@ -265,6 +405,39 @@ impl MaterialIntegration {
                     } else {
                         self.fail_import(c, token, "Missing image path".into());
                     }
+                }
+                Effect::LoadMaterialSet { token, files } => {
+                    let paths = files
+                        .try_map(|_, source| {
+                            Ok::<_, std::convert::Infallible>(c.take_path(source.clone()))
+                        })
+                        .unwrap();
+                    let paths = paths
+                        .try_map(|_, path| {
+                            path.clone().ok_or_else(|| {
+                                crate::input_locale::labels::text("native-material-missing-map")
+                            })
+                        })
+                        .map(|paths| SurfaceImport::Set(Box::new(paths)));
+                    self.load_surface(c, token, paths);
+                }
+                Effect::LoadMaterialMap {
+                    token,
+                    source,
+                    channel,
+                    convention,
+                } => {
+                    let paths = c
+                        .take_path(source)
+                        .map(|item| SurfaceImport::Map {
+                            channel,
+                            convention,
+                            item,
+                        })
+                        .ok_or_else(|| {
+                            crate::input_locale::labels::text("native-material-missing-map")
+                        });
+                    self.load_surface(c, token, paths);
                 }
                 Effect::SavePng {
                     destination,
@@ -286,13 +459,9 @@ impl MaterialIntegration {
                     c.heatmap = enabled;
                 }
                 Effect::OpenProject { .. } => {
-                    self.latest_import = None;
-                    self.pending_load = None;
-                    self.decoded = None;
+                    self.clear_import();
                 }
                 Effect::CancelExport { .. }
-                | Effect::LoadMaterialSet { .. }
-                | Effect::LoadMaterialMap { .. }
                 | Effect::SaveExportPreset { .. }
                 | Effect::SaveProject { .. } => {}
                 Effect::Export { .. } => {
@@ -310,6 +479,36 @@ impl MaterialIntegration {
                     }
                 }
                 Event::Loaded { .. } => {}
+                Event::SurfaceLoaded { token, result } if self.latest_import == Some(token) => {
+                    match result {
+                        Ok(decoded) => {
+                            let uploads = decoded.items().cloned().collect();
+                            let hashes = decoded
+                                .items()
+                                .map(|(_, u)| u.descriptor.content_hash)
+                                .collect();
+                            let result = decoded
+                                .try_map(|_, _, (path, upload)| {
+                                    Ok::<_, std::convert::Infallible>((
+                                        path.clone(),
+                                        upload.descriptor.clone(),
+                                    ))
+                                })
+                                .unwrap();
+                            self.gpu.pin_sources(token, hashes);
+                            self.surface = Some((
+                                token,
+                                SurfaceInstall {
+                                    result,
+                                    uploads,
+                                    uploading_path: None,
+                                },
+                            ));
+                        }
+                        Err(error) => self.fail_surface(c, token, error),
+                    }
+                }
+                Event::SurfaceLoaded { .. } => {}
                 Event::Presented {
                     id,
                     generation,
@@ -392,6 +591,25 @@ impl MaterialIntegration {
                 {
                     let pending = self.pending_upload.take().unwrap();
                     if self.latest_import == Some(pending.token) {
+                        if self
+                            .surface
+                            .as_ref()
+                            .is_some_and(|(token, _)| *token == pending.token)
+                        {
+                            let (_, install) = self.surface.as_mut().unwrap();
+                            install.uploading_path = None;
+                            if install.uploads.is_empty() {
+                                let (_, install) = self.surface.take().unwrap();
+                                let result =
+                                    c.complete_material_surface(pending.token, install.result);
+                                match result {
+                                    Ok(()) => self.finish_import(c),
+                                    Err(error) => self.fail_surface(c, pending.token, error),
+                                }
+                                self.gpu.unpin_sources(pending.token);
+                            }
+                            continue;
+                        }
                         let result = if let Some(kind) = pending.layer_photo {
                             c.complete_layer_photo(kind, pending.token, pending.source)
                         } else {
@@ -406,16 +624,7 @@ impl MaterialIntegration {
                                 if pending.layer_photo.is_none() {
                                     self.source_hash = Some(content_hash);
                                 }
-                                self.ready = true;
-                                self.latest_import = None;
-                                self.active = None;
-                                self.seen = 0;
-                                self.error = None;
-                                self.generation.store(
-                                    c.session().snapshot().unwrap().generation,
-                                    Ordering::Release,
-                                );
-                                self.status = "Preparing material...".into();
+                                self.finish_import(c);
                             }
                             Err(e) => self.fail_import(c, pending.token, e),
                         }
@@ -434,7 +643,18 @@ impl MaterialIntegration {
                 }
                 other if self.pending_upload.is_some() => {
                     let pending = self.pending_upload.take().unwrap();
-                    self.fail_import(c, pending.token, format!("{other:?}"));
+                    if let Some((token, install)) = &self.surface
+                        && *token == pending.token
+                        && let Some(path) = &install.uploading_path
+                    {
+                        self.fail_surface(
+                            c,
+                            pending.token,
+                            format!("{}: {other:?}", path.display()),
+                        );
+                    } else {
+                        self.fail_import(c, pending.token, format!("{other:?}"));
+                    }
                 }
                 other => {
                     if self.viewport.busy() {
@@ -497,7 +717,11 @@ impl MaterialIntegration {
                 Err(crossbeam_channel::TrySendError::Full(w)) => self.pending_load = Some(w),
                 Err(_) => {
                     if let Some(token) = self.latest_import {
-                        self.fail_import(c, token, "Import worker closed".into());
+                        if self.loading_surface {
+                            self.fail_surface(c, token, "Import worker closed".into());
+                        } else {
+                            self.fail_import(c, token, "Import worker closed".into());
+                        }
                     }
                 }
             }
@@ -510,6 +734,9 @@ impl MaterialIntegration {
             && let Some((token, upload)) = self.decoded.take()
         {
             self.loaded(c, token, Ok(upload));
+        }
+        if self.pending_upload.is_none() && !c.project_upload_pending() {
+            self.upload_surface(c);
         }
         if !self.ready
             || c.project_busy()
@@ -583,6 +810,91 @@ impl MaterialIntegration {
                 self.seen = c.render_revision;
                 self.seen_heatmap = self.heatmap;
                 self.save = None;
+            }
+        }
+    }
+    fn clear_import(&mut self) {
+        if let Some((token, _)) = self.surface.take() {
+            self.gpu.unpin_sources(token);
+        }
+        self.latest_import = None;
+        self.pending_load = None;
+        self.decoded = None;
+        self.loading_surface = false;
+    }
+
+    fn load_surface(
+        &mut self,
+        c: &mut Controls,
+        token: ImportToken,
+        paths: Result<SurfaceImport<PathBuf>, String>,
+    ) {
+        self.clear_import();
+        self.latest_import = Some(token);
+        self.loading_layer_photo = None;
+        self.loading_surface = true;
+        self.error = None;
+        match paths {
+            Ok(paths) => {
+                self.pending_load = Some(Work::LoadSurface {
+                    token,
+                    paths,
+                    quota: self.gpu.source_quota(),
+                });
+                self.status = crate::input_locale::labels::text("native-material-loading");
+            }
+            Err(error) => self.fail_surface(c, token, error),
+        }
+    }
+
+    fn upload_surface(&mut self, c: &mut Controls) {
+        let Some((token, install)) = self.surface.as_mut() else {
+            return;
+        };
+        let Some((path, upload)) = install.uploads.pop_front() else {
+            return;
+        };
+        let token = *token;
+        match self.gpu.install_typed_source(upload.clone()) {
+            Ok(()) => {
+                install.uploading_path = Some(path);
+                self.pending_upload = Some(PendingUpload {
+                    token,
+                    source: upload.descriptor,
+                    convention: NormalConvention::OpenGl,
+                    layer_photo: None,
+                });
+                self.status = crate::input_locale::labels::text("native-material-uploading");
+            }
+            Err(e) if e.0 == "source upload Busy" => install.uploads.push_front((path, upload)),
+            Err(e) => self.fail_surface(c, token, format!("{}: {e}", path.display())),
+        }
+    }
+
+    fn finish_import(&mut self, c: &Controls) {
+        self.ready = true;
+        self.clear_import();
+        self.active = None;
+        self.seen = 0;
+        self.error = None;
+        self.generation.store(
+            c.session().snapshot().unwrap().generation,
+            Ordering::Release,
+        );
+        self.status = "Preparing material...".into();
+    }
+
+    fn fail_surface(&mut self, c: &mut Controls, token: ImportToken, error: String) {
+        if self.latest_import == Some(token) {
+            let failed = c.fail_import(token);
+            self.clear_import();
+            if failed {
+                let mut args = fluent_bundle::FluentArgs::new();
+                args.set("error", error);
+                self.status =
+                    crate::workspace::labels::format("material-import-failed", Some(&args));
+                self.error = Some(self.status.clone());
+                c.message.clone_from(&self.status);
             }
         }
     }
@@ -728,7 +1040,7 @@ impl MaterialIntegration {
             && !c.export_busy()
     }
     pub(crate) fn import_upload_pending(&self) -> bool {
-        self.pending_upload.is_some()
+        self.pending_upload.is_some() || self.loading_surface
     }
     pub fn full_visible(&self) -> bool {
         self.texture.is_some()

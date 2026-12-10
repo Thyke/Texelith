@@ -243,6 +243,9 @@ impl Driver {
                 match state {
                     0..=3 => ["2d", "3d", "split", "export-options"][state],
                     _ if decal.is_some() => "workspace-decal",
+                    _ if material_photo.is_some_and(|path| path.is_dir()) => {
+                        "workspace-material-set"
+                    }
                     _ if material_photo.is_some() => "workspace-material",
                     _ if mask_properties => "workspace-mask",
                     _ if mask_view => "workspace-maskview",
@@ -376,7 +379,13 @@ impl Driver {
                     }
                 } else if paint {
                     if let Some(path) = material_photo {
-                        c.request_layer_photo(LayerPhotoKind::Material, path.clone(), None);
+                        if path.is_dir() {
+                            if let Err(error) = c.request_snapshot_material_set(path) {
+                                eprintln!("Snapshot material set {}: {error}", path.display());
+                            }
+                        } else {
+                            c.request_layer_photo(LayerPhotoKind::Material, path.clone(), None);
+                        }
                     } else {
                         c.add_paint_layer();
                         if let Some(path) = decal {

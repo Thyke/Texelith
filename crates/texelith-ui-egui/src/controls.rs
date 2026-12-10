@@ -324,6 +324,7 @@ impl Controls {
                     | CommandRequest::SelectMap { .. }
                     | CommandRequest::ConfigureMaterial { .. }
                     | CommandRequest::AddPaintLayer {}
+                    | CommandRequest::AddMaterialSolid { .. }
                     | CommandRequest::AddMask { .. }
                     | CommandRequest::RemoveMask { .. }
                     | CommandRequest::SetMaskSource { .. }
@@ -358,6 +359,11 @@ impl Controls {
                                 self.batch_interactive_import = Some(*token);
                                 let path = self.paths.get(&source.0).cloned();
                                 self.remember_project_source(*token, path);
+                            }
+                            Effect::LoadMaterialSet { token, .. }
+                            | Effect::LoadMaterialMap { token, .. } => {
+                                self.batch_interactive_import = Some(*token);
+                                self.remember_project_source(*token, None);
                             }
                             _ => {}
                         }
@@ -471,6 +477,52 @@ impl Controls {
         if self.batch_interactive_import != Some(token) {
             self.take_path(source);
         }
+    }
+
+    pub(crate) fn request_material_set(
+        &mut self,
+        paths: texelith_core::SurfaceMaps<std::path::PathBuf>,
+    ) {
+        let token = self.next_import_token();
+        let files = paths
+            .try_map(|_, path| Ok::<_, std::convert::Infallible>(self.locator(path.clone())))
+            .unwrap();
+        self.action(UiAction::Request(CommandRequest::AddMaterialSet {
+            token,
+            files: files.clone(),
+        }));
+        if self.batch_interactive_import != Some(token) {
+            for (_, locator) in files.iter() {
+                self.take_path(locator.clone());
+            }
+        }
+    }
+
+    pub(crate) fn replace_material_map(
+        &mut self,
+        node: texelith_core::NodeId,
+        channel: texelith_core::OutputPort,
+        path: std::path::PathBuf,
+    ) {
+        let token = self.next_import_token();
+        let source = self.locator(path);
+        self.action(UiAction::Request(CommandRequest::ReplaceMaterialMap {
+            node,
+            channel,
+            token,
+            source: source.clone(),
+        }));
+        if self.batch_interactive_import != Some(token) {
+            self.take_path(source);
+        }
+    }
+
+    fn next_import_token(&mut self) -> ImportToken {
+        self.next_import = self
+            .next_import
+            .checked_add(1)
+            .expect("import IDs exhausted");
+        ImportToken(self.next_import)
     }
     pub fn save_png(&mut self, path: std::path::PathBuf, map: MapKind) {
         if self.native_files.enabled
@@ -597,6 +649,44 @@ impl Controls {
                     LayerPhotoKind::Decal => Some(crate::inspectors::PaintTool::Transform),
                     LayerPhotoKind::Material => None,
                 });
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn complete_material_surface(
+        &mut self,
+        token: ImportToken,
+        import: crate::material_ui::SurfaceImport<(std::path::PathBuf, SourceDescriptor)>,
+    ) -> Result<(), String> {
+        use crate::material_ui::SurfaceImport;
+        let previous_layer = self.session.view_state().selected_layer;
+        let outcome = match &import {
+            SurfaceImport::Set(maps) => self.session.complete_material_set_import(
+                token,
+                maps.try_map(|_, (_, source)| Ok::<_, std::convert::Infallible>(source.clone()))
+                    .unwrap(),
+            ),
+            SurfaceImport::Map {
+                item: (_, source), ..
+            } => self
+                .session
+                .complete_material_map_import(token, source.clone()),
+        }
+        .map_err(|e| e.to_string())?;
+        for (path, source) in import.items() {
+            self.record_project_source(source, path.clone());
+        }
+        if self.batch_interactive_import == Some(token) {
+            self.batch_interactive_import = None;
+        }
+        if outcome.snapshot.is_some() {
+            self.adapter.sync(&self.session);
+            self.render_revision += 1;
+            self.render_quality = texelith_gpu::Quality::Full;
+            if self.session.view_state().selected_layer != previous_layer {
+                self.restore_map_if_mask_view_ended();
+                self.set_paint_tool(None);
             }
         }
         Ok(())

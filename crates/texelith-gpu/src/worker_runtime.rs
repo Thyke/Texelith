@@ -811,18 +811,27 @@ impl Runtime {
                 + data.len() as u64
                 > quota.max_bytes
         {
-            let protected = self.shared.lock().unwrap().export.request.clone();
+            let state = self.shared.lock().unwrap();
             let victim = self
                 .sources
                 .iter()
                 .position(|(source, _, _)| {
-                    !self.shared.lock().unwrap().scheduler.retains_source(source)
-                        && protected
+                    !state.scheduler.retains_source(source)
+                        && !state
+                            .source_pins
+                            .values()
+                            .any(|hashes| hashes.contains(&source.content_hash))
+                        && state
+                            .export
+                            .request
                             .as_ref()
                             .is_none_or(|request| !request.capture.sources.contains(source))
                 })
                 .ok_or_else(|| {
-                    GpuError("source upload Busy: immutable export retains source registry".into())
+                    GpuError(
+                        "source upload exceeds available quota: resident sources are retained"
+                            .into(),
+                    )
                 })?;
             self.sources.remove(victim);
         }

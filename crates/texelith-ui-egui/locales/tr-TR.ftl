@@ -193,6 +193,17 @@ batch-cancelled = İptal edildi
 
 # Native file and export flow
 native-open-image = Görsel aç…
+native-material-set = PBR seti içe aktar
+native-material-map = Malzeme haritasını değiştir
+native-material-ignore = Yoksay
+native-material-normal = Normal harita biçimi
+native-material-map-unique = En az bir harita seçin ve her kanalı bir kez kullanın.
+native-material-add = Katman ekle
+native-material-cancel = İptal
+native-material-quota = Çözümlenen haritalar GPU kaynak sınırını aşıyor. Daha küçük haritalar veya daha az kanal seçin.
+native-material-missing-map = Bir malzeme haritasının dosya yolu eksik.
+native-material-loading = Malzeme haritaları çözümleniyor…
+native-material-uploading = Malzeme haritaları yükleniyor…
 native-browse = Gözat…
 native-drop-hint = Veya buraya PNG / JPEG fotoğraf bırakın. Görsel açmak için Ctrl+O.
 native-folder = Klasör…

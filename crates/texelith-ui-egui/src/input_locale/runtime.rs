@@ -73,6 +73,10 @@ impl Controls {
     }
 
     pub fn drop_paths(&mut self, paths: Vec<std::path::PathBuf>) {
+        if self.offer_dropped_material_set(&paths) {
+            self.input.feedback = None;
+            return;
+        }
         match classify_drop(&paths) {
             Ok(intent) => self.request_intent(intent),
             Err(key) => self.input.feedback = Some(key),
@@ -281,6 +285,7 @@ impl Controls {
     }
 
     pub(crate) fn input_dialogs(&mut self, root: &mut egui::Ui) {
+        self.show_material_set_picker(root.ctx());
         let ctx = root.ctx().clone();
         self.project_batch_dialogs(&ctx);
         if self.projects.save_picker || !self.project_asset_issues().is_empty() {

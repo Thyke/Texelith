@@ -292,8 +292,11 @@ impl Config {
                         Some(args.next().ok_or("missing decal image path")?.into());
                 }
                 "--snapshot-material" => {
-                    config.snapshot_material =
-                        Some(args.next().ok_or("missing material photo path")?.into());
+                    config.snapshot_material = Some(
+                        args.next()
+                            .ok_or("missing material photo or PBR set folder")?
+                            .into(),
+                    );
                 }
                 "--snapshot-mask" => config.snapshot_mask = true,
                 "--snapshot-mask-source" => {

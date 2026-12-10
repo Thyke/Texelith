@@ -172,6 +172,44 @@ fn height_upload(offset: f32) -> TypedSourceUpload {
 }
 
 #[test]
+fn material_set_with_a_failed_decode_leaves_the_document_untouched() {
+    if gpu_availability::skip_if_no_gpu() {
+        return;
+    }
+    let _serial = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = Harness::new();
+    let mut c = Controls::new_material();
+    h.decoded(&mut c, height_upload(0.5));
+    h.until(&mut c, |r| r.publications > 0);
+    let revision = c.session().document_revision();
+    let history = c.session().history().undo_entries;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/evidence/F-4c");
+    std::fs::create_dir_all(&root).unwrap();
+    let good = root.join("valid_diff.png");
+    let bad = root.join("bad_rough.png");
+    let bytes = texelith_io::encoders::encode_png8(
+        16,
+        16,
+        texelith_io::encoders::PngChannels::Rgb,
+        texelith_io::encoders::PngColorIntent::Srgb,
+        &[128; 16 * 16 * 3],
+    )
+    .unwrap();
+    std::fs::write(&good, bytes).unwrap();
+    std::fs::write(&bad, b"broken image").unwrap();
+    c.request_material_set(SurfaceMaps {
+        albedo: Some(good),
+        roughness: Some(bad),
+        ..Default::default()
+    });
+    h.until(&mut c, |r| !r.loading_surface);
+    assert!(c.message.contains("bad_rough.png"), "{}", c.message);
+    assert_eq!(c.session().document_revision(), revision);
+    assert_eq!(c.session().history().undo_entries, history);
+    assert!(c.session().layer_document().unwrap().layers.is_empty());
+}
+
+#[test]
 fn failed_async_upload_preserves_session_and_allows_the_next_import() {
     if gpu_availability::skip_if_no_gpu() {
         return;

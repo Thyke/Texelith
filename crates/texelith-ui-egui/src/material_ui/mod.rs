@@ -5,6 +5,7 @@ mod runtime;
 pub mod smoke;
 pub(crate) mod snapshots;
 pub(crate) use runtime::MaterialIntegration;
+pub(crate) use runtime::{SurfaceImport, decode_source};
 use texelith_core::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

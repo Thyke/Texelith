@@ -8,6 +8,7 @@ pub(super) enum Task {
         path: PathBuf,
         overrides: BTreeMap<AssetId, PathBuf>,
         accepted: BTreeMap<AssetId, [u8; 32]>,
+        source_quota: Option<texelith_gpu::SourceQuota>,
     },
     Save {
         path: PathBuf,
@@ -43,7 +44,7 @@ impl Worker {
             let task = select! { recv(stopped) -> _ => break, recv(receive) -> r => match r { Ok(t) => t, Err(_) => break } };
             let _reservation = crate::batch_jobs::memory::reserve();
             let result = match task {
-                Task::Open { token, path, overrides, accepted } => Reply::Opened(token, open(token,path,overrides,accepted).map(Box::new)),
+                Task::Open { token, path, overrides, accepted, source_quota } => Reply::Opened(token, open(token,path,overrides,accepted,source_quota).map(Box::new)),
                 Task::Save { path, old, document, source_paths, revision, view_revision } => Reply::Saved(save(path,old,*document,source_paths,revision,view_revision)),
             };
             select! { recv(stopped) -> _ => break, send(reply,result) -> r => if r.is_err() { break } }
@@ -90,28 +91,14 @@ fn decode_project_source(
     convention: NormalConvention,
     imported_scalar: bool,
 ) -> Result<TypedSourceUpload, String> {
-    match crate::material_ui::presenter::decode(path, kind, convention) {
-        Err(_) if imported_scalar && kind == crate::material_ui::ImportKind::Height => {
-            // Linked scalar maps can also be 8-bit images. The GPU samples their linear red channel.
-            let decoded = texelith_io::decode_path(path, texelith_io::ColorIntent::LinearHeight)
-                .map_err(err)?;
-            let pixels = texelith_gpu::TypedSourcePixels::Rgba8 {
-                pixels: decoded.rgba8.into(),
-                interpretation: InputInterpretation::LinearHeight,
-            };
-            let descriptor = pixels
-                .descriptor(Extent::new(decoded.width, decoded.height).map_err(err)?)
-                .map_err(err)?;
-            Ok(TypedSourceUpload { descriptor, pixels })
-        }
-        result => result,
-    }
+    crate::material_ui::decode_source(path, kind, convention, imported_scalar)
 }
 fn open(
     token: ProjectOpenToken,
     path: PathBuf,
     overrides: BTreeMap<AssetId, PathBuf>,
     accepted: BTreeMap<AssetId, [u8; 32]>,
+    source_quota: Option<texelith_gpu::SourceQuota>,
 ) -> Result<Opened, String> {
     let path = absolute(&path)?;
     io::recover_project(&path).map_err(err)?;
@@ -130,6 +117,22 @@ fn open(
         })
         .collect();
     let mut dto = validated.into_document();
+    let surface_set = dto.layers.layers.iter().any(|layer| {
+        matches!(
+            layer.kind,
+            LayerKind::Material {
+                source: SurfaceSource::Imported(_),
+                ..
+            }
+        )
+    });
+    // The configured source quota also bounds project reloads with 4K PBR sets.
+    // Keep the existing CPU allowance for other projects and headless callers.
+    let memory_limit = if surface_set {
+        source_quota.map_or(256 * 1024 * 1024, |quota| quota.max_bytes)
+    } else {
+        256 * 1024 * 1024
+    };
     let imported_scalars: std::collections::HashSet<_> = dto
         .layers
         .sources_mut()
@@ -182,7 +185,7 @@ fn open(
             texelith_gpu::TypedSourcePixels::HeightU16(p) => p.len() * 2,
             texelith_gpu::TypedSourcePixels::HeightF32(p) => p.len() * 4,
         };
-        if retained > 256 * 1024 * 1024 {
+        if retained as u64 > memory_limit {
             return Err(text("project-memory-limit"));
         }
         let old_hash = asset.decoded_hash;
@@ -475,6 +478,7 @@ mod tests {
             saved.path,
             BTreeMap::new(),
             BTreeMap::new(),
+            Some(texelith_gpu::source_quota(2 * 1024 * 1024 * 1024)),
         )
         .unwrap();
         assert!(opened.issues.is_empty());

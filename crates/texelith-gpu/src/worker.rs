@@ -186,6 +186,7 @@ struct Mailboxes {
     upload: Option<TypedSourceUpload>,
     uploading: bool,
     source_serial: u64,
+    source_pins: std::collections::HashMap<u64, Vec<[u8; 32]>>,
     event: Option<WorkerEvent>,
     ready: Option<[u8; 32]>,
     readback: Option<Result<CompletedReadback, SaveError>>,
@@ -207,6 +208,7 @@ pub struct GpuWorker {
     shared: Arc<Mutex<Mailboxes>>,
     pool: Arc<Mutex<ResourcePool>>,
     wake: Sender<()>,
+    source_quota: crate::SourceQuota,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 impl GpuWorker {
@@ -484,6 +486,7 @@ impl GpuWorker {
         }
         let shared = Arc::new(Mutex::new(Mailboxes::default()));
         let pool = Arc::new(Mutex::new(ResourcePool::new(config.budget_bytes)));
+        let source_quota = crate::source_quota(config.budget_bytes);
         let (wake, receive) = bounded(1);
         let weak = Arc::downgrade(&shared);
         let notify = wake.clone();
@@ -532,6 +535,7 @@ impl GpuWorker {
             shared,
             pool,
             wake,
+            source_quota,
             thread: Mutex::new(Some(thread)),
         })
     }
@@ -565,6 +569,23 @@ impl GpuWorker {
         let _ = self.wake.try_send(());
         Ok(())
     }
+    pub fn source_quota(&self) -> crate::SourceQuota {
+        self.source_quota
+    }
+
+    /// Retain resident and incoming hashes through a multi-source import.
+    pub fn pin_sources(&self, token: texelith_core::ImportToken, hashes: Vec<[u8; 32]>) {
+        self.shared
+            .lock()
+            .unwrap()
+            .source_pins
+            .insert(token.0, hashes);
+    }
+
+    pub fn unpin_sources(&self, token: texelith_core::ImportToken) {
+        self.shared.lock().unwrap().source_pins.remove(&token.0);
+    }
+
     /// A single decoded upload (at most 64 MiB) can be outstanding. Hashing and
     /// verification happen on the worker, never in this call.
     pub fn install_source(&self, upload: SourceUpload) -> Result<(), GpuError> {
