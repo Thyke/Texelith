@@ -9,6 +9,7 @@ use texelith_core::{Boundary, MaterialNode, MaterialNodeParams as P};
 pub(super) struct State {
     normal_proxy: Option<crate::poisson_solver::normal_proxy::Kernel>,
     layer_color: Option<wgpu::ComputePipeline>,
+    layer_scalar: Option<wgpu::ComputePipeline>,
 }
 impl State {
     pub(super) fn evict(&mut self) -> bool {
@@ -21,6 +22,7 @@ pub(super) fn supports(node: &MaterialNode) -> bool {
         P::LegacySource(_)
             | P::ColorSource(_)
             | P::HeightSource(_)
+            | P::ScalarSource { .. }
             | P::NormalSource { .. }
             | P::Levels {
                 boundary: Boundary::Clamp,
@@ -61,15 +63,14 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             .find(|(s, _, _)| s == source)
             .ok_or_else(|| GpuError("requested source hash is not installed".into()))?;
         let upload = upload.clone();
-        if extent != source_extent && context.plan.layer_photos.contains(&node.id) {
-            return layer_color(runtime, context, upload);
-        }
         let conversion = match &node.params {
             P::LegacySource(_) => Some(Pass::Source(source.interpretation)),
-            P::HeightSource(_) if upload.texture().format() == wgpu::TextureFormat::R32Float => {
+            P::HeightSource(_) | P::ScalarSource { .. }
+                if upload.texture().format() == wgpu::TextureFormat::R32Float =>
+            {
                 None
             }
-            P::HeightSource(_) => Some(Pass::Source(
+            P::HeightSource(_) | P::ScalarSource { .. } => Some(Pass::Source(
                 texelith_core::InputInterpretation::LinearHeight,
             )),
             P::ColorSource(_) => Some(Pass::ColorSource),
@@ -81,6 +82,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
                 return Err(GpuError("typed source layout or convention mismatch".into()).into());
             }
         };
+        if extent != source_extent && context.plan.layer_sources.contains(&node.id) {
+            return layer_source(runtime, context, upload);
+        }
         if extent != source_extent && matches!(node.params, P::NormalSource { .. }) {
             return normal_proxy(runtime, context, upload);
         }
@@ -148,18 +152,27 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     })
 }
 
-fn layer_color(runtime: &mut Runtime, context: &NodeContext<'_>, input: Lease) -> Result<Lease> {
+fn layer_source(runtime: &mut Runtime, context: &NodeContext<'_>, input: Lease) -> Result<Lease> {
     paint_layer::current(runtime, context.work)?;
     let extent = context.extent;
-    let format = wgpu::TextureFormat::Rgba16Float;
+    let (format, storage, mode) = match context.node.params {
+        P::ColorSource(_) => (wgpu::TextureFormat::Rgba16Float, "rgba16float", 0),
+        P::NormalSource { .. } => (wgpu::TextureFormat::Rgba16Float, "rgba16float", 1),
+        _ => (wgpu::TextureFormat::R32Float, "r32float", 2),
+    };
     let mut leases = runtime.allocate(&[
         texture_desc(extent, format),
         AllocationDesc::Buffer { bytes: 64 },
         AllocationDesc::Staging { bytes: 64 },
     ])?;
     let device = &runtime.device;
-    let label = Some("material layer photo resample");
-    let pipeline = runtime.nodes.builtin.layer_color.get_or_insert_with(|| {
+    let label = Some("material layer source resample");
+    let slot = if mode == 2 {
+        &mut runtime.nodes.builtin.layer_scalar
+    } else {
+        &mut runtime.nodes.builtin.layer_color
+    };
+    let pipeline = slot.get_or_insert_with(|| {
         let common = common_layout(device, format);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label,
@@ -168,7 +181,14 @@ fn layer_color(runtime: &mut Runtime, context: &NodeContext<'_>, input: Lease) -
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label,
-            source: wgpu::ShaderSource::Wgsl(include_str!("../typed_source.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                include_str!("../typed_source.wgsl")
+                    .replace(
+                        "texture_storage_2d<rgba16float",
+                        &format!("texture_storage_2d<{storage}"),
+                    )
+                    .into(),
+            ),
         });
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label,
@@ -204,7 +224,8 @@ fn layer_color(runtime: &mut Runtime, context: &NodeContext<'_>, input: Lease) -
         pass.set_bind_group(0, &common, &[]);
         pass.dispatch_workgroups(extent.width.div_ceil(8), extent.height.div_ceil(8), 1);
     }
-    let uniform = NodeUniform::new(extent, context.source_extent);
+    let mut uniform = NodeUniform::new(extent, context.source_extent);
+    uniform.flags[0] = mode;
     runtime
         .queue
         .write_buffer(leases[1].buffer(), 0, bytemuck::bytes_of(&uniform));

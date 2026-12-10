@@ -32,7 +32,11 @@ pub(super) fn scratch(
         unreachable!("registered material layer")
     };
     if !visible || opacity == 0.0 {
-        return Ok(0);
+        // The first detail writer has no incoming texture to alias when hidden.
+        let neutral = [OutputPort::Normal, OutputPort::Ao]
+            .into_iter()
+            .any(|port| node.has_output(port) && !node.detail_passthrough(port));
+        return Ok(if neutral { 128 } else { 0 });
     }
     // A directly connected base ColorSource can still be native-size in a proxy request.
     let base_proxy = if extent != tile {
@@ -51,6 +55,8 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         softness,
         cover_from_above,
         height_scale,
+        surface,
+        visible,
         ..
     } = context.node.params
     else {
@@ -58,40 +64,41 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     };
     paint_layer::current(runtime, context.work)?;
     let port = context.output.port;
-    // Detail channels (F-6) pass through: their keys alias below.
     let input = port.stack_input().expect("validated stack channel");
-    let edge = context
-        .node
-        .inputs
-        .iter()
-        .find(|edge| edge.port == input)
-        .expect("validated stack input");
-    let mut base = context.input_at(input).expect("live stack channel");
-    if context.plan.keys[&context.output.into()] == context.plan.keys[&edge.source.into()] {
-        return Ok(base);
+    let edge = |port| context.node.inputs.iter().find(|edge| edge.port == port);
+    if let Some(below) = edge(input)
+        && context.plan.keys[&context.output.into()] == context.plan.keys[&below.source.into()]
+    {
+        return Ok(context.live[&below.source.into()].clone());
     }
-
+    let base_height = context
+        .input_at(InputPort::Height)
+        .expect("validated stack height");
+    let below = context.input_at(input);
+    let has_below = below.is_some();
+    let mut base = below.unwrap_or_else(|| base_height.clone());
     let extent = context.extent;
     if port == OutputPort::Albedo
         && (base.texture().width(), base.texture().height()) != (extent.width, extent.height)
     {
         base = runtime.compare_color_proxy(context.work, base, extent)?;
     }
-    let inputs = [
-        InputPort::LayerChannel(port),
-        InputPort::Height,
-        InputPort::LayerChannel(OutputPort::Height),
-    ]
-    .map(|port| context.input_at(port).expect("live material layer input"));
+    let layer = context.input_at(InputPort::LayerChannel(port));
+    let layer_height = context.input_at(InputPort::LayerChannel(OutputPort::Height));
     let mask = context.input_at(InputPort::Mask);
-    let format = base.texture().format();
+    let color = matches!(port, OutputPort::Albedo | OutputPort::Normal);
+    let format = if color {
+        wgpu::TextureFormat::Rgba16Float
+    } else {
+        wgpu::TextureFormat::R32Float
+    };
     let mut leases = runtime.allocate(&[
         texture_desc(extent, format),
         AllocationDesc::Buffer { bytes: 64 },
         AllocationDesc::Staging { bytes: 64 },
     ])?;
     let state = &mut runtime.nodes.material_layer;
-    let pipeline = if port == OutputPort::Albedo {
+    let pipeline = if color {
         &mut state.color
     } else {
         &mut state.scalar
@@ -100,22 +107,59 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
 
     let mut params = NodeUniform::new(extent, extent);
     params.parameters = [
-        opacity,
+        if visible { opacity } else { 0.0 },
         offset,
         (softness * 0.5).max(1e-4),
         height_scale,
     ];
+    let values = match surface {
+        texelith_core::SurfaceBinding::Solid(values) => values,
+        _ => Default::default(),
+    };
+    let rgb = match port {
+        OutputPort::Albedo => values.albedo,
+        OutputPort::Roughness => [values.roughness; 3],
+        OutputPort::Metallic => [values.metallic; 3],
+        _ => [0.0; 3],
+    };
+    params.reserved = [rgb[0], rgb[1], rgb[2], values.height].map(f32::to_bits);
+    let directx = |port| -> Result<bool> {
+        let Some(e) = edge(port) else {
+            return Ok(false);
+        };
+        let graph = &context
+            .work
+            .material
+            .as_ref()
+            .expect("material work")
+            .snapshot
+            .graph;
+        Ok(graph.output_normal_convention(e.source)?
+            == Some(texelith_core::NormalConvention::DirectX))
+    };
+    let mut flags = u32::from(mask.is_some())
+        | (u32::from(layer.is_some()) << 1)
+        | (u32::from(layer_height.is_some()) << 2)
+        | (u32::from(has_below) << 3);
+    if port == OutputPort::Normal {
+        flags |= (u32::from(directx(input)?) << 4)
+            | (u32::from(directx(InputPort::LayerChannel(port))?) << 5);
+    }
     params.flags = [
         u32::from(height_blend),
         u32::from(cover_from_above),
-        u32::from(mask.is_some()),
-        u32::from(port == OutputPort::Height),
+        flags,
+        match port {
+            OutputPort::Height => 1,
+            OutputPort::Normal => 2,
+            _ => 0,
+        },
     ];
     let views = [
-        inputs[0].view(),
-        inputs[1].view(),
-        inputs[2].view(),
-        mask.as_ref().unwrap_or(&inputs[1]).view(),
+        layer.as_ref().unwrap_or(&base_height).view(),
+        base_height.view(),
+        layer_height.as_ref().unwrap_or(&base_height).view(),
+        mask.as_ref().unwrap_or(&base_height).view(),
     ];
     let extra = [0, 1, 2, 3].map(|binding| wgpu::BindGroupEntry {
         binding,
@@ -131,7 +175,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     }
     .encode(&runtime.device, &runtime.queue, &mut encoder, params);
     leases.push(base);
-    leases.extend(inputs);
+    leases.push(base_height);
+    leases.extend(layer);
+    leases.extend(layer_height);
     leases.extend(mask);
     paint_layer::submit(runtime, context.work, encoder, &leases)?;
     Ok(leases.remove(0))

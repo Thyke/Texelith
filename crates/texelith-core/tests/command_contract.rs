@@ -67,6 +67,31 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
     };
     let requests = [
         (
+            CommandRequest::AddMaterialSet {
+                token: ImportToken(1),
+                files: Default::default(),
+            },
+            "layer.add_material_set",
+            PayloadSchema::MaterialSet,
+        ),
+        (
+            CommandRequest::AddMaterialSolid {
+                values: Default::default(),
+            },
+            "layer.add_material_solid",
+            PayloadSchema::SolidValues,
+        ),
+        (
+            CommandRequest::ReplaceMaterialMap {
+                node: NodeId(1),
+                channel: texelith_core::OutputPort::Height,
+                token: ImportToken(1),
+                source: OpaqueLocator("height".into()),
+            },
+            "layer.replace_material_map",
+            PayloadSchema::MaterialMap,
+        ),
+        (
             CommandRequest::AddMask { node: NodeId(2) },
             "layer.add_mask",
             PayloadSchema::Layer,

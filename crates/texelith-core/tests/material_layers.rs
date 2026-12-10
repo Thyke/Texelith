@@ -136,6 +136,7 @@ fn photo_import_preserves_base_ids_and_generates_the_same_private_pipeline() {
     assert_eq!(
         layer.params,
         P::MaterialLayer {
+            surface: SurfaceBinding::Generated,
             ordinal: 1,
             extent: photo(1).extent,
             opacity: 1.0,
@@ -359,6 +360,217 @@ fn ranged_parameters_group_and_replacement_preserves_edits_and_ids() {
 fn key(node: &MaterialNode, port: OutputPort, inputs: &[CacheKey]) -> CacheKey {
     let extent = photo(1).extent;
     material_node_cache_key(node, port, inputs, extent, extent, CacheRevisions::CURRENT).unwrap()
+}
+
+fn import_set(s: &mut Session, token: ImportToken, maps: SurfaceMaps<SourceDescriptor>) -> NodeId {
+    let files = maps
+        .try_map(|p, _| Ok::<_, ()>(OpaqueLocator(format!("{p:?}.png"))))
+        .unwrap();
+    s.dispatch(CommandRequest::AddMaterialSet { token, files })
+        .unwrap();
+    s.complete_material_set_import(token, maps).unwrap();
+    s.view_state().selected_layer.unwrap()
+}
+
+#[test]
+fn linked_maps_and_solid_survive_history_gestures_and_reopen() {
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let maps = SurfaceMaps {
+        normal: Some((
+            SourceDescriptor {
+                interpretation: InputInterpretation::LinearNormal,
+                ..photo(2)
+            },
+            NormalConvention::DirectX,
+        )),
+        ao: Some(SourceDescriptor {
+            interpretation: InputInterpretation::LinearHeight,
+            ..photo(3)
+        }),
+        ..Default::default()
+    };
+    let base = graph(&s);
+    let id = import_set(&mut s, ImportToken(1), maps.clone());
+    let initial = graph(&s);
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), base);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), initial);
+    let map = SourceDescriptor {
+        interpretation: InputInterpretation::LinearHeight,
+        ..photo(4)
+    };
+    s.dispatch(CommandRequest::ReplaceMaterialMap {
+        node: id,
+        channel: OutputPort::Ao,
+        token: ImportToken(2),
+        source: OpaqueLocator("new-ao.png".into()),
+    })
+    .unwrap();
+    s.complete_material_map_import(ImportToken(2), map.clone())
+        .unwrap();
+    let replaced = graph(&s);
+    assert_eq!(
+        sub(initial.material_node(id).unwrap(), OutputPort::Ao),
+        sub(replaced.material_node(id).unwrap(), OutputPort::Ao)
+    );
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), initial);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), replaced);
+    s.dispatch(CommandRequest::AddMaterialSolid {
+        values: Default::default(),
+    })
+    .unwrap();
+    let solid = s.view_state().selected_layer.unwrap();
+    let added = graph(&s);
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), replaced);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), added);
+    let g = GestureId(1);
+    s.dispatch(CommandRequest::BeginGesture {
+        gesture: g,
+        address: ParameterAddress {
+            node: solid,
+            parameter: ParameterId::SolidHeight,
+        },
+    })
+    .unwrap();
+    s.dispatch(set(
+        solid,
+        ParameterId::SolidHeight,
+        ParameterValue::Float(0.8),
+        Some(g),
+    ))
+    .unwrap();
+    s.dispatch(CommandRequest::CommitGesture { gesture: g })
+        .unwrap();
+    let edited = graph(&s);
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), added);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), edited);
+    let node = edited.material_node(solid).unwrap();
+    let inputs: Vec<_> = (0..node.inputs.len())
+        .map(|i| CacheKey([i as u8; 32]))
+        .collect();
+    for port in [OutputPort::Normal, OutputPort::Ao] {
+        let i = node
+            .inputs
+            .iter()
+            .position(|e| Some(e.port) == port.stack_input())
+            .unwrap();
+        assert_eq!(key(node, port, &inputs), inputs[i]);
+    }
+    let assets = [photo(1), maps.normal.unwrap().0, map]
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| AssetRef {
+            id: i as u64 + 1,
+            relative_path: format!("map-{i}.png"),
+            decoded_hash: s.content_hash,
+            interpretation: s.interpretation,
+        })
+        .collect();
+    let doc = s.layer_document().unwrap();
+    let file = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: 2,
+        graph: doc.base.clone(),
+        layers: doc.layers.clone(),
+        assets,
+        export: plan(&edited),
+        view: s.view_state().clone().into(),
+    };
+    let reopened =
+        validate_project(serde_json::from_slice(&serde_json::to_vec(&file).unwrap()).unwrap())
+            .unwrap();
+    assert_eq!(reopened.graph(), &edited);
+    assert_eq!(reopened.document(), &file);
+}
+
+#[test]
+fn set_import_requires_the_requested_channels_and_allows_retry_without_partial_edits() {
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let token = ImportToken(10);
+    let before = s.snapshot().unwrap();
+    let history = s.history();
+    assert!(
+        s.dispatch(CommandRequest::AddMaterialSet {
+            token,
+            files: SurfaceMaps::default()
+        })
+        .is_err()
+    );
+    let files = SurfaceMaps {
+        albedo: Some(OpaqueLocator("a.png".into())),
+        ao: Some(OpaqueLocator("ao.png".into())),
+        ..Default::default()
+    };
+    s.dispatch(CommandRequest::AddMaterialSet { token, files })
+        .unwrap();
+    let mut maps = SurfaceMaps {
+        albedo: Some(photo(2)),
+        ..Default::default()
+    };
+    assert!(s.complete_material_set_import(token, maps.clone()).is_err());
+    maps.ao = Some(photo(3));
+    assert!(s.complete_material_set_import(token, maps.clone()).is_err());
+    assert_eq!(s.snapshot().unwrap(), before);
+    assert_eq!(s.history(), history);
+    maps.ao.as_mut().unwrap().interpretation = InputInterpretation::LinearHeight;
+    s.complete_material_set_import(token, maps).unwrap();
+    assert_eq!(s.history().undo_entries, history.undo_entries + 1);
+}
+
+#[test]
+fn typed_normal_base_skips_layer_detail_normal_including_when_a_mask_has_a_normal() {
+    let mut s = session(InputInterpretation::LinearNormal);
+    let id = import_set(
+        &mut s,
+        ImportToken(1),
+        SurfaceMaps {
+            normal: Some((
+                SourceDescriptor {
+                    interpretation: InputInterpretation::LinearNormal,
+                    ..photo(2)
+                },
+                NormalConvention::DirectX,
+            )),
+            ao: Some(SourceDescriptor {
+                interpretation: InputInterpretation::LinearHeight,
+                ..photo(3)
+            }),
+            ..Default::default()
+        },
+    );
+    s.dispatch(CommandRequest::AddMask { node: id }).unwrap();
+    let g = graph(&s);
+    assert!(matches!(
+        g.material_node(g.material_outputs().unwrap()[&MapKind::Normal].node)
+            .unwrap()
+            .params,
+        MaterialNodeParams::NormalSource { .. }
+    ));
+    assert!(
+        g.material_nodes()
+            .iter()
+            .all(|n| n.inputs.iter().all(|e| !matches!(
+                e.port,
+                InputPort::DetailNormal | InputPort::LayerChannel(OutputPort::Normal)
+            )))
+    );
+    assert!(g.material_node(id).unwrap().has_output(OutputPort::Ao));
+    assert_eq!(
+        s.layer_document()
+            .unwrap()
+            .layers
+            .clone()
+            .sources_mut()
+            .count(),
+        2
+    );
 }
 
 #[test]

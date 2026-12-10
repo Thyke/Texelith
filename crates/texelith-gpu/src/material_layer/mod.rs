@@ -1,4 +1,4 @@
-//! Blend the four material channels using a shared height comparison.
+//! Blend surface and detail channels using the same height comparison and mask.
 use crate::executor::common_layout;
 
 pub(crate) fn pipeline(

@@ -291,6 +291,8 @@ impl MaterialIntegration {
                     self.decoded = None;
                 }
                 Effect::CancelExport { .. }
+                | Effect::LoadMaterialSet { .. }
+                | Effect::LoadMaterialMap { .. }
                 | Effect::SaveExportPreset { .. }
                 | Effect::SaveProject { .. } => {}
                 Effect::Export { .. } => {

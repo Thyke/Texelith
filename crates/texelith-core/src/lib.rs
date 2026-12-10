@@ -59,7 +59,8 @@ pub use cache::*;
 pub use command::*;
 pub use document::{
     HeightBlend, ImageSource, Layer, LayerDoc, LayerId, LayerKind, MaskItem, MaskStack,
-    MaterialDocument, PhotoGenerator, PrivateNode, compile, decompile,
+    MaterialDocument, PhotoGenerator, PrivateNode, SolidValues, SurfaceBinding, SurfaceMaps,
+    SurfaceSource, compile, decompile,
 };
 pub use graph::*;
 pub use material::*;

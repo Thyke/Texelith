@@ -17,9 +17,7 @@ pub fn material_node_cache_key(
     revisions: CacheRevisions,
 ) -> Result<CacheKey, CoreError> {
     validate_inputs(node, output, inputs, extent, source_extent)?;
-    // No layer kind writes the detail normal or AO channel yet (F-6): each
-    // passes it through, so it is the very channel below, with no GPU work.
-    if crate::layers::is_layer(node) && crate::layers::DETAIL_CHANNELS.contains(&output) {
+    if node.detail_passthrough(output) {
         return Ok(inputs[channel_index(node, output)]);
     }
     if let MaterialNodeParams::PaintLayer {
@@ -40,6 +38,10 @@ pub fn material_node_cache_key(
         visible, opacity, ..
     } = &node.params
         && (!visible || *opacity == 0.0)
+        && node
+            .inputs
+            .iter()
+            .any(|e| Some(e.port) == output.stack_input())
     {
         return Ok(inputs[channel_index(node, output)]);
     }
@@ -237,6 +239,7 @@ fn encode(
         softness,
         cover_from_above,
         height_scale,
+        surface,
         opacity,
         visible,
         ..
@@ -252,8 +255,22 @@ fn encode(
         if *height_blend || output == OutputPort::Height {
             float_bytes(&mut bytes, *height_scale);
         }
-        // Fixed semantic order, independent of which channels the base exposes.
-        bytes.extend_from_slice(&inputs[channel_index(node, output)].0);
+        // Preserve the original encoding for generated materials. Imported
+        // inputs are sparse, so identify their roles as well as their keys.
+        if !surface.is_generated() {
+            bytes.extend_from_slice(b"surface-v1");
+            if let crate::SurfaceBinding::Solid(v) = surface {
+                floats(&mut bytes, &v.albedo);
+                floats(&mut bytes, &[v.roughness, v.metallic, v.height]);
+            }
+        }
+        if let Some(i) = node
+            .inputs
+            .iter()
+            .position(|e| Some(e.port) == output.stack_input())
+        {
+            bytes.extend_from_slice(&inputs[i].0);
+        }
         if *height_blend && output != OutputPort::Height {
             bytes.extend_from_slice(&inputs[channel_index(node, OutputPort::Height)].0);
         }
@@ -261,6 +278,12 @@ fn encode(
             if edge.port == InputPort::Mask
                 || matches!(edge.port, InputPort::LayerChannel(port) if *height_blend || port == output)
             {
+                if !surface.is_generated() {
+                    bytes.push(match edge.port {
+                        InputPort::LayerChannel(p) => output_tag(p),
+                        _ => 255,
+                    });
+                }
                 bytes.extend_from_slice(&key.0);
             }
         }
@@ -316,6 +339,7 @@ fn node_tag(params: &MaterialNodeParams) -> u8 {
         MaterialNodeParams::DecalLayer { .. } => 17,
         MaterialNodeParams::MaterialLayer { .. } => 18,
         MaterialNodeParams::SmartMask { .. } => 19,
+        MaterialNodeParams::ScalarSource { .. } => 20,
     }
 }
 
@@ -450,6 +474,13 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams) {
         MaterialNodeParams::LegacySource(value)
         | MaterialNodeParams::ColorSource(value)
         | MaterialNodeParams::HeightSource(value) => source(bytes, value),
+        MaterialNodeParams::ScalarSource {
+            source: value,
+            channel,
+        } => {
+            source(bytes, value);
+            bytes.push(output_tag(*channel));
+        }
         MaterialNodeParams::NormalSource {
             source: value,
             convention: normal_convention,

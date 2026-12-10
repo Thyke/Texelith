@@ -36,6 +36,8 @@
 mod compile;
 mod decompile;
 mod edit;
+mod surface;
+pub use surface::{SolidValues, SurfaceBinding, SurfaceMaps, SurfaceSource};
 
 pub use compile::compile;
 pub(crate) use compile::node_limit;
@@ -83,12 +85,12 @@ impl LayerDoc {
         self.layers.iter().map(|layer| layer.id.node()).collect()
     }
 
-    /// The layers' own linked images (decal images and material photos); the
-    /// base material's sources are nodes of the base graph.
+    /// All linked decal and surface images. The base material's sources are
+    /// nodes of the base graph.
     pub fn sources_mut(&mut self) -> impl Iterator<Item = &mut SourceDescriptor> {
         self.layers
             .iter_mut()
-            .filter_map(Layer::image_mut)
+            .flat_map(Layer::images_mut)
             .map(|image| &mut image.source)
     }
 
@@ -134,15 +136,15 @@ pub enum LayerKind {
         metallic: Option<f32>,
         height: Option<f32>,
     },
-    /// A photo turned into a full material by its private generator chain.
+    /// A height-blended surface with layer-owned inputs.
+    #[serde(deserialize_with = "surface::material_fields")]
     Material {
-        photo: ImageSource,
-        generator: Box<PhotoGenerator>,
+        source: SurfaceSource,
         height_blend: HeightBlend,
     },
 }
 
-/// A layer-owned color source and the ID of its compiled node.
+/// A layer-owned linked image and the ID of its compiled source node.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImageSource {
@@ -307,7 +309,11 @@ impl Layer {
                 metallic: *metallic,
                 height: *height,
             },
-            LayerKind::Material { height_blend, .. } => P::MaterialLayer {
+            LayerKind::Material {
+                source,
+                height_blend,
+            } => P::MaterialLayer {
+                surface: source.binding(),
                 ordinal,
                 opacity,
                 visible,
@@ -378,7 +384,10 @@ impl Layer {
                 self.set_common(ordinal, opacity, visible, blend, extent);
             }
             (
-                LayerKind::Material { height_blend, .. },
+                LayerKind::Material {
+                    source,
+                    height_blend,
+                },
                 P::MaterialLayer {
                     ordinal,
                     opacity,
@@ -389,8 +398,14 @@ impl Layer {
                     softness,
                     cover_from_above,
                     height_scale,
+                    surface,
                 },
             ) => {
+                if let (SurfaceSource::Solid(values), SurfaceBinding::Solid(next)) =
+                    (source, surface)
+                {
+                    *values = next;
+                }
                 *height_blend = HeightBlend {
                     enabled,
                     offset,
@@ -431,26 +446,33 @@ impl Layer {
     /// The layer-owned image of a decal or material layer.
     pub(crate) fn image(&self) -> Option<&ImageSource> {
         match &self.kind {
-            LayerKind::Decal { image, .. } | LayerKind::Material { photo: image, .. } => {
-                Some(image)
-            }
-            LayerKind::Paint { .. } => None,
+            LayerKind::Decal { image, .. }
+            | LayerKind::Material {
+                source: SurfaceSource::Generated { photo: image, .. },
+                ..
+            } => Some(image),
+            _ => None,
         }
     }
 
     pub(crate) fn image_mut(&mut self) -> Option<&mut ImageSource> {
         match &mut self.kind {
-            LayerKind::Decal { image, .. } | LayerKind::Material { photo: image, .. } => {
-                Some(image)
-            }
-            LayerKind::Paint { .. } => None,
+            LayerKind::Decal { image, .. }
+            | LayerKind::Material {
+                source: SurfaceSource::Generated { photo: image, .. },
+                ..
+            } => Some(image),
+            _ => None,
         }
     }
 
     /// Generator and mask nodes, whose parameters compile verbatim.
     fn private_nodes(&self) -> impl Iterator<Item = &PrivateNode> {
         let generator = match &self.kind {
-            LayerKind::Material { generator, .. } => Some(generator.nodes()),
+            LayerKind::Material {
+                source: SurfaceSource::Generated { generator, .. },
+                ..
+            } => Some(generator.nodes()),
             _ => None,
         };
         generator
@@ -461,7 +483,10 @@ impl Layer {
 
     pub(crate) fn private_node_mut(&mut self, id: NodeId) -> Option<&mut PrivateNode> {
         let generator = match &mut self.kind {
-            LayerKind::Material { generator, .. } => Some(generator.nodes_mut()),
+            LayerKind::Material {
+                source: SurfaceSource::Generated { generator, .. },
+                ..
+            } => Some(generator.nodes_mut()),
             _ => None,
         };
         generator
@@ -473,9 +498,8 @@ impl Layer {
 
     /// Every compiled node ID this layer owns besides its own.
     pub(crate) fn owned_ids(&self) -> Vec<NodeId> {
-        self.image()
+        self.images()
             .map(|image| image.node)
-            .into_iter()
             .chain(self.private_nodes().map(|node| node.id))
             .collect()
     }
@@ -528,7 +552,17 @@ impl Layer {
             }
             _ => 0,
         };
-        size_of::<Self>() + strokes + self.private_nodes().map(private_node_bytes).sum::<usize>()
+        let images = match &self.kind {
+            LayerKind::Material {
+                source: SurfaceSource::Imported(maps),
+                ..
+            } => std::mem::size_of_val(maps.as_ref()),
+            _ => 0,
+        };
+        size_of::<Self>()
+            + images
+            + strokes
+            + self.private_nodes().map(private_node_bytes).sum::<usize>()
     }
 }
 

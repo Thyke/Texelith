@@ -35,6 +35,7 @@ impl ExportCapture {
                     MaterialNodeParams::LegacySource(source)
                     | MaterialNodeParams::ColorSource(source)
                     | MaterialNodeParams::HeightSource(source)
+                    | MaterialNodeParams::ScalarSource { source, .. }
                     | MaterialNodeParams::NormalSource { source, .. } => {
                         sources.push(source.clone())
                     }

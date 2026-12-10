@@ -19,6 +19,7 @@ pub fn instantiate_recipe(recipe: &Graph, source: SourceDescriptor) -> Result<Gr
                 MaterialNodeParams::LegacySource(s)
                 | MaterialNodeParams::ColorSource(s)
                 | MaterialNodeParams::HeightSource(s)
+                | MaterialNodeParams::ScalarSource { source: s, .. }
                 | MaterialNodeParams::NormalSource { source: s, .. } => Some(s),
                 MaterialNodeParams::PaintMask { extent, .. } => {
                     *extent = source.extent;

@@ -129,24 +129,20 @@ pub(crate) fn new_material(
     graph: &Graph,
     source: SourceDescriptor,
 ) -> Result<Layer, CoreError> {
-    let (id, ordinal, extent) = defaults(doc, graph, Kind::Material)?;
-    id.checked_add(6).ok_or_else(exhausted)?;
-    let seamless = crate::material_options(graph).0;
-    let (nodes, _) = crate::material::layer_photo(NodeId(id + 1), source, seamless);
-    let [color, stage, bands, normalize, roughness, metallic] =
-        <[MaterialNode; 6]>::try_from(nodes).expect("six photo pipeline nodes");
-    let P::ColorSource(source) = color.params else {
-        unreachable!("photo pipelines start at the color source")
-    };
-    let private = |node: MaterialNode| PrivateNode {
-        id: node.id,
-        params: node.params,
-    };
-    Ok(common(
-        id,
-        ordinal,
-        extent,
-        LayerKind::Material {
+    new_surface(doc, graph, |id| {
+        id.checked_add(6).ok_or_else(exhausted)?;
+        let seamless = crate::material_options(graph).0;
+        let (nodes, _) = crate::material::layer_photo(NodeId(id + 1), source, seamless);
+        let [color, stage, bands, normalize, roughness, metallic] =
+            <[MaterialNode; 6]>::try_from(nodes).expect("six photo pipeline nodes");
+        let P::ColorSource(source) = color.params else {
+            unreachable!("photo pipelines start at the color source")
+        };
+        let private = |node: MaterialNode| PrivateNode {
+            id: node.id,
+            params: node.params,
+        };
+        Ok(super::SurfaceSource::Generated {
             photo: ImageSource {
                 node: color.id,
                 source,
@@ -159,6 +155,28 @@ pub(crate) fn new_material(
                 roughness: private(roughness),
                 metallic: private(metallic),
             }),
+        })
+    })
+}
+
+pub(crate) enum MaskEdit {
+    Add,
+    Remove,
+    Source(MaskSource),
+}
+
+pub(crate) fn new_surface(
+    doc: &MaterialDocument,
+    graph: &Graph,
+    surface: impl FnOnce(u64) -> Result<super::SurfaceSource, CoreError>,
+) -> Result<Layer, CoreError> {
+    let (id, ordinal, extent) = defaults(doc, graph, Kind::Material)?;
+    Ok(common(
+        id,
+        ordinal,
+        extent,
+        LayerKind::Material {
+            source: surface(id)?,
             height_blend: HeightBlend {
                 enabled: true,
                 offset: 0.0,
@@ -170,10 +188,18 @@ pub(crate) fn new_material(
     ))
 }
 
-pub(crate) enum MaskEdit {
-    Add,
-    Remove,
-    Source(MaskSource),
+pub(crate) fn imported_surface(
+    mut id: u64,
+    maps: &super::SurfaceMaps<SourceDescriptor>,
+) -> Result<super::SurfaceSource, CoreError> {
+    let images = maps.try_map(|_, source| {
+        id = id.checked_add(1).ok_or_else(exhausted)?;
+        Ok::<_, CoreError>(ImageSource {
+            node: NodeId(id),
+            source: source.clone(),
+        })
+    })?;
+    Ok(super::SurfaceSource::Imported(Box::new(images)))
 }
 
 /// The layer with its mask added, removed or re-sourced; `None` when nothing
@@ -355,7 +381,8 @@ pub(crate) fn configure(
     }
     for layer in &mut doc.layers.layers {
         if let LayerKind::Material {
-            photo, generator, ..
+            source: super::SurfaceSource::Generated { photo, generator },
+            ..
         } = &mut layer.kind
         {
             generator.seamless = seamless;
@@ -447,17 +474,38 @@ pub(crate) fn write(
         Owner::Layer(index) => doc.layers.layers[index].set_node_params(params)?,
         Owner::Private(index) => {
             let layer = &mut doc.layers.layers[index];
-            if let Some(image) = layer.image_mut().filter(|image| image.node == node) {
-                let P::ColorSource(source) = params else {
-                    return Err(CoreError::InvalidMaterial("layer images are color sources"));
-                };
-                image.source = source;
-            } else {
-                layer
-                    .private_node_mut(node)
-                    .expect("owned private node")
-                    .params = params;
+            if let LayerKind::Material {
+                source: super::SurfaceSource::Imported(maps),
+                ..
+            } = &mut layer.kind
+                && let Some((normal, convention)) = &mut maps.normal
+                && normal.node == node
+                && let P::NormalSource {
+                    source,
+                    convention: next,
+                } = params
+            {
+                normal.source = source;
+                *convention = next;
+                return Ok(());
             }
+            if let Some(image) = layer.images_mut().find(|image| image.node == node) {
+                image.source = match params {
+                    P::ColorSource(source)
+                    | P::HeightSource(source)
+                    | P::ScalarSource { source, .. } => source,
+                    _ => {
+                        return Err(CoreError::InvalidMaterial(
+                            "invalid private image parameters",
+                        ));
+                    }
+                };
+                return Ok(());
+            }
+            layer
+                .private_node_mut(node)
+                .expect("owned private node")
+                .params = params;
         }
     }
     Ok(())

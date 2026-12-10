@@ -28,7 +28,10 @@ fn normal(@builtin(global_invocation_id) id: vec3<u32>) {
 fn photo_texel(p: vec2<i32>) -> vec3<f32> {
     let size = vec2<i32>(u.dimensions.zw);
     let wrapped = (p % size + size) % size;
-    return linear(textureLoad(input, wrapped, 0).rgb);
+    let rgb = textureLoad(input, wrapped, 0).rgb;
+    if u.flags.x == 1u { return normalize(rgb * 2.0 - 1.0); }
+    if u.flags.x == 2u { return vec3<f32>(rgb.r); }
+    return linear(rgb);
 }
 
 fn photo_bilinear(p: vec2<f32>) -> vec3<f32> {
@@ -55,5 +58,14 @@ fn layer_color(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     let rgb = sum / f32(taps.x * taps.y);
+    if u.flags.x == 1u {
+        let n = select(vec3<f32>(0.0, 0.0, 1.0), normalize(rgb), dot(rgb, rgb) > 1e-12);
+        textureStore(output, id.xy, vec4<f32>(n, 1.0));
+        return;
+    }
+    if u.flags.x == 2u {
+        textureStore(output, id.xy, vec4<f32>(rgb.r, 0.0, 0.0, 1.0));
+        return;
+    }
     textureStore(output, id.xy, quantizeToF16(vec4<f32>(rgb, 1.0)));
 }

@@ -65,7 +65,7 @@ pub fn decompile(dto: &MaterialGraphDto) -> Result<(MaterialGraphDto, LayerDoc),
     for id in &ids {
         let node = index[id];
         let layer = layer(&index, node)?;
-        if let Some(image) = layer.image() {
+        for image in layer.images() {
             let kind = if matches!(layer.kind, LayerKind::Decal { .. }) {
                 Private::Decal
             } else {
@@ -146,22 +146,29 @@ pub fn decompile(dto: &MaterialGraphDto) -> Result<(MaterialGraphDto, LayerDoc),
         let top_layer = *ids.last().expect("nonempty stack");
         for port in DETAIL_CHANNELS {
             let input = port.stack_input();
-            let Some(below) = index[bottom]
+            let below = index[bottom]
                 .inputs
                 .iter()
                 .find(|edge| Some(edge.port) == input)
-                .map(|edge| edge.source)
-            else {
-                continue;
-            };
+                .map(|edge| edge.source);
             let top = crate::OutputRef {
                 node: top_layer,
                 port,
             };
-            for edge in base.graph.iter_mut().flat_map(|node| &mut node.inputs) {
-                if Some(edge.port) == input && edge.source == top {
-                    edge.source = below;
-                }
+            if let Some(named) = base.outputs.get(&port.map_kind())
+                && let Some(node) = base.graph.iter_mut().find(|n| n.id == named.node)
+            {
+                node.inputs.retain_mut(|edge| {
+                    if Some(edge.port) != input || edge.source != top {
+                        return true;
+                    }
+                    if let Some(below) = below {
+                        edge.source = below;
+                        true
+                    } else {
+                        false
+                    }
+                });
             }
         }
     }
@@ -238,11 +245,60 @@ fn layer(index: &Index, node: &MaterialNode) -> Result<Layer, CoreError> {
                 height: None,
             }
         }
-        P::MaterialLayer { .. } => {
-            let (photo, generator) = photo_pipeline(index, node)?;
+        P::MaterialLayer { surface, .. } => {
+            let source = match *surface {
+                crate::SurfaceBinding::Generated => {
+                    let (photo, generator) = photo_pipeline(index, node)?;
+                    super::SurfaceSource::Generated {
+                        photo,
+                        generator: Box::new(generator),
+                    }
+                }
+                crate::SurfaceBinding::Solid(values) => super::SurfaceSource::Solid(values),
+                crate::SurfaceBinding::Imported { normal, ao } => {
+                    use crate::OutputPort as O;
+                    let channel = |p| {
+                        node.inputs
+                            .iter()
+                            .find(|e| e.port == InputPort::LayerChannel(p))
+                            .map(|e| e.source.node)
+                    };
+                    let image = |id: NodeId, p| {
+                        let source = match (&index.get(&id).ok_or_else(stack_error)?.params, p) {
+                            (P::ColorSource(s), O::Albedo)
+                            | (P::HeightSource(s), O::Height)
+                            | (P::NormalSource { source: s, .. }, O::Normal) => s,
+                            (P::ScalarSource { source, channel }, p) if *channel == p => source,
+                            _ => return Err(stack_error()),
+                        };
+                        Ok(ImageSource {
+                            node: id,
+                            source: source.clone(),
+                        })
+                    };
+                    let map = |p| channel(p).map(|id| image(id, p)).transpose();
+                    let normal = normal
+                        .map(|id| {
+                            let image = image(id, O::Normal)?;
+                            let convention = index[&id]
+                                .params
+                                .normal_convention()
+                                .ok_or_else(stack_error)?;
+                            Ok::<_, CoreError>((image, convention))
+                        })
+                        .transpose()?;
+                    super::SurfaceSource::Imported(Box::new(super::SurfaceMaps {
+                        albedo: map(O::Albedo)?,
+                        height: map(O::Height)?,
+                        roughness: map(O::Roughness)?,
+                        metallic: map(O::Metallic)?,
+                        normal,
+                        ao: ao.map(|id| image(id, O::Ao)).transpose()?,
+                    }))
+                }
+            };
             LayerKind::Material {
-                photo,
-                generator: Box::new(generator),
+                source,
                 height_blend: HeightBlend {
                     enabled: true,
                     offset: 0.0,

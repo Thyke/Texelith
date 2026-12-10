@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 use texelith_core::{
-    CacheKey, CacheRevisions, EvaluationSnapshot, Extent, Graph, InputPort, MapKind, MaterialNode,
+    CacheKey, CacheRevisions, EvaluationSnapshot, Extent, Graph, InputPort, MapKind,
     MaterialNodeParams, MaterialOutputs, NodeId, NormalConvention, OutputPort, OutputRef,
     material_node_cache_key,
 };
@@ -132,7 +132,7 @@ pub struct MaterialPlan {
     pub(crate) nodes: Vec<OutputKey>,
     pub(crate) keys: BTreeMap<OutputKey, CacheKey>,
     pub(crate) last_use: BTreeMap<OutputKey, usize>,
-    pub(crate) layer_photos: BTreeSet<NodeId>,
+    pub(crate) layer_sources: BTreeSet<NodeId>,
 }
 fn add(a: u64, b: u64) -> Result<u64, MaterialError> {
     a.checked_add(b).ok_or(MaterialError::Overflow)
@@ -177,38 +177,36 @@ fn required_outputs(request: &MaterialRequest) -> Vec<OutputKey> {
         .collect()
 }
 
-/// A layer's detail normal or AO output (F-6). No layer writes those channels
-/// yet: the key aliases the channel below and the runtime returns its lease, so
-/// the output costs neither payload nor scratch.
-fn is_detail_passthrough(node: &MaterialNode, port: OutputPort) -> bool {
-    matches!(
-        node.params,
-        MaterialNodeParams::PaintLayer { .. }
-            | MaterialNodeParams::DecalLayer { .. }
-            | MaterialNodeParams::MaterialLayer { .. }
-    ) && matches!(port, OutputPort::Normal | OutputPort::Ao)
-}
-
-fn layer_photos(graph: &Graph) -> BTreeSet<NodeId> {
-    graph
-        .material_nodes()
-        .iter()
-        .filter(|node| matches!(node.params, MaterialNodeParams::MaterialLayer { .. }))
-        .map(|layer| {
-            let albedo = layer
-                .inputs
-                .iter()
-                .find(|edge| edge.port == InputPort::LayerChannel(OutputPort::Albedo))
-                .and_then(|edge| graph.material_node(edge.source.node))
-                .expect("validated material layer albedo");
-            // Core validates that the private albedo is ColorSource or Seamless(ColorSource).
-            if is_color_source(albedo) {
-                albedo.id
-            } else {
-                albedo.inputs[0].source.node
+/// Sources sampled periodically at the layer's evaluation extent (T-225).
+fn layer_sources(graph: &Graph) -> BTreeSet<NodeId> {
+    let mut sources = BTreeSet::new();
+    for layer in graph.material_nodes() {
+        let MaterialNodeParams::MaterialLayer { surface, .. } = layer.params else {
+            continue;
+        };
+        for edge in &layer.inputs {
+            let InputPort::LayerChannel(port) = edge.port else {
+                continue;
+            };
+            let node = graph
+                .material_node(edge.source.node)
+                .expect("validated layer input");
+            match surface {
+                texelith_core::SurfaceBinding::Imported { .. } => {
+                    sources.insert(node.id);
+                }
+                texelith_core::SurfaceBinding::Generated if port == OutputPort::Albedo => {
+                    sources.insert(if is_color_source(node) {
+                        node.id
+                    } else {
+                        node.inputs[0].source.node
+                    });
+                }
+                _ => {}
             }
-        })
-        .collect()
+        }
+    }
+    sources
 }
 
 impl MaterialPlan {
@@ -220,7 +218,7 @@ impl MaterialPlan {
         request.validate()?;
         let graph = &request.snapshot.graph;
         let nodes = required_outputs(request);
-        let layer_photos = layer_photos(graph);
+        let layer_sources = layer_sources(graph);
         let mut keys = BTreeMap::new();
         let mut last_use = BTreeMap::new();
         let mut sizes = BTreeMap::new();
@@ -233,10 +231,10 @@ impl MaterialPlan {
                 return Err(MaterialError::Unsupported { node: node.id });
             }
             let extent = graph.material_output_extent(output.0)?;
-            let private_photo = layer_photos.contains(&node.id);
+            let private_source = layer_sources.contains(&node.id);
             let mut revisions = CacheRevisions::CURRENT;
-            if private_photo {
-                // The high bit selects periodic GPU photo sampling at the evaluation extent.
+            if private_source {
+                // The high bit selects periodic GPU source sampling at the evaluation extent.
                 // The key already encodes both evaluation and native source extents.
                 revisions.color_policy |= 1 << 31;
             }
@@ -262,12 +260,12 @@ impl MaterialPlan {
             }
             sizes.insert(
                 *output,
-                if is_detail_passthrough(node, output.port) {
+                if node.detail_passthrough(output.port) {
                     0
                 } else {
                     map_bytes(
                         output.port.map_kind(),
-                        if is_color_source(node) && !private_photo {
+                        if is_color_source(node) && !private_source {
                             extent
                         } else {
                             request.extent
@@ -290,7 +288,7 @@ impl MaterialPlan {
         // chain of passthroughs reaches the source that owns the payload.
         for output in nodes.iter().rev() {
             let node = graph.material_node(output.node).expect("planned node");
-            if !is_detail_passthrough(node, output.port) {
+            if !node.detail_passthrough(output.port) {
                 continue;
             }
             let below = node
@@ -309,7 +307,7 @@ impl MaterialPlan {
         for (index, output) in nodes.iter().enumerate() {
             let node = graph.material_node(output.node).expect("planned node");
             live = add(live, sizes[output])?;
-            let scratch = if is_detail_passthrough(node, output.port) {
+            let scratch = if node.detail_passthrough(output.port) {
                 0
             } else {
                 (node_registration(node)
@@ -318,7 +316,7 @@ impl MaterialPlan {
             };
             // Source conversion at full resolution precedes the proxy downsample.
             let full = if request.quality == Quality::Proxy
-                && !layer_photos.contains(&node.id)
+                && !layer_sources.contains(&node.id)
                 && source_descriptor(node).is_some()
             {
                 map_bytes(
@@ -362,7 +360,7 @@ impl MaterialPlan {
             nodes,
             keys,
             last_use,
-            layer_photos,
+            layer_sources,
         })
     }
     pub fn peak_bytes(&self) -> u64 {

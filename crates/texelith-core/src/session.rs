@@ -168,6 +168,14 @@ fn restore_address(mut address: ParameterAddress, value: &ParameterValue) -> Par
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ImportPurpose {
+    Set {
+        channels: u8,
+        convention: Option<crate::NormalConvention>,
+    },
+    Map {
+        node: NodeId,
+        channel: crate::OutputPort,
+    },
     Document,
     Layer {
         kind: PhotoKind,
@@ -181,6 +189,22 @@ enum PhotoKind {
     Material,
 }
 
+fn set_purpose<T>(maps: &crate::SurfaceMaps<T>) -> Result<ImportPurpose, CoreError> {
+    let channels = crate::layers::STACK_CHANNELS
+        .iter()
+        .enumerate()
+        .fold(0, |bits, (i, p)| {
+            bits | (u8::from(maps.iter().any(|(channel, _)| channel == *p)) << i)
+        });
+    if channels == 0 {
+        return Err(CoreError::InvalidMaterial("empty imported surface"));
+    }
+    Ok(ImportPurpose::Set {
+        channels,
+        convention: maps.normal.as_ref().map(|(_, c)| *c),
+    })
+}
+
 impl PhotoKind {
     fn image(
         self,
@@ -192,7 +216,13 @@ impl PhotoKind {
             .map(|l| &l.kind);
         match (self, kind) {
             (Self::Decal, Some(LayerKind::Decal { image, .. })) => Ok(&image.source),
-            (Self::Material, Some(LayerKind::Material { photo, .. })) => Ok(&photo.source),
+            (
+                Self::Material,
+                Some(LayerKind::Material {
+                    source: crate::SurfaceSource::Generated { photo, .. },
+                    ..
+                }),
+            ) => Ok(&photo.source),
             (Self::Decal, _) => Err(CoreError::InvalidMaterial("target must be a decal layer")),
             (Self::Material, _) => Err(CoreError::InvalidMaterial(
                 "target must be a material layer",
@@ -443,12 +473,14 @@ impl Session {
             CommandId::CommitGesture | CommandId::CancelGesture => self.gesture.is_some(),
             CommandId::AddPaintLayer | CommandId::AddDecalLayer => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.is_material()),
-            CommandId::AddMaterialLayer => self.gesture.is_none() && self.stroke.is_none()
+            CommandId::AddMaterialLayer | CommandId::AddMaterialSet | CommandId::AddMaterialSolid => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().and_then(|d| d.graph.material_outputs())
                     .is_some_and(|outputs| outputs.contains_key(&MapKind::Height)),
             CommandId::ReplaceMaterialPhoto => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter()
-                    .any(|n| matches!(n.params, MaterialNodeParams::MaterialLayer { .. }))),
+                    .any(|n| matches!(n.params, MaterialNodeParams::MaterialLayer { surface: crate::SurfaceBinding::Generated, .. }))),
+            CommandId::ReplaceMaterialMap => self.gesture.is_none() && self.stroke.is_none()
+                && self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l| matches!(l.kind, LayerKind::Material { source: crate::SurfaceSource::Imported(_), .. }))),
             CommandId::ReplaceDecalImage => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter()
                     .any(|node| matches!(node.params, MaterialNodeParams::DecalLayer { .. }))),
@@ -589,6 +621,45 @@ impl Session {
             CommandRequest::AddMaterialLayer { token, source } => {
                 effects.push(self.request_layer_photo(PhotoKind::Material, None, token, source)?);
                 false
+            }
+            CommandRequest::AddMaterialSet { token, files } => {
+                self.require_surface_edit(CommandId::AddMaterialSet)?;
+                let purpose = set_purpose(&files)?;
+                self.pending_import = Some((token, purpose));
+                self.pending_project_open = None;
+                effects.push(Effect::LoadMaterialSet { token, files });
+                false
+            }
+            CommandRequest::ReplaceMaterialMap {
+                node,
+                channel,
+                token,
+                source,
+            } => {
+                self.require_surface_edit(CommandId::ReplaceMaterialMap)?;
+                let (_, maps) = self.imported_maps(node)?;
+                if !maps.iter().any(|(p, _)| p == channel) {
+                    return Err(CoreError::InvalidMaterial("target map is absent").into());
+                }
+                let convention = maps
+                    .normal
+                    .as_ref()
+                    .filter(|_| channel == crate::OutputPort::Normal)
+                    .map(|(_, c)| *c);
+                self.pending_import = Some((token, ImportPurpose::Map { node, channel }));
+                self.pending_project_open = None;
+                effects.push(Effect::LoadMaterialMap {
+                    token,
+                    source,
+                    channel,
+                    convention,
+                });
+                false
+            }
+            CommandRequest::AddMaterialSolid { values } => {
+                self.require_surface_edit(CommandId::AddMaterialSolid)?;
+                self.insert_surface(|_| Ok(crate::SurfaceSource::Solid(values)))?;
+                true
             }
             CommandRequest::ReplaceDecalImage {
                 node,
@@ -1088,6 +1159,118 @@ impl Session {
         Ok(self.outcome(Vec::new(), true))
     }
 
+    fn require_surface_edit(&self, command: CommandId) -> Result<(), CommandError> {
+        if self.enabled(command) {
+            Ok(())
+        } else {
+            Err(CommandError::Disabled(command))
+        }
+    }
+
+    fn insert_surface(
+        &mut self,
+        source: impl FnOnce(u64) -> Result<crate::SurfaceSource, CoreError>,
+    ) -> Result<(), CommandError> {
+        let doc = self
+            .material
+            .as_ref()
+            .ok_or(CoreError::InvalidMaterial("layers require a material"))?;
+        let layer = crate::document::new_surface(doc, &self.require_document()?.graph, source)?;
+        let index = self
+            .view
+            .selected_layer
+            .and_then(|id| doc.layers.position(LayerId(id.0)))
+            .map_or(doc.layers.layers.len(), |i| i + 1);
+        let id = layer.id.node();
+        self.edit_layer(LayerDiff {
+            from: None,
+            to: Some(index),
+            layer,
+            changed: None,
+        })?;
+        self.view.selected_layer = Some(id);
+        Ok(())
+    }
+
+    fn imported_maps(
+        &self,
+        node: NodeId,
+    ) -> Result<(usize, &crate::SurfaceMaps<crate::ImageSource>), CoreError> {
+        let doc = self.material.as_ref().ok_or(CoreError::MissingNode(node))?;
+        let index = doc
+            .layers
+            .position(LayerId(node.0))
+            .ok_or(CoreError::MissingNode(node))?;
+        match &doc.layers.layers[index].kind {
+            LayerKind::Material {
+                source: crate::SurfaceSource::Imported(maps),
+                ..
+            } => Ok((index, maps)),
+            _ => Err(CoreError::InvalidMaterial(
+                "target must be an imported surface",
+            )),
+        }
+    }
+
+    /// Install the complete decoded set in one history entry. Token, channels
+    /// and convention must correspond to the host's load request.
+    pub fn complete_material_set_import(
+        &mut self,
+        token: ImportToken,
+        maps: crate::SurfaceMaps<SourceDescriptor>,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.match_import(token, set_purpose(&maps)?)?;
+        self.require_surface_edit(CommandId::AddMaterialSet)?;
+        self.insert_surface(|id| crate::document::imported_surface(id, &maps))?;
+        Ok(self.finish_surface_import(true))
+    }
+
+    /// Replace a single linked map, preserving its private node ID.
+    pub fn complete_material_map_import(
+        &mut self,
+        token: ImportToken,
+        source: SourceDescriptor,
+    ) -> Result<CommandOutcome, CommandError> {
+        let Some((pending, ImportPurpose::Map { node, channel })) = self.pending_import else {
+            return Err(CommandError::StaleImport(token));
+        };
+        if pending != token {
+            return Err(CommandError::StaleImport(token));
+        }
+        self.require_surface_edit(CommandId::ReplaceMaterialMap)?;
+        let (index, maps) = self.imported_maps(node)?;
+        let target = maps
+            .iter()
+            .find(|(p, _)| *p == channel)
+            .ok_or(CoreError::InvalidMaterial("target map is absent"))?
+            .1;
+        let changed = target.source != source;
+        if changed {
+            let layer = self.material.as_ref().unwrap().layers.layers[index].clone();
+            let mut next = layer.clone();
+            next.images_mut()
+                .find(|i| i.node == target.node)
+                .unwrap()
+                .source = source;
+            self.edit_layer(LayerDiff {
+                from: Some(index),
+                to: Some(index),
+                layer,
+                changed: Some(Box::new(next)),
+            })?;
+        }
+        Ok(self.finish_surface_import(changed))
+    }
+
+    fn finish_surface_import(&mut self, changed: bool) -> CommandOutcome {
+        self.pending_import = None;
+        if changed {
+            self.document_revision = self.document_revision.saturating_add(1);
+            self.request_id = self.request_id.saturating_add(1);
+        }
+        self.outcome(Vec::new(), changed)
+    }
+
     fn request_layer_photo(
         &mut self,
         kind: PhotoKind,
@@ -1508,7 +1691,7 @@ impl Session {
         if self.stroke.is_some() || self.gesture.is_some() {
             return Err(CommandError::GestureAlreadyActive);
         }
-        if diff.from == diff.to {
+        if diff.from == diff.to && diff.changed.is_none() {
             return Ok(false);
         }
         let diff = HistoryDiff::Layer(Box::new(diff));
@@ -1570,7 +1753,7 @@ impl Session {
             if self.view.selected_layer == Some(id) {
                 self.view.selected_layer = None;
             }
-            if matches!(self.pending_import, Some((_, ImportPurpose::Layer { replace: Some(target), .. })) if target == id)
+            if matches!(self.pending_import, Some((_, ImportPurpose::Layer { replace: Some(target), .. } | ImportPurpose::Map { node: target, .. })) if target == id)
             {
                 self.pending_import = None;
             }

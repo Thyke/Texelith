@@ -214,6 +214,11 @@ pub enum MaterialNodeParams {
     LegacySource(SourceDescriptor),
     ColorSource(SourceDescriptor),
     HeightSource(SourceDescriptor),
+    /// Linear image data with a typed scalar output for a PBR surface.
+    ScalarSource {
+        source: SourceDescriptor,
+        channel: OutputPort,
+    },
     NormalSource {
         source: SourceDescriptor,
         convention: NormalConvention,
@@ -268,6 +273,8 @@ pub enum MaterialNodeParams {
         mask_mode: MaskMode,
     },
     MaterialLayer {
+        #[serde(default, skip_serializing_if = "crate::SurfaceBinding::is_generated")]
+        surface: crate::SurfaceBinding,
         ordinal: u32,
         opacity: f32,
         visible: bool,
@@ -435,6 +442,16 @@ impl MaterialNodeParams {
     pub fn validate(&self) -> Result<(), CoreError> {
         match self {
             Self::LegacySource(source) => NodeParams::Source(source.clone()).validate(),
+            Self::ScalarSource { source, channel } => {
+                if !matches!(
+                    channel,
+                    OutputPort::Roughness | OutputPort::Metallic | OutputPort::Ao
+                ) || source.interpretation != InputInterpretation::LinearHeight
+                {
+                    return Err(invalid("invalid scalar source interpretation or output"));
+                }
+                source.extent.validate()
+            }
             Self::ColorSource(source)
             | Self::HeightSource(source)
             | Self::NormalSource { source, .. } => {
@@ -558,8 +575,18 @@ impl MaterialNodeParams {
                 offset,
                 softness,
                 height_scale,
+                surface,
                 ..
             } => {
+                if let crate::SurfaceBinding::Solid(v) = surface {
+                    for value in v
+                        .albedo
+                        .into_iter()
+                        .chain([v.height, v.roughness, v.metallic])
+                    {
+                        range(value, 0.0, 1.0)?;
+                    }
+                }
                 if *ordinal == 0 {
                     return Err(invalid("material layer ordinals start at one"));
                 }
@@ -672,6 +699,7 @@ impl MaterialNodeParams {
             Self::LegacySource(source)
             | Self::ColorSource(source)
             | Self::HeightSource(source)
+            | Self::ScalarSource { source, .. }
             | Self::NormalSource { source, .. } => Some(source.extent),
             Self::PaintMask { extent, .. }
             | Self::PaintLayer { extent, .. }
@@ -693,6 +721,26 @@ pub struct MaterialNode {
 }
 
 impl MaterialNode {
+    /// Detail outputs with an incoming channel alias that input until a
+    /// visible material layer contributes its own map.
+    pub fn detail_passthrough(&self, port: OutputPort) -> bool {
+        crate::layers::is_layer(self)
+            && crate::layers::DETAIL_CHANNELS.contains(&port)
+            && self
+                .inputs
+                .iter()
+                .any(|e| Some(e.port) == port.stack_input())
+            && (!self
+                .inputs
+                .iter()
+                .any(|e| e.port == InputPort::LayerChannel(port))
+                || matches!(
+                    self.params,
+                    MaterialNodeParams::MaterialLayer { visible: false, .. }
+                        | MaterialNodeParams::MaterialLayer { opacity: 0.0, .. }
+                ))
+    }
+
     pub fn mask_input(&self) -> Result<Option<MaskInput>, CoreError> {
         self.validate()?;
         if crate::layers::supports_mask(self) {
@@ -723,6 +771,7 @@ impl MaterialNode {
                 .first()
                 .map_or(OutputPort::Albedo, |edge| edge.source.port),
             MaterialNodeParams::ColorSource(_) => OutputPort::Albedo,
+            MaterialNodeParams::ScalarSource { channel, .. } => *channel,
             MaterialNodeParams::NormalSource { .. }
             | MaterialNodeParams::NormalFromHeight { .. } => OutputPort::Normal,
             MaterialNodeParams::HorizonAo { .. } => OutputPort::Ao,
@@ -747,10 +796,12 @@ impl MaterialNode {
     pub fn has_output(&self, port: OutputPort) -> bool {
         if crate::layers::is_layer(self) {
             return crate::layers::STACK_CHANNELS.contains(&port)
-                && self
-                    .inputs
-                    .iter()
-                    .any(|edge| Some(edge.port) == port.stack_input() && edge.source.port == port);
+                && self.inputs.iter().any(|edge| {
+                    (Some(edge.port) == port.stack_input()
+                        || (crate::layers::DETAIL_CHANNELS.contains(&port)
+                            && edge.port == InputPort::LayerChannel(port)))
+                        && edge.source.port == port
+                });
         }
         self.primary_output() == port
             || (matches!(self.params, MaterialNodeParams::Curvature { .. })
@@ -786,8 +837,13 @@ impl MaterialNode {
                     Err(invalid("incorrect smart mask input"))
                 };
             }
-            P::MaterialLayer { .. } => {
-                let (stack, material) = layer_inputs.split_at(layer_inputs.len().saturating_sub(4));
+            P::MaterialLayer { surface, .. } => {
+                let (stack, material) = layer_inputs.split_at(
+                    layer_inputs
+                        .iter()
+                        .position(|e| matches!(e.port, InputPort::LayerChannel(_)))
+                        .unwrap_or(layer_inputs.len()),
+                );
                 let mut channels = stack.iter().peekable();
                 for port in crate::layers::STACK_CHANNELS {
                     let present = channels.next_if(|edge| {
@@ -797,14 +853,21 @@ impl MaterialNode {
                         return Err(invalid("material layers require stack height"));
                     }
                 }
-                if channels.next().is_some()
-                    || material.len() != 4
-                    || !material
-                        .iter()
-                        .zip(crate::layers::CHANNELS)
-                        .all(|(edge, port)| {
-                            edge.port == InputPort::LayerChannel(port) && edge.source.port == port
+                let mut private = material.iter().peekable();
+                for port in crate::layers::STACK_CHANNELS {
+                    let present = private
+                        .next_if(|e| {
+                            e.port == InputPort::LayerChannel(port) && e.source.port == port
                         })
+                        .is_some();
+                    if surface.is_generated() && present != crate::layers::CHANNELS.contains(&port)
+                    {
+                        return Err(invalid("incorrect generated layer channels"));
+                    }
+                }
+                if channels.next().is_some()
+                    || private.next().is_some()
+                    || (matches!(surface, crate::SurfaceBinding::Solid(_)) && !material.is_empty())
                 {
                     return Err(invalid("incorrect material layer channels or order"));
                 }
@@ -868,6 +931,7 @@ impl MaterialNode {
             P::LegacySource(_)
             | P::ColorSource(_)
             | P::HeightSource(_)
+            | P::ScalarSource { .. }
             | P::NormalSource { .. }
             | P::PaintMask { .. } => (None, false),
             P::HeightFromAlbedo { .. } => (Some(InputPort::Color), false),
@@ -1183,10 +1247,16 @@ impl Graph {
     ) -> Result<Option<NormalConvention>, CoreError> {
         if let Some(dto) = &self.material {
             dto.check_output(output)?;
+            if output.port != OutputPort::Normal {
+                return Ok(None);
+            }
             let mut node = dto.node(output.node).expect("checked output");
-            // A layer passes the stack's detail normal through unchanged; its
-            // convention is the one of the detail source at the bottom.
+            // A passthrough retains its parent's convention. A material
+            // blend canonicalizes both inputs and outputs OpenGL normals.
             while crate::layers::is_layer(node) {
+                if !node.detail_passthrough(output.port) {
+                    return Ok(Some(NormalConvention::OpenGl));
+                }
                 let below = node
                     .inputs
                     .iter()

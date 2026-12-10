@@ -743,6 +743,17 @@ fn project_keys(project: &ValidatedProject) -> BTreeMap<MapKind, CacheKey> {
 }
 
 #[test]
+fn f3_generated_v2_migrates_and_reopens_with_identical_keys() {
+    let legacy = fixture("generated.v2.texelith.json");
+    let opened = validate_project(serde_json::from_value(legacy).unwrap()).unwrap();
+    let saved = serde_json::to_value(opened.document()).unwrap();
+    assert!(saved["layers"]["layers"][0]["kind"]["Material"]["source"]["Generated"].is_object());
+    let reopened = validate_project(serde_json::from_value(saved).unwrap()).unwrap();
+    assert_eq!(opened.document(), reopened.document());
+    assert_eq!(project_keys(&opened), project_keys(&reopened));
+}
+
+#[test]
 fn schema_1_projects_migrate_open_evaluate_and_resave_identically() {
     for capture in [
         "photo-mixed",

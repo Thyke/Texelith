@@ -1,0 +1,934 @@
+{
+  "assets": [
+    {
+      "decoded_hash": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "id": 1,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-1.png"
+    },
+    {
+      "decoded_hash": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "id": 3,
+      "interpretation": "SrgbPhoto",
+      "relative_path": "images/source-3.png"
+    }
+  ],
+  "export": {
+    "displacement": {
+      "midlevel": 0.5,
+      "scale": 1,
+      "units": "Unitless"
+    },
+    "naming": "T_{name}_{map}",
+    "outputs": [
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 20,
+                  "port": "Albedo"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Srgb"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 20,
+                  "port": "Albedo"
+                },
+                "G"
+              ]
+            },
+            "transfer": "Srgb"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 20,
+                  "port": "Albedo"
+                },
+                "B"
+              ]
+            },
+            "transfer": "Srgb"
+          }
+        ],
+        "format": "Png8",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Albedo"
+            },
+            {
+              "component": "G",
+              "usage": "Albedo"
+            },
+            {
+              "component": "B",
+              "usage": "Albedo"
+            }
+          ],
+          "color_tag": "Srgb",
+          "instructions": [
+            "Import as sRGB color texture."
+          ],
+          "normal_compression": false,
+          "normal_map": false
+        },
+        "name": "albedo",
+        "normal_has_negative_z": false,
+        "quantization": {
+          "clamp_max": 1,
+          "clamp_min": 0,
+          "dither": "None"
+        }
+      },
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "G"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "B"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "Png8",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Normal"
+            },
+            {
+              "component": "G",
+              "usage": "Normal"
+            },
+            {
+              "component": "B",
+              "usage": "Normal"
+            }
+          ],
+          "color_tag": "Linear",
+          "instructions": [
+            "DirectX normal green orientation.",
+            "Disable sRGB; import as a normal map."
+          ],
+          "normal_compression": true,
+          "normal_map": true
+        },
+        "name": "normal",
+        "normal_has_negative_z": false,
+        "quantization": {
+          "clamp_max": 1,
+          "clamp_min": 0,
+          "dither": "None"
+        }
+      },
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 6,
+                  "port": "Ao"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 20,
+                  "port": "Roughness"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 20,
+                  "port": "Metallic"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "Png8",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Occlusion"
+            },
+            {
+              "component": "G",
+              "usage": "Roughness"
+            },
+            {
+              "component": "B",
+              "usage": "Metallic"
+            }
+          ],
+          "color_tag": "Linear",
+          "instructions": [
+            "ORM RGB: ambient occlusion, roughness, metallic; linear data."
+          ],
+          "normal_compression": false,
+          "normal_map": false
+        },
+        "name": "orm",
+        "normal_has_negative_z": false,
+        "quantization": {
+          "clamp_max": 1,
+          "clamp_min": 0,
+          "dither": "None"
+        }
+      },
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 20,
+                  "port": "Height"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "Png16",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Height"
+            }
+          ],
+          "color_tag": "Linear",
+          "instructions": [
+            "Normalized height PNG16; displacement midlevel and scale are in the manifest."
+          ],
+          "normal_compression": false,
+          "normal_map": false
+        },
+        "name": "height",
+        "normal_has_negative_z": false,
+        "quantization": {
+          "clamp_max": 1,
+          "clamp_min": 0,
+          "dither": "None"
+        }
+      },
+      {
+        "channels": [
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "R"
+              ]
+            },
+            "transfer": "Linear"
+          },
+          {
+            "invert": false,
+            "source": {
+              "Map": [
+                {
+                  "node": 5,
+                  "port": "Normal"
+                },
+                "G"
+              ]
+            },
+            "transfer": "Linear"
+          }
+        ],
+        "format": "DdsBc5",
+        "import_hints": {
+          "assignments": [
+            {
+              "component": "R",
+              "usage": "Normal"
+            }
+          ],
+          "color_tag": "Linear",
+          "instructions": [
+            "DDS BC5_UNORM; positive-Z normals only; sRGB off."
+          ],
+          "normal_compression": true,
+          "normal_map": true
+        },
+        "name": "normal_bc5",
+        "normal_has_negative_z": false,
+        "quantization": null
+      }
+    ],
+    "padding": "Repeat",
+    "profile": {
+      "engine_safe_srgb": true,
+      "id": "unreal-v1",
+      "normal_convention": "DirectX",
+      "revision": 1
+    },
+    "size": "Keep",
+    "source_extent": {
+      "height": 32,
+      "width": 48
+    }
+  },
+  "format": "texelith.project",
+  "graph": {
+    "graph": [
+      {
+        "id": 1,
+        "inputs": [],
+        "params": {
+          "ColorSource": {
+            "content_hash": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "interpretation": "SrgbPhoto"
+          }
+        }
+      },
+      {
+        "id": 2,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 1,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "Seamless": {
+            "boundary": "Repeat",
+            "method": {
+              "OffsetBlend": {
+                "overlap": 0.25
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 3,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 1,
+              "port": "Albedo"
+            }
+          }
+        ],
+        "params": {
+          "HeightFromAlbedo": {
+            "band_weights": [
+              0,
+              0.5,
+              1
+            ],
+            "boundary": "Repeat",
+            "coarse_weight": 1,
+            "remove_coarse": false
+          }
+        }
+      },
+      {
+        "id": 4,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 3,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalizeHeight": {}
+        }
+      },
+      {
+        "id": 5,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 4,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "NormalFromHeight": {
+            "boundary": "Repeat",
+            "convention": "OpenGl",
+            "filter": "Sobel",
+            "scale_weights": [
+              0,
+              0,
+              1
+            ],
+            "strength": 0.014999999664723873
+          }
+        }
+      },
+      {
+        "id": 6,
+        "inputs": [
+          {
+            "port": "Height",
+            "source": {
+              "node": 4,
+              "port": "Height"
+            }
+          }
+        ],
+        "params": {
+          "HorizonAo": {
+            "bias": 0.009999999776482582,
+            "boundary": "Repeat",
+            "directions": 8,
+            "radius_source_px": 32,
+            "steps": 8
+          }
+        }
+      },
+      {
+        "id": 7,
+        "inputs": [
+          {
+            "port": "Normal",
+            "source": {
+              "node": 5,
+              "port": "Normal"
+            }
+          }
+        ],
+        "params": {
+          "Curvature": {
+            "boundary": "Repeat",
+            "cavity_scale": 1,
+            "edge_scale": 1
+          }
+        }
+      },
+      {
+        "id": 8,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 1,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 10,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "Roughness": {
+            "base": 0.6499999761581421,
+            "curve": [
+              [
+                0,
+                0.800000011920929
+              ],
+              [
+                0.25,
+                0.6000000238418579
+              ],
+              [
+                1,
+                0.44999998807907104
+              ]
+            ],
+            "invert": false
+          }
+        }
+      },
+      {
+        "id": 9,
+        "inputs": [
+          {
+            "port": "Color",
+            "source": {
+              "node": 1,
+              "port": "Albedo"
+            }
+          },
+          {
+            "port": "Mask",
+            "source": {
+              "node": 10,
+              "port": "Mask"
+            }
+          }
+        ],
+        "params": {
+          "Metallic": {
+            "feather": 0.10000000149011612,
+            "mask_mode": "Subtract",
+            "picked_color": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "radius": 0.25,
+            "threshold": 0.5
+          }
+        }
+      },
+      {
+        "id": 10,
+        "inputs": [],
+        "params": {
+          "PaintMask": {
+            "extent": {
+              "height": 32,
+              "width": 48
+            },
+            "stroke_digest": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      }
+    ],
+    "outputs": {
+      "Albedo": {
+        "node": 1,
+        "port": "Albedo"
+      },
+      "Ao": {
+        "node": 6,
+        "port": "Ao"
+      },
+      "Cavity": {
+        "node": 7,
+        "port": "Cavity"
+      },
+      "Curvature": {
+        "node": 7,
+        "port": "Curvature"
+      },
+      "Edge": {
+        "node": 7,
+        "port": "Edge"
+      },
+      "Height": {
+        "node": 4,
+        "port": "Height"
+      },
+      "Mask": {
+        "node": 10,
+        "port": "Mask"
+      },
+      "Metallic": {
+        "node": 9,
+        "port": "Metallic"
+      },
+      "Normal": {
+        "node": 5,
+        "port": "Normal"
+      },
+      "Roughness": {
+        "node": 8,
+        "port": "Roughness"
+      }
+    },
+    "schema_version": 2,
+    "selected_output": {
+      "node": 5,
+      "port": "Normal"
+    }
+  },
+  "schema_version": 2,
+  "view": {
+    "camera": {
+      "distance": 3,
+      "pitch": 0,
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "yaw": 0
+    },
+    "light": {
+      "direction": [
+        -0.4000000059604645,
+        0.6000000238418579,
+        1
+      ],
+      "environment": null,
+      "intensity": 2
+    },
+    "maps": {},
+    "mesh": "PreviewBall",
+    "mode": "TwoD",
+    "pom": {
+      "enabled": false,
+      "scale": 0
+    },
+    "split_fraction": 0.5,
+    "tiles": {
+      "count": 1,
+      "random_rotation": false,
+      "seed": 0
+    },
+    "workspace": "Generate"
+  },
+  "layers": {
+    "layers": [
+      {
+        "id": 20,
+        "ordinal": 1,
+        "visible": true,
+        "opacity": 1,
+        "extent": {
+          "height": 32,
+          "width": 48
+        },
+        "kind": {
+          "Material": {
+            "photo": {
+              "node": 21,
+              "source": {
+                "content_hash": [
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3
+                ],
+                "extent": {
+                  "height": 24,
+                  "width": 19
+                },
+                "interpretation": "SrgbPhoto"
+              }
+            },
+            "generator": {
+              "seamless": false,
+              "stage": {
+                "id": 22,
+                "params": {
+                  "Seamless": {
+                    "boundary": "Repeat",
+                    "method": {
+                      "OffsetBlend": {
+                        "overlap": 0.25
+                      }
+                    }
+                  }
+                }
+              },
+              "bands": {
+                "id": 23,
+                "params": {
+                  "HeightFromAlbedo": {
+                    "band_weights": [
+                      0,
+                      0.5,
+                      1
+                    ],
+                    "boundary": "Repeat",
+                    "coarse_weight": 1,
+                    "remove_coarse": false
+                  }
+                }
+              },
+              "normalize": {
+                "id": 24,
+                "params": {
+                  "NormalizeHeight": {}
+                }
+              },
+              "roughness": {
+                "id": 25,
+                "params": {
+                  "Roughness": {
+                    "base": 0.4000000059604645,
+                    "curve": [
+                      [
+                        0,
+                        0.800000011920929
+                      ],
+                      [
+                        0.25,
+                        0.6000000238418579
+                      ],
+                      [
+                        1,
+                        0.44999998807907104
+                      ]
+                    ],
+                    "invert": false
+                  }
+                }
+              },
+              "metallic": {
+                "id": 26,
+                "params": {
+                  "Metallic": {
+                    "feather": 0.10000000149011612,
+                    "mask_mode": "Subtract",
+                    "picked_color": [
+                      0.5,
+                      0.5,
+                      0.5
+                    ],
+                    "radius": 0.25,
+                    "threshold": 0.5
+                  }
+                }
+              }
+            },
+            "height_blend": {
+              "enabled": true,
+              "offset": 0.20000000298023224,
+              "softness": 0.25,
+              "cover_from_above": false,
+              "scale": 1.5
+            }
+          }
+        }
+      }
+    ]
+  }
+}

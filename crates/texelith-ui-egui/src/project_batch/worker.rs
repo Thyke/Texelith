@@ -74,26 +74,37 @@ fn absolute(path: &std::path::Path) -> Result<PathBuf, String> {
             .ok_or_else(|| text("project-invalid-path"))?,
     ))
 }
-fn convention(dto: &ProjectFile) -> NormalConvention {
-    dto.graph
-        .graph
-        .iter()
-        .find_map(|n| {
-            if let MaterialNodeParams::NormalSource { convention, .. } = n.params {
-                Some(convention)
-            } else {
-                None
-            }
-        })
-        .unwrap_or(NormalConvention::OpenGl)
-}
 fn source_mut(params: &mut MaterialNodeParams) -> Option<&mut SourceDescriptor> {
     match params {
         MaterialNodeParams::LegacySource(s)
         | MaterialNodeParams::ColorSource(s)
         | MaterialNodeParams::HeightSource(s)
+        | MaterialNodeParams::ScalarSource { source: s, .. }
         | MaterialNodeParams::NormalSource { source: s, .. } => Some(s),
         _ => None,
+    }
+}
+fn decode_project_source(
+    path: &std::path::Path,
+    kind: crate::material_ui::ImportKind,
+    convention: NormalConvention,
+    imported_scalar: bool,
+) -> Result<TypedSourceUpload, String> {
+    match crate::material_ui::presenter::decode(path, kind, convention) {
+        Err(_) if imported_scalar && kind == crate::material_ui::ImportKind::Height => {
+            // Linked scalar maps can also be 8-bit images. The GPU samples their linear red channel.
+            let decoded = texelith_io::decode_path(path, texelith_io::ColorIntent::LinearHeight)
+                .map_err(err)?;
+            let pixels = texelith_gpu::TypedSourcePixels::Rgba8 {
+                pixels: decoded.rgba8.into(),
+                interpretation: InputInterpretation::LinearHeight,
+            };
+            let descriptor = pixels
+                .descriptor(Extent::new(decoded.width, decoded.height).map_err(err)?)
+                .map_err(err)?;
+            Ok(TypedSourceUpload { descriptor, pixels })
+        }
+        result => result,
     }
 }
 fn open(
@@ -105,10 +116,26 @@ fn open(
     let path = absolute(&path)?;
     io::recover_project(&path).map_err(err)?;
     let value = io::read_json(&path).map_err(err)?;
-    let mut dto = io::read_project(&io::canonical_json(&value).map_err(err)?)
-        .map_err(err)?
-        .into_document();
-    let convention = convention(&dto);
+    let validated = io::read_project(&io::canonical_json(&value).map_err(err)?).map_err(err)?;
+    let conventions: HashMap<_, _> = validated
+        .graph()
+        .material_nodes()
+        .iter()
+        .filter_map(|n| {
+            if let MaterialNodeParams::NormalSource { source, convention } = &n.params {
+                Some((source.content_hash, *convention))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let mut dto = validated.into_document();
+    let imported_scalars: std::collections::HashSet<_> = dto
+        .layers
+        .sources_mut()
+        .filter(|image| image.interpretation == InputInterpretation::LinearHeight)
+        .map(|image| image.content_hash)
+        .collect();
     let mut assets = BTreeMap::new();
     let mut uploads = VecDeque::new();
     let mut replacements = HashMap::new();
@@ -139,7 +166,16 @@ fn open(
             InputInterpretation::LinearHeight => crate::material_ui::ImportKind::Height,
             InputInterpretation::LinearNormal => crate::material_ui::ImportKind::Normal,
         };
-        let upload = crate::material_ui::presenter::decode(&canonical, kind, convention)?;
+        let convention = conventions
+            .get(&asset.decoded_hash)
+            .copied()
+            .unwrap_or(NormalConvention::OpenGl);
+        let upload = decode_project_source(
+            &canonical,
+            kind,
+            convention,
+            imported_scalars.contains(&asset.decoded_hash),
+        )?;
         retained += match &upload.pixels {
             texelith_gpu::TypedSourcePixels::Rgba8 { pixels, .. }
             | texelith_gpu::TypedSourcePixels::NormalRgb8 { pixels, .. } => pixels.len(),
@@ -259,6 +295,7 @@ fn save(
         .graph
         .iter_mut()
         .filter_map(|node| source_mut(&mut node.params))
+        .chain(document.layers.sources_mut())
         .map(|source| (source.content_hash, source.interpretation))
         .collect();
     document
@@ -307,6 +344,143 @@ fn save(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn first_save_and_open_link_each_surface_asset_with_its_own_normal_convention() {
+        use crate::material_ui::ImportKind;
+        use texelith_io::encoders::{PngChannels, PngColorIntent, encode_png8, encode_png16};
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/evidence/F-4a")
+            .join(std::process::id().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let extent = Extent::new(16, 16).unwrap();
+        let mut paths = SourcePaths::new();
+        let mut image = |name: &str, bytes: Vec<u8>, kind, convention| {
+            let path = root.join(name);
+            fs::write(&path, bytes).unwrap();
+            let s = decode_project_source(&path, kind, convention, true)
+                .unwrap()
+                .descriptor;
+            paths.insert(source_key(s.content_hash, s.interpretation), path);
+            s
+        };
+        let photo = |rgb: [u8; 3]| {
+            encode_png8(
+                16,
+                16,
+                PngChannels::Rgb,
+                PngColorIntent::Srgb,
+                &rgb.repeat(256),
+            )
+            .unwrap()
+        };
+        let normal = || {
+            encode_png8(
+                16,
+                16,
+                PngChannels::Rgb,
+                PngColorIntent::Linear,
+                &[128, 200, 230].repeat(256),
+            )
+            .unwrap()
+        };
+        let scalar = |v| {
+            encode_png16(
+                16,
+                16,
+                PngChannels::Scalar,
+                PngColorIntent::Linear,
+                &[v; 256],
+            )
+            .unwrap()
+        };
+        let gl = NormalConvention::OpenGl;
+        let dx = NormalConvention::DirectX;
+        let base = image("base.png", photo([12, 34, 56]), ImportKind::Photo, gl);
+        assert_eq!(base.extent, extent);
+        let maps = SurfaceMaps {
+            albedo: Some(image(
+                "albedo.png",
+                photo([78, 90, 12]),
+                ImportKind::Photo,
+                gl,
+            )),
+            normal: Some((image("dx.png", normal(), ImportKind::Normal, dx), dx)),
+            height: Some(image("height.png", scalar(1000), ImportKind::Height, gl)),
+            roughness: Some(image("roughness.png", scalar(2000), ImportKind::Height, gl)),
+            metallic: Some(image(
+                "metallic.png",
+                encode_png8(
+                    16,
+                    16,
+                    PngChannels::Scalar,
+                    PngColorIntent::Linear,
+                    &[128; 256],
+                )
+                .unwrap(),
+                ImportKind::Height,
+                gl,
+            )),
+            ao: Some(image("ao.png", scalar(4000), ImportKind::Height, gl)),
+        };
+        let other = SurfaceMaps {
+            normal: Some((image("gl.png", normal(), ImportKind::Normal, gl), gl)),
+            ..Default::default()
+        };
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: material_from_source(base).unwrap(),
+        });
+        for (i, maps) in [maps, other].into_iter().enumerate() {
+            let token = ImportToken(i as u64);
+            let files = maps
+                .try_map(|p, _| Ok::<_, ()>(OpaqueLocator(format!("{p:?}"))))
+                .unwrap();
+            s.dispatch(CommandRequest::AddMaterialSet { token, files })
+                .unwrap();
+            s.complete_material_set_import(token, maps).unwrap();
+        }
+        let graph = s.snapshot().unwrap().graph;
+        let doc = ProjectFile {
+            format: "texelith.project".into(),
+            schema_version: 1,
+            graph: graph.clone().into(),
+            layers: Default::default(),
+            assets: vec![],
+            export: BuiltinExportPresets
+                .find("unreal-v1", 1)
+                .unwrap()
+                .bind(&graph, &[])
+                .unwrap(),
+            view: ViewState::default().into(),
+        };
+        let saved = save(
+            root.join("surface.texelith.json"),
+            None,
+            doc,
+            paths.clone(),
+            1,
+            1,
+        )
+        .unwrap();
+        assert_eq!(saved.assets.len(), paths.len());
+        for asset in &saved.assets {
+            assert_eq!(
+                root.join(&asset.relative_path),
+                paths[&source_key(asset.decoded_hash, asset.interpretation)]
+            );
+        }
+        let opened = open(
+            ProjectOpenToken(1),
+            saved.path,
+            BTreeMap::new(),
+            BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(opened.issues.is_empty());
+        assert_eq!(opened.uploads.len(), 8);
+        assert_eq!(validate_project(opened.document).unwrap().graph(), &graph);
+    }
 
     #[test]
     fn save_uses_existing_asset_references_without_host_paths() {

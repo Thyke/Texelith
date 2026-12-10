@@ -24,6 +24,12 @@ pub enum CommandId {
     AddPaintLayer,
     #[serde(rename = "layer.add_material")]
     AddMaterialLayer,
+    #[serde(rename = "layer.add_material_set")]
+    AddMaterialSet,
+    #[serde(rename = "layer.add_material_solid")]
+    AddMaterialSolid,
+    #[serde(rename = "layer.replace_material_map")]
+    ReplaceMaterialMap,
     #[serde(rename = "layer.replace_material_photo")]
     ReplaceMaterialPhoto,
     #[serde(rename = "layer.add_decal")]
@@ -124,6 +130,9 @@ impl CommandId {
             Self::RemoveMask => "layer.remove_mask",
             Self::SetMaskSource => "layer.set_mask_source",
             Self::AddMaterialLayer => "layer.add_material",
+            Self::AddMaterialSet => "layer.add_material_set",
+            Self::AddMaterialSolid => "layer.add_material_solid",
+            Self::ReplaceMaterialMap => "layer.replace_material_map",
             Self::ReplaceMaterialPhoto => "layer.replace_material_photo",
             Self::AddDecalLayer => "layer.add_decal",
             Self::ReplaceDecalImage => "layer.replace_decal_image",
@@ -244,6 +253,20 @@ pub enum CommandRequest {
     AddPaintLayer {},
     #[serde(rename = "layer.add_material")]
     AddMaterialLayer {
+        token: ImportToken,
+        source: OpaqueLocator,
+    },
+    #[serde(rename = "layer.add_material_set")]
+    AddMaterialSet {
+        token: ImportToken,
+        files: crate::SurfaceMaps<OpaqueLocator>,
+    },
+    #[serde(rename = "layer.add_material_solid")]
+    AddMaterialSolid { values: crate::SolidValues },
+    #[serde(rename = "layer.replace_material_map")]
+    ReplaceMaterialMap {
+        node: NodeId,
+        channel: crate::OutputPort,
         token: ImportToken,
         source: OpaqueLocator,
     },
@@ -398,6 +421,9 @@ impl CommandRequest {
             Self::RemoveMask { .. } => CommandId::RemoveMask,
             Self::SetMaskSource { .. } => CommandId::SetMaskSource,
             Self::AddMaterialLayer { .. } => CommandId::AddMaterialLayer,
+            Self::AddMaterialSet { .. } => CommandId::AddMaterialSet,
+            Self::AddMaterialSolid { .. } => CommandId::AddMaterialSolid,
+            Self::ReplaceMaterialMap { .. } => CommandId::ReplaceMaterialMap,
             Self::ReplaceMaterialPhoto { .. } => CommandId::ReplaceMaterialPhoto,
             Self::AddDecalLayer { .. } => CommandId::AddDecalLayer,
             Self::ReplaceDecalImage { .. } => CommandId::ReplaceDecalImage,
@@ -448,6 +474,9 @@ impl CommandRequest {
 /// Coupled constraints such as the levels interval are validated by node DTOs.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum PayloadSchema {
+    MaterialSet,
+    SolidValues,
+    MaterialMap,
     MaskSource,
     Layer,
     LayerMove,
@@ -489,6 +518,7 @@ pub enum PayloadSchema {
 /// Static prerequisites, not a claim that a command is currently enabled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AvailabilityRequirement {
+    ImportedMaterial,
     UnmaskedLayer,
     MaskedLayer,
     Always,
@@ -531,7 +561,7 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
     use CommandId as C;
     use PayloadSchema as P;
     use UndoPolicy as U;
-    static DESCRIPTORS: [CommandDescriptor; 50] = [
+    static DESCRIPTORS: [CommandDescriptor; 53] = [
         CommandDescriptor {
             id: C::AddMask,
             label: "layer.add_mask",
@@ -558,6 +588,27 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             label: "layer.add_material",
             payload: P::Import,
             availability: A::StackHeight,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::AddMaterialSet,
+            label: "layer.add_material_set",
+            payload: P::MaterialSet,
+            availability: A::StackHeight,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::AddMaterialSolid,
+            label: "layer.add_material_solid",
+            payload: P::SolidValues,
+            availability: A::StackHeight,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::ReplaceMaterialMap,
+            label: "layer.replace_material_map",
+            payload: P::MaterialMap,
+            availability: A::ImportedMaterial,
             undo_policy: U::LayerDiff,
         },
         CommandDescriptor {
@@ -892,6 +943,16 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
 /// consumer never reads the live Session to reconstruct an accepted job.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Effect {
+    LoadMaterialSet {
+        token: ImportToken,
+        files: crate::SurfaceMaps<OpaqueLocator>,
+    },
+    LoadMaterialMap {
+        token: ImportToken,
+        source: OpaqueLocator,
+        channel: crate::OutputPort,
+        convention: Option<crate::NormalConvention>,
+    },
     SaveProject {
         destination: OpaqueLocator,
         save_as: bool,

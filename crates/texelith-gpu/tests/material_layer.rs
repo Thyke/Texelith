@@ -127,6 +127,252 @@ fn mix(a: [f64; 4], b: [f64; 4], weight: f64) -> [f64; 4] {
 }
 
 #[test]
+fn imported_six_maps_share_coverage_and_resample_across_tile_boundary() {
+    with_gpu(|gpu| {
+        let f = Fixture::with_sources(
+            gpu,
+            Extent::new(64, 64).unwrap(),
+            |_| [128, 128, 128, 255],
+            0.5,
+        );
+        let upload = |pixels: TypedSourcePixels| {
+            let descriptor = pixels.descriptor(Extent::new(2, 1).unwrap()).unwrap();
+            f.worker
+                .install_typed_source(TypedSourceUpload {
+                    pixels,
+                    descriptor: descriptor.clone(),
+                })
+                .unwrap();
+            assert!(matches!(
+                wait(|| f.worker.try_event()),
+                WorkerEvent::SourceReady { .. }
+            ));
+            descriptor
+        };
+        let scalar = |v: [f32; 2]| upload(TypedSourcePixels::HeightF32(Vec::from(v).into()));
+        let convention = NormalConvention::DirectX;
+        let files = SurfaceMaps {
+            albedo: Some("a"),
+            height: Some("h"),
+            roughness: Some("r"),
+            metallic: Some("m"),
+            normal: Some(("n", convention)),
+            ao: Some("ao"),
+        };
+        let maps = SurfaceMaps {
+            albedo: Some(install(&f, 2, 1, |_, _| [0, 255, 0, 255])),
+            height: Some(scalar([0.8; 2])),
+            roughness: Some(scalar([0.25; 2])),
+            metallic: Some(scalar([0.75; 2])),
+            normal: Some((
+                upload(TypedSourcePixels::NormalRgb8 {
+                    pixels: vec![128, 204, 230, 128, 204, 230].into(),
+                    convention,
+                }),
+                convention,
+            )),
+            ao: Some(scalar([0.2, 0.8])),
+        };
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: f.base.clone(),
+        });
+        let token = ImportToken(1);
+        s.dispatch(CommandRequest::AddMaterialSet {
+            token,
+            files: files
+                .try_map(|_, v| Ok::<_, ()>(OpaqueLocator((*v).into())))
+                .unwrap(),
+        })
+        .unwrap();
+        s.complete_material_set_import(token, maps).unwrap();
+        let node = s.view_state().selected_layer.unwrap();
+        s.dispatch(CommandRequest::SetParameter {
+            address: ParameterAddress {
+                node,
+                parameter: ParameterId::LayerOpacity,
+            },
+            value: ParameterValue::Float(0.5),
+            gesture: None,
+        })
+        .unwrap();
+        let graph = s.snapshot().unwrap().graph;
+        let kinds = [
+            MapKind::Albedo,
+            MapKind::Height,
+            MapKind::Roughness,
+            MapKind::Metallic,
+            MapKind::Ao,
+            MapKind::Normal,
+        ];
+        let base = full(&f, &f.base, &kinds, 1);
+        let result = full(&f, &graph, &kinds, 2);
+        for (kind, target) in [
+            (MapKind::Albedo, GREEN),
+            (MapKind::Height, [0.8, 0.0, 0.0, 1.0]),
+            (MapKind::Roughness, [0.25, 0.0, 0.0, 1.0]),
+            (MapKind::Metallic, [0.75, 0.0, 0.0, 1.0]),
+        ] {
+            let expected = mix(read(gpu, &base, kind)[0], target, 0.5);
+            for pixel in read(gpu, &result, kind) {
+                near(pixel, expected);
+            }
+        }
+        for (i, pixel) in read(gpu, &result, MapKind::Ao).into_iter().enumerate() {
+            let x = (i % 64) as f64;
+            let u = ((x + 0.5) / 32.0 - 0.5).rem_euclid(2.0);
+            let ao = 0.2 + 0.6 * u.min(2.0 - u);
+            assert!((pixel[0] - (1.0 + ao) * 0.5).abs() < 1e-5);
+        }
+        let mut n = [1.0_f64, -153.0, 205.0];
+        let length = |n: [f64; 3]| n.into_iter().map(|v| v * v).sum::<f64>().sqrt();
+        n = n.map(|v| v / length(n));
+        n[2] += 1.0;
+        n = n.map(|v| v / length(n));
+        if graph
+            .output_normal_convention(graph.material_outputs().unwrap()[&MapKind::Normal])
+            .unwrap()
+            == Some(NormalConvention::DirectX)
+        {
+            n[1] = -n[1];
+        }
+        for pixel in read(gpu, &result, MapKind::Normal) {
+            near(pixel, [n[0], n[1], n[2], 1.0]);
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn solid_height_covers_only_lower_parts_of_ramp() {
+    with_gpu(|gpu| {
+        let f = ramp(gpu, 64, 64);
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: f.base.clone(),
+        });
+        s.dispatch(CommandRequest::AddMaterialSolid {
+            values: SolidValues {
+                albedo: [0.0, 1.0, 0.0],
+                height: 0.8,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        let node = s.view_state().selected_layer.unwrap();
+        s.dispatch(CommandRequest::SetParameter {
+            address: ParameterAddress {
+                node,
+                parameter: ParameterId::HeightSoftness,
+            },
+            value: ParameterValue::Float(0.0),
+            gesture: None,
+        })
+        .unwrap();
+        let base = full(&f, &f.base, &ALBEDO, 1);
+        let result = full(&f, &s.snapshot().unwrap().graph, &ALBEDO, 2);
+        let before = read(gpu, &base, MapKind::Albedo);
+        for (i, pixel) in read(gpu, &result, MapKind::Albedo).into_iter().enumerate() {
+            near(
+                pixel,
+                if (i % 64) as f64 / 63.0 < 0.8 {
+                    GREEN
+                } else {
+                    before[i]
+                },
+            );
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn ao_only_surface_uses_uniform_defaults_and_hidden_first_writer_is_neutral() {
+    with_gpu(|gpu| {
+        let f = Fixture::new(gpu, Extent::new(32, 32).unwrap());
+        let base = full(&f, &f.base, &[MapKind::Ao, MapKind::Normal], 1);
+        let token = ImportToken(1);
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: f.base.clone(),
+        });
+        s.dispatch(CommandRequest::AddMaterialSet {
+            token,
+            files: SurfaceMaps {
+                ao: Some(OpaqueLocator("ao.png".into())),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        let pixels = TypedSourcePixels::HeightF32(vec![0.35; 32 * 32].into());
+        let descriptor = pixels.descriptor(f.extent).unwrap();
+        f.worker
+            .install_typed_source(TypedSourceUpload {
+                pixels,
+                descriptor: descriptor.clone(),
+            })
+            .unwrap();
+        assert!(matches!(
+            wait(|| f.worker.try_event()),
+            WorkerEvent::SourceReady { .. }
+        ));
+        s.complete_material_set_import(
+            token,
+            SurfaceMaps {
+                ao: Some(descriptor),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let node = s.view_state().selected_layer.unwrap();
+        let parameter = |parameter, value| CommandRequest::SetParameter {
+            address: ParameterAddress { node, parameter },
+            value,
+            gesture: None,
+        };
+        s.dispatch(parameter(
+            ParameterId::HeightBlend,
+            ParameterValue::Bool(false),
+        ))
+        .unwrap();
+        let maps = [
+            MapKind::Albedo,
+            MapKind::Height,
+            MapKind::Roughness,
+            MapKind::Metallic,
+            MapKind::Ao,
+        ];
+        let result = full(&f, &s.snapshot().unwrap().graph, &maps, 2);
+        for (kind, expected) in maps.into_iter().zip([
+            [0.5, 0.5, 0.5, 1.0],
+            [0.5, 0.0, 0.0, 1.0],
+            [0.5, 0.0, 0.0, 1.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [0.35, 0.0, 0.0, 1.0],
+        ]) {
+            for pixel in read(gpu, &result, kind) {
+                near(pixel, expected);
+            }
+        }
+        s.dispatch(parameter(
+            ParameterId::LayerVisible,
+            ParameterValue::Bool(false),
+        ))
+        .unwrap();
+        let hidden = full(
+            &f,
+            &s.snapshot().unwrap().graph,
+            &[MapKind::Ao, MapKind::Normal],
+            3,
+        );
+        for kind in [MapKind::Ao, MapKind::Normal] {
+            assert_eq!(read(gpu, &base, kind), read(gpu, &hidden, kind));
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
 fn height_modes_use_one_weight_for_every_channel() {
     with_gpu(|gpu| {
         use ParameterId::*;

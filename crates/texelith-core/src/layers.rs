@@ -36,15 +36,12 @@ pub(crate) const STACK_CHANNELS: [OutputPort; 6] = [
     OutputPort::Ao,
 ];
 
-/// The source a material graph's base reads a detail channel from: its first
-/// edge on the channel's stack input, if any. In a compiled graph with layers
-/// this is the top layer.
-pub(crate) fn detail_head(graph: &[MaterialNode], channel: OutputPort) -> Option<OutputRef> {
+/// Detail input of the named final normal or AO node. In a compiled stack
+/// this edge points to the top layer carrying that channel.
+pub(crate) fn detail_head(node: &MaterialNode, channel: OutputPort) -> Option<OutputRef> {
     let input = channel.stack_input();
-    graph
+    node.inputs
         .iter()
-        .filter(|node| !is_layer(node))
-        .flat_map(|node| &node.inputs)
         .find(|edge| Some(edge.port) == input)
         .map(|edge| edge.source)
 }

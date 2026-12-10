@@ -220,6 +220,7 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
             crate::MaterialNodeParams::LegacySource(source)
             | crate::MaterialNodeParams::ColorSource(source)
             | crate::MaterialNodeParams::HeightSource(source)
+            | crate::MaterialNodeParams::ScalarSource { source, .. }
             | crate::MaterialNodeParams::NormalSource { source, .. } => source,
             _ => continue,
         };

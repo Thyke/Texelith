@@ -1,7 +1,7 @@
 //! Document to evaluation graph. Layers are wired bottom to top over the base
 //! material's stack channels, exactly as the stack has always been encoded.
 use super::{Layer, LayerDoc, LayerKind, MaskItem, PhotoGenerator, PrivateNode};
-use crate::layers::{CHANNELS, DETAIL_CHANNELS, detail_head};
+use crate::layers::{CHANNELS, DETAIL_CHANNELS};
 use crate::{
     CoreError, InputEdge, InputPort, LayerBlend, MAX_MATERIAL_NODES, MapKind, MaskSource,
     MaterialGraphDto, MaterialNode, MaterialNodeParams as P, OutputPort, OutputRef,
@@ -26,9 +26,11 @@ fn edge(port: InputPort, node: crate::NodeId, output: OutputPort) -> InputEdge {
 /// with nodes sorted by ID. Each layer reads the channels below it and becomes
 /// the named output of every stack channel; the base's derived maps (normal,
 /// AO, curvature) follow the height at the top of the stack (K4). Detail
-/// normal and AO channels (F-6) are wired the same way when the base reads
-/// them, and its final Normal and AO then read them from the top of the stack;
-/// a base without them compiles exactly as before. The node
+/// normal and AO start at the base detail input or the first imported map.
+/// Only the named NormalFromHeight and HorizonAo outputs consume these channels.
+/// A typed-normal base keeps its original NormalSource output and ignores a
+/// layer's imported normal. The layer still owns and saves the linked image.
+/// Neutral stacks retain their original graphs and cache keys. The node
 /// limit applies to the compiled graph. The result is validated when it
 /// becomes a `Graph`.
 ///
@@ -56,7 +58,23 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
     dto.graph.extend_from_slice(&base.graph);
     let base_height = dto.outputs.get(&MapKind::Height).copied();
     // Detail channels the base reads; a neutral one is absent and not wired.
-    let base_detail = DETAIL_CHANNELS.map(|port| detail_head(&base.graph, port));
+    // A typed-normal base exposes the imported normal directly. Only named
+    // NormalFromHeight and HorizonAo outputs consume layer detail. In
+    // particular, a smart mask's private normal is never a detail consumer.
+    let finals = DETAIL_CHANNELS.map(|port| {
+        let output = base.outputs.get(&port.map_kind())?;
+        base.graph.iter().position(|n| {
+            n.id == output.node
+                && matches!(
+                    (&n.params, port),
+                    (P::NormalFromHeight { .. }, OutputPort::Normal)
+                        | (P::HorizonAo { .. }, OutputPort::Ao)
+                )
+        })
+    });
+    let base_detail = [0, 1].map(|i| {
+        finals[i].and_then(|idx| crate::layers::detail_head(&base.graph[idx], DETAIL_CHANNELS[i]))
+    });
     let mut detail = base_detail;
     for layer in &doc.layers {
         let mut inputs = Vec::with_capacity(10);
@@ -98,20 +116,55 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
                 });
                 inputs.push(edge(InputPort::DecalImage, image.node, OutputPort::Albedo));
             }
-            LayerKind::Material {
-                photo, generator, ..
-            } => {
+            LayerKind::Material { source, .. } => {
                 if layer.blend != LayerBlend::Normal {
                     return Err(CoreError::InvalidMaterial(
                         "material layers blend by height",
                     ));
                 }
-                dto.graph.push(MaterialNode {
-                    id: photo.node,
-                    inputs: Vec::new(),
-                    params: P::ColorSource(photo.source.clone()),
-                });
-                inputs.extend(photo_pipeline(&mut dto.graph, photo.node, generator));
+                match source {
+                    super::SurfaceSource::Generated { photo, generator } => {
+                        dto.graph.push(MaterialNode {
+                            id: photo.node,
+                            inputs: Vec::new(),
+                            params: P::ColorSource(photo.source.clone()),
+                        });
+                        inputs.extend(photo_pipeline(&mut dto.graph, photo.node, generator));
+                    }
+                    super::SurfaceSource::Solid(_) => {}
+                    super::SurfaceSource::Imported(maps) => {
+                        if maps.iter().next().is_none() {
+                            return Err(CoreError::InvalidMaterial("empty imported surface"));
+                        }
+                        for (port, image) in maps.iter() {
+                            let source = image.source.clone();
+                            let params = match port {
+                                OutputPort::Albedo => P::ColorSource(source),
+                                OutputPort::Height => P::HeightSource(source),
+                                OutputPort::Normal => P::NormalSource {
+                                    source,
+                                    convention: maps.normal.as_ref().unwrap().1,
+                                },
+                                channel => P::ScalarSource { source, channel },
+                            };
+                            dto.graph.push(MaterialNode {
+                                id: image.node,
+                                inputs: Vec::new(),
+                                params,
+                            });
+                            if let Some(i) = DETAIL_CHANNELS.iter().position(|p| *p == port) {
+                                if finals[i].is_none() {
+                                    continue;
+                                }
+                                detail[i] = Some(OutputRef {
+                                    node: layer.id.node(),
+                                    port,
+                                });
+                            }
+                            inputs.push(edge(InputPort::LayerChannel(port), image.node, port));
+                        }
+                    }
+                }
             }
         }
         if let Some(mask) = &layer.mask {
@@ -142,15 +195,14 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
         }
     }
     // The final Normal and AO combine with the detail channels at the top.
-    for ((port, before), after) in DETAIL_CHANNELS.into_iter().zip(base_detail).zip(detail) {
-        let (Some(before), Some(after)) = (before, after) else {
-            continue;
-        };
-        for node in &mut dto.graph[..base.graph.len()] {
-            for edge in &mut node.inputs {
-                if Some(edge.port) == port.stack_input() && edge.source == before {
-                    edge.source = after;
-                }
+    for ((port, idx), after) in DETAIL_CHANNELS.into_iter().zip(finals).zip(detail) {
+        if let (Some(idx), Some(source)) = (idx, after) {
+            let inputs = &mut dto.graph[idx].inputs;
+            let port = port.stack_input().unwrap();
+            if let Some(edge) = inputs.iter_mut().find(|e| e.port == port) {
+                edge.source = source;
+            } else {
+                inputs.push(InputEdge { port, source });
             }
         }
     }

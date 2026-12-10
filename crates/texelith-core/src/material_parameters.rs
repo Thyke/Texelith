@@ -144,7 +144,7 @@ const fn smart_mask(id: ParameterId, value_schema: ParameterSchema) -> MaterialP
     }
 }
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 59] = [
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 63] = [
     smart_mask(
         ParameterId::MaskDetail,
         float(0.0, 1.0, crate::document::default_detail()),
@@ -161,6 +161,17 @@ pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 59] = [
     material_layer(ParameterId::HeightOffset, float(-1.0, 1.0, 0.0)),
     material_layer(ParameterId::HeightSoftness, float(0.0, 1.0, 0.25)),
     material_layer(ParameterId::HeightScale, float(0.0, 4.0, 1.0)),
+    material_layer(
+        ParameterId::SolidAlbedo,
+        ParameterSchema::Color {
+            min: 0.0,
+            max: 1.0,
+            default: [0.5; 3],
+        },
+    ),
+    material_layer(ParameterId::SolidRoughness, float(0.0, 1.0, 0.5)),
+    material_layer(ParameterId::SolidMetallic, float(0.0, 1.0, 0.0)),
+    material_layer(ParameterId::SolidHeight, float(0.0, 1.0, 0.5)),
     material_layer(
         ParameterId::CoverFromAbove,
         ParameterSchema::Bool { default: false },
@@ -439,6 +450,7 @@ impl ParameterId {
 // on the complete replacement, so coupled constraints (levels, curves) are atomic.
 macro_rules! material_parameters {
     (channels: $(($channel:ident, $enable:ident, $scalar:ident, $default:literal)),+;
+     solid: $(($constant:ident, $solid_id:ident, $type:ident)),+;
      fields: $(($node:ident, $field:ident $([$index:literal])?, $id:ident, $value:ident)),* $(,)?) => {
         impl ParameterId {
             pub(crate) fn decal_channel_ids(self) -> Option<(Self, Self)> {
@@ -451,6 +463,8 @@ macro_rules! material_parameters {
         impl MaterialNodeParams {
             pub fn parameter(&self, parameter: ParameterId) -> Result<ParameterValue, CoreError> {
                 match (self, parameter) {
+                    $((Self::MaterialLayer { surface: crate::SurfaceBinding::Solid(values), .. }, ParameterId::$solid_id) =>
+                        Ok(ParameterValue::$type(values.$constant)),)+
                     $((Self::$node { $field, .. }, ParameterId::$id) =>
                         Ok(ParameterValue::$value($field $([$index])?.clone())),)*
                     $((Self::DecalLayer { $channel, .. }, ParameterId::$enable) =>
@@ -464,6 +478,8 @@ macro_rules! material_parameters {
             pub fn with_parameter(&self, parameter: ParameterId, value: ParameterValue) -> Result<Self, CoreError> {
                 let mut replacement = self.clone();
                 match (&mut replacement, parameter, value) {
+                    $((Self::MaterialLayer { surface: crate::SurfaceBinding::Solid(values), .. }, ParameterId::$solid_id, ParameterValue::$type(value)) =>
+                        values.$constant = value,)+
                     $((Self::$node { $field, .. }, ParameterId::$id, ParameterValue::$value(value)) => (*$field) $([$index])? = value,)*
                     $((Self::DecalLayer { $channel, .. }, ParameterId::$enable, ParameterValue::Bool(enabled)) =>
                         *$channel = enabled.then(|| $channel.unwrap_or($default)),
@@ -486,6 +502,9 @@ material_parameters! {
     (roughness, DecalRoughnessEnabled, DecalRoughnessValue, 0.5),
     (metallic, DecalMetallicEnabled, DecalMetallicValue, 0.0),
     (height, DecalHeightEnabled, DecalHeightValue, 0.5);
+    solid:
+    (albedo, SolidAlbedo, Color), (roughness, SolidRoughness, Float),
+    (metallic, SolidMetallic, Float), (height, SolidHeight, Float);
     fields:
     (SmartMask, invert, Invert, Bool),
     (SmartMask, detail, MaskDetail, Float),

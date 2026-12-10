@@ -102,6 +102,7 @@ pub fn resolve_assets_with(
                 texelith_core::MaterialNodeParams::LegacySource(s)
                 | texelith_core::MaterialNodeParams::ColorSource(s)
                 | texelith_core::MaterialNodeParams::HeightSource(s)
+                | texelith_core::MaterialNodeParams::ScalarSource { source: s, .. }
                 | texelith_core::MaterialNodeParams::NormalSource { source: s, .. } => s,
                 _ => return true,
             };

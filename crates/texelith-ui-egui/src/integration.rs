@@ -197,6 +197,8 @@ impl Integration {
             let layer_photo = LayerPhotoKind::from_effect(&effect);
             match effect {
                 Effect::Export { .. }
+                | Effect::LoadMaterialSet { .. }
+                | Effect::LoadMaterialMap { .. }
                 | Effect::SaveProject { .. }
                 | Effect::CancelExport { .. }
                 | Effect::SaveExportPreset { .. } => {}
