@@ -66,6 +66,14 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
     };
     let requests = [
         (
+            CommandRequest::AddDecalLayer {
+                token: ImportToken(2),
+                source: OpaqueLocator("decal-token".into()),
+            },
+            "layer.add_decal",
+            PayloadSchema::Import,
+        ),
+        (
             CommandRequest::AddPaintLayer {},
             "layer.add_paint",
             PayloadSchema::Empty,

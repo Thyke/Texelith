@@ -12,14 +12,26 @@ pub use checkpoint::*;
 /// Paint masks use the replacement extent; their strokes remain in source UV units.
 pub fn instantiate_recipe(recipe: &Graph, source: SourceDescriptor) -> Result<Graph, CoreError> {
     if let Some(mut dto) = recipe.material.clone() {
+        let decal_images: HashSet<_> = dto
+            .graph
+            .iter()
+            .flat_map(|n| &n.inputs)
+            .filter(|edge| edge.port == crate::InputPort::DecalImage)
+            .map(|edge| edge.source.node)
+            .collect();
         let mut count = 0;
         for node in &mut dto.graph {
+            if decal_images.contains(&node.id) {
+                continue;
+            }
             let target = match &mut node.params {
                 MaterialNodeParams::LegacySource(s)
                 | MaterialNodeParams::ColorSource(s)
                 | MaterialNodeParams::HeightSource(s)
                 | MaterialNodeParams::NormalSource { source: s, .. } => Some(s),
-                MaterialNodeParams::PaintMask { extent, .. } => {
+                MaterialNodeParams::PaintMask { extent, .. }
+                | MaterialNodeParams::PaintLayer { extent, .. }
+                | MaterialNodeParams::DecalLayer { extent, .. } => {
                     *extent = source.extent;
                     None
                 }

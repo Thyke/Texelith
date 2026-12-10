@@ -1,4 +1,4 @@
-//! Paint layer order is encoded by the channel edges, independently of node IDs.
+//! Layer order is encoded by the channel edges, independently of node IDs.
 use crate::{
     Boundary, ChannelSource, CoreError, ExportPlan, Graph, InputEdge, MapKind, MaterialGraphDto,
     MaterialNode, MaterialNodeParams, MaterialOutputs, NodeId, OutputPort, OutputRef,
@@ -11,8 +11,23 @@ pub(crate) const CHANNELS: [OutputPort; 4] = [
     OutputPort::Metallic,
 ];
 
-fn is_layer(node: &MaterialNode) -> bool {
-    matches!(node.params, MaterialNodeParams::PaintLayer { .. })
+pub(crate) fn is_layer(node: &MaterialNode) -> bool {
+    matches!(
+        node.params,
+        MaterialNodeParams::PaintLayer { .. } | MaterialNodeParams::DecalLayer { .. }
+    )
+}
+
+fn image_edge(layer: &MaterialNode) -> Option<InputEdge> {
+    layer
+        .inputs
+        .last()
+        .filter(|e| e.port == crate::InputPort::DecalImage)
+        .cloned()
+}
+
+pub(crate) fn decal_source(graph: &Graph, layer: &MaterialNode) -> Option<MaterialNode> {
+    graph.material_node(image_edge(layer)?.source.node).cloned()
 }
 
 fn stack(dto: &MaterialGraphDto) -> Vec<NodeId> {
@@ -39,7 +54,7 @@ pub fn layer_stack(graph: &Graph) -> Vec<NodeId> {
 // The graph is already acyclic and its output references have been validated.
 pub(crate) fn validate_stack(dto: &MaterialGraphDto) -> Result<(), CoreError> {
     let ids = stack(dto);
-    let invalid = CoreError::InvalidMaterial("paint layers must form a single channel stack");
+    let invalid = CoreError::InvalidMaterial("layers must form a single channel stack");
     if ids.len() != dto.graph.iter().filter(|node| is_layer(node)).count() {
         return Err(invalid);
     }
@@ -49,8 +64,30 @@ pub(crate) fn validate_stack(dto: &MaterialGraphDto) -> Result<(), CoreError> {
     let mut previous = None;
     for id in &ids {
         let node = dto.node(*id).expect("checked node");
+        if let Some(image) = image_edge(node) {
+            let source = image.source.node;
+            if !dto
+                .node(source)
+                .is_some_and(|n| matches!(n.params, MaterialNodeParams::ColorSource(_)))
+                || dto.outputs.values().any(|o| o.node == source)
+                || dto
+                    .graph
+                    .iter()
+                    .flat_map(|n| &n.inputs)
+                    .filter(|e| e.source.node == source)
+                    .count()
+                    != 1
+            {
+                return Err(CoreError::InvalidMaterial(
+                    "decal requires its own color source",
+                ));
+            }
+        }
         for port in CHANNELS {
-            let edge = node.inputs.iter().find(|e| e.source.port == port);
+            let edge = node
+                .inputs
+                .iter()
+                .find(|e| Some(e.port) == port.input_port());
             let out = dto.outputs.get(&port.map_kind());
             if edge.is_some() != out.is_some()
                 || out.is_some_and(|o| o.node != top)
@@ -83,7 +120,10 @@ pub(crate) fn detach(dto: &mut MaterialGraphDto) -> Vec<MaterialNode> {
     };
     let base = bottom.inputs.clone();
     let old_height = dto.outputs.get(&MapKind::Height).copied();
-    for edge in base {
+    for edge in base
+        .into_iter()
+        .filter(|e| e.port != crate::InputPort::DecalImage)
+    {
         dto.outputs.insert(edge.source.port.map_kind(), edge.source);
         if ids.contains(&dto.selected_output.node) && dto.selected_output.port == edge.source.port {
             dto.selected_output = edge.source;
@@ -106,6 +146,7 @@ pub(crate) fn detach(dto: &mut MaterialGraphDto) -> Vec<MaterialNode> {
 pub(crate) fn attach(dto: &mut MaterialGraphDto, layers: Vec<MaterialNode>) {
     let base_height = dto.outputs.get(&MapKind::Height).copied();
     for mut layer in layers {
+        let image = image_edge(&layer);
         layer.inputs.clear();
         for port in CHANNELS {
             if let Some(output) = dto.outputs.get_mut(&port.map_kind()) {
@@ -119,13 +160,14 @@ pub(crate) fn attach(dto: &mut MaterialGraphDto, layers: Vec<MaterialNode>) {
                 };
             }
         }
+        layer.inputs.extend(image);
         dto.graph.push(layer);
     }
     let top_height = dto.outputs.get(&MapKind::Height).copied();
     replace_height(dto, base_height, top_height);
 }
 
-pub(crate) fn new_layer(graph: &Graph) -> Result<MaterialNode, CoreError> {
+fn layer_defaults(graph: &Graph) -> Result<(NodeId, u32, crate::Extent), CoreError> {
     let dto = graph.material.as_ref().ok_or(CoreError::InvalidMaterial(
         "paint layers require a material",
     ))?;
@@ -145,15 +187,66 @@ pub(crate) fn new_layer(graph: &Graph) -> Result<MaterialNode, CoreError> {
         .graph
         .iter()
         .filter_map(|n| match n.params {
-            MaterialNodeParams::PaintLayer { ordinal, .. } => Some(ordinal),
+            MaterialNodeParams::PaintLayer { ordinal, .. }
+            | MaterialNodeParams::DecalLayer { ordinal, .. } => Some(ordinal),
             _ => None,
         })
         .max()
         .unwrap_or(0)
         .checked_add(1)
-        .ok_or(CoreError::InvalidMaterial("paint ordinals exhausted"))?;
+        .ok_or(CoreError::InvalidMaterial("layer ordinals exhausted"))?;
+    Ok((NodeId(id), ordinal, graph.material_output_extent(*output)?))
+}
+
+pub(crate) fn new_decal(
+    graph: &Graph,
+    descriptor: crate::SourceDescriptor,
+) -> Result<(MaterialNode, MaterialNode), CoreError> {
+    let (id, ordinal, extent) = layer_defaults(graph)?;
+    let image_id = NodeId(
+        id.0.checked_add(1)
+            .ok_or(CoreError::InvalidMaterial("material node IDs exhausted"))?,
+    );
+    descriptor.extent.validate()?;
+    let aspect = (extent.width as f32 / extent.height as f32)
+        * (descriptor.extent.height as f32 / descriptor.extent.width as f32);
+    let width = (1.0_f32 / 3.0).min(8.0 / aspect);
+    let image = MaterialNode {
+        id: image_id,
+        inputs: Vec::new(),
+        params: MaterialNodeParams::ColorSource(descriptor),
+    };
+    let layer = MaterialNode {
+        id,
+        inputs: vec![InputEdge {
+            port: crate::InputPort::DecalImage,
+            source: OutputRef {
+                node: image_id,
+                port: OutputPort::Albedo,
+            },
+        }],
+        params: MaterialNodeParams::DecalLayer {
+            ordinal,
+            extent,
+            center: [0.5; 2],
+            size: [width, (width * aspect).min(8.0)],
+            rotation: 0.0,
+            wrap: true,
+            opacity: 1.0,
+            visible: true,
+            blend: crate::LayerBlend::Normal,
+            roughness: None,
+            metallic: None,
+            height: None,
+        },
+    };
+    Ok((layer, image))
+}
+
+pub(crate) fn new_layer(graph: &Graph) -> Result<MaterialNode, CoreError> {
+    let (id, ordinal, extent) = layer_defaults(graph)?;
     Ok(MaterialNode {
-        id: NodeId(id),
+        id,
         inputs: Vec::new(),
         params: MaterialNodeParams::PaintLayer {
             ordinal,
@@ -161,7 +254,7 @@ pub(crate) fn new_layer(graph: &Graph) -> Result<MaterialNode, CoreError> {
             visible: true,
             blend: crate::LayerBlend::Normal,
             boundary: Boundary::Repeat,
-            extent: graph.material_output_extent(*output)?,
+            extent,
             stroke_digest: [0; 32],
             strokes: Vec::new(),
         },
@@ -173,8 +266,7 @@ pub(crate) fn new_layer(graph: &Graph) -> Result<MaterialNode, CoreError> {
 fn rebind_export(
     plan: &mut ExportPlan,
     before: &MaterialOutputs,
-    after: &MaterialOutputs,
-    removed: Option<NodeId>,
+    after: &MaterialGraphDto,
 ) -> Result<(), CoreError> {
     for output in &mut plan.outputs {
         for channel in &mut output.channels {
@@ -184,8 +276,8 @@ fn rebind_export(
             let map = reference.port.map_kind();
             if before.get(&map) == Some(reference) {
                 // A layer edit preserves the set of named channels.
-                *reference = after[&map];
-            } else if Some(reference.node) == removed {
+                *reference = after.outputs[&map];
+            } else if after.node(reference.node).is_none() {
                 return Err(CoreError::LayerOutputUsedByExport(*reference));
             }
         }
@@ -198,6 +290,7 @@ pub(crate) fn edit(
     graph: &Graph,
     plan: Option<&ExportPlan>,
     layer: &MaterialNode,
+    image: Option<&MaterialNode>,
     from: Option<usize>,
     to: Option<usize>,
 ) -> Result<(Graph, Option<ExportPlan>), CoreError> {
@@ -224,16 +317,28 @@ pub(crate) fn edit(
         }
         layers.insert(index, node);
     }
+    if let Some(image) = image {
+        if from.is_none() {
+            dto.graph.push(image.clone());
+        } else if to.is_none() {
+            dto.graph.retain(|n| n.id != image.id);
+        }
+    }
     attach(&mut dto, layers);
     if selected_named {
         dto.selected_output = dto.outputs[&map];
     } else if dto.node(selected.node).is_some() {
         dto.selected_output = selected;
+    } else if dto.node(dto.selected_output.node).is_none() {
+        dto.selected_output = *dto
+            .outputs
+            .values()
+            .next()
+            .expect("material has named outputs");
     }
     let mut plan = plan.cloned();
     if let Some(plan) = &mut plan {
-        let removed = to.is_none().then_some(layer.id);
-        rebind_export(plan, &original.outputs, &dto.outputs, removed)?;
+        rebind_export(plan, &original.outputs, &dto)?;
     }
     Ok((Graph::try_from(dto)?, plan))
 }

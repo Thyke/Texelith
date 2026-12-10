@@ -28,6 +28,7 @@ import-height = Height
 import-normal = Normal
 command-material-configure = Configure material
 command-layer-add-paint = Add paint layer
+command-layer-add-decal = Add decal layer
 command-layer-remove = Remove layer
 command-layer-move = Move layer
 command-layer-select = Select layer

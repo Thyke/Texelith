@@ -210,6 +210,18 @@ pub enum ParameterId {
     LayerOpacity,
     LayerVisible,
     LayerBlend,
+    DecalCenterX,
+    DecalCenterY,
+    DecalWidth,
+    DecalHeight,
+    DecalRotation,
+    DecalWrap,
+    DecalRoughnessEnabled,
+    DecalRoughnessValue,
+    DecalMetallicEnabled,
+    DecalMetallicValue,
+    DecalHeightEnabled,
+    DecalHeightValue,
     Black,
     White,
     Gamma,
@@ -396,7 +408,16 @@ impl Graph {
                 .iter_mut()
                 .find(|target| target.id == node)
                 .ok_or(CoreError::MissingNode(node))?;
-            target.params = target.params.with_parameter(parameter, value)?;
+            let replacement = target.params.with_parameter(parameter, value)?;
+            if matches!(replacement, crate::MaterialNodeParams::DecalLayer { .. }) {
+                let old = std::mem::replace(&mut target.params, replacement);
+                if let Err(error) = target.validate() {
+                    target.params = old;
+                    return Err(error);
+                }
+            } else {
+                target.params = replacement;
+            }
             return Ok(());
         }
         let index = self.index(node).ok_or(CoreError::MissingNode(node))?;

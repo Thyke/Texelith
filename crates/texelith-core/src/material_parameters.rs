@@ -110,20 +110,62 @@ const BANDS: ParameterSchema = ParameterSchema::FloatVector {
     default: &[1.0],
 };
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 36] = [
+const DECAL_SIZE: ParameterSchema = ParameterSchema::Float {
+    min: 0.0,
+    max: 8.0,
+    min_exclusive: true,
+    default: 1.0 / 3.0,
+};
+
+const fn decal(id: ParameterId, value_schema: ParameterSchema) -> MaterialParameterDescriptor {
+    MaterialParameterDescriptor {
+        id,
+        node_kinds: &["DecalLayer"],
+        value_schema,
+    }
+}
+
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 48] = [
+    decal(ParameterId::DecalCenterX, float(-f32::MAX, f32::MAX, 0.5)),
+    decal(ParameterId::DecalCenterY, float(-f32::MAX, f32::MAX, 0.5)),
+    decal(ParameterId::DecalWidth, DECAL_SIZE),
+    decal(ParameterId::DecalHeight, DECAL_SIZE),
+    decal(
+        ParameterId::DecalRotation,
+        float(-std::f32::consts::PI, std::f32::consts::PI, 0.0),
+    ),
+    decal(
+        ParameterId::DecalWrap,
+        ParameterSchema::Bool { default: true },
+    ),
+    decal(
+        ParameterId::DecalRoughnessEnabled,
+        ParameterSchema::Bool { default: false },
+    ),
+    decal(ParameterId::DecalRoughnessValue, float(0.0, 1.0, 0.5)),
+    decal(
+        ParameterId::DecalMetallicEnabled,
+        ParameterSchema::Bool { default: false },
+    ),
+    decal(ParameterId::DecalMetallicValue, float(0.0, 1.0, 0.0)),
+    decal(
+        ParameterId::DecalHeightEnabled,
+        ParameterSchema::Bool { default: false },
+    ),
+    decal(ParameterId::DecalHeightValue, float(0.0, 1.0, 0.5)),
     MaterialParameterDescriptor {
         id: ParameterId::LayerOpacity,
-        node_kinds: &["PaintLayer"],
+        node_kinds: &["PaintLayer", "DecalLayer"],
         value_schema: float(0.0, 1.0, 1.0),
     },
     MaterialParameterDescriptor {
         id: ParameterId::LayerVisible,
-        node_kinds: &["PaintLayer"],
+        node_kinds: &["PaintLayer", "DecalLayer"],
         value_schema: ParameterSchema::Bool { default: true },
     },
     MaterialParameterDescriptor {
         id: ParameterId::LayerBlend,
-        node_kinds: &["PaintLayer"],
+        node_kinds: &["PaintLayer", "DecalLayer"],
         value_schema: ParameterSchema::LayerBlend {
             choices: &[
                 LayerBlend::Normal,
@@ -357,12 +399,25 @@ impl ParameterId {
 // Generate both directions from the same field/type table. Validation remains
 // on the complete replacement, so coupled constraints (levels, curves) are atomic.
 macro_rules! material_parameters {
-    ($(($node:ident, $field:ident, $id:ident, $value:ident)),* $(,)?) => {
+    (channels: $(($channel:ident, $enable:ident, $scalar:ident, $default:literal)),+;
+     fields: $(($node:ident, $field:ident $([$index:literal])?, $id:ident, $value:ident)),* $(,)?) => {
+        impl ParameterId {
+            pub(crate) fn decal_channel_ids(self) -> Option<(Self, Self)> {
+                match self {
+                    $(Self::$enable | Self::$scalar => Some((Self::$enable, Self::$scalar)),)+
+                    _ => None,
+                }
+            }
+        }
         impl MaterialNodeParams {
             pub fn parameter(&self, parameter: ParameterId) -> Result<ParameterValue, CoreError> {
                 match (self, parameter) {
                     $((Self::$node { $field, .. }, ParameterId::$id) =>
-                        Ok(ParameterValue::$value($field.clone())),)*
+                        Ok(ParameterValue::$value($field $([$index])?.clone())),)*
+                    $((Self::DecalLayer { $channel, .. }, ParameterId::$enable) =>
+                        Ok(ParameterValue::Bool($channel.is_some())),
+                      (Self::DecalLayer { $channel, .. }, ParameterId::$scalar) =>
+                        Ok(ParameterValue::Float($channel.unwrap_or($default))),)+
                     _ => Err(CoreError::InvalidMaterial("parameter does not belong to material node")),
                 }
             }
@@ -370,8 +425,15 @@ macro_rules! material_parameters {
             pub fn with_parameter(&self, parameter: ParameterId, value: ParameterValue) -> Result<Self, CoreError> {
                 let mut replacement = self.clone();
                 match (&mut replacement, parameter, value) {
-                    $((Self::$node { $field, .. }, ParameterId::$id, ParameterValue::$value(value)) => *$field = value,)*
+                    $((Self::$node { $field, .. }, ParameterId::$id, ParameterValue::$value(value)) => (*$field) $([$index])? = value,)*
+                    $((Self::DecalLayer { $channel, .. }, ParameterId::$enable, ParameterValue::Bool(enabled)) =>
+                        *$channel = enabled.then(|| $channel.unwrap_or($default)),
+                      (Self::DecalLayer { $channel, .. }, ParameterId::$scalar, ParameterValue::Float(value)) =>
+                        *$channel = Some(value),)+
                     _ => return Err(CoreError::InvalidMaterial("wrong material parameter or value type")),
+                }
+                if let Self::DecalLayer { rotation, .. } = &mut replacement {
+                    *rotation = crate::material::normalized_rotation(*rotation);
                 }
                 replacement.validate()?;
                 Ok(replacement)
@@ -381,6 +443,20 @@ macro_rules! material_parameters {
 }
 
 material_parameters! {
+    channels:
+    (roughness, DecalRoughnessEnabled, DecalRoughnessValue, 0.5),
+    (metallic, DecalMetallicEnabled, DecalMetallicValue, 0.0),
+    (height, DecalHeightEnabled, DecalHeightValue, 0.5);
+    fields:
+    (DecalLayer, center[0], DecalCenterX, Float),
+    (DecalLayer, center[1], DecalCenterY, Float),
+    (DecalLayer, size[0], DecalWidth, Float),
+    (DecalLayer, size[1], DecalHeight, Float),
+    (DecalLayer, rotation, DecalRotation, Float),
+    (DecalLayer, wrap, DecalWrap, Bool),
+    (DecalLayer, opacity, LayerOpacity, Float),
+    (DecalLayer, visible, LayerVisible, Bool),
+    (DecalLayer, blend, LayerBlend, LayerBlend),
     (PaintLayer, opacity, LayerOpacity, Float),
     (PaintLayer, visible, LayerVisible, Bool),
     (PaintLayer, blend, LayerBlend, LayerBlend),

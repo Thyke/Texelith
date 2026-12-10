@@ -34,6 +34,7 @@ enum HistoryDiff {
     PaintStroke(StrokeDiff<PaintStroke>),
     Layer {
         layer: MaterialNode,
+        image: Option<Box<MaterialNode>>,
         before: Option<usize>,
         after: Option<usize>,
     },
@@ -60,12 +61,14 @@ impl HistoryDiff {
                 Self::PaintStroke(diff) => {
                     diff.stroke.stroke.points.len() * size_of::<BrushSample>()
                 }
-                Self::Layer { layer, .. } => {
-                    let MaterialNodeParams::PaintLayer { strokes, .. } = &layer.params else {
-                        unreachable!()
+                Self::Layer { layer, image, .. } => {
+                    let strokes = match &layer.params {
+                        MaterialNodeParams::PaintLayer { strokes, .. } => strokes.as_slice(),
+                        _ => &[],
                     };
-                    layer.inputs.len() * size_of::<crate::InputEdge>()
-                        + strokes.len() * size_of::<PaintStroke>()
+                    usize::from(image.is_some()) * size_of::<MaterialNode>()
+                        + layer.inputs.len() * size_of::<crate::InputEdge>()
+                        + std::mem::size_of_val(strokes)
                         + strokes
                             .iter()
                             .map(|s| s.stroke.points.len() * size_of::<BrushSample>())
@@ -128,6 +131,12 @@ impl Gesture {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ImportPurpose {
+    Document,
+    Decal,
+}
+
 /// Authoritative document state, with no native I/O, pixels, or execution resources.
 ///
 /// Frontends supply unique request/gesture tokens and dispatch serially. A failed
@@ -147,7 +156,7 @@ pub struct Session {
     saved_revision: u64,
     view_revision: u64,
     saved_view_revision: u64,
-    pending_import: Option<ImportToken>,
+    pending_import: Option<(ImportToken, ImportPurpose)>,
     pending_project_open: Option<crate::ProjectOpenToken>,
     project_assets: Vec<crate::AssetRef>,
     undo: Vec<HistoryDiff>,
@@ -357,10 +366,12 @@ impl Session {
             }),
             CommandId::BeginGesture => self.document.is_some() && self.gesture.is_none() && self.stroke.is_none(),
             CommandId::CommitGesture | CommandId::CancelGesture => self.gesture.is_some(),
-            CommandId::AddPaintLayer => self.gesture.is_none() && self.stroke.is_none()
+            CommandId::AddPaintLayer | CommandId::AddDecalLayer => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.is_material()),
             CommandId::SelectLayer => self.document.as_ref().is_some_and(|d| d.graph.is_material()),
-            CommandId::RemoveLayer | CommandId::MoveLayer | CommandId::BeginPaintStroke =>
+            CommandId::RemoveLayer | CommandId::MoveLayer => self.gesture.is_none() && self.stroke.is_none()
+                && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter().any(crate::layers::is_layer)),
+            CommandId::BeginPaintStroke =>
                 self.gesture.is_none() && self.stroke.is_none() && self.document.as_ref()
                     .is_some_and(|d| d.graph.material_nodes().iter().any(|n| matches!(n.params, MaterialNodeParams::PaintLayer { .. }))),
             CommandId::BeginStroke => self.gesture.is_none() && self.stroke.is_none() && self.document.as_ref().is_some_and(|snapshot| snapshot.graph.material_nodes().iter().any(|node| matches!(&node.params, MaterialNodeParams::PaintMask { stroke_digest, strokes, .. } if !strokes.is_empty() || *stroke_digest == [0; 32]))),
@@ -392,7 +403,7 @@ impl Session {
                 false
             }
             CommandRequest::NewFromImage { token, source } => {
-                self.pending_import = Some(token);
+                self.pending_import = Some((token, ImportPurpose::Document));
                 self.pending_project_open = None;
                 effects.push(Effect::LoadImage { token, source });
                 false
@@ -417,16 +428,17 @@ impl Session {
                     (Some(_), None) => return Err(CommandError::GestureAlreadyActive),
                     _ => {}
                 }
-                let before = self.parameter(address)?;
-                let changed = self.change_parameter(address, value.clone())?;
+                let before = self.history_parameter(address)?;
+                let changed = self.change_parameter(address, value)?;
                 if changed {
+                    let after = self.history_parameter(address)?;
                     if let Some(active) = &mut self.gesture {
-                        active.diff.after = value;
+                        active.diff.after = after;
                     } else {
                         self.commit_diff(ParameterDiff {
                             address,
                             before,
-                            after: value,
+                            after,
                         });
                     }
                 }
@@ -437,7 +449,7 @@ impl Session {
                     return Err(CommandError::GestureAlreadyActive);
                 }
                 self.ensure_unlocked(address.node)?;
-                let value = self.parameter(address)?;
+                let value = self.history_parameter(address)?;
                 self.gesture = Some(Gesture {
                     id: gesture,
                     diff: ParameterDiff {
@@ -455,16 +467,25 @@ impl Session {
             }
             CommandRequest::CancelGesture { gesture } => {
                 let diff = &self.match_gesture(gesture)?.diff;
-                let changed = self.change_parameter(diff.address, diff.before.clone())?;
+                let changed = self.restore_parameter(diff.address, diff.before.clone())?;
                 self.gesture = None;
                 changed
+            }
+            CommandRequest::AddDecalLayer { token, source } => {
+                if !self.enabled(CommandId::AddDecalLayer) {
+                    return Err(CommandError::Disabled(CommandId::AddDecalLayer));
+                }
+                self.pending_import = Some((token, ImportPurpose::Decal));
+                self.pending_project_open = None;
+                effects.push(Effect::LoadDecalImage { token, source });
+                false
             }
             CommandRequest::AddPaintLayer {} => {
                 let graph = &self.require_document()?.graph;
                 let layer = crate::layers::new_layer(graph)?;
                 let id = layer.id;
                 let index = crate::layer_stack(graph).len();
-                self.edit_layer(layer, None, Some(index))?;
+                self.edit_layer(layer, None, None, Some(index))?;
                 self.view.selected_layer = Some(id);
                 true
             }
@@ -474,13 +495,15 @@ impl Session {
                 let index = stack
                     .iter()
                     .position(|id| *id == node)
-                    .ok_or(CoreError::InvalidMaterial("target must be a paint layer"))?;
+                    .ok_or(CoreError::InvalidMaterial("target must be a layer"))?;
                 let to = match request {
                     CommandRequest::MoveLayer { index, .. } => Some(index),
                     _ => None,
                 };
+                let layer = graph.material_node(node).expect("stack node");
                 self.edit_layer(
-                    graph.material_node(node).expect("stack node").clone(),
+                    layer.clone(),
+                    crate::layers::decal_source(graph, layer),
                     Some(index),
                     to,
                 )?
@@ -490,7 +513,7 @@ impl Session {
                 if !graph.is_material()
                     || node.is_some_and(|n| !crate::layer_stack(graph).contains(&n))
                 {
-                    return Err(CoreError::InvalidMaterial("target must be a paint layer").into());
+                    return Err(CoreError::InvalidMaterial("target must be a layer").into());
                 }
                 self.view.selected_layer = node;
                 false
@@ -879,6 +902,30 @@ impl Session {
         Ok(self.outcome(Vec::new(), true))
     }
 
+    /// Complete a layer import after the host has decoded and retained its linked image.
+    pub fn complete_decal_import(
+        &mut self,
+        token: ImportToken,
+        descriptor: SourceDescriptor,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.match_import(token, ImportPurpose::Decal)?;
+        let graph = &self.require_document()?.graph;
+        let stack = crate::layer_stack(graph);
+        let index = self
+            .view
+            .selected_layer
+            .and_then(|id| stack.iter().position(|n| *n == id))
+            .map_or(stack.len(), |i| i + 1);
+        let (layer, image) = crate::layers::new_decal(graph, descriptor)?;
+        let id = layer.id;
+        self.edit_layer(layer, Some(image), None, Some(index))?;
+        self.view.selected_layer = Some(id);
+        self.pending_import = None;
+        self.document_revision = self.document_revision.saturating_add(1);
+        self.request_id = self.request_id.saturating_add(1);
+        Ok(self.outcome(Vec::new(), true))
+    }
+
     /// Installs the default material graph only after successful decode/validation.
     /// The caller installs matching decoded pixels before scheduling this snapshot.
     pub fn complete_import(
@@ -886,7 +933,7 @@ impl Session {
         token: ImportToken,
         source: SourceDescriptor,
     ) -> Result<CommandOutcome, CommandError> {
-        self.match_import(token)?;
+        self.match_import(token, ImportPurpose::Document)?;
         let nodes = [
             NodeKind::Source,
             NodeKind::Levels,
@@ -925,7 +972,7 @@ impl Session {
         source: SourceDescriptor,
         convention: crate::NormalConvention,
     ) -> Result<CommandOutcome, CommandError> {
-        self.match_import(token)?;
+        self.match_import(token, ImportPurpose::Document)?;
         let mut dto = crate::MaterialGraphDto::from(crate::demo_material_from_source(source)?);
         for node in &mut dto.graph {
             if let MaterialNodeParams::NormalSource {
@@ -960,13 +1007,19 @@ impl Session {
 
     /// Consumes only the latest decode request, preserving the current document.
     pub fn fail_import(&mut self, token: ImportToken) -> Result<CommandOutcome, CommandError> {
-        self.match_import(token)?;
+        if !self
+            .pending_import
+            .as_ref()
+            .is_some_and(|(id, _)| *id == token)
+        {
+            return Err(CommandError::StaleImport(token));
+        }
         self.pending_import = None;
         Ok(self.outcome(Vec::new(), false))
     }
 
-    fn match_import(&self, token: ImportToken) -> Result<(), CommandError> {
-        if self.pending_import == Some(token) {
+    fn match_import(&self, token: ImportToken, purpose: ImportPurpose) -> Result<(), CommandError> {
+        if self.pending_import == Some((token, purpose)) {
             Ok(())
         } else {
             Err(CommandError::StaleImport(token))
@@ -997,12 +1050,58 @@ impl Session {
 
     // All fallible work precedes mutation. Callers can then update history without
     // cloning growing stacks on each slider value or undo operation.
+    // An enable switch and its value edit the same Option<f32>. Capture both
+    // states so undoing a disable restores the exact previous channel value.
+    fn history_parameter(
+        &self,
+        mut address: ParameterAddress,
+    ) -> Result<ParameterValue, CommandError> {
+        if let Some((enabled, scalar)) = address.parameter.decal_channel_ids() {
+            address.parameter = enabled;
+            if self.parameter(address)? == ParameterValue::Bool(false) {
+                return Ok(ParameterValue::Bool(false));
+            }
+            address.parameter = scalar;
+        }
+        self.parameter(address)
+    }
+
+    fn restore_parameter(
+        &mut self,
+        mut address: ParameterAddress,
+        value: ParameterValue,
+    ) -> Result<bool, CommandError> {
+        if let Some((enabled, scalar)) = address.parameter.decal_channel_ids() {
+            address.parameter = if matches!(value, ParameterValue::Bool(_)) {
+                enabled
+            } else {
+                scalar
+            };
+        }
+        self.change_parameter(address, value)
+    }
+
     fn change_parameter(
         &mut self,
         address: ParameterAddress,
         value: ParameterValue,
     ) -> Result<bool, CommandError> {
-        let before = self.parameter(address)?;
+        let value = match (address.parameter, value) {
+            (crate::ParameterId::DecalRotation, ParameterValue::Float(angle)) => {
+                ParameterValue::Float(crate::material::normalized_rotation(angle))
+            }
+            (_, value) => value,
+        };
+        let editing_channel_value = matches!(value, ParameterValue::Float(_))
+            && address
+                .parameter
+                .decal_channel_ids()
+                .is_some_and(|(_, scalar)| scalar == address.parameter);
+        let before = if editing_channel_value {
+            self.history_parameter(address)?
+        } else {
+            self.parameter(address)?
+        };
         if before == value {
             return Ok(false);
         }
@@ -1080,6 +1179,7 @@ impl Session {
     fn edit_layer(
         &mut self,
         layer: MaterialNode,
+        image: Option<MaterialNode>,
         before: Option<usize>,
         after: Option<usize>,
     ) -> Result<bool, CommandError> {
@@ -1091,6 +1191,7 @@ impl Session {
         }
         let diff = HistoryDiff::Layer {
             layer,
+            image: image.map(Box::new),
             before,
             after,
         };
@@ -1286,7 +1387,7 @@ impl Session {
                     .insert(*map, if redo { *after } else { *before });
                 Ok(true)
             }
-            HistoryDiff::Parameter(diff) => self.change_parameter(
+            HistoryDiff::Parameter(diff) => self.restore_parameter(
                 diff.address,
                 if redo {
                     diff.after.clone()
@@ -1332,6 +1433,7 @@ impl Session {
             ),
             HistoryDiff::Layer {
                 layer,
+                image,
                 before,
                 after,
             } => {
@@ -1344,6 +1446,7 @@ impl Session {
                     &self.require_document()?.graph,
                     self.export_settings.as_ref(),
                     layer,
+                    image.as_deref(),
                     from,
                     to,
                 )?;

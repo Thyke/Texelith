@@ -191,6 +191,10 @@ impl Integration {
                 | Effect::SaveExportPreset { .. } => {}
                 Effect::InspectSeams { .. } => {}
                 Effect::OpenProject { .. } => {}
+                Effect::LoadDecalImage { token, source } => {
+                    controls.take_path(source);
+                    controls.fail_import(token);
+                }
                 Effect::LoadImage { token, source } => {
                     if let Some(path) = controls.take_path(source) {
                         self.latest_import = Some(token);

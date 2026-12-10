@@ -235,6 +235,10 @@ impl MaterialIntegration {
         }
         for effect in c.take_effects() {
             match effect {
+                Effect::LoadDecalImage { token, source } => {
+                    c.take_path(source);
+                    c.fail_import(token);
+                }
                 Effect::LoadImage { token, source } => {
                     if let Some(path) = c.take_path(source) {
                         self.latest_import = Some(token);

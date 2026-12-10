@@ -16,6 +16,8 @@ pub use view::*;
 pub enum CommandId {
     #[serde(rename = "layer.add_paint")]
     AddPaintLayer,
+    #[serde(rename = "layer.add_decal")]
+    AddDecalLayer,
     #[serde(rename = "layer.remove")]
     RemoveLayer,
     #[serde(rename = "layer.move")]
@@ -106,6 +108,7 @@ impl CommandId {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::AddPaintLayer => "layer.add_paint",
+            Self::AddDecalLayer => "layer.add_decal",
             Self::RemoveLayer => "layer.remove",
             Self::MoveLayer => "layer.move",
             Self::SelectLayer => "layer.select",
@@ -212,6 +215,11 @@ impl ParameterValue {
 pub enum CommandRequest {
     #[serde(rename = "layer.add_paint")]
     AddPaintLayer {},
+    #[serde(rename = "layer.add_decal")]
+    AddDecalLayer {
+        token: ImportToken,
+        source: OpaqueLocator,
+    },
     #[serde(rename = "layer.remove")]
     RemoveLayer { node: NodeId },
     #[serde(rename = "layer.move")]
@@ -342,6 +350,7 @@ impl CommandRequest {
             Self::SaveProject { .. } => CommandId::SaveProject,
             Self::SaveProjectAs { .. } => CommandId::SaveProjectAs,
             Self::AddPaintLayer { .. } => CommandId::AddPaintLayer,
+            Self::AddDecalLayer { .. } => CommandId::AddDecalLayer,
             Self::RemoveLayer { .. } => CommandId::RemoveLayer,
             Self::MoveLayer { .. } => CommandId::MoveLayer,
             Self::SelectLayer { .. } => CommandId::SelectLayer,
@@ -433,6 +442,7 @@ pub enum AvailabilityRequirement {
     NoActiveGesture,
     ActiveGesture,
     PaintMask,
+    Layer,
     PaintLayer,
     ActiveStroke,
     UndoHistory,
@@ -464,7 +474,14 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
     use CommandId as C;
     use PayloadSchema as P;
     use UndoPolicy as U;
-    static DESCRIPTORS: [CommandDescriptor; 43] = [
+    static DESCRIPTORS: [CommandDescriptor; 44] = [
+        CommandDescriptor {
+            id: C::AddDecalLayer,
+            label: "layer.add_decal",
+            payload: P::Import,
+            availability: A::Document,
+            undo_policy: U::LayerDiff,
+        },
         CommandDescriptor {
             id: C::AddPaintLayer,
             label: "layer.add_paint",
@@ -476,14 +493,14 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             id: C::RemoveLayer,
             label: "layer.remove",
             payload: P::Layer,
-            availability: A::PaintLayer,
+            availability: A::Layer,
             undo_policy: U::LayerDiff,
         },
         CommandDescriptor {
             id: C::MoveLayer,
             label: "layer.move",
             payload: P::LayerMove,
-            availability: A::PaintLayer,
+            availability: A::Layer,
             undo_policy: U::LayerDiff,
         },
         CommandDescriptor {
@@ -797,6 +814,10 @@ pub enum Effect {
     Export {
         plan: ExportPlan,
         capture: Box<ExportCapture>,
+    },
+    LoadDecalImage {
+        token: ImportToken,
+        source: OpaqueLocator,
     },
     LoadImage {
         token: ImportToken,

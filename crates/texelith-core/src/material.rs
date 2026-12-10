@@ -55,6 +55,7 @@ impl LayerBlend {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InputPort {
+    DecalImage,
     Color,
     Height,
     Normal,
@@ -212,6 +213,22 @@ pub enum MaterialNodeParams {
         feather: f32,
         mask_mode: MaskMode,
     },
+    DecalLayer {
+        ordinal: u32,
+        opacity: f32,
+        visible: bool,
+        #[serde(default, skip_serializing_if = "LayerBlend::is_normal")]
+        blend: LayerBlend,
+        extent: Extent,
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+        #[serde(default = "default_wrap")]
+        wrap: bool,
+        roughness: Option<f32>,
+        metallic: Option<f32>,
+        height: Option<f32>,
+    },
     PaintLayer {
         ordinal: u32,
         opacity: f32,
@@ -245,6 +262,22 @@ pub enum MaterialNodeParams {
         method: SeamlessMethod,
         boundary: Boundary,
     },
+}
+
+fn default_wrap() -> bool {
+    true
+}
+
+pub(crate) fn normalized_rotation(angle: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let reduced = angle % TAU;
+    if reduced <= -PI {
+        reduced + TAU
+    } else if reduced > PI {
+        reduced - TAU
+    } else {
+        reduced
+    }
 }
 
 fn paint_boundary() -> Boundary {
@@ -424,6 +457,33 @@ impl MaterialNodeParams {
                 range(*threshold, 0.0, 1.0)?;
                 range(*feather, 0.0, f32::MAX)
             }
+            Self::DecalLayer {
+                ordinal,
+                opacity,
+                extent,
+                center,
+                size,
+                rotation,
+                roughness,
+                metallic,
+                height,
+                ..
+            } => {
+                if *ordinal == 0
+                    || !center.iter().all(|v| v.is_finite())
+                    || !rotation.is_finite()
+                    || !size.iter().all(|v| *v > 0.0 && *v <= 8.0)
+                {
+                    return Err(invalid("invalid decal ordinal or transform"));
+                }
+                for value in [Some(*opacity), *roughness, *metallic, *height]
+                    .into_iter()
+                    .flatten()
+                {
+                    range(value, 0.0, 1.0)?;
+                }
+                extent.validate()
+            }
             Self::PaintLayer {
                 ordinal,
                 opacity,
@@ -501,7 +561,9 @@ impl MaterialNodeParams {
             | Self::ColorSource(source)
             | Self::HeightSource(source)
             | Self::NormalSource { source, .. } => Some(source.extent),
-            Self::PaintMask { extent, .. } | Self::PaintLayer { extent, .. } => Some(*extent),
+            Self::PaintMask { extent, .. }
+            | Self::PaintLayer { extent, .. }
+            | Self::DecalLayer { extent, .. } => Some(*extent),
             _ => None,
         }
     }
@@ -535,7 +597,7 @@ impl MaterialNode {
 
     pub fn primary_output(&self) -> OutputPort {
         match &self.params {
-            MaterialNodeParams::PaintLayer { .. } => self
+            MaterialNodeParams::PaintLayer { .. } | MaterialNodeParams::DecalLayer { .. } => self
                 .inputs
                 .first()
                 .map_or(OutputPort::Albedo, |edge| edge.source.port),
@@ -560,8 +622,11 @@ impl MaterialNode {
     }
 
     pub fn has_output(&self, port: OutputPort) -> bool {
-        if matches!(self.params, MaterialNodeParams::PaintLayer { .. }) {
-            return self.inputs.iter().any(|edge| edge.source.port == port);
+        if crate::layers::is_layer(self) {
+            return self
+                .inputs
+                .iter()
+                .any(|edge| edge.port != InputPort::DecalImage && edge.source.port == port);
         }
         self.primary_output() == port
             || (matches!(self.params, MaterialNodeParams::Curvature { .. })
@@ -574,6 +639,43 @@ impl MaterialNode {
         self.params.validate()?;
         use MaterialNodeParams as P;
         let (required, optional_mask) = match self.params {
+            P::DecalLayer {
+                roughness,
+                metallic,
+                height,
+                ..
+            } => {
+                let Some((image, channels)) = self.inputs.split_last() else {
+                    return Err(invalid("decal requires an image"));
+                };
+                if image.port != InputPort::DecalImage
+                    || image.source.port != OutputPort::Albedo
+                    || channels.is_empty()
+                {
+                    return Err(invalid("incorrect decal image or missing channel inputs"));
+                }
+                let mut edges = channels.iter().peekable();
+                for port in crate::layers::CHANNELS {
+                    let present = edges
+                        .next_if(|edge| {
+                            edge.source.port == port && Some(edge.port) == port.input_port()
+                        })
+                        .is_some();
+                    let enabled = match port {
+                        OutputPort::Roughness => roughness.is_some(),
+                        OutputPort::Metallic => metallic.is_some(),
+                        OutputPort::Height => height.is_some(),
+                        _ => false,
+                    };
+                    if enabled && !present {
+                        return Err(invalid("enabled decal channel has no input"));
+                    }
+                }
+                if edges.next().is_some() {
+                    return Err(invalid("incorrect decal channel semantics or order"));
+                }
+                return Ok(());
+            }
             P::PaintLayer { ref strokes, .. } => {
                 let mut inputs = self.inputs.iter().peekable();
                 for port in crate::layers::CHANNELS {
@@ -706,6 +808,9 @@ impl MaterialGraphDto {
             let node = &self.graph[index];
             let mut extent = node.params.source_extent();
             for input in &node.inputs {
+                if input.port == InputPort::DecalImage {
+                    continue;
+                }
                 let parent =
                     extents[self.index(input.source.node)?].expect("parent before consumer");
                 if extent.is_some_and(|value| value != parent) {
@@ -779,6 +884,11 @@ impl TryFrom<MaterialGraphDto> for Graph {
 
     fn try_from(mut dto: MaterialGraphDto) -> Result<Self, Self::Error> {
         dto.validate()?;
+        for node in &mut dto.graph {
+            if let MaterialNodeParams::DecalLayer { rotation, .. } = &mut node.params {
+                *rotation = normalized_rotation(*rotation);
+            }
+        }
         dto.graph.sort_unstable_by_key(|node| node.id);
         Ok(Self::from_material(dto))
     }
@@ -1197,7 +1307,7 @@ pub fn configure_material(
     let mut dto = MaterialGraphDto::from(graph.clone());
     let selected_layer_output = dto
         .node(dto.selected_output.node)
-        .filter(|n| matches!(n.params, MaterialNodeParams::PaintLayer { .. }))
+        .filter(|n| crate::layers::is_layer(n))
         .map(|_| dto.selected_output);
     let layers = crate::layers::detach(&mut dto);
     let stages: Vec<_> = dto

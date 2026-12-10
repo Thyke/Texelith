@@ -28,6 +28,7 @@ import-height = Yükseklik
 import-normal = Normal
 command-material-configure = Materyali yapılandır
 command-layer-add-paint = Boya katmanı ekle
+command-layer-add-decal = Çıkartma katmanı ekle
 command-layer-remove = Katmanı kaldır
 command-layer-move = Katmanı taşı
 command-layer-select = Katmanı seç
