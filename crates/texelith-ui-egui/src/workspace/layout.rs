@@ -58,6 +58,11 @@ pub struct Layout {
     pub library_toggle: Option<egui::Rect>,
     /// "+ From photo", "+ PBR set", "+ Solid".
     pub library_buttons: [Option<egui::Rect>; 3],
+    /// Visible library tiles: index into the shown list and rect.
+    pub library_items: Vec<egui::Rect>,
+    pub library_menu: Option<egui::Rect>,
+    /// Properties "Update" of a project-linked layer whose source changed.
+    pub update_from_project: Option<egui::Rect>,
     pub edit_in_mix: Option<egui::Rect>,
     /// Properties row that adds a mask or opens the mask view.
     pub mask_button: Option<egui::Rect>,
@@ -150,6 +155,9 @@ pub(crate) struct Workspace {
     /// The one mask item whose parameters are open in the mask stack.
     pub mix_mask_item: Option<u64>,
     pub thumbnails: BTreeMap<MapKind, Thumbnail>,
+    /// Albedo and height at library-thumbnail size, for the image written
+    /// next to a saved project.
+    pub library_previews: BTreeMap<MapKind, egui::ColorImage>,
     pub status: String,
     pub busy: bool,
     pub gpu: String,
@@ -186,6 +194,7 @@ impl Workspace {
 
     pub fn clear_thumbnails(&mut self) {
         self.thumbnails.clear();
+        self.library_previews.clear();
     }
 }
 
@@ -252,8 +261,13 @@ pub fn source_badge(snapshot: &EvaluationSnapshot, map: MapKind) -> &'static str
 /// Samples an existing presented image; never triggers a GPU readback or retains
 /// the full-resolution image. Seven RGBA previews consume at most 448 KiB on GPU.
 pub fn thumbnail(image: &egui::ColorImage) -> egui::ColorImage {
+    thumbnail_sized(image, 128)
+}
+
+/// A nearest-sample copy whose longer edge is at most `edge` pixels.
+pub fn thumbnail_sized(image: &egui::ColorImage, edge: usize) -> egui::ColorImage {
     let [width, height] = image.size;
-    let factor = (128.0 / width.max(height) as f32).min(1.0);
+    let factor = (edge as f32 / width.max(height) as f32).min(1.0);
     let size = [
         (width as f32 * factor).round().max(1.0) as usize,
         (height as f32 * factor).round().max(1.0) as usize,

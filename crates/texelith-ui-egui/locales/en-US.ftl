@@ -31,6 +31,7 @@ command-layer-add-paint = Add paint layer
 command-layer-add-material = Add material layer
 command-layer-add-material-set = Add material from maps
 command-layer-add-material-solid = Add solid material
+command-layer-update-material-set = Update material from project
 command-layer-replace-material-map = Replace material map
 command-layer-add-mask = Add smart mask
 command-layer-remove-mask = Remove mask

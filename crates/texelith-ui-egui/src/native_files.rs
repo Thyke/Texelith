@@ -48,6 +48,15 @@ fn detect_map(path: &Path) -> (Option<OutputPort>, Option<NormalConvention>) {
     (channel, convention.filter(|_| channel == Some(Normal)))
 }
 
+/// The set a folder's images form by filename matching, when at least two
+/// channels match unambiguously; the library lists such folders as PBR sets.
+pub(crate) fn detect_material_set(mut paths: Vec<PathBuf>) -> Option<SurfaceMaps<PathBuf>> {
+    paths.retain(|path| is_material_map(path));
+    paths.sort();
+    let maps = MaterialSetPicker::new(paths).maps()?;
+    (maps.iter().count() >= 2).then_some(maps)
+}
+
 fn is_material_map(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -298,6 +307,8 @@ impl Controls {
     /// Native hosts opt in; embedded/headless hosts never open system windows.
     pub fn enable_native_dialogs(&mut self) {
         self.native_files.enabled = true;
+        // Only the native host reads and writes the person's library settings.
+        self.load_library_settings(crate::library::settings_file());
     }
 
     pub(crate) fn browse_image(&mut self) {

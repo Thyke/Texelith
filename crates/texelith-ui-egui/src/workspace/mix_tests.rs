@@ -829,3 +829,269 @@ fn mix_layout_fits_both_sizes_and_locales_in_every_state() {
     }
     crate::material_ui::labels::set_turkish(false);
 }
+
+mod library {
+    //! The Mix library (F-8b): projects baked into project-linked sets.
+    use super::*;
+    use crate::library::{
+        BakeJob, BakePurpose, Baked, SOLIDS, SourceState, normal_path, project_digest, same_path,
+    };
+    use std::{fs, path::Path, path::PathBuf, time::Instant};
+    use texelith_core::OutputPort;
+
+    fn wait_for_scan(studio: &mut Studio) {
+        let deadline = Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            studio.frame(Vec::new());
+            if studio.controls.library.scanned && !studio.controls.library_scanning() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "library scan timed out");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        studio.settle();
+    }
+
+    /// Mix with a library folder holding one saved project, `Brick`.
+    fn library_studio(name: &str) -> (Studio, PathBuf) {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/evidence/F-8b")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("Library")).unwrap();
+        let library = normal_path(&root.join("Library"));
+        let project = library.join("Brick.texelith.json");
+        fs::write(&project, r#"{"assets":[]}"#).unwrap();
+        // A saved thumbnail, so no background thumbnail bake is queued.
+        crate::library::write_thumbnail(
+            &library.join("Brick.texelith.thumb.png"),
+            &egui::ColorImage::new([8, 8], vec![egui::Color32::from_rgb(150, 70, 40); 64]),
+        )
+        .unwrap();
+        let mut studio = mix_studio([1920., 1080.], 1.);
+        studio.controls.library.default_folder = Some(library);
+        studio.controls.library.scanned = false;
+        wait_for_scan(&mut studio);
+        (studio, project)
+    }
+
+    /// Stands in for the GPU bake: maps in a cache folder, the completion the
+    /// baker calls, then the decoded set as the material runtime reports it.
+    fn finish_bake(studio: &mut Studio, job: BakeJob, hash: u8) -> NodeId {
+        let digest = project_digest(&job.source, &mut Default::default()).unwrap();
+        let folder = job
+            .source
+            .parent()
+            .unwrap()
+            .join(".cache")
+            .join(crate::library::hex(&digest));
+        fs::create_dir_all(&folder).unwrap();
+        for name in ["albedo", "height"] {
+            fs::write(folder.join(format!("{name}.png")), b"baked").unwrap();
+        }
+        let maps = crate::library::baked_maps(&folder, &job.source, digest);
+        studio
+            .controls
+            .finish_library_bake(job, Ok(Baked { folder, maps }));
+        let effects = studio.controls.take_effects();
+        let Some(Effect::LoadMaterialSet { token, files }) = effects
+            .into_iter()
+            .find(|e| matches!(e, Effect::LoadMaterialSet { .. }))
+        else {
+            panic!("expected a set load: {}", studio.controls.message);
+        };
+        assert_eq!(files.provenance.as_ref().unwrap().digest, digest);
+        let decoded = files
+            .try_map(|channel, file| {
+                let path = studio.controls.take_path(file.clone()).unwrap();
+                let (offset, interpretation) = if channel == OutputPort::Albedo {
+                    (0, InputInterpretation::SrgbPhoto)
+                } else {
+                    (1, InputInterpretation::LinearHeight)
+                };
+                Ok::<_, ()>((
+                    path,
+                    SourceDescriptor {
+                        content_hash: [hash + offset; 32],
+                        extent: Extent::new(64, 64).unwrap(),
+                        interpretation,
+                    },
+                ))
+            })
+            .unwrap();
+        studio
+            .controls
+            .complete_material_surface(
+                token,
+                crate::material_ui::SurfaceImport::Set(Box::new(decoded)),
+            )
+            .unwrap();
+        studio.settle();
+        selected(studio).unwrap()
+    }
+
+    fn count_text(output: &FullOutput, text: &str) -> usize {
+        output
+            .shapes
+            .iter()
+            .filter(|c| matches!(&c.shape, Shape::Text(s) if s.galley.text() == text))
+            .count()
+    }
+
+    #[test]
+    fn clicking_a_saved_project_bakes_it_into_a_linked_layer_named_after_it() {
+        let (mut studio, project) = library_studio("add");
+        assert_eq!(studio.controls.library.items.len(), 1);
+        let tile = studio.layout().library_items[0];
+        studio.click(tile.center());
+        let queued: Vec<_> = studio.controls.library.queue.iter().cloned().collect();
+        assert_eq!(
+            queued,
+            [BakeJob {
+                source: normal_path(&project),
+                purpose: BakePurpose::Add { above: None },
+            }]
+        );
+        let job = studio.controls.library.queue.pop_front().unwrap();
+        let node = finish_bake(&mut studio, job, 31);
+        let provenance = studio.controls.layer_provenance(node).unwrap().clone();
+        assert!(same_path(Path::new(&provenance.path), &project));
+        assert_eq!(
+            studio.controls.layer_source_state(node),
+            Some(SourceState::Current)
+        );
+        assert_eq!(stack(&studio), [node]);
+        // The tile and the new layer row both read "Brick".
+        let frame = studio.settle();
+        assert_eq!(count_text(&frame, "Brick"), 2);
+        assert!(studio.layout().update_from_project.is_none());
+    }
+
+    #[test]
+    fn a_changed_source_offers_update_which_replaces_the_maps_in_one_undo_step() {
+        let (mut studio, project) = library_studio("update");
+        studio.click(studio.layout().library_items[0].center());
+        let job = studio.controls.library.queue.pop_front().unwrap();
+        let node = finish_bake(&mut studio, job, 31);
+        let first = studio.controls.layer_provenance(node).unwrap().digest;
+
+        // The project is saved again; the next refresh sees a new digest.
+        fs::write(&project, r#"{"assets":[],"saved":2}"#).unwrap();
+        studio.controls.refresh_library();
+        wait_for_scan(&mut studio);
+        assert_eq!(
+            studio.controls.layer_source_state(node),
+            Some(SourceState::Changed)
+        );
+        let update = studio
+            .layout()
+            .update_from_project
+            .expect("Update is offered in Properties");
+        studio.click(update.center());
+        let job = studio.controls.library.queue.pop_front().unwrap();
+        assert_eq!(job.purpose, BakePurpose::Update { node });
+        let history = studio.controls.session.history().undo_entries;
+        let updated = finish_bake(&mut studio, job, 41);
+        assert_eq!(updated, node, "the same layer gets the new maps");
+        assert_eq!(studio.controls.session.history().undo_entries, history + 1);
+        let second = studio.controls.layer_provenance(node).unwrap().digest;
+        assert_ne!(second, first);
+        let albedo = |studio: &Studio| match layers::material_layer(&studio.controls.session, node)
+            .unwrap()
+            .source
+        {
+            layers::MaterialPropertiesSource::Set(maps) => maps.albedo.clone().unwrap(),
+            _ => panic!("expected a set"),
+        };
+        assert_eq!(albedo(&studio).content_hash, [41; 32]);
+        assert_eq!(
+            studio.controls.layer_source_state(node),
+            Some(SourceState::Current)
+        );
+        studio.settle();
+        assert!(studio.layout().update_from_project.is_none());
+
+        studio.key(Key::Z, Modifiers::COMMAND);
+        studio.settle();
+        assert_eq!(albedo(&studio).content_hash, [31; 32]);
+        assert_eq!(
+            studio.controls.layer_provenance(node).unwrap().digest,
+            first
+        );
+        assert_eq!(
+            studio.controls.layer_source_state(node),
+            Some(SourceState::Changed)
+        );
+    }
+
+    #[test]
+    fn a_missing_source_project_keeps_the_layer_and_says_so() {
+        let (mut studio, project) = library_studio("missing");
+        studio.click(studio.layout().library_items[0].center());
+        let job = studio.controls.library.queue.pop_front().unwrap();
+        let node = finish_bake(&mut studio, job, 31);
+        fs::remove_file(&project).unwrap();
+        let frame = studio.settle();
+        assert_eq!(
+            studio.controls.layer_source_state(node),
+            Some(SourceState::Missing)
+        );
+        workspace_item(&frame, "library-source-missing");
+        assert!(studio.layout().update_from_project.is_none());
+        assert_eq!(stack(&studio), [node], "the layer keeps its cached maps");
+    }
+
+    #[test]
+    fn the_mix_base_row_shows_the_project_name() {
+        let mut studio = mix_studio([1920., 1080.], 1.);
+        let frame = studio.settle();
+        workspace_item(&frame, "mix-base-name");
+        studio.controls.projects.path = Some("work/Cobblestone.texelith.json".into());
+        let frame = studio.settle();
+        item(&frame, "Cobblestone");
+    }
+
+    #[test]
+    fn solids_add_on_click_and_a_drop_places_them_above_the_target_row() {
+        let mut studio = mix_studio([1920., 1080.], 1.);
+        let bottom = add_solid(&mut studio);
+        let top = add_solid(&mut studio);
+        let chips = studio.settle();
+        studio.click(workspace_item(&chips, "library-filter-solids"));
+        studio.settle();
+        let tiles = studio.layout().library_items.clone();
+        assert_eq!(tiles.len(), SOLIDS.len());
+
+        // Steel, dragged onto the bottom row, lands between the two.
+        let steel = SOLIDS
+            .iter()
+            .position(|(key, _)| *key == "library-solid-steel")
+            .unwrap();
+        let from = tiles[steel].center();
+        let to = studio.layout().layer_rows[&Some(bottom)].center();
+        studio.frame(vec![Event::PointerMoved(from)]);
+        studio.press(from, true);
+        for step in 1..=8 {
+            studio.frame(vec![Event::PointerMoved(
+                from + (to - from) * (step as f32 / 8.),
+            )]);
+        }
+        studio.press(to, false);
+        studio.settle();
+        let added = selected(&studio).unwrap();
+        assert_eq!(stack(&studio), [bottom, added, top]);
+        let Some(layers::MaterialLayer {
+            source: layers::MaterialPropertiesSource::Solid(values),
+            ..
+        }) = layers::material_layer(&studio.controls.session, added)
+        else {
+            panic!("expected a solid");
+        };
+        assert_eq!(values, SOLIDS[steel].1);
+
+        // A click adds above the selected layer.
+        studio.click(studio.layout().library_items[0].center());
+        let white = selected(&studio).unwrap();
+        assert_eq!(stack(&studio), [bottom, added, white, top]);
+    }
+}

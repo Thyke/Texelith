@@ -29,7 +29,7 @@ mod compile;
 mod decompile;
 mod edit;
 mod surface;
-pub use surface::{SolidValues, SurfaceBinding, SurfaceMaps, SurfaceSource};
+pub use surface::{SolidValues, SurfaceBinding, SurfaceMaps, SurfaceProvenance, SurfaceSource};
 
 pub use compile::compile;
 pub(crate) use compile::node_limit;

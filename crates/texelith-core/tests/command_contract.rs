@@ -82,6 +82,15 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             PayloadSchema::SolidValues,
         ),
         (
+            CommandRequest::UpdateMaterialSet {
+                node: NodeId(1),
+                token: ImportToken(1),
+                files: Default::default(),
+            },
+            "layer.update_material_set",
+            PayloadSchema::MaterialSet,
+        ),
+        (
             CommandRequest::ReplaceMaterialMap {
                 node: NodeId(1),
                 channel: texelith_core::OutputPort::Height,

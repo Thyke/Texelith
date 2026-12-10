@@ -73,11 +73,18 @@ impl Controls {
     ) {
         use crate::workspace::studio::{self, Icon};
         self.tool_options_bar(root);
+        self.workspace.layout.update_from_project = None;
+        let bake = self.library_status();
+        if self.library.running.is_some() || !self.library.queue.is_empty() {
+            // Bakes advance in the integration tick; keep frames coming.
+            root.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(50));
+        }
         egui::Panel::bottom("studio-status")
             .exact_size(30.)
             .show(root, |ui| {
                 ui.horizontal(|ui| {
-                    let busy = self.export_busy() || self.workspace.busy;
+                    let busy = self.export_busy() || self.workspace.busy || bake.is_some();
                     let failed = !self.export_feedback.is_empty();
                     let command_failed = !self.export_busy() && !self.message.is_empty();
                     if busy {
@@ -98,6 +105,8 @@ impl Controls {
                         crate::input_locale::labels::text("export-busy")
                     } else if command_failed {
                         self.message.clone()
+                    } else if let Some(status) = &bake {
+                        status.clone()
                     } else if let Some(status) = self.paint_status() {
                         status
                     } else if busy {
@@ -110,6 +119,15 @@ impl Controls {
                     } else {
                         egui::RichText::new(status)
                     };
+                    if bake.is_some()
+                        && self.library.busy()
+                        && ui
+                            .small_button("\u{d7}")
+                            .on_hover_text(label("library-bake-cancel"))
+                            .clicked()
+                    {
+                        self.cancel_library_bakes();
+                    }
                     ui.add(egui::Label::new(status).truncate())
                         .on_hover_text(format!(
                             "{}\n{}",

@@ -14,7 +14,10 @@ mod title_bar_tests;
 mod tool_bar;
 pub(crate) use layout::Workspace;
 pub(crate) use layout::bounded_panel_contents;
-pub use layout::{Card, Layout, center_slot, export_slot, inspector_slot, source_badge, thumbnail};
+pub use layout::{
+    Card, Layout, center_slot, export_slot, inspector_slot, source_badge, thumbnail,
+    thumbnail_sized,
+};
 
 use crate::{command_adapter::UiAction, controls::Controls, material_ui::MAPS, startup::Config};
 use texelith_core::{CommandRequest, Effect, Extent, InputInterpretation, SourceDescriptor};
@@ -37,6 +40,14 @@ impl Controls {
         generation: u64,
         image: &egui::ColorImage,
     ) {
+        if matches!(
+            map,
+            texelith_core::MapKind::Albedo | texelith_core::MapKind::Height
+        ) {
+            self.workspace
+                .library_previews
+                .insert(map, thumbnail_sized(image, crate::library::THUMB_SIZE));
+        }
         self.workspace.thumbnails.insert(
             map,
             layout::Thumbnail {

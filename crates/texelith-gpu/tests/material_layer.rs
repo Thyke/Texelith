@@ -158,6 +158,7 @@ fn imported_six_maps_share_coverage_and_resample_across_tile_boundary() {
             metallic: Some("m"),
             normal: Some(("n", convention)),
             ao: Some("ao"),
+            provenance: None,
         };
         let maps = SurfaceMaps {
             albedo: Some(install(&f, 2, 1, |_, _| [0, 255, 0, 255])),
@@ -172,6 +173,7 @@ fn imported_six_maps_share_coverage_and_resample_across_tile_boundary() {
                 convention,
             )),
             ao: Some(scalar([0.2, 0.8])),
+            provenance: None,
         };
         let mut s = Session::from_snapshot(EvaluationSnapshot {
             generation: 1,

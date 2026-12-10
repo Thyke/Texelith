@@ -71,6 +71,8 @@ struct PendingSave {
 
 pub(crate) struct Integration {
     batch: Option<crate::batch_jobs::BatchJobs>,
+    /// Library bakes run on their own GPU worker (see `library::Baker`).
+    baker: crate::library::Baker,
     exports: Option<crate::export_jobs::ExportJobs>,
     pub(crate) material: Option<crate::material_ui::MaterialIntegration>,
     pub perf: Option<crate::perf_runtime::Shared>,
@@ -114,8 +116,15 @@ impl Integration {
         let exports = crate::export_jobs::ExportJobs::spawn(gpu.clone());
         let export_error = exports.as_ref().err().cloned();
         let batch = crate::batch_jobs::BatchJobs::spawn(gpu.clone()).ok();
+        // Same adapter policy as the main worker (F-7a); the baker halves it.
+        let baker = crate::library::Baker::new(
+            Arc::new(state.device.clone()),
+            Arc::new(state.queue.clone()),
+            &texelith_gpu::GpuConfig::for_adapter(&state.adapter),
+        );
         Self {
             batch,
+            baker,
             exports: exports.ok(),
             material: None,
             perf: None,
@@ -184,6 +193,17 @@ impl Integration {
             controls.projects.restart_offer = true;
         }
         self.poll_exports(controls);
+        // A bake only starts while the person's own imports are idle, so its
+        // result never races a pending upload of the open document.
+        if self.baker.busy()
+            || (!controls.project_has_uploads()
+                && !self
+                    .material
+                    .as_ref()
+                    .is_some_and(|m| m.import_upload_pending()))
+        {
+            self.baker.tick(controls);
+        }
         if let Some(material) = &mut self.material {
             material.tick(controls);
             self.error = material.error.clone();

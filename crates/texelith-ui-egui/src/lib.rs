@@ -16,6 +16,7 @@ pub mod input_locale;
 pub mod inspectors;
 mod integration;
 mod io_worker;
+mod library;
 pub mod material_ui;
 pub mod measurement;
 pub mod packing_editor;

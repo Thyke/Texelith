@@ -180,6 +180,10 @@ fn valid_component(part: &str) -> bool {
         })
 }
 
+pub(crate) fn valid_relative_path(path: &str) -> bool {
+    valid_path(path)
+}
+
 fn valid_path(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
@@ -209,12 +213,18 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
     // Detail-derived mask settings).
     let (base, layers) = crate::decompile(graph.material.as_ref().expect("material"))?;
     let mut stored = std::mem::take(&mut dto.layers);
+    // Provenance of baked sets is host metadata the graph does not carry.
+    let provenance = stored.take_provenance();
+    if !provenance.iter().all(|(_, p)| p.is_valid()) {
+        return Err(CoreError::InvalidMaterial("invalid surface provenance"));
+    }
     stored.layers.iter_mut().for_each(crate::Layer::normalize);
     dto.graph.graph.sort_by_key(|node| node.id);
     if stored != layers || dto.graph != base {
         return Err(CoreError::InvalidMaterial("invalid project layer document"));
     }
     (dto.graph, dto.layers) = (base, layers);
+    dto.layers.restore_provenance(provenance);
     for node in graph.material_nodes() {
         let source = match &node.params {
             crate::MaterialNodeParams::LegacySource(source)

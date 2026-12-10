@@ -113,6 +113,16 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
                     args.set("filename", "rock_rough.png");
                 }
                 "material-import-failed" => args.set("error", "Invalid image"),
+                "library-baking" | "library-source-project" => args.set("name", "Brick"),
+                "library-baking-progress" => {
+                    args.set("name", "Brick");
+                    args.set("done", 2);
+                    args.set("total", 6);
+                }
+                "library-bake-failed" => {
+                    args.set("name", "Brick");
+                    args.set("error", "Invalid image");
+                }
                 "transform-status" => args.set("layer", "Decal 1"),
                 "mask-item-noise" => args.set("kind", "Perlin"),
                 "erasing-status" | "cloning-status" | "healing-status" => {

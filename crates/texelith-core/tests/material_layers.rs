@@ -997,3 +997,187 @@ fn wrap_and_preserve_details_survive_a_project_round_trip() {
         Float(0.75)
     );
 }
+
+fn imported_layer(s: &Session, id: NodeId) -> Layer {
+    s.layer_document()
+        .unwrap()
+        .layers
+        .layer(LayerId(id.0))
+        .unwrap()
+        .clone()
+}
+
+fn linked_maps(digest: u8, albedo: u8) -> SurfaceMaps<SourceDescriptor> {
+    SurfaceMaps {
+        albedo: Some(photo(albedo)),
+        height: Some(SourceDescriptor {
+            interpretation: InputInterpretation::LinearHeight,
+            ..photo(3)
+        }),
+        provenance: Some(Box::new(SurfaceProvenance {
+            path: "/library/Brick.texelith.json".into(),
+            relative_path: Some("../library/Brick.texelith.json".into()),
+            digest: [digest; 32],
+        })),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn baked_set_provenance_is_compiled_out_and_survives_validation() {
+    let mut linked = session(InputInterpretation::SrgbPhoto);
+    let id = import_set(&mut linked, ImportToken(1), linked_maps(1, 2));
+    let mut plain = session(InputInterpretation::SrgbPhoto);
+    let unlinked = SurfaceMaps {
+        provenance: None,
+        ..linked_maps(1, 2)
+    };
+    import_set(&mut plain, ImportToken(1), unlinked);
+    // No evaluation effect: the compiled graphs are identical.
+    assert_eq!(graph(&linked), graph(&plain));
+    let provenance = imported_layer(&linked, id).provenance().cloned().unwrap();
+    assert_eq!(provenance.digest, [1; 32]);
+
+    let g = graph(&linked);
+    let schema1 = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: 1,
+        export: BuiltinExportPresets
+            .find("unreal-v1", 1)
+            .unwrap()
+            .bind(&g, &[])
+            .unwrap(),
+        view: linked.view_state().clone().into(),
+        graph: g.clone().into(),
+        layers: LayerDoc::default(),
+        assets: [
+            (1, photo(1)),
+            (2, photo(2)),
+            (
+                3,
+                SourceDescriptor {
+                    interpretation: InputInterpretation::LinearHeight,
+                    ..photo(3)
+                },
+            ),
+        ]
+        .into_iter()
+        .map(|(id, s)| AssetRef {
+            id,
+            relative_path: format!("{id}.png"),
+            decoded_hash: s.content_hash,
+            interpretation: s.interpretation,
+        })
+        .collect(),
+    };
+    // The saved schema-2 document carries provenance on the imported set.
+    let mut saved = validate_project(schema1).unwrap().into_document();
+    for layer in &mut saved.layers.layers {
+        if let LayerKind::Material {
+            source: SurfaceSource::Imported(maps),
+            ..
+        } = &mut layer.kind
+        {
+            maps.provenance = Some(Box::new(provenance.clone()));
+        }
+    }
+    let json = serde_json::to_value(&saved).unwrap();
+    let reopened = validate_project(serde_json::from_value(json).unwrap()).unwrap();
+    assert_eq!(reopened.graph(), &g);
+    let kept: Vec<_> = reopened
+        .document()
+        .layers
+        .layers
+        .iter()
+        .filter_map(Layer::provenance)
+        .collect();
+    assert_eq!(kept, [&provenance]);
+
+    // A provenance path that is not a portable relative path is refused.
+    for layer in &mut saved.layers.layers {
+        if let LayerKind::Material {
+            source: SurfaceSource::Imported(maps),
+            ..
+        } = &mut layer.kind
+        {
+            maps.provenance.as_mut().unwrap().relative_path = Some("C:\\x.json".into());
+        }
+    }
+    assert_eq!(
+        validate_project(saved).unwrap_err(),
+        CoreError::InvalidMaterial("invalid surface provenance")
+    );
+}
+
+#[test]
+fn update_material_set_replaces_maps_and_provenance_in_one_undo_step() {
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let id = import_set(&mut s, ImportToken(1), linked_maps(1, 2));
+    let before = imported_layer(&s, id);
+    let history = s.history().undo_entries;
+    let mut next = linked_maps(9, 4);
+    next.roughness = Some(SourceDescriptor {
+        interpretation: InputInterpretation::LinearHeight,
+        ..photo(5)
+    });
+    let files = next
+        .try_map(|p, _| Ok::<_, ()>(OpaqueLocator(format!("{p:?}.png"))))
+        .unwrap();
+    assert_eq!(
+        files.provenance, next.provenance,
+        "provenance travels with the files"
+    );
+    s.dispatch(CommandRequest::UpdateMaterialSet {
+        node: id,
+        token: ImportToken(2),
+        files,
+    })
+    .unwrap();
+    // A completion with other channels than requested is stale.
+    assert!(matches!(
+        s.complete_material_set_import(ImportToken(2), linked_maps(9, 4)),
+        Err(CommandError::StaleImport(_))
+    ));
+    s.complete_material_set_import(ImportToken(2), next.clone())
+        .unwrap();
+    assert_eq!(s.history().undo_entries, history + 1);
+    let after = imported_layer(&s, id);
+    assert_eq!(after.provenance().unwrap().digest, [9; 32]);
+    let images = |layer: &Layer| match &layer.kind {
+        LayerKind::Material {
+            source: SurfaceSource::Imported(maps),
+            ..
+        } => maps.as_ref().clone(),
+        _ => panic!("imported set"),
+    };
+    let (old, new) = (images(&before), images(&after));
+    // Channels kept their node IDs; the new one got a fresh ID.
+    assert_eq!(
+        old.albedo.as_ref().unwrap().node,
+        new.albedo.as_ref().unwrap().node
+    );
+    assert_eq!(new.albedo.as_ref().unwrap().source, photo(4));
+    assert!(old.roughness.is_none() && new.roughness.is_some());
+    assert_eq!(s.view_state().selected_layer, Some(id));
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(imported_layer(&s, id), before);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(imported_layer(&s, id), after);
+    // Only imported sets can be updated.
+    s.dispatch(CommandRequest::AddMaterialSolid {
+        values: Default::default(),
+    })
+    .unwrap();
+    let solid = s.view_state().selected_layer.unwrap();
+    assert!(
+        s.dispatch(CommandRequest::UpdateMaterialSet {
+            node: solid,
+            token: ImportToken(3),
+            files: SurfaceMaps {
+                albedo: Some(OpaqueLocator("a.png".into())),
+                ..Default::default()
+            },
+        })
+        .is_err()
+    );
+}

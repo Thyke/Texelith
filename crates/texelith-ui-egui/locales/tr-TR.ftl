@@ -31,6 +31,7 @@ command-layer-add-paint = Boya katmanı ekle
 command-layer-add-material = Malzeme katmanı ekle
 command-layer-add-material-set = Haritalardan malzeme ekle
 command-layer-add-material-solid = Sabit değerli malzeme ekle
+command-layer-update-material-set = Malzemeyi projeden güncelle
 command-layer-replace-material-map = Malzeme haritasını değiştir
 command-layer-add-mask = Akıllı maske ekle
 command-layer-remove-mask = Maskeyi kaldır

@@ -84,6 +84,10 @@ pub(crate) struct State {
     pub restart_offer: bool,
     pending_source: Option<(ImportToken, PathBuf)>,
     saving: bool,
+    /// The next save writes a copy (Save to library) and leaves the open
+    /// document's path, assets and saved state alone.
+    copy: bool,
+    saving_copy: bool,
     document_id: u64,
     saved_document_id: u64,
 }
@@ -233,6 +237,16 @@ impl Controls {
             Err(self.projects.feedback.clone())
         }
     }
+    /// Save a copy of the document at `path` without adopting that file.
+    pub(crate) fn save_project_copy_to(&mut self, path: PathBuf) -> Result<(), String> {
+        if self.projects.saving {
+            return Err(text("project-busy"));
+        }
+        self.projects.copy = true;
+        let result = self.save_project_to(path, true);
+        self.projects.copy = false;
+        result
+    }
     pub(crate) fn project_save_intent(&mut self, save_as: bool) {
         if !save_as && let Some(path) = self.projects.path.clone() {
             if let Err(e) = self.save_project_to(path, false) {
@@ -296,14 +310,25 @@ impl Controls {
                         .ok_or_else(|| text("export-no-material"))?,
                     view: self.session.view_state().clone().into(),
                 };
+                // The schema-1 graph cannot carry the provenance of baked
+                // sets; the worker puts it back after migration.
+                let provenance = self
+                    .session
+                    .layer_document()
+                    .into_iter()
+                    .flat_map(|doc| &doc.layers.layers)
+                    .filter_map(|layer| Some((layer.id, layer.provenance()?.clone())))
+                    .collect();
                 self.project_enqueue(worker::Task::Save {
                     path,
                     old: self.projects.path.clone(),
                     document: Box::new(document),
+                    provenance,
                     source_paths: self.projects.source_paths.clone(),
                     revision: self.session.document_revision(),
                     view_revision: self.session.view_revision(),
                 })?;
+                self.projects.saving_copy = self.projects.copy;
                 self.projects.saving = true;
                 self.projects.saved_document_id = self.projects.document_id;
                 Ok(())
@@ -357,11 +382,19 @@ impl Controls {
                 worker::Reply::Opened(..) => {}
                 worker::Reply::Saved(result) => {
                     self.projects.saving = false;
+                    let copy = std::mem::take(&mut self.projects.saving_copy);
                     match result {
+                        Ok(saved) if copy => {
+                            self.library_project_saved(&saved.path);
+                            self.projects.feedback = saved
+                                .warning
+                                .unwrap_or_else(|| crate::workspace::labels::text("library-saved"));
+                        }
                         Ok(saved) => {
                             if self.projects.saved_document_id != self.projects.document_id {
                                 continue;
                             }
+                            self.library_project_saved(&saved.path);
                             let clean = self
                                 .session
                                 .mark_project_saved(saved.revision, saved.view_revision);
@@ -479,6 +512,7 @@ impl Controls {
         match result {
             Ok(_) => {
                 self.reset_mask_view();
+                self.remember_recent_project(&opened.path);
                 self.projects.path = Some(opened.path);
                 self.projects.source_paths.extend(source_paths);
                 self.projects.latest = None;

@@ -30,6 +30,9 @@ pub enum CommandId {
     AddMaterialSet,
     #[serde(rename = "layer.add_material_solid")]
     AddMaterialSolid,
+    /// Re-bake of a project-linked set: all maps and provenance, one undo step.
+    #[serde(rename = "layer.update_material_set")]
+    UpdateMaterialSet,
     #[serde(rename = "layer.replace_material_map")]
     ReplaceMaterialMap,
     #[serde(rename = "layer.replace_material_photo")]
@@ -135,6 +138,7 @@ impl CommandId {
             Self::AddMaterialLayer => "layer.add_material",
             Self::AddMaterialSet => "layer.add_material_set",
             Self::AddMaterialSolid => "layer.add_material_solid",
+            Self::UpdateMaterialSet => "layer.update_material_set",
             Self::ReplaceMaterialMap => "layer.replace_material_map",
             Self::ReplaceMaterialPhoto => "layer.replace_material_photo",
             Self::AddDecalLayer => "layer.add_decal",
@@ -300,6 +304,13 @@ pub enum CommandRequest {
     },
     #[serde(rename = "layer.add_material_solid")]
     AddMaterialSolid { values: crate::SolidValues },
+    /// Replace every map and the provenance of an imported layer in one step.
+    #[serde(rename = "layer.update_material_set")]
+    UpdateMaterialSet {
+        node: NodeId,
+        token: ImportToken,
+        files: crate::SurfaceMaps<OpaqueLocator>,
+    },
     #[serde(rename = "layer.replace_material_map")]
     ReplaceMaterialMap {
         node: NodeId,
@@ -461,6 +472,7 @@ impl CommandRequest {
             Self::AddMaterialLayer { .. } => CommandId::AddMaterialLayer,
             Self::AddMaterialSet { .. } => CommandId::AddMaterialSet,
             Self::AddMaterialSolid { .. } => CommandId::AddMaterialSolid,
+            Self::UpdateMaterialSet { .. } => CommandId::UpdateMaterialSet,
             Self::ReplaceMaterialMap { .. } => CommandId::ReplaceMaterialMap,
             Self::ReplaceMaterialPhoto { .. } => CommandId::ReplaceMaterialPhoto,
             Self::AddDecalLayer { .. } => CommandId::AddDecalLayer,
@@ -648,6 +660,13 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             label: "layer.add_material_solid",
             payload: P::SolidValues,
             availability: A::StackHeight,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::UpdateMaterialSet,
+            label: "layer.update_material_set",
+            payload: P::MaterialSet,
+            availability: A::ImportedMaterial,
             undo_policy: U::LayerDiff,
         },
         CommandDescriptor {

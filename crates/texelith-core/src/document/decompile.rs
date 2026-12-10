@@ -299,6 +299,8 @@ fn layer(index: &Index, node: &MaterialNode) -> Result<Layer, CoreError> {
                         metallic: map(O::Metallic)?,
                         normal,
                         ao: ao.map(|id| image(id, O::Ao)).transpose()?,
+                        // Not in the graph; the stored document supplies it.
+                        provenance: None,
                     }))
                 }
             };

@@ -188,6 +188,12 @@ enum ImportPurpose {
         node: NodeId,
         channel: crate::OutputPort,
     },
+    /// A whole set replacing the maps of an imported layer.
+    Update {
+        node: NodeId,
+        channels: u8,
+        convention: Option<crate::NormalConvention>,
+    },
     Document,
     Layer {
         kind: PhotoKind,
@@ -498,7 +504,7 @@ impl Session {
             CommandId::ReplaceMaterialPhoto => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter()
                     .any(|n| matches!(n.params, MaterialNodeParams::MaterialLayer { surface: crate::SurfaceBinding::Generated, .. }))),
-            CommandId::ReplaceMaterialMap => self.gesture.is_none() && self.stroke.is_none()
+            CommandId::ReplaceMaterialMap | CommandId::UpdateMaterialSet => self.gesture.is_none() && self.stroke.is_none()
                 && self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l| matches!(l.kind, LayerKind::Material { source: crate::SurfaceSource::Imported(_), .. }))),
             CommandId::ReplaceDecalImage => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter()
@@ -672,6 +678,28 @@ impl Session {
                 self.require_surface_edit(CommandId::AddMaterialSet)?;
                 let purpose = set_purpose(&files)?;
                 self.pending_import = Some((token, purpose));
+                self.pending_project_open = None;
+                effects.push(Effect::LoadMaterialSet { token, files });
+                false
+            }
+            CommandRequest::UpdateMaterialSet { node, token, files } => {
+                self.require_surface_edit(CommandId::UpdateMaterialSet)?;
+                self.imported_maps(node)?;
+                let ImportPurpose::Set {
+                    channels,
+                    convention,
+                } = set_purpose(&files)?
+                else {
+                    unreachable!("set purpose");
+                };
+                self.pending_import = Some((
+                    token,
+                    ImportPurpose::Update {
+                        node,
+                        channels,
+                        convention,
+                    },
+                ));
                 self.pending_project_open = None;
                 effects.push(Effect::LoadMaterialSet { token, files });
                 false
@@ -1266,6 +1294,41 @@ impl Session {
         token: ImportToken,
         maps: crate::SurfaceMaps<SourceDescriptor>,
     ) -> Result<CommandOutcome, CommandError> {
+        let ImportPurpose::Set {
+            channels,
+            convention,
+        } = set_purpose(&maps)?
+        else {
+            unreachable!("set purpose");
+        };
+        if let Some((
+            pending,
+            ImportPurpose::Update {
+                node,
+                channels: expected,
+                convention: expected_convention,
+            },
+        )) = self.pending_import
+        {
+            if pending != token || (expected, expected_convention) != (channels, convention) {
+                return Err(CommandError::StaleImport(token));
+            }
+            self.require_surface_edit(CommandId::UpdateMaterialSet)?;
+            let (index, _) = self.imported_maps(node)?;
+            let doc = self.material.as_ref().unwrap();
+            let layer = doc.layers.layers[index].clone();
+            let next = crate::document::replace_imported_surface(doc, index, &maps)?;
+            let changed = next != layer;
+            if changed {
+                self.edit_layer(LayerDiff {
+                    from: Some(index),
+                    to: Some(index),
+                    layer,
+                    changed: Some(Box::new(next)),
+                })?;
+            }
+            return Ok(self.finish_surface_import(changed));
+        }
         self.match_import(token, set_purpose(&maps)?)?;
         self.require_surface_edit(CommandId::AddMaterialSet)?;
         self.insert_surface(|id| crate::document::imported_surface(id, &maps))?;
@@ -1937,7 +2000,7 @@ impl Session {
             if self.view.selected_layer == Some(id) {
                 self.view.selected_layer = None;
             }
-            if matches!(self.pending_import, Some((_, ImportPurpose::Layer { replace: Some(target), .. } | ImportPurpose::Map { node: target, .. })) if target == id)
+            if matches!(self.pending_import, Some((_, ImportPurpose::Layer { replace: Some(target), .. } | ImportPurpose::Map { node: target, .. } | ImportPurpose::Update { node: target, .. })) if target == id)
             {
                 self.pending_import = None;
             }

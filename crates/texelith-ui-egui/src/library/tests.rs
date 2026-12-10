@@ -1,0 +1,325 @@
+use super::*;
+use std::{fs, sync::Arc, time::Instant};
+use texelith_core::{
+    AssetRef, BuiltinExportPresets, Effect, ExportPresetTable, Extent, InputInterpretation,
+    ProjectFile, SourceDescriptor, ViewState, material_from_source,
+};
+use texelith_io::encoders::{PngChannels, PngColorIntent, encode_png8};
+
+/// A fresh folder under target/evidence for one test.
+fn root(name: &str) -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/evidence/F-8b")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    normal_path(&root)
+}
+
+fn png(path: &Path, rgb: [u8; 3]) {
+    let bytes = encode_png8(
+        8,
+        8,
+        PngChannels::Rgb,
+        PngColorIntent::Srgb,
+        &rgb.repeat(64),
+    )
+    .unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+/// A project file the scan can read: only its asset list matters there.
+fn project(path: &Path, asset: &str) {
+    fs::write(
+        path,
+        format!(r#"{{"assets":[{{"id":1,"relative_path":"{asset}"}}]}}"#),
+    )
+    .unwrap();
+}
+
+#[test]
+fn scan_lists_default_added_and_recent_projects_once_with_sets() {
+    let root = root("scan");
+    let (default, added, elsewhere) = (root.join("Library"), root.join("Added"), root.join("Work"));
+    for folder in [&default, &added, &elsewhere, &added.join("Rock")] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    project(&default.join("Brick.texelith.json"), "brick.png");
+    png(&default.join("brick.png"), [120, 60, 40]);
+    png(&default.join("Brick.texelith.thumb.png"), [200, 100, 50]);
+    project(&added.join("Moss.texelith.json"), "moss.png");
+    project(&elsewhere.join("Tiles.texelith.json"), "tiles.png");
+    png(&added.join("Rock/rock_albedo.png"), [90, 90, 90]);
+    png(&added.join("Rock/rock_normal.png"), [128, 128, 255]);
+
+    let mut c = Controls::new_material();
+    c.library.default_folder = Some(default.clone());
+    let settings = root.join("settings/library-v1.json");
+    c.load_library_settings(Some(settings.clone()));
+    c.add_library_folder(added.clone());
+    c.remember_recent_project(&elsewhere.join("Tiles.texelith.json"));
+    // The recent list repeats a library project; it is listed once.
+    c.remember_recent_project(&default.join("Brick.texelith.json"));
+    let result = scan::scan(scan::ScanRequest {
+        folders: c.library.folders(),
+        recent: c.library.settings.recent.clone(),
+        recursive: false,
+        cache: c.library.cache_root(),
+        hashes: Default::default(),
+    });
+    c.apply_library_scan(result);
+    let names: Vec<_> = c.library.items.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, ["Brick", "Moss", "Tiles", "Rock"]);
+    assert!(c.library.items[..3].iter().all(Item::is_project));
+    assert!(matches!(&c.library.items[3].kind, ItemKind::Set(maps) if maps.iter().count() == 2));
+    assert!(
+        c.library.items[0].thumb.is_some(),
+        "the saved thumbnail is shown"
+    );
+    assert!(
+        c.library.items[1].thumb.is_none(),
+        "no thumbnail yet: a placeholder"
+    );
+    assert_eq!(c.library.digests.len(), 3);
+    // Projects without a thumbnail get a background bake, once.
+    let queued: Vec<_> = c.library.queue.iter().map(|j| j.purpose).collect();
+    assert_eq!(queued, [BakePurpose::Thumbnail, BakePurpose::Thumbnail]);
+
+    // Folders and recents are app settings and survive a restart.
+    let mut reopened = Controls::new_material();
+    reopened.load_library_settings(Some(settings));
+    assert_eq!(reopened.library.settings.folders, [added]);
+    assert_eq!(reopened.library.settings.recent.len(), 2);
+}
+
+#[test]
+fn digest_follows_the_project_file_and_its_assets() {
+    let root = root("digest");
+    let path = root.join("Brick.texelith.json");
+    project(&path, "brick.png");
+    png(&root.join("brick.png"), [1, 2, 3]);
+    let mut hashes = Default::default();
+    let first = project_digest(&path, &mut hashes).unwrap();
+    assert_eq!(project_digest(&path, &mut hashes).unwrap(), first);
+    png(&root.join("brick.png"), [9, 9, 9]);
+    let changed = project_digest(&path, &mut Default::default()).unwrap();
+    assert_ne!(changed, first, "an edited asset changes the digest");
+}
+
+#[test]
+fn saving_writes_a_thumbnail_next_to_the_project() {
+    let root = root("thumbnail");
+    let mut c = Controls::new_material();
+    let albedo = egui::ColorImage::new(
+        [512, 512],
+        vec![egui::Color32::from_rgb(180, 90, 40); 512 * 512],
+    );
+    let height = egui::ColorImage::new(
+        [512, 512],
+        (0..512 * 512)
+            .map(|i| egui::Color32::from_gray(((i % 512) / 2) as u8))
+            .collect(),
+    );
+    c.cache_map_thumbnail(MapKind::Albedo, 1, &albedo);
+    c.cache_map_thumbnail(MapKind::Height, 1, &height);
+    let path = root.join("Brick.texelith.json");
+    c.library_project_saved(&path);
+    let thumb = read_image(
+        &root.join("Brick.texelith.thumb.png"),
+        texelith_io::ColorIntent::PhotoSrgb,
+    )
+    .expect("thumbnail written");
+    assert_eq!(thumb.size, [THUMB_SIZE, THUMB_SIZE]);
+    assert!(same_path(&c.library.settings.recent[0], &path));
+}
+
+#[test]
+fn provenance_resolves_relative_first_and_reports_a_missing_source() {
+    let root = root("resolve");
+    fs::create_dir_all(root.join("Library")).unwrap();
+    let source = root.join("Library/Brick.texelith.json");
+    project(&source, "brick.png");
+    let mut c = Controls::new_material();
+    c.projects.path = Some(root.join("Scene.texelith.json"));
+    let linked = SurfaceProvenance {
+        path: root
+            .join("moved/Brick.texelith.json")
+            .to_string_lossy()
+            .into(),
+        relative_path: Some("Library/Brick.texelith.json".into()),
+        digest: [1; 32],
+    };
+    assert_eq!(c.resolve_provenance(&linked), Some(source));
+    let gone = SurfaceProvenance {
+        relative_path: None,
+        ..linked
+    };
+    assert_eq!(c.resolve_provenance(&gone), None);
+}
+
+#[test]
+fn bake_worker_takes_half_the_adapter_budget_but_at_least_the_minimum() {
+    use texelith_gpu::{GpuConfig, MIN_BUDGET_BYTES};
+    const GIB: u64 = 1 << 30;
+    let config = |budget_bytes| GpuConfig {
+        budget_bytes,
+        max_cache_entries: 77,
+    };
+    let bake = |budget| bake::bake_gpu_config(&config(budget));
+    // An 8 GiB adapter budget leaves the main worker its half.
+    assert_eq!(bake(8 * GIB).budget_bytes, 4 * GIB);
+    assert_eq!(bake(3 * GIB).budget_bytes, 3 * GIB / 2);
+    // Small or default budgets never drop below the 1 GiB floor.
+    assert_eq!(bake(GIB + GIB / 2).budget_bytes, MIN_BUDGET_BYTES);
+    assert_eq!(bake(MIN_BUDGET_BYTES).budget_bytes, MIN_BUDGET_BYTES);
+    assert_eq!(
+        bake::bake_gpu_config(&GpuConfig::default()).budget_bytes,
+        MIN_BUDGET_BYTES
+    );
+    // Everything else follows the adapter configuration.
+    assert_eq!(bake(8 * GIB).max_cache_entries, 77);
+}
+
+/// A real saved project: one photo asset and the default photo material.
+fn source_project(folder: &Path, name: &str, rgb: [u8; 3]) -> PathBuf {
+    let pixels: Vec<u8> = [rgb[0], rgb[1], rgb[2], 255].repeat(32 * 32);
+    let png = encode_png8(32, 32, PngChannels::Rgba, PngColorIntent::Srgb, &pixels).unwrap();
+    fs::write(folder.join(format!("{name}.png")), png).unwrap();
+    let source = SourceDescriptor::from_rgba8(
+        &pixels,
+        Extent::new(32, 32).unwrap(),
+        InputInterpretation::SrgbPhoto,
+    )
+    .unwrap();
+    let graph = material_from_source(source.clone()).unwrap();
+    let document = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: 1,
+        graph: graph.clone().into(),
+        layers: Default::default(),
+        assets: vec![AssetRef {
+            id: 1,
+            relative_path: format!("{name}.png"),
+            decoded_hash: source.content_hash,
+            interpretation: source.interpretation,
+        }],
+        export: BuiltinExportPresets
+            .find("unreal-v1", 1)
+            .unwrap()
+            .bind(&graph, &[])
+            .unwrap(),
+        view: ViewState::default().into(),
+    };
+    let path = folder.join(format!("{name}{PROJECT_SUFFIX}"));
+    texelith_io::project_io::save_project(&path, &document).unwrap();
+    path
+}
+
+fn device() -> (Arc<wgpu::Device>, Arc<wgpu::Queue>) {
+    let backends = if cfg!(windows) {
+        wgpu::Backends::DX12
+    } else {
+        wgpu::Backends::PRIMARY
+    };
+    let mut instance = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance.backends = backends;
+    let instance = wgpu::Instance::new(instance);
+    let adapter = crate::material_ui::block_on(instance.enumerate_adapters(backends))
+        .into_iter()
+        .find(|a| a.get_info().device_type != wgpu::DeviceType::Cpu)
+        .unwrap();
+    let (device, queue) =
+        crate::material_ui::block_on(adapter.request_device(&Default::default())).unwrap();
+    (Arc::new(device), Arc::new(queue))
+}
+
+fn run_bakes(baker: &mut Baker, c: &mut Controls, device: &wgpu::Device) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(90);
+    while baker.busy() || !c.library.queue.is_empty() {
+        baker.tick(c);
+        device.poll(wgpu::PollType::Poll).unwrap();
+        assert!(
+            Instant::now() < deadline,
+            "bake timed out: {}",
+            c.library.feedback
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn baking_a_saved_project_writes_its_maps_and_adds_a_linked_set() {
+    if crate::gpu_availability::skip_if_no_gpu() {
+        return;
+    }
+    let root = root("bake");
+    let library = root.join("Library");
+    fs::create_dir_all(&library).unwrap();
+    let source = source_project(&library, "Brick", [150, 70, 40]);
+    let (device, queue) = device();
+    let mut baker = Baker::new(device.clone(), queue, &texelith_gpu::GpuConfig::default());
+    let mut c = Controls::new_material();
+    c.library.default_folder = Some(library.clone());
+    c.queue_bake(BakeJob {
+        source: source.clone(),
+        purpose: BakePurpose::Add { above: None },
+    });
+    run_bakes(&mut baker, &mut c, &device);
+    assert!(c.library.feedback.is_empty(), "{}", c.library.feedback);
+    let digest = project_digest(&source, &mut Default::default()).unwrap();
+    let folder = library.join(".cache").join(hex(&digest));
+    for name in ["albedo", "normal", "height", "roughness", "metallic", "ao"] {
+        assert!(folder.join(format!("{name}.png")).is_file(), "{name} baked");
+    }
+    assert!(folder.join(BAKE_MARKER).is_file());
+    assert!(
+        folder.join("thumb.png").is_file(),
+        "a library thumbnail comes with it"
+    );
+    // Nothing is left in staging.
+    let leftovers = fs::read_dir(library.join(".cache"))
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".partial")
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+    // Every baked file decodes in the slot a set import puts it in.
+    let baked = bake::baked_maps(&folder, &source, digest);
+    assert_eq!(baked.iter().count(), 6);
+    assert_eq!(baked.provenance.as_ref().unwrap().digest, digest);
+    for (port, path) in baked.iter() {
+        let kind = match port {
+            texelith_core::OutputPort::Albedo => crate::material_ui::ImportKind::Photo,
+            texelith_core::OutputPort::Normal => crate::material_ui::ImportKind::Normal,
+            _ => crate::material_ui::ImportKind::Height,
+        };
+        crate::material_ui::decode_source(
+            path,
+            kind,
+            texelith_core::NormalConvention::OpenGl,
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{port:?}: {e}"));
+    }
+
+    // A second add of the unchanged project reuses the cache: no GPU work,
+    // the add request follows at once (refused here: no document is open).
+    let _ = c.take_effects();
+    c.queue_bake(BakeJob {
+        source: source.clone(),
+        purpose: BakePurpose::Add { above: None },
+    });
+    baker.tick(&mut c);
+    assert!(!baker.busy() && c.library.running.is_none());
+    assert!(c.library.queue.is_empty());
+    assert!(
+        !c.take_effects()
+            .iter()
+            .any(|e| matches!(e, Effect::Export { .. }))
+    );
+}

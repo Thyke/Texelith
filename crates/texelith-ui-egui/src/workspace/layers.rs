@@ -589,6 +589,21 @@ impl Controls {
                         }));
                     }
                 }
+                // A library tile dropped on a row goes above that row.
+                if mix
+                    && row
+                        .dnd_hover_payload::<super::library::LibraryDrag>()
+                        .is_some()
+                {
+                    ui.painter().hline(
+                        row.rect.x_range(),
+                        row.rect.top(),
+                        egui::Stroke::new(2., theme::ACCENT),
+                    );
+                    if let Some(entry) = row.dnd_release_payload::<super::library::LibraryDrag>() {
+                        self.add_library_entry(*entry, Some(node));
+                    }
+                }
             }
         }
         let map = self.map_under_mask(snapshot.graph.selected_output_ref());
@@ -863,6 +878,9 @@ impl Controls {
         node: NodeId,
         maps: &SurfaceMaps<SourceDescriptor>,
     ) {
+        if maps.provenance.is_some() {
+            self.project_source_properties(ui, node);
+        }
         ui.weak(label("material-source-set"));
         for (channel, source) in maps.iter() {
             let channel_name =
@@ -892,6 +910,56 @@ impl Controls {
                     });
                 });
             });
+        }
+    }
+
+    /// The source project of a baked set: its name, and "Update" when the
+    /// project changed since the bake, or a note when it cannot be found
+    /// (the layer keeps working from its cached maps either way).
+    fn project_source_properties(&mut self, ui: &mut egui::Ui, node: NodeId) {
+        let Some(name) = self.layer_source_name(node) else {
+            return;
+        };
+        let state = self.layer_source_state(node);
+        let updating =
+            self.library.running.as_ref().is_some_and(|(job, _)| {
+                job.purpose == crate::library::BakePurpose::Update { node }
+            }) || self
+                .library
+                .queue
+                .iter()
+                .any(|job| job.purpose == crate::library::BakePurpose::Update { node });
+        let mut args = FluentArgs::new();
+        args.set("name", name);
+        let text = labels::format("library-source-project", Some(&args));
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if updating {
+                    ui.spinner();
+                } else if state == Some(crate::library::SourceState::Changed) {
+                    let update = ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(label("library-update"))
+                                    .color(theme::ON_ACCENT),
+                            )
+                            .fill(theme::ACCENT),
+                        )
+                        .on_hover_text(label("library-update-tip"));
+                    self.workspace.layout.update_from_project = Some(update.rect);
+                    if update.clicked() {
+                        self.update_layer_from_project(node);
+                    }
+                }
+                ui.add_sized(
+                    [ui.available_width(), theme::XL],
+                    egui::Label::new(&text).truncate().halign(egui::Align::Min),
+                )
+                .on_hover_text(&text);
+            });
+        });
+        if state == Some(crate::library::SourceState::Missing) {
+            ui.colored_label(ui.visuals().warn_fg_color, label("library-source-missing"));
         }
     }
 
@@ -997,14 +1065,32 @@ impl Controls {
         let node = layer.map(|(node, _)| node);
         let (name, visible, opacity, icon) = layer.map_or_else(
             || {
-                let base = if mix { "mix-base-name" } else { "base-layer" };
-                (label(base), base_visible, 1., None)
+                // Mix names the base after the project file when there is one.
+                let name = if mix {
+                    self.projects
+                        .path
+                        .as_deref()
+                        .map(crate::library::project_name)
+                        .unwrap_or_else(|| label("mix-base-name"))
+                } else {
+                    label("base-layer")
+                };
+                (name, base_visible, 1., None)
             },
-            |(_, data)| {
+            |(node, data)| {
                 let (key, ordinal, opacity, visible, icon) = data.metadata();
-                (layer_name(ordinal, key), visible, opacity, icon)
+                // A layer baked from a library project carries its name.
+                let name = mix
+                    .then(|| self.layer_source_name(node))
+                    .flatten()
+                    .unwrap_or_else(|| layer_name(ordinal, key));
+                (name, visible, opacity, icon)
             },
         );
+        let source_state = node
+            .filter(|_| mix)
+            .and_then(|node| self.layer_source_state(node))
+            .filter(|state| *state != crate::library::SourceState::Current);
         let channels = layer.and_then(|(_, data)| match data {
             LayerRow::Paint(paint) => Some(paint.painted_channels()),
             LayerRow::Decal(_) | LayerRow::Material(_) => None,
@@ -1054,6 +1140,9 @@ impl Controls {
                             ui.with_layout(
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
+                                    if let Some(state) = source_state {
+                                        source_dot(ui, state);
+                                    }
                                     ui.add(egui::Label::new(&name).truncate());
                                 },
                             );
@@ -1203,6 +1292,22 @@ impl Controls {
             .insert(node, row.response.rect);
         row.response
     }
+}
+
+/// The row dot of a project-linked layer: accent when its source project
+/// changed (Update in Properties), red when the source is missing.
+fn source_dot(ui: &mut egui::Ui, state: crate::library::SourceState) {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::Vec2::splat(theme::SM), egui::Sense::hover());
+    let (color, tip) = match state {
+        crate::library::SourceState::Missing => {
+            (ui.visuals().error_fg_color, "library-source-missing")
+        }
+        _ => (theme::ACCENT, "library-source-changed"),
+    };
+    ui.painter()
+        .circle_filled(rect.center(), theme::XS - 1., color);
+    response.on_hover_text(label(tip));
 }
 
 fn layer_switch(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {

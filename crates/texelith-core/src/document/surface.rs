@@ -12,6 +12,11 @@ pub struct SurfaceMaps<T> {
     pub roughness: Option<T>,
     pub metallic: Option<T>,
     pub ao: Option<T>,
+    /// The saved project these maps were baked from. Host metadata only: it
+    /// never reaches the compiled graph, so it has no evaluation effect.
+    /// Boxed so command values carrying a set stay small.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Box<SurfaceProvenance>>,
 }
 
 impl<T> Default for SurfaceMaps<T> {
@@ -23,7 +28,47 @@ impl<T> Default for SurfaceMaps<T> {
             roughness: None,
             metallic: None,
             ao: None,
+            provenance: None,
         }
+    }
+}
+
+/// Where a baked imported set came from: a saved Texelith project, located
+/// like a project asset, and the digest of its content when it was baked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SurfaceProvenance {
+    /// The source project file as last resolved on this machine.
+    pub path: String,
+    /// The source project relative to the saving project's folder, with `/`
+    /// separators; written on save, preferred on open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relative_path: Option<String>,
+    /// [`SurfaceProvenance::digest`] of the project file and its assets.
+    pub digest: [u8; 32],
+}
+
+impl SurfaceProvenance {
+    /// One digest over ordered byte chunks (the project file, then each asset).
+    /// Each chunk is length-prefixed, so moving bytes between chunks changes it.
+    pub fn digest<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> [u8; 32] {
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"texelith-project-digest-v1");
+        for chunk in chunks {
+            hash.update(&(chunk.len() as u64).to_le_bytes());
+            hash.update(chunk);
+        }
+        *hash.finalize().as_bytes()
+    }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        !self.path.is_empty()
+            && self.path.len() <= 4096
+            && !self.path.chars().any(char::is_control)
+            && self
+                .relative_path
+                .as_deref()
+                .is_none_or(crate::project::valid_relative_path)
     }
 }
 
@@ -75,6 +120,7 @@ impl<T> SurfaceMaps<T> {
                 None => None,
             },
             ao: self.ao.as_ref().map(|v| f(Ao, v)).transpose()?,
+            provenance: self.provenance.clone(),
         })
     }
 }
@@ -206,5 +252,58 @@ impl Layer {
         single
             .into_iter()
             .chain(maps.into_iter().flat_map(SurfaceMaps::iter_mut))
+    }
+
+    /// The project an imported set was baked from.
+    pub fn provenance(&self) -> Option<&SurfaceProvenance> {
+        match &self.kind {
+            LayerKind::Material {
+                source: SurfaceSource::Imported(maps),
+                ..
+            } => maps.provenance.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn provenance_mut(&mut self) -> Option<&mut Option<Box<SurfaceProvenance>>> {
+        match &mut self.kind {
+            LayerKind::Material {
+                source: SurfaceSource::Imported(maps),
+                ..
+            } => Some(&mut maps.provenance),
+            _ => None,
+        }
+    }
+}
+
+impl super::LayerDoc {
+    /// Remove the provenance the compiled graph cannot carry, by layer, so a
+    /// stored document can be compared with its decompilation.
+    pub(crate) fn take_provenance(&mut self) -> Vec<(super::LayerId, Box<SurfaceProvenance>)> {
+        self.layers
+            .iter_mut()
+            .filter_map(|layer| {
+                let id = layer.id;
+                Some((id, layer.provenance_mut()?.take()?))
+            })
+            .collect()
+    }
+
+    /// Put provenance taken by [`Self::take_provenance`] back on the imported
+    /// sets of the same layers.
+    pub(crate) fn restore_provenance(
+        &mut self,
+        saved: Vec<(super::LayerId, Box<SurfaceProvenance>)>,
+    ) {
+        for (id, provenance) in saved {
+            if let Some(slot) = self
+                .layers
+                .iter_mut()
+                .find(|layer| layer.id == id)
+                .and_then(Layer::provenance_mut)
+            {
+                *slot = Some(provenance);
+            }
+        }
     }
 }

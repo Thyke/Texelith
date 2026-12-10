@@ -14,6 +14,8 @@ pub(super) enum Task {
         path: PathBuf,
         old: Option<PathBuf>,
         document: Box<ProjectFile>,
+        /// Provenance of baked sets, by layer; restored after migration.
+        provenance: Vec<(LayerId, SurfaceProvenance)>,
         source_paths: SourcePaths,
         revision: u64,
         view_revision: u64,
@@ -45,7 +47,7 @@ impl Worker {
             let _reservation = crate::batch_jobs::memory::reserve();
             let result = match task {
                 Task::Open { token, path, overrides, accepted, source_quota } => Reply::Opened(token, open(token,path,overrides,accepted,source_quota).map(Box::new)),
-                Task::Save { path, old, document, source_paths, revision, view_revision } => Reply::Saved(save(path,old,*document,source_paths,revision,view_revision)),
+                Task::Save { path, old, document, provenance, source_paths, revision, view_revision } => Reply::Saved(save(path,old,*document,&provenance,source_paths,revision,view_revision)),
             };
             select! { recv(stopped) -> _ => break, send(reply,result) -> r => if r.is_err() { break } }
         }).map_err(|e| e.to_string())?;
@@ -270,10 +272,35 @@ fn relative(base: &std::path::Path, target: &std::path::Path) -> Result<String, 
     );
     Ok(parts.join("/"))
 }
+/// Put each baked set's provenance back, with its source located relative
+/// to the folder the project is saved in (absent across volumes).
+fn restore_provenance(
+    document: &mut ProjectFile,
+    provenance: &[(LayerId, SurfaceProvenance)],
+    folder: &std::path::Path,
+) {
+    for layer in &mut document.layers.layers {
+        let saved = provenance.iter().find(|(id, _)| *id == layer.id);
+        if let LayerKind::Material {
+            source: SurfaceSource::Imported(maps),
+            ..
+        } = &mut layer.kind
+            && let Some((_, saved)) = saved
+        {
+            let mut saved = saved.clone();
+            let source =
+                std::fs::canonicalize(&saved.path).unwrap_or_else(|_| PathBuf::from(&saved.path));
+            saved.relative_path = relative(folder, &source).ok();
+            maps.provenance = Some(Box::new(saved));
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
 fn save(
     path: PathBuf,
     old: Option<PathBuf>,
     mut document: ProjectFile,
+    provenance: &[(LayerId, SurfaceProvenance)],
     source_paths: SourcePaths,
     revision: u64,
     view_revision: u64,
@@ -329,7 +356,8 @@ fn save(
     if base != path {
         document = io::rebase_project(&document, &base, &path).map_err(err)?;
     }
-    let document = validate_project(document).map_err(err)?.into_document();
+    let mut document = validate_project(document).map_err(err)?.into_document();
+    restore_provenance(&mut document, provenance, path.parent().unwrap());
     let warning = match io::save_project(&path, &document).map_err(err)? {
         io::SaveOutcome::Committed => None,
         io::SaveOutcome::CommittedWithCleanup { error, .. } => Some(error.to_string()),
@@ -425,7 +453,18 @@ mod tests {
                 gl,
             )),
             ao: Some(image("ao.png", scalar(4000), ImportKind::Height, gl)),
+            // A set baked from a library project keeps its link on save.
+            provenance: Some(Box::new(SurfaceProvenance {
+                path: root
+                    .join("library/Brick.texelith.json")
+                    .to_string_lossy()
+                    .into(),
+                relative_path: None,
+                digest: [5; 32],
+            })),
         };
+        fs::create_dir_all(root.join("library")).unwrap();
+        fs::write(root.join("library/Brick.texelith.json"), b"{}").unwrap();
         let other = SurfaceMaps {
             normal: Some((image("gl.png", normal(), ImportKind::Normal, gl), gl)),
             ..Default::default()
@@ -457,15 +496,39 @@ mod tests {
                 .unwrap(),
             view: ViewState::default().into(),
         };
+        let provenance: Vec<_> = s
+            .layer_document()
+            .unwrap()
+            .layers
+            .layers
+            .iter()
+            .filter_map(|layer| Some((layer.id, layer.provenance()?.clone())))
+            .collect();
+        assert_eq!(provenance.len(), 1);
         let saved = save(
             root.join("surface.texelith.json"),
             None,
             doc,
+            &provenance,
             paths.clone(),
             1,
             1,
         )
         .unwrap();
+        let stored = io::read_project(&fs::read(&saved.path).unwrap()).unwrap();
+        let linked: Vec<_> = stored
+            .document()
+            .layers
+            .layers
+            .iter()
+            .filter_map(|layer| layer.provenance())
+            .collect();
+        assert_eq!(linked.len(), 1);
+        assert_eq!(linked[0].digest, [5; 32]);
+        assert_eq!(
+            linked[0].relative_path.as_deref(),
+            Some("library/Brick.texelith.json")
+        );
         assert_eq!(saved.assets.len(), paths.len());
         for asset in &saved.assets {
             assert_eq!(
@@ -483,6 +546,14 @@ mod tests {
         .unwrap();
         assert!(opened.issues.is_empty());
         assert_eq!(opened.uploads.len(), 8);
+        assert!(
+            opened
+                .document
+                .layers
+                .layers
+                .iter()
+                .any(|layer| layer.provenance().is_some_and(|p| p.digest == [5; 32]))
+        );
         assert_eq!(validate_project(opened.document).unwrap().graph(), &graph);
     }
 
@@ -520,7 +591,7 @@ mod tests {
             "existing-assets-{}.texelith.json",
             std::process::id()
         ));
-        let saved = save(path, None, document, SourcePaths::new(), 1, 1).unwrap();
+        let saved = save(path, None, document, &[], SourcePaths::new(), 1, 1).unwrap();
         let reopened = io::read_project(&fs::read(&saved.path).unwrap()).unwrap();
         assert_eq!(reopened.document().assets, [asset]);
         fs::remove_file(saved.path).unwrap();

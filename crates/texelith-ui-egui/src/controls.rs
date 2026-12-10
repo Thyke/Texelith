@@ -22,7 +22,7 @@ mod export_controls;
 
 #[path = "native_files.rs"]
 mod native_files;
-pub(crate) use native_files::default_export_folder;
+pub(crate) use native_files::{default_export_folder, detect_material_set};
 
 #[derive(Clone, Copy)]
 pub(crate) enum LayerPhotoKind {
@@ -43,6 +43,7 @@ impl LayerPhotoKind {
 pub struct Controls {
     pub(crate) native_files: native_files::State,
     pub(crate) projects: crate::project_batch::State,
+    pub(crate) library: crate::library::State,
     pub(crate) batch_submission: Option<crate::batch_jobs::Submission>,
     pub(crate) batch_status: crate::batch_jobs::Status,
     pub(crate) batch_dirty: bool,
@@ -96,6 +97,7 @@ impl Controls {
         let mut s = Self {
             native_files: Default::default(),
             projects: Default::default(),
+            library: crate::library::State::new(),
             batch_submission: None,
             batch_status: Default::default(),
             batch_dirty: false,

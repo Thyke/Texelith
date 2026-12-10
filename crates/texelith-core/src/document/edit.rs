@@ -203,6 +203,42 @@ pub(crate) fn imported_surface(
     Ok(super::SurfaceSource::Imported(Box::new(images)))
 }
 
+/// The imported layer at `index` with every map and the provenance replaced
+/// by `maps`. A channel present before and after keeps its image node ID;
+/// a new channel gets a fresh ID.
+pub(crate) fn replace_imported_surface(
+    doc: &MaterialDocument,
+    index: usize,
+    maps: &super::SurfaceMaps<SourceDescriptor>,
+) -> Result<Layer, CoreError> {
+    let mut layer = doc.layers.layers[index].clone();
+    let LayerKind::Material {
+        source: super::SurfaceSource::Imported(old),
+        ..
+    } = &mut layer.kind
+    else {
+        return Err(CoreError::InvalidMaterial(
+            "target must be an imported surface",
+        ));
+    };
+    let mut next = next_id(doc)? - 1;
+    let images = maps.try_map(|port, source| {
+        let node = match old.iter().find(|(p, _)| *p == port) {
+            Some((_, image)) => image.node,
+            None => {
+                next = next.checked_add(1).ok_or_else(exhausted)?;
+                NodeId(next)
+            }
+        };
+        Ok::<_, CoreError>(ImageSource {
+            node,
+            source: source.clone(),
+        })
+    })?;
+    **old = images;
+    Ok(layer)
+}
+
 /// The layer with its mask added, removed or re-sourced; `None` when nothing
 /// changes. The mask node keeps its ID across source changes.
 pub(crate) fn edit_mask(

@@ -31,6 +31,19 @@ impl Controls {
             }
             if ui
                 .add_enabled(
+                    self.session.snapshot().is_some() && !self.project_busy(),
+                    egui::Button::new(label("library-save-to")),
+                )
+                .on_hover_text(label("library-save-to-tip"))
+                .clicked()
+            {
+                if let Err(error) = self.save_to_library() {
+                    self.projects.feedback = error;
+                }
+                ui.close();
+            }
+            if ui
+                .add_enabled(
                     self.session.snapshot().is_some()
                         && !self.project_busy()
                         && !self.export_busy()
