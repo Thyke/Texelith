@@ -133,6 +133,7 @@ pub(super) fn smart_mask(graph: &Graph, output: OutputRef) -> Option<SmartMask> 
         breakup,
         noise_scale,
         seed,
+        ..
     } = graph.material_node(output.node)?.params
     else {
         return None;
@@ -730,6 +731,11 @@ impl Controls {
             seed,
         }) = smart_mask(graph, output)
         else {
+            if ui.button(label("mask-remove")).clicked() {
+                self.action(UiAction::Request(CommandRequest::RemoveMask {
+                    node: layer,
+                }));
+            }
             return;
         };
 

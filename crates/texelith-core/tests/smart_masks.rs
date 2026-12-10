@@ -31,6 +31,318 @@ fn edit(s: &mut Session, request: CommandRequest) -> Graph {
     g
 }
 
+#[test]
+fn ordered_items_roundtrip_history_and_node_counts() {
+    use MaskItemEdit as E;
+    use MaskItemKind::{Component, Modifier};
+    let mut s = session();
+    let node = add_layer(&mut s, true);
+    let baseline = graph(&s).material_nodes().len();
+    edit(&mut s, CommandRequest::AddMask { node });
+    let fused = edit(
+        &mut s,
+        CommandRequest::SetMaskSource {
+            node,
+            source: MaskSource::Height,
+        },
+    );
+    let output = input(&fused, node, InputPort::Mask);
+    let request = |edit| CommandRequest::EditMaskItem { node, edit };
+    let solid = |value| Component {
+        source: MaskComponent::Solid { value },
+        op: MaskOp::Add,
+        opacity: 0.5,
+    };
+    let three = edit(
+        &mut s,
+        request(E::Add {
+            id: 9,
+            index: 2,
+            kind: solid(0.4),
+        }),
+    );
+    let four = edit(
+        &mut s,
+        request(E::Add {
+            id: 10,
+            index: 3,
+            kind: Modifier(MaskModifier::Invert),
+        }),
+    );
+    // Height, Levels, Solid, Add, Invert. Invert takes the stable output ID.
+    assert_eq!(four.material_nodes().len() - baseline, 5);
+    assert_eq!(fused.material_nodes().len() - baseline, 1);
+    let doc = s.layer_document().unwrap().layers.clone();
+    assert_eq!(
+        serde_json::from_slice::<LayerDoc>(&serde_json::to_vec(&doc).unwrap()).unwrap(),
+        doc
+    );
+    assert_eq!(decompile(&four.clone().into()).unwrap().1, doc);
+    assert_eq!(input(&four, node, InputPort::Mask), output);
+    let moved = edit(&mut s, request(E::Move { id: 10, index: 1 }));
+    assert_ne!(key(&moved, output), key(&four, output));
+    assert_eq!(edit(&mut s, CommandRequest::Undo), four);
+    assert_eq!(edit(&mut s, CommandRequest::Redo), moved);
+    edit(&mut s, CommandRequest::Undo);
+    edit(&mut s, request(E::Remove { id: 10 }));
+    assert_eq!(graph(&s), three);
+    assert_eq!(edit(&mut s, CommandRequest::Undo), four);
+    assert_eq!(edit(&mut s, CommandRequest::Redo), three);
+    let disabled = edit(
+        &mut s,
+        request(E::Enable {
+            id: 9,
+            enabled: false,
+        }),
+    );
+    assert_eq!(
+        disabled.material_nodes().len(),
+        fused.material_nodes().len()
+    );
+    assert_eq!(key(&disabled, output), key(&fused, output));
+    assert_eq!(edit(&mut s, CommandRequest::Undo), three);
+    assert_eq!(edit(&mut s, CommandRequest::Redo), disabled);
+    edit(&mut s, CommandRequest::Undo);
+    let history = s.history().undo_entries;
+    let token = GestureId(55);
+    edit(
+        &mut s,
+        request(E::BeginGesture {
+            id: 9,
+            gesture: token,
+        }),
+    );
+    for value in [0.7, 0.2, 0.9] {
+        edit(
+            &mut s,
+            request(E::Set {
+                id: 9,
+                kind: solid(value),
+                gesture: Some(token),
+            }),
+        );
+        assert_eq!(s.history().undo_entries, history);
+    }
+    let changed = edit(&mut s, CommandRequest::CommitGesture { gesture: token });
+    assert_eq!(s.history().undo_entries, history + 1);
+    assert_eq!(edit(&mut s, CommandRequest::Undo), three);
+    assert_eq!(edit(&mut s, CommandRequest::Redo), changed);
+}
+
+#[test]
+fn fused_stack_without_levels_keeps_inactive_items_through_inspector_edits() {
+    let mut s = session();
+    let node = add_layer(&mut s, false);
+    let command = |edit| CommandRequest::EditMaskItem { node, edit };
+    edit(&mut s, CommandRequest::AddMask { node });
+    edit(
+        &mut s,
+        CommandRequest::SetMaskSource {
+            node,
+            source: MaskSource::Height,
+        },
+    );
+    let before = edit(
+        &mut s,
+        command(MaskItemEdit::Enable {
+            id: 2,
+            enabled: false,
+        }),
+    );
+    let id = mask(&before, node);
+    assert!(matches!(
+        before.material_node(id).unwrap().params,
+        MaterialNodeParams::SmartMask { .. }
+    ));
+    assert!(
+        before
+            .material_node(id)
+            .unwrap()
+            .params
+            .bypass_mask_levels()
+    );
+    let token = GestureId(9);
+    edit(
+        &mut s,
+        CommandRequest::BeginGesture {
+            gesture: token,
+            address: ParameterAddress {
+                node: id,
+                parameter: ParameterId::MaskLow,
+            },
+        },
+    );
+    edit(
+        &mut s,
+        set(
+            id,
+            ParameterId::MaskLow,
+            ParameterValue::Float(0.3),
+            Some(token),
+        ),
+    );
+    edit(
+        &mut s,
+        set(
+            id,
+            ParameterId::Invert,
+            ParameterValue::Bool(true),
+            Some(token),
+        ),
+    );
+    let after = edit(&mut s, CommandRequest::CommitGesture { gesture: token });
+    assert!(!after.material_node(id).unwrap().params.bypass_mask_levels());
+    let stack = s.layer_document().unwrap().layers.layers[0]
+        .mask
+        .as_ref()
+        .unwrap();
+    assert!(stack.items.iter().any(|i| i.id == 2 && !i.enabled));
+    assert_eq!(edit(&mut s, CommandRequest::Undo), before);
+    assert_eq!(edit(&mut s, CommandRequest::Redo), after);
+}
+
+#[test]
+fn old_document_preserves_idle_noise_and_custom_private_parameters() {
+    let mut s = session();
+    let node = add_layer(&mut s, false);
+    let before = edit(&mut s, CommandRequest::AddMask { node });
+    let output = input(&before, node, InputPort::Mask);
+    let curve = before.material_node(output.node).unwrap().inputs[0]
+        .source
+        .node;
+    let normal = input(&before, curve, InputPort::Normal).node;
+    edit(
+        &mut s,
+        set(
+            normal,
+            ParameterId::Strength,
+            ParameterValue::Float(0.125),
+            None,
+        ),
+    );
+    let before = graph(&s);
+    let after = edit(
+        &mut s,
+        set(
+            output.node,
+            ParameterId::MaskSeed,
+            ParameterValue::UInt(93),
+            None,
+        ),
+    );
+    assert_eq!(key(&after, output), key(&before, output));
+    let stack = s.layer_document().unwrap().layers.layers[0]
+        .mask
+        .as_ref()
+        .unwrap();
+    let legacy = serde_json::json!({"items": [{"Smart": {"mask":stack.output, "derived":stack.items[0].derived}}]});
+    let migrated: MaskStack = serde_json::from_value(legacy).unwrap();
+    assert_eq!(&migrated, stack);
+    assert!(matches!(
+        migrated.items[2].kind,
+        MaskItemKind::Component {
+            source: MaskComponent::Noise { seed: 93, .. },
+            op: MaskOp::Subtract,
+            opacity: 0.0
+        }
+    ));
+    assert_eq!(
+        migrated.items[0].derived[1]
+            .params
+            .parameter(ParameterId::Strength),
+        Ok(ParameterValue::Float(0.125))
+    );
+}
+
+#[test]
+fn deep_project_fuses_and_expanded_project_retains_authored_branches() {
+    let file: ProjectFile =
+        serde_json::from_str(include_str!("fixtures/f3/deep.v1.texelith.json")).unwrap();
+    let saved_count = file.graph.graph.len();
+    let opened = validate_project(file).unwrap();
+    assert_eq!(opened.graph().material_nodes().len(), saved_count);
+    let mut project = opened.document().clone();
+    let layer = project
+        .layers
+        .layers
+        .iter()
+        .find(|l| {
+            matches!(
+                l.mask.as_ref().unwrap().items[0].kind,
+                MaskItemKind::Component {
+                    source: MaskComponent::Curvature { .. },
+                    ..
+                }
+            )
+        })
+        .unwrap()
+        .id
+        .node();
+    let mut session = Session::from_snapshot(EvaluationSnapshot {
+        generation: 1,
+        graph: opened.graph().clone(),
+    });
+    let kind = MaskItemKind::Component {
+        source: MaskComponent::Curvature {
+            mode: CurvatureMode::Edges,
+            detail: 0.25,
+        },
+        op: MaskOp::Add,
+        opacity: 0.5,
+    };
+    edit(
+        &mut session,
+        CommandRequest::EditMaskItem {
+            node: layer,
+            edit: MaskItemEdit::Add {
+                id: 7,
+                index: 2,
+                kind,
+            },
+        },
+    );
+    let mut doc = session.layer_document().unwrap().clone();
+    let shared = doc.compile().unwrap();
+    let first_curve = doc
+        .layers
+        .layer(LayerId(layer.0))
+        .unwrap()
+        .mask
+        .as_ref()
+        .unwrap()
+        .items[0]
+        .derived[0]
+        .id;
+    let readers = shared
+        .graph
+        .iter()
+        .filter(|n| n.inputs.iter().any(|e| e.source.node == first_curve))
+        .count();
+    assert_eq!(readers, 2);
+    let stack = doc
+        .layers
+        .layers
+        .iter_mut()
+        .find(|l| l.id.node() == layer)
+        .unwrap()
+        .mask
+        .as_mut()
+        .unwrap();
+    let normal = &mut stack.items[2].derived[1];
+    normal.params = normal
+        .params
+        .with_parameter(ParameterId::Strength, ParameterValue::Float(0.375))
+        .unwrap();
+    let separate = doc.compile().unwrap();
+    assert_eq!(separate.graph.len(), shared.graph.len() + 2);
+    project.layers = doc.layers;
+    let reopened =
+        validate_project(serde_json::from_slice(&serde_json::to_vec(&project).unwrap()).unwrap())
+            .unwrap();
+    assert_eq!(reopened.document(), &project);
+    assert_eq!(MaterialGraphDto::from(reopened.graph().clone()), separate);
+}
+
 fn add_layer(s: &mut Session, material: bool) -> NodeId {
     let token = ImportToken(2);
     let source = OpaqueLocator("layer.png".into());
@@ -107,6 +419,7 @@ fn both_layer_kinds_own_the_entire_mask_in_history() {
                 breakup: 0.0,
                 noise_scale: 8,
                 seed: 1,
+                document: None,
             }
         );
         assert!(s.dispatch(CommandRequest::AddMask { node }).is_err());

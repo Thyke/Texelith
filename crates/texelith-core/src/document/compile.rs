@@ -1,6 +1,6 @@
 //! Document to evaluation graph. Layers are wired bottom to top over the base
 //! material's stack channels, exactly as the stack has always been encoded.
-use super::{Layer, LayerDoc, LayerKind, MaskItem, PhotoGenerator, PrivateNode};
+use super::{Layer, LayerDoc, LayerKind, MaskStack, PhotoGenerator, PrivateNode};
 use crate::layers::{CHANNELS, DETAIL_CHANNELS};
 use crate::{
     CoreError, InputEdge, InputPort, LayerBlend, MAX_MATERIAL_NODES, MapKind, MaskSource,
@@ -36,22 +36,40 @@ fn edge(port: InputPort, node: crate::NodeId, output: OutputPort) -> InputEdge {
 ///
 /// # Node IDs
 ///
-/// IDs come from the document verbatim: a layer node takes its [`LayerId`],
-/// and every layer-owned node the ID recorded beside its data. They are
-/// allocated once, when a layer or mask item is created, from one past the
-/// largest ID in the compiled graph (a material layer takes `id + 1 ..= id + 6`
-/// for its photo chain, a decal `id + 1` for its image). Recompiling, undo,
-/// save and migration therefore never renumber a node.
+/// A layer node takes its [`LayerId`]. Authored nodes and mask outputs retain
+/// their recorded IDs. Intermediate mask stages use free IDs from the top of
+/// the ID space and remain private to the evaluation graph.
 ///
 /// [`LayerId`]: crate::LayerId
 pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphDto, CoreError> {
     let count = base.graph.len() + doc.node_count();
-    if count == 0 || count > MAX_MATERIAL_NODES {
+    if count == 0 || base.graph.len() > MAX_MATERIAL_NODES {
         return Err(node_limit());
     }
+    let mut allocated = std::collections::BTreeSet::new();
+    for id in base.graph.iter().map(|n| n.id).chain(
+        doc.layers
+            .iter()
+            .flat_map(|l| std::iter::once(l.id.node()).chain(l.owned_ids())),
+    ) {
+        if !allocated.insert(id) {
+            return Err(CoreError::DuplicateNode(id));
+        }
+    }
+    // Temporary kernel IDs are private to evaluation. Allocate top down to keep
+    // the authored IDs and the session's next-ID sequence independent of fusion.
+    let mut candidate = u64::MAX;
+    let mut temporary = || {
+        while allocated.contains(&crate::NodeId(candidate)) {
+            candidate -= 1;
+        }
+        let id = crate::NodeId(candidate);
+        candidate -= 1;
+        id
+    };
     let mut dto = MaterialGraphDto {
         schema_version: base.schema_version,
-        graph: Vec::with_capacity(count),
+        graph: Vec::with_capacity(count.min(MAX_MATERIAL_NODES)),
         outputs: base.outputs.clone(),
         selected_output: base.selected_output,
     };
@@ -168,12 +186,7 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
             }
         }
         if let Some(mask) = &layer.mask {
-            let id = compile_mask(
-                &mut dto.graph,
-                layer,
-                mask.items.as_slice(),
-                incoming_height,
-            )?;
+            let id = compile_mask(&mut dto.graph, layer, mask, incoming_height, &mut temporary)?;
             inputs.push(edge(InputPort::Mask, id, OutputPort::Mask));
         }
         dto.graph.push(MaterialNode {
@@ -181,6 +194,9 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
             inputs,
             params: layer.node_params(),
         });
+        if dto.graph.len() > MAX_MATERIAL_NODES {
+            return Err(node_limit());
+        }
     }
     let top_height = dto.outputs.get(&MapKind::Height).copied();
     if let (Some(before), Some(after)) = (base_height, top_height)
@@ -267,24 +283,147 @@ fn photo_pipeline(
     ]
 }
 
-/// Push a smart mask's branch; its root reads the height entering the layer.
+/// Fuse representable stacks or emit their scalar stages. Each height-derived
+/// field reads the height entering the layer.
 fn compile_mask(
     graph: &mut Vec<MaterialNode>,
     layer: &Layer,
-    items: &[MaskItem],
+    stack: &MaskStack,
     height: Option<OutputRef>,
+    temporary: &mut impl FnMut() -> crate::NodeId,
 ) -> Result<crate::NodeId, CoreError> {
     if !layer.supports_mask() {
         return Err(CoreError::InvalidMaterial(
             "smart masks require a material or decal layer",
         ));
     }
-    let [MaskItem::Smart { mask, derived }] = items else {
-        return Err(invalid_mask());
+    stack.validate()?;
+    let start = graph.len();
+    if let Some((mask, derived)) = stack.fused() {
+        let P::SmartMask { source, .. } = mask.params else {
+            unreachable!()
+        };
+        let inputs = branch_inputs(graph, start, source, derived, height)?;
+        graph.push(private(&mask, inputs));
+        return Ok(mask.id);
+    }
+    use crate::{MaskComponent as C, MaskItemKind as I, MaskKernel as K, MaskOp};
+    let mut value = None;
+    for item in stack.evaluated() {
+        match item.kind {
+            I::Component {
+                source,
+                op,
+                opacity,
+            } => {
+                let inputs = match source {
+                    C::Height => branch_inputs(graph, start, MaskSource::Height, &[], height)?,
+                    C::AmbientOcclusion { .. } => branch_inputs(
+                        graph,
+                        start,
+                        MaskSource::AmbientOcclusion,
+                        &item.derived,
+                        height,
+                    )?,
+                    C::Curvature { mode, .. } => branch_inputs(
+                        graph,
+                        start,
+                        if mode == crate::CurvatureMode::Edges {
+                            MaskSource::Edges
+                        } else {
+                            MaskSource::Cavities
+                        },
+                        &item.derived,
+                        height,
+                    )?,
+                    _ => Vec::new(),
+                };
+                let field = push_stage(
+                    graph,
+                    temporary(),
+                    layer.extent,
+                    K::Generate(source),
+                    inputs,
+                );
+                if op == MaskOp::Normal && opacity == 1.0 {
+                    value = Some(field);
+                } else {
+                    let below = value.unwrap_or_else(|| zero(graph, temporary(), layer.extent));
+                    value = Some(push_stage(
+                        graph,
+                        temporary(),
+                        layer.extent,
+                        K::Combine { op, opacity },
+                        vec![
+                            edge(InputPort::Mask, below, OutputPort::Mask),
+                            edge(InputPort::MaskField, field, OutputPort::Mask),
+                        ],
+                    ));
+                }
+            }
+            I::Modifier(modifier) => {
+                let below = value.unwrap_or_else(|| zero(graph, temporary(), layer.extent));
+                value = Some(push_stage(
+                    graph,
+                    temporary(),
+                    layer.extent,
+                    K::Modify(modifier),
+                    vec![edge(InputPort::Mask, below, OutputPort::Mask)],
+                ));
+            }
+        }
+        if graph.len() > MAX_MATERIAL_NODES {
+            return Err(node_limit());
+        }
+    }
+    if value.is_none() {
+        zero(graph, temporary(), layer.extent);
+    }
+    let tail = graph.last_mut().expect("nonempty mask chain");
+    let P::MaskStage { document, .. } = &mut tail.params else {
+        unreachable!("mask tail")
     };
-    let P::SmartMask { source, .. } = mask.params else {
-        return Err(invalid_mask());
-    };
+    *document = Some(Box::new(stack.clone()));
+    tail.id = stack.output.id;
+    Ok(tail.id)
+}
+
+fn zero(graph: &mut Vec<MaterialNode>, id: crate::NodeId, extent: crate::Extent) -> crate::NodeId {
+    push_stage(
+        graph,
+        id,
+        extent,
+        crate::MaskKernel::Generate(crate::MaskComponent::Solid { value: 0.0 }),
+        vec![],
+    )
+}
+
+fn push_stage(
+    graph: &mut Vec<MaterialNode>,
+    id: crate::NodeId,
+    extent: crate::Extent,
+    kernel: crate::MaskKernel,
+    inputs: Vec<InputEdge>,
+) -> crate::NodeId {
+    graph.push(MaterialNode {
+        id,
+        inputs,
+        params: P::MaskStage {
+            kernel,
+            extent,
+            document: None,
+        },
+    });
+    id
+}
+
+fn branch_inputs(
+    graph: &mut Vec<MaterialNode>,
+    start: usize,
+    source: MaskSource,
+    derived: &[PrivateNode],
+    height: Option<OutputRef>,
+) -> Result<Vec<InputEdge>, CoreError> {
     let from_height = |port| {
         height
             .map(|h| vec![InputEdge { port, source: h }])
@@ -292,24 +431,32 @@ fn compile_mask(
                 "mask source requires stack height",
             ))
     };
-    let mask_inputs = match (source, derived.as_slice()) {
+    let mut shared = |node: &PrivateNode, inputs| {
+        if let Some(existing) = graph[start..]
+            .iter()
+            .find(|n| n.params == node.params && n.inputs == inputs)
+        {
+            return existing.id;
+        }
+        graph.push(private(node, inputs));
+        node.id
+    };
+    Ok(match (source, derived) {
         (MaskSource::Edges | MaskSource::Cavities, [curvature, normal]) => {
-            graph.push(private(normal, from_height(InputPort::Height)?));
-            graph.push(private(
+            let normal = shared(normal, from_height(InputPort::Height)?);
+            let curvature = shared(
                 curvature,
-                vec![edge(InputPort::Normal, normal.id, OutputPort::Normal)],
-            ));
+                vec![edge(InputPort::Normal, normal, OutputPort::Normal)],
+            );
             let port = source.input().expect("curvature mask output");
-            vec![edge(InputPort::Mask, curvature.id, port)]
+            vec![edge(InputPort::Mask, curvature, port)]
         }
         (MaskSource::AmbientOcclusion, [ao]) => {
-            graph.push(private(ao, from_height(InputPort::Height)?));
-            vec![edge(InputPort::Mask, ao.id, OutputPort::Ao)]
+            let ao = shared(ao, from_height(InputPort::Height)?);
+            vec![edge(InputPort::Mask, ao, OutputPort::Ao)]
         }
         (MaskSource::Height, []) => from_height(InputPort::Height)?,
         (MaskSource::Noise, []) => Vec::new(),
         _ => return Err(invalid_mask()),
-    };
-    graph.push(private(mask, mask_inputs));
-    Ok(mask.id)
+    })
 }

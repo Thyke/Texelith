@@ -13,25 +13,17 @@
 //!
 //! # Node IDs
 //!
-//! A layer's [`LayerId`] is the ID of its compiled layer node. Each node a layer
-//! owns (a decal image, a material layer's photo and generator chain, a mask
-//! item's nodes) records its own ID in the doc. IDs are allocated once, when a
-//! layer or mask item is created, from one past the largest ID in the compiled
-//! graph: a material layer takes `id + 1 ..= id + 6` for its photo chain, a
-//! decal `id + 1` for its image, and a mask item takes the next free IDs when it
-//! is added or its source changes (the mask node keeps its ID across source
-//! changes). The compiler emits these IDs verbatim. Recompiling, undo/redo,
-//! save/reopen and migration therefore never renumber a node, and
-//! `ParameterAddress`, layer commands, stroke targets, export bindings and view
-//! state address the same nodes as before the document existed.
+//! Each layer, linked image, generator and mask output has a persistent node ID.
+//! Mask items also have IDs local to their stack for commands and gestures.
+//! Intermediate evaluation stages receive temporary IDs. The last stage always
+//! takes the mask's persistent output ID, including when the compiler fuses it.
 //!
 //! # Growth
 //!
 //! The shape leaves room for later layer features without another migration of
 //! these types: groups become a `LayerKind::Group { children, .. }` variant,
 //! clipping and texture-set targeting become defaulted `Layer` fields, extra
-//! channels extend the channel set the compiler wires, and mask stacks gain
-//! component, modifier and operation items beside [`MaskItem::Smart`].
+//! channels extend the channel set the compiler wires.
 
 mod compile;
 mod decompile;
@@ -209,56 +201,440 @@ pub struct HeightBlend {
     pub scale: f32,
 }
 
-/// The layer's mask. One smart mask item for now.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Ordered top to bottom. The accumulator starts at zero, including when the
+/// first enabled component uses Multiply, Min, or Subtract.
+/// Modifiers before that component have no field to transform.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MaskStack {
     pub items: Vec<MaskItem>,
+    /// Stable output address and the settings retained by the legacy inspector
+    /// when switching sources (including detail on a Height or Noise mask).
+    pub output: PrivateNode,
 }
 
-impl MaskStack {
-    pub(crate) fn smart(&self) -> Option<(&PrivateNode, &[PrivateNode])> {
-        match self.items.as_slice() {
-            [MaskItem::Smart { mask, derived }] => Some((mask, derived)),
-            _ => None,
+/// Operation tags are shared by the cache encoder and WGSL. Add and Subtract
+/// scale the field by opacity before clamping. The other operations interpolate
+/// between the accumulator and the operation's full-strength result.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MaskOp {
+    Normal = 0,
+    Add = 1,
+    Subtract = 2,
+    Multiply = 3,
+    Max = 4,
+    Min = 5,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CurvatureMode {
+    Edges,
+    Cavities,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NoiseKind {
+    Value = 0,
+    Perlin = 1,
+    Worley = 2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum MaskComponent {
+    Curvature {
+        mode: CurvatureMode,
+        detail: f32,
+    },
+    AmbientOcclusion {
+        detail: f32,
+    },
+    Height,
+    Noise {
+        kind: NoiseKind,
+        scale: u32,
+        octaves: u32,
+        seed: u32,
+    },
+    Solid {
+        value: f32,
+    },
+    /// Reserved for painted and imported masks.
+    Paint,
+    TextureMap,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum MaskModifier {
+    Levels { low: f32, high: f32 },
+    Invert,
+    Blur { radius_px: f32 },
+    Clamp { min: f32, max: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum MaskItemKind {
+    Component {
+        source: MaskComponent,
+        op: MaskOp,
+        opacity: f32,
+    },
+    Modifier(MaskModifier),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaskItem {
+    /// Stable within the owning mask, independent of compiled node IDs.
+    pub id: u64,
+    pub enabled: bool,
+    pub kind: MaskItemKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derived: Vec<PrivateNode>,
+}
+
+impl MaskItem {
+    pub fn new(id: u64, kind: MaskItemKind) -> Self {
+        Self {
+            id,
+            enabled: true,
+            kind,
+            derived: Vec::new(),
         }
     }
 
-    fn nodes(&self) -> impl Iterator<Item = &PrivateNode> {
-        self.items.iter().flat_map(|item| match item {
-            MaskItem::Smart { mask, derived } => std::iter::once(mask).chain(derived),
+    pub(crate) fn active(&self) -> bool {
+        self.enabled && !matches!(self.kind, MaskItemKind::Component { opacity: 0.0, .. })
+    }
+}
+
+impl<'de> Deserialize<'de> for MaskStack {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Stack {
+            items: Vec<MaskItem>,
+            output: PrivateNode,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        enum OldItem {
+            Smart {
+                mask: PrivateNode,
+                derived: Vec<PrivateNode>,
+            },
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct OldStack {
+            items: [OldItem; 1],
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Stack(Stack),
+            Old(OldStack),
+        }
+        match Wire::deserialize(deserializer)? {
+            Wire::Stack(Stack { items, output }) => Ok(Self { items, output }),
+            Wire::Old(OldStack {
+                items: [OldItem::Smart { mask, derived }],
+            }) => Self::from_smart(mask, derived).map_err(serde::de::Error::custom),
+        }
+    }
+}
+
+impl MaskStack {
+    pub(crate) fn evaluated(&self) -> impl Iterator<Item = &MaskItem> {
+        self.items
+            .iter()
+            .filter(|item| item.active())
+            .skip_while(|item| matches!(item.kind, MaskItemKind::Modifier(_)))
+    }
+    pub(crate) fn canonical_smart(&self) -> bool {
+        self.items.first().is_some_and(|i| {
+            Self::from_smart(self.output.clone(), i.derived.clone()).as_ref() == Ok(self)
         })
+    }
+    pub(crate) fn validate(&self) -> Result<(), CoreError> {
+        use crate::MaskKernel;
+        if !matches!(self.output.params, P::SmartMask { document: None, .. }) {
+            return Err(CoreError::InvalidMaterial("invalid mask stack"));
+        }
+        self.output.params.validate()?;
+        let mut ids = std::collections::BTreeSet::new();
+        for item in &self.items {
+            if !ids.insert(item.id) {
+                return Err(CoreError::InvalidMaterial("duplicate mask item ID"));
+            }
+            let branch_valid = match item.kind {
+                MaskItemKind::Component {
+                    source,
+                    op,
+                    opacity,
+                } => {
+                    MaskKernel::Generate(source).validate()?;
+                    MaskKernel::Combine { op, opacity }.validate()?;
+                    match (source, item.derived.as_slice()) {
+                        (MaskComponent::Curvature { .. }, [curve, normal]) => {
+                            matches!(curve.params, P::Curvature { .. })
+                                && matches!(normal.params, P::NormalFromHeight { .. })
+                        }
+                        (MaskComponent::AmbientOcclusion { .. }, [ao]) => {
+                            matches!(ao.params, P::HorizonAo { .. })
+                        }
+                        (
+                            MaskComponent::Curvature { .. }
+                            | MaskComponent::AmbientOcclusion { .. },
+                            _,
+                        ) => false,
+                        (_, derived) => derived.is_empty(),
+                    }
+                }
+                MaskItemKind::Modifier(modifier) => {
+                    MaskKernel::Modify(modifier).validate()?;
+                    item.derived.is_empty()
+                }
+            };
+            if !branch_valid {
+                return Err(CoreError::InvalidMaterial(
+                    "invalid private smart mask branch",
+                ));
+            }
+            for node in &item.derived {
+                node.params.validate()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Fused base noise and breakup share a single scale and seed. A missing
+    /// Levels stays in the attached document so the kernel can bypass smoothstep.
+    pub(crate) fn fused(&self) -> Option<(PrivateNode, &[PrivateNode])> {
+        let mut active = self.evaluated().peekable();
+        let first = active.next()?;
+        let MaskItemKind::Component {
+            source,
+            op: MaskOp::Normal,
+            opacity: 1.0,
+        } = first.kind
+        else {
+            return None;
+        };
+        let mut mask = self.output.clone();
+        let P::SmartMask {
+            source: base,
+            detail,
+            invert,
+            low,
+            high,
+            breakup,
+            noise_scale,
+            seed,
+            document,
+        } = &mut mask.params
+        else {
+            return None;
+        };
+        *base = match source {
+            MaskComponent::Curvature {
+                mode,
+                detail: value,
+            } => {
+                *detail = value;
+                if mode == CurvatureMode::Edges {
+                    MaskSource::Edges
+                } else {
+                    MaskSource::Cavities
+                }
+            }
+            MaskComponent::AmbientOcclusion { detail: value } => {
+                *detail = value;
+                MaskSource::AmbientOcclusion
+            }
+            MaskComponent::Height => MaskSource::Height,
+            MaskComponent::Noise {
+                kind: NoiseKind::Value,
+                scale,
+                octaves: 3,
+                seed: value,
+            } => {
+                (*noise_scale, *seed) = (scale, value);
+                MaskSource::Noise
+            }
+            _ => return None,
+        };
+        if let Some(item) = active
+            .next_if(|i| matches!(i.kind, MaskItemKind::Modifier(MaskModifier::Levels { .. })))
+            && let MaskItemKind::Modifier(MaskModifier::Levels { low: l, high: h }) = item.kind
+        {
+            (*low, *high) = (l, h);
+        }
+        *invert = active
+            .next_if(|i| matches!(i.kind, MaskItemKind::Modifier(MaskModifier::Invert)))
+            .is_some();
+        *breakup = 0.0;
+        if let Some(item) = active.next() {
+            let MaskItemKind::Component {
+                source:
+                    MaskComponent::Noise {
+                        kind: NoiseKind::Value,
+                        scale,
+                        octaves: 3,
+                        seed: value,
+                    },
+                op: MaskOp::Subtract,
+                opacity,
+            } = item.kind
+            else {
+                return None;
+            };
+            if *base == MaskSource::Noise && (scale, value) != (*noise_scale, *seed) {
+                return None;
+            }
+            (*noise_scale, *seed, *breakup) = (scale, value, opacity);
+        } else if *base != MaskSource::Noise
+            && let Some((scale, value)) = self
+                .items
+                .iter()
+                .rev()
+                .take_while(|i| !i.active())
+                .find_map(|i| match i.kind {
+                    MaskItemKind::Component {
+                        source:
+                            MaskComponent::Noise {
+                                kind: NoiseKind::Value,
+                                scale,
+                                octaves: 3,
+                                seed,
+                            },
+                        op: MaskOp::Subtract,
+                        ..
+                    } if i.enabled => Some((scale, seed)),
+                    _ => None,
+                })
+        {
+            (*noise_scale, *seed) = (scale, value);
+        }
+        if active.next().is_some() {
+            return None;
+        }
+        *document = None;
+        if Self::from_smart(mask.clone(), first.derived.clone())
+            .ok()
+            .as_ref()
+            != Some(self)
+            && let P::SmartMask { document, .. } = &mut mask.params
+        {
+            *document = Some(Box::new(self.clone()));
+        }
+        Some((mask, &first.derived))
+    }
+    pub(crate) fn from_smart(
+        output: PrivateNode,
+        derived: Vec<PrivateNode>,
+    ) -> Result<Self, CoreError> {
+        let P::SmartMask {
+            source,
+            detail,
+            invert,
+            low,
+            high,
+            breakup,
+            noise_scale,
+            seed,
+            document: None,
+        } = output.params
+        else {
+            return Err(CoreError::InvalidMaterial(
+                "invalid private smart mask branch",
+            ));
+        };
+        let noise = MaskComponent::Noise {
+            kind: NoiseKind::Value,
+            scale: noise_scale,
+            octaves: 3,
+            seed,
+        };
+        let component = match source {
+            MaskSource::Edges | MaskSource::Cavities => MaskComponent::Curvature {
+                mode: if source == MaskSource::Edges {
+                    CurvatureMode::Edges
+                } else {
+                    CurvatureMode::Cavities
+                },
+                detail,
+            },
+            MaskSource::AmbientOcclusion => MaskComponent::AmbientOcclusion { detail },
+            MaskSource::Height => MaskComponent::Height,
+            MaskSource::Noise => noise,
+        };
+        let mut first = MaskItem::new(
+            1,
+            MaskItemKind::Component {
+                source: component,
+                op: MaskOp::Normal,
+                opacity: 1.0,
+            },
+        );
+        first.derived = derived;
+        let mut items = vec![
+            first,
+            MaskItem::new(
+                2,
+                MaskItemKind::Modifier(MaskModifier::Levels { low, high }),
+            ),
+        ];
+        if invert {
+            items.push(MaskItem::new(
+                3,
+                MaskItemKind::Modifier(MaskModifier::Invert),
+            ));
+        }
+        if breakup > 0.0 || seed != 1 || noise_scale != 8 {
+            items.push(MaskItem::new(
+                4,
+                MaskItemKind::Component {
+                    source: noise,
+                    op: MaskOp::Subtract,
+                    opacity: breakup,
+                },
+            ));
+        }
+        Ok(Self { items, output })
+    }
+
+    pub(crate) fn smart(&self) -> Option<(&PrivateNode, &[PrivateNode])> {
+        let first = self.items.first()?;
+        Some((&self.output, &first.derived))
+    }
+
+    fn nodes(&self) -> impl Iterator<Item = &PrivateNode> {
+        std::iter::once(&self.output).chain(self.items.iter().flat_map(|i| &i.derived))
     }
 
     fn nodes_mut(&mut self) -> impl Iterator<Item = &mut PrivateNode> {
-        self.items.iter_mut().flat_map(|item| match item {
-            MaskItem::Smart { mask, derived } => std::iter::once(mask).chain(derived.iter_mut()),
-        })
+        std::iter::once(&mut self.output).chain(self.items.iter_mut().flat_map(|i| &mut i.derived))
     }
 
     /// Re-derive the private settings that follow the mask's Detail control.
     pub(crate) fn sync_detail(&mut self) {
         for item in &mut self.items {
-            let MaskItem::Smart { mask, derived } = item;
-            if let P::SmartMask { detail, .. } = mask.params {
-                for node in derived {
+            if let MaskItemKind::Component {
+                source:
+                    MaskComponent::Curvature { detail, .. } | MaskComponent::AmbientOcclusion { detail },
+                ..
+            } = item.kind
+            {
+                for node in &mut item.derived {
                     derive_detail(detail, &mut node.params);
                 }
             }
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub enum MaskItem {
-    /// A procedural mask. `derived` is its private derivation chain in
-    /// consumer-to-source order; the last node reads the height entering the
-    /// layer (none for height and noise sources).
-    Smart {
-        mask: PrivateNode,
-        derived: Vec<PrivateNode>,
-    },
 }
 
 impl Layer {
@@ -562,6 +938,10 @@ impl Layer {
         size_of::<Self>()
             + images
             + strokes
+            + self
+                .mask
+                .as_ref()
+                .map_or(0, |s| std::mem::size_of_val(s.items.as_slice()))
             + self.private_nodes().map(private_node_bytes).sum::<usize>()
     }
 }

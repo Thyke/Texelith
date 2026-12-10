@@ -110,6 +110,17 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             PayloadSchema::MaskSource,
         ),
         (
+            CommandRequest::EditMaskItem {
+                node: NodeId(1),
+                edit: texelith_core::MaskItemEdit::Enable {
+                    id: 4,
+                    enabled: false,
+                },
+            },
+            "mask.edit_item",
+            PayloadSchema::MaskItemEdit,
+        ),
+        (
             CommandRequest::AddMaterialLayer {
                 token: ImportToken(4),
                 source: OpaqueLocator("layer-photo".into()),

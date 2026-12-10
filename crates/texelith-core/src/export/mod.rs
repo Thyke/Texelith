@@ -517,7 +517,11 @@ pub fn validate_export_for_graph(plan: &ExportPlan, graph: &Graph) -> Result<(),
     for output in &plan.outputs {
         for channel in &output.channels {
             if let ChannelSource::Map(reference, _) = channel.source {
-                if private.contains(&reference.node) {
+                if private.contains(&reference.node)
+                    || graph.material_node(reference.node).is_some_and(|n| {
+                        matches!(n.params, crate::MaterialNodeParams::MaskStage { .. })
+                    })
+                {
                     return Err(CoreError::InvalidMaterial(
                         "cannot export private material layer nodes",
                     ));

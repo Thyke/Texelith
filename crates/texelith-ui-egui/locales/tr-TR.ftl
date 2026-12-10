@@ -35,6 +35,7 @@ command-layer-replace-material-map = Malzeme haritasını değiştir
 command-layer-add-mask = Akıllı maske ekle
 command-layer-remove-mask = Maskeyi kaldır
 command-layer-set-mask-source = Maske kaynağını ayarla
+command-mask-edit-item = Maske öğesini düzenle
 command-layer-replace-material-photo = Malzeme katmanının fotoğrafını değiştir
 command-layer-add-decal = Çıkartma katmanı ekle
 command-layer-replace-decal-image = Çıkartma görselini değiştir

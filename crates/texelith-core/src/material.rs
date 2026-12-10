@@ -93,6 +93,8 @@ pub enum InputPort {
     /// The stack's AO channel (F-6), read from a source port `Ao`. A layer
     /// passes it up the stack; the base's `HorizonAo` multiplies by it.
     DetailAo,
+    /// The generated field in a binary mask operation.
+    MaskField,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +201,14 @@ pub struct SeamlessPlan {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum MaterialNodeParams {
+    /// A compiled scalar mask operation. The output stage also records the
+    /// authored items so graph snapshots retain disabled items and their IDs.
+    MaskStage {
+        kernel: MaskKernel,
+        extent: Extent,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        document: Option<Box<crate::MaskStack>>,
+    },
     SmartMask {
         source: MaskSource,
         #[serde(default = "crate::document::default_detail")]
@@ -209,6 +219,8 @@ pub enum MaterialNodeParams {
         breakup: f32,
         noise_scale: u32,
         seed: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        document: Option<Box<crate::MaskStack>>,
     },
     /// Schema-1 luminance/linear-red source, never promoted to color implicitly.
     LegacySource(SourceDescriptor),
@@ -341,6 +353,46 @@ pub enum MaterialNodeParams {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MaskKernel {
+    Generate(crate::MaskComponent),
+    Combine { op: crate::MaskOp, opacity: f32 },
+    Modify(crate::MaskModifier),
+}
+
+impl MaskKernel {
+    pub(crate) fn validate(self) -> Result<(), CoreError> {
+        use crate::{MaskComponent as C, MaskModifier as M};
+        match self {
+            Self::Generate(C::Curvature { detail, .. } | C::AmbientOcclusion { detail }) => {
+                range(detail, 0.0, 1.0)
+            }
+            Self::Generate(C::Solid { value }) => range(value, 0.0, 1.0),
+            Self::Generate(C::Noise { scale, octaves, .. })
+                if !(1..=64).contains(&scale) || !(1..=8).contains(&octaves) =>
+            {
+                Err(invalid("invalid mask noise scale or octaves"))
+            }
+            Self::Generate(C::Paint | C::TextureMap) => Err(invalid("unsupported mask source")),
+            Self::Combine { opacity, .. } => range(opacity, 0.0, 1.0),
+            Self::Modify(M::Levels { low, high }) => {
+                range(low, 0.0, 1.0)?;
+                range(high, 0.0, 1.0)?;
+                if low >= high {
+                    return Err(invalid("invalid mask levels"));
+                }
+                Ok(())
+            }
+            Self::Modify(M::Clamp { min, max }) => {
+                range(min, 0.0, 1.0)?;
+                range(max, min, 1.0)
+            }
+            Self::Modify(M::Blur { radius_px }) => range(radius_px, 0.0, 2048.0),
+            _ => Ok(()),
+        }
+    }
+}
+
 fn default_softness() -> f32 {
     0.25
 }
@@ -439,6 +491,11 @@ impl SeamlessMethod {
 }
 
 impl MaterialNodeParams {
+    /// K25 always has Levels. A fused authored stack can omit the operation.
+    pub fn bypass_mask_levels(&self) -> bool {
+        matches!(self, Self::SmartMask { document: Some(stack), .. } if !stack.evaluated().any(|i|
+            matches!(i.kind, crate::MaskItemKind::Modifier(crate::MaskModifier::Levels { .. }))))
+    }
     pub fn validate(&self) -> Result<(), CoreError> {
         match self {
             Self::LegacySource(source) => NodeParams::Source(source.clone()).validate(),
@@ -477,6 +534,10 @@ impl MaterialNodeParams {
                 finite(*coarse_weight)
             }
             Self::NormalizeHeight {} => Ok(()),
+            Self::MaskStage { kernel, extent, .. } => {
+                extent.validate()?;
+                kernel.validate()
+            }
             Self::SmartMask {
                 detail,
                 low,
@@ -702,6 +763,7 @@ impl MaterialNodeParams {
             | Self::ScalarSource { source, .. }
             | Self::NormalSource { source, .. } => Some(source.extent),
             Self::PaintMask { extent, .. }
+            | Self::MaskStage { extent, .. }
             | Self::PaintLayer { extent, .. }
             | Self::MaterialLayer { extent, .. }
             | Self::DecalLayer { extent, .. } => Some(*extent),
@@ -778,9 +840,9 @@ impl MaterialNode {
             MaterialNodeParams::Curvature { .. } => OutputPort::Curvature,
             MaterialNodeParams::Roughness { .. } => OutputPort::Roughness,
             MaterialNodeParams::Metallic { .. } => OutputPort::Metallic,
-            MaterialNodeParams::PaintMask { .. } | MaterialNodeParams::SmartMask { .. } => {
-                OutputPort::Mask
-            }
+            MaterialNodeParams::PaintMask { .. }
+            | MaterialNodeParams::SmartMask { .. }
+            | MaterialNodeParams::MaskStage { .. } => OutputPort::Mask,
             MaterialNodeParams::Seamless { .. }
                 if self
                     .inputs
@@ -822,6 +884,49 @@ impl MaterialNode {
             _ => &self.inputs,
         };
         let (required, optional_mask) = match self.params {
+            P::MaskStage { kernel, .. } => {
+                use crate::{CurvatureMode, MaskComponent as C};
+                let matches_input = |i: usize, port, source| {
+                    self.inputs
+                        .get(i)
+                        .is_some_and(|e| e.port == port && e.source.port == source)
+                };
+                let valid = match kernel {
+                    MaskKernel::Generate(source) => {
+                        let input = match source {
+                            C::Height => Some((InputPort::Height, OutputPort::Height)),
+                            C::Curvature { mode, .. } => Some((
+                                InputPort::Mask,
+                                if mode == CurvatureMode::Edges {
+                                    OutputPort::Edge
+                                } else {
+                                    OutputPort::Cavity
+                                },
+                            )),
+                            C::AmbientOcclusion { .. } => Some((InputPort::Mask, OutputPort::Ao)),
+                            _ => None,
+                        };
+                        match input {
+                            Some((p, o)) => self.inputs.len() == 1 && matches_input(0, p, o),
+                            None => self.inputs.is_empty(),
+                        }
+                    }
+                    MaskKernel::Modify(_) => {
+                        self.inputs.len() == 1
+                            && matches_input(0, InputPort::Mask, OutputPort::Mask)
+                    }
+                    MaskKernel::Combine { .. } => {
+                        self.inputs.len() == 2
+                            && matches_input(0, InputPort::Mask, OutputPort::Mask)
+                            && matches_input(1, InputPort::MaskField, OutputPort::Mask)
+                    }
+                };
+                return if valid {
+                    Ok(())
+                } else {
+                    Err(invalid("incorrect mask stage inputs"))
+                };
+            }
             P::SmartMask { source, .. } => {
                 let valid = match (source.input(), self.inputs.as_slice()) {
                     (None, []) => true,
@@ -1163,27 +1268,14 @@ impl TryFrom<MaterialGraphDto> for Graph {
     type Error = CoreError;
 
     fn try_from(mut dto: MaterialGraphDto) -> Result<Self, Self::Error> {
-        let (_, layers) = dto.checked()?;
+        let (base, mut layers) = dto.checked()?;
+        if layers.layers.iter().any(|l| l.mask.is_some()) {
+            layers.layers.iter_mut().for_each(crate::Layer::normalize);
+            return Ok(Self::from_material(crate::compile(&base, &layers)?));
+        }
         for node in &mut dto.graph {
             if let MaterialNodeParams::DecalLayer { rotation, .. } = &mut node.params {
                 *rotation = normalized_rotation(*rotation);
-            }
-        }
-        // Restore Detail-derived mask settings, including those of legacy masks.
-        let derived: BTreeMap<NodeId, f32> = layers
-            .layers
-            .iter()
-            .filter_map(|layer| layer.mask.as_ref()?.smart())
-            .flat_map(|(mask, derived)| {
-                let MaterialNodeParams::SmartMask { detail, .. } = mask.params else {
-                    unreachable!("validated smart mask")
-                };
-                derived.iter().map(move |node| (node.id, detail))
-            })
-            .collect();
-        for node in &mut dto.graph {
-            if let Some(detail) = derived.get(&node.id) {
-                crate::document::derive_detail(*detail, &mut node.params);
             }
         }
         dto.graph.sort_unstable_by_key(|node| node.id);

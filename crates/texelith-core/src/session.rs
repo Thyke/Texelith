@@ -117,14 +117,26 @@ struct Gesture {
     id: GestureId,
     grouped: bool,
     diffs: Vec<ParameterDiff>,
+    /// An item gesture has a local ID. A legacy slider on an authored stack
+    /// captures the same layer diff, with its parameter address in `diffs`.
+    item: Option<(Option<u64>, Box<LayerDiff>)>,
 }
 
 impl Gesture {
     fn changed(&self) -> bool {
+        if let Some((_, diff)) = &self.item {
+            return diff
+                .changed
+                .as_deref()
+                .is_some_and(|after| after != &diff.layer);
+        }
         self.diffs.iter().any(|diff| diff.before != diff.after)
     }
 
     fn history_diff(&self) -> HistoryDiff {
+        if let Some((_, diff)) = &self.item {
+            return HistoryDiff::Layer(diff.clone());
+        }
         let mut diffs = self.diffs.iter().filter(|diff| diff.before != diff.after);
         let first = diffs.next().expect("changed gesture");
         if let Some(second) = diffs.next() {
@@ -418,7 +430,12 @@ impl Session {
             byte_count: self.undo_bytes
                 + self.redo_bytes
                 + self.gesture.as_ref().map_or(0, |gesture| {
-                    gesture.diffs.iter().map(ParameterDiff::byte_count).sum()
+                    gesture
+                        .diffs
+                        .iter()
+                        .map(ParameterDiff::byte_count)
+                        .sum::<usize>()
+                        + gesture.item.as_ref().map_or(0, |(_, d)| d.byte_count())
                 })
                 + self.stroke.as_ref().map_or(0, |stroke| {
                     size_of::<StrokeGesture>() - size_of::<StrokeBuilder>()
@@ -467,6 +484,8 @@ impl Session {
                     .any(|node| node.params.kind() != NodeKind::Source)
             }),
             CommandId::BeginGesture => self.document.is_some() && self.gesture.is_none() && self.stroke.is_none(),
+            CommandId::EditMaskItem => self.stroke.is_none() && self.gesture.as_ref().is_none_or(|g| matches!(g.item, Some((Some(_), _)))) &&
+                self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l| l.mask.is_some())),
             CommandId::AddMask | CommandId::RemoveMask | CommandId::SetMaskSource => self.gesture.is_none() && self.stroke.is_none()
                 && self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l|
                     l.supports_mask() && (l.mask.is_none() == (id == CommandId::AddMask)))),
@@ -526,10 +545,23 @@ impl Session {
             }
             CommandRequest::SetParameter {
                 address,
+                ref value,
+                gesture,
+            } if self.authored_mask_owner(address.node).is_some()
+                || self
+                    .gesture
+                    .as_ref()
+                    .is_some_and(|g| matches!(g.item, Some((None, _)))) =>
+            {
+                self.edit_authored_mask_parameter(address, value.clone(), gesture)?
+            }
+            CommandRequest::SetParameter {
+                address,
                 value,
                 gesture,
             } => {
-                if self.stroke.is_some() {
+                if self.stroke.is_some() || self.gesture.as_ref().is_some_and(|g| g.item.is_some())
+                {
                     return Err(CommandError::GestureAlreadyActive);
                 }
                 if let (Some(active), Some(id)) = (&self.gesture, gesture)
@@ -588,9 +620,23 @@ impl Session {
                 let value = self.history_parameter(address)?;
                 let grouped =
                     groups_parameters(self.require_document()?.graph.material_node(address.node));
+                let item = self.authored_mask_owner(address.node).map(|index| {
+                    let layer =
+                        self.material.as_ref().expect("mask owner").layers.layers[index].clone();
+                    (
+                        None,
+                        Box::new(LayerDiff {
+                            from: Some(index),
+                            to: Some(index),
+                            layer,
+                            changed: None,
+                        }),
+                    )
+                });
                 self.gesture = Some(Gesture {
                     id: gesture,
                     grouped,
+                    item,
                     diffs: vec![ParameterDiff {
                         address: history_address(address),
                         before: value.clone(),
@@ -717,6 +763,7 @@ impl Session {
                     false
                 }
             }
+            CommandRequest::EditMaskItem { node, edit } => self.edit_mask_item(node, edit)?,
             CommandRequest::AddPaintLayer {} => {
                 let graph = &self.require_document()?.graph;
                 let material = self
@@ -1697,6 +1744,143 @@ impl Session {
         let diff = HistoryDiff::Layer(Box::new(diff));
         self.change_diff(&diff, true)?;
         self.commit_diff(diff);
+        Ok(true)
+    }
+
+    fn edit_mask_item(
+        &mut self,
+        node: NodeId,
+        edit: crate::MaskItemEdit,
+    ) -> Result<bool, CommandError> {
+        use crate::MaskItemEdit as E;
+        if self.stroke.is_some() {
+            return Err(CommandError::GestureAlreadyActive);
+        }
+        let material = self.material.as_ref().ok_or(CommandError::NoDocument)?;
+        let index = material
+            .layers
+            .position(LayerId(node.0))
+            .ok_or(CoreError::MissingNode(node))?;
+        let layer = &material.layers.layers[index];
+        let mut diff = LayerDiff {
+            from: Some(index),
+            to: Some(index),
+            layer: layer.clone(),
+            changed: None,
+        };
+        match (edit, &self.gesture) {
+            (E::BeginGesture { id, gesture }, None) => {
+                if !layer
+                    .mask
+                    .as_ref()
+                    .is_some_and(|s| s.items.iter().any(|i| i.id == id))
+                {
+                    return Err(CoreError::InvalidMaterial("unknown mask item").into());
+                }
+                self.gesture = Some(Gesture {
+                    id: gesture,
+                    grouped: false,
+                    diffs: vec![],
+                    item: Some((Some(id), Box::new(diff))),
+                });
+                return Ok(false);
+            }
+            (
+                E::Set {
+                    id,
+                    gesture: Some(token),
+                    ..
+                },
+                Some(g),
+            ) if token == g.id
+                && g.item
+                    .as_ref()
+                    .is_some_and(|(i, d)| *i == Some(id) && d.id().node() == node) => {}
+            (_, Some(_)) => return Err(CommandError::GestureAlreadyActive),
+            (
+                E::Set {
+                    gesture: Some(token),
+                    ..
+                },
+                None,
+            ) => return Err(CommandError::StaleGesture(token)),
+            _ => {}
+        }
+        let Some(changed) = crate::document::edit_item(material, node, edit)? else {
+            return Ok(false);
+        };
+        diff.changed = Some(Box::new(changed));
+        self.apply_mask_diff(diff)
+    }
+
+    fn authored_mask_owner(&self, node: NodeId) -> Option<usize> {
+        let material = self.material.as_ref()?;
+        let graph = &self.document.as_ref()?.graph;
+        material.layers.layers.iter().position(|layer| {
+            layer.mask.as_ref().is_some_and(|s| {
+                (node == s.output.id
+                    || s.items
+                        .iter()
+                        .flat_map(|i| &i.derived)
+                        .any(|n| n.id == node))
+                    && graph.material_node(s.output.id).is_some_and(|n| {
+                        matches!(
+                            n.params,
+                            MaterialNodeParams::SmartMask {
+                                document: Some(_),
+                                ..
+                            } | MaterialNodeParams::MaskStage { .. }
+                        )
+                    })
+            })
+        })
+    }
+
+    fn edit_authored_mask_parameter(
+        &mut self,
+        address: ParameterAddress,
+        value: ParameterValue,
+        gesture: Option<GestureId>,
+    ) -> Result<bool, CommandError> {
+        if self.stroke.is_some() {
+            return Err(CommandError::GestureAlreadyActive);
+        }
+        self.ensure_unlocked(address.node)?;
+        let index = match (&self.gesture, gesture) {
+            (Some(g), Some(token))
+                if g.id == token
+                    && matches!(g.item, Some((None, _)))
+                    && g.diffs[0].address.node == address.node
+                    && (g.grouped || g.diffs[0].address == address) =>
+            {
+                g.item.as_ref().and_then(|(_, d)| d.from)
+            }
+            (None, None) => self.authored_mask_owner(address.node),
+            (None, Some(token)) => return Err(CommandError::StaleGesture(token)),
+            _ => return Err(CommandError::GestureAlreadyActive),
+        }
+        .ok_or(CoreError::MissingNode(address.node))?;
+        if self.parameter(address)? == value {
+            return Ok(false);
+        }
+        let layer = &self.material.as_ref().expect("mask owner").layers.layers[index];
+        let changed =
+            crate::document::edit_stack_parameter(layer, address.node, address.parameter, value)?;
+        self.apply_mask_diff(LayerDiff {
+            from: Some(index),
+            to: Some(index),
+            layer: layer.clone(),
+            changed: Some(Box::new(changed)),
+        })
+    }
+
+    fn apply_mask_diff(&mut self, diff: LayerDiff) -> Result<bool, CommandError> {
+        self.change_layers(&diff, true)?;
+        if let Some((_, pending)) = self.gesture.as_mut().and_then(|g| g.item.as_mut()) {
+            pending.changed = diff.changed;
+        } else {
+            self.commit_diff(HistoryDiff::Layer(Box::new(diff)));
+        }
         Ok(true)
     }
 

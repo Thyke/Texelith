@@ -2,8 +2,8 @@
 //! ownership from graph shapes: it opens schema-1 projects once and validates
 //! untrusted DTOs, which are accepted exactly when they compile back unchanged.
 use super::{
-    HeightBlend, ImageSource, Layer, LayerDoc, LayerId, LayerKind, MaskItem, MaskStack,
-    PhotoGenerator, PrivateNode,
+    HeightBlend, ImageSource, Layer, LayerDoc, LayerId, LayerKind, MaskStack, PhotoGenerator,
+    PrivateNode,
 };
 use crate::layers::{CHANNELS, DETAIL_CHANNELS, is_layer, stack};
 use crate::{
@@ -89,6 +89,11 @@ pub fn decompile(dto: &MaterialGraphDto) -> Result<(MaterialGraphDto, LayerDoc),
         layers.push(layer);
     }
     let layer_ids: BTreeSet<_> = ids.iter().copied().collect();
+    for node in &dto.graph {
+        if matches!(node.params, P::MaskStage { .. }) {
+            owned.entry(node.id).or_insert(Private::Mask);
+        }
+    }
     // Layer-owned nodes are wired by the compiler and checked by the round
     // trip below; here no other node or named output may read them.
     for node in &dto.graph {
@@ -311,9 +316,7 @@ fn layer(index: &Index, node: &MaterialNode) -> Result<Layer, CoreError> {
         _ => return Err(stack_error()),
     };
     let mask = match crate::layers::mask_id(node) {
-        Some(id) => Some(MaskStack {
-            items: vec![mask_branch(index, id)?],
-        }),
+        Some(id) => Some(mask_branch(index, id)?),
         None => None,
     };
     let mut layer = Layer {
@@ -388,8 +391,23 @@ fn photo_pipeline(
 }
 
 /// The smart mask and its derivation chain, consumer to source.
-fn mask_branch(index: &Index, mask: NodeId) -> Result<MaskItem, CoreError> {
+fn mask_branch(index: &Index, mask: NodeId) -> Result<MaskStack, CoreError> {
     let mask = index.get(&mask).copied().ok_or_else(mask_error)?;
+    if let P::SmartMask {
+        document: Some(stack),
+        ..
+    }
+    | P::MaskStage {
+        document: Some(stack),
+        ..
+    } = &mask.params
+    {
+        if stack.output.id != mask.id {
+            return Err(mask_error());
+        }
+        stack.validate()?;
+        return Ok((**stack).clone());
+    }
     let P::SmartMask { source, .. } = mask.params else {
         return Err(mask_error());
     };
@@ -413,8 +431,5 @@ fn mask_branch(index: &Index, mask: NodeId) -> Result<MaskItem, CoreError> {
         }
         MaskSource::Height | MaskSource::Noise => Vec::new(),
     };
-    Ok(MaskItem::Smart {
-        mask: private(mask),
-        derived,
-    })
+    MaskStack::from_smart(private(mask), derived)
 }

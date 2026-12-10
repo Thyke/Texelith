@@ -1,4 +1,4 @@
-//! Source filtering, levels and breakup for a layer's procedural mask.
+//! Shared scalar mask kernels for fused smart masks and individual stack stages.
 use crate::{NodeUniform, executor::common_layout};
 use texelith_core::{Extent, MaskSource, MaterialNodeParams};
 
@@ -7,6 +7,51 @@ pub(crate) fn uniform(
     source_extent: Extent,
     params: &MaterialNodeParams,
 ) -> NodeUniform {
+    if let MaterialNodeParams::MaskStage { kernel, .. } = *params {
+        use texelith_core::{MaskComponent as C, MaskKernel as K, MaskModifier as M};
+        let mut u = NodeUniform::new(extent, source_extent);
+        u.flags[0] = match kernel {
+            K::Generate(C::Height | C::Curvature { .. }) => 0,
+            K::Generate(C::AmbientOcclusion { detail }) => {
+                u.parameters[3] = (1.0 - detail) * 5.0;
+                1
+            }
+            K::Generate(C::Noise {
+                kind,
+                scale,
+                octaves,
+                seed,
+            }) => {
+                u.flags = [2, kind as u32, scale, seed];
+                u.reserved[0] = octaves;
+                2
+            }
+            K::Generate(C::Solid { value }) => {
+                u.parameters[0] = value;
+                3
+            }
+            K::Combine { op, opacity } => {
+                u.flags[1] = op as u32;
+                u.parameters[0] = opacity;
+                4
+            }
+            K::Modify(M::Levels { low, high }) => {
+                u.parameters = [low, high, 0.0, 0.0];
+                5
+            }
+            K::Modify(M::Invert) => 6,
+            K::Modify(M::Blur { radius_px }) => {
+                u.parameters[0] = radius_px;
+                7
+            }
+            K::Modify(M::Clamp { min, max }) => {
+                u.parameters = [min, max, 0.0, 0.0];
+                8
+            }
+            _ => unreachable!("validated GPU mask kernel"),
+        };
+        return u;
+    }
     let MaterialNodeParams::SmartMask {
         source,
         detail,
@@ -16,11 +61,13 @@ pub(crate) fn uniform(
         breakup,
         noise_scale,
         seed,
+        ..
     } = *params
     else {
         unreachable!("registered smart mask")
     };
     let mut uniform = NodeUniform::new(extent, source_extent);
+    uniform.reserved[0] = u32::from(params.bypass_mask_levels());
     uniform.parameters = [low, high, breakup, (1.0 - detail) * 5.0];
     uniform.flags = [
         match source {
@@ -35,12 +82,31 @@ pub(crate) fn uniform(
     uniform
 }
 
-pub(crate) fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
+pub(crate) fn pipeline(device: &wgpu::Device, expanded: bool) -> wgpu::ComputePipeline {
     let label = Some("smart mask");
     let common = common_layout(device, wgpu::TextureFormat::R32Float);
+    let field = expanded.then(|| {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mask component field"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        })
+    });
+    let mut layouts = vec![Some(&common)];
+    if let Some(field) = &field {
+        layouts.push(Some(field));
+    }
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label,
-        bind_group_layouts: &[Some(&common)],
+        bind_group_layouts: &layouts,
         immediate_size: 0,
     });
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -51,7 +117,7 @@ pub(crate) fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
         label,
         layout: Some(&layout),
         module: &shader,
-        entry_point: Some("main"),
+        entry_point: Some(if expanded { "stack_main" } else { "main" }),
         compilation_options: Default::default(),
         cache: None,
     })

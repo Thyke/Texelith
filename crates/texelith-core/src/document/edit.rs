@@ -1,9 +1,8 @@
 //! Document edits behind the layer commands. The session records them in
 //! history and recompiles; nothing here reads ownership from graph shapes.
 use super::{
-    HeightBlend, ImageSource, Layer, LayerDoc, LayerId, LayerKind, MaskItem, MaskStack,
-    MaterialDocument, Owner, PhotoGenerator, PrivateNode, default_detail, default_levels,
-    derive_detail,
+    HeightBlend, ImageSource, Layer, LayerDoc, LayerId, LayerKind, MaskStack, MaterialDocument,
+    Owner, PhotoGenerator, PrivateNode, default_detail, default_levels, derive_detail,
 };
 use crate::layers::CHANNELS;
 use crate::{
@@ -16,7 +15,7 @@ fn exhausted() -> CoreError {
     CoreError::InvalidMaterial("material node IDs exhausted")
 }
 
-/// One past the largest ID in the compiled graph.
+/// One past the largest persistent ID, including dormant private branches.
 pub(crate) fn next_id(doc: &MaterialDocument) -> Result<u64, CoreError> {
     doc.max_id().checked_add(1).ok_or_else(exhausted)
 }
@@ -227,11 +226,60 @@ pub(crate) fn edit_mask(
         next = next.checked_add(1).ok_or_else(exhausted)?;
         Ok::<_, CoreError>(NodeId(next))
     };
-    let current = owner
-        .mask
-        .as_ref()
-        .and_then(MaskStack::smart)
-        .map(|(m, _)| m);
+    let current = owner.mask.as_ref().map(|s| &s.output);
+    if let (MaskEdit::Source(source), Some(stack)) = (&edit, &owner.mask)
+        && !stack.canonical_smart()
+    {
+        use crate::{CurvatureMode, MaskComponent as C, MaskItemKind as I, NoiseKind};
+        let first = stack
+            .items
+            .iter()
+            .find(|i| matches!(i.kind, I::Component { .. }))
+            .ok_or(CoreError::InvalidMaterial("mask has no component"))?;
+        let I::Component { op, opacity, .. } = first.kind else {
+            unreachable!()
+        };
+        let P::SmartMask {
+            detail,
+            noise_scale,
+            seed,
+            ..
+        } = stack.output.params
+        else {
+            unreachable!()
+        };
+        let source = match source {
+            MaskSource::Edges => C::Curvature {
+                mode: CurvatureMode::Edges,
+                detail,
+            },
+            MaskSource::Cavities => C::Curvature {
+                mode: CurvatureMode::Cavities,
+                detail,
+            },
+            MaskSource::AmbientOcclusion => C::AmbientOcclusion { detail },
+            MaskSource::Height => C::Height,
+            MaskSource::Noise => C::Noise {
+                kind: NoiseKind::Value,
+                scale: noise_scale,
+                octaves: 3,
+                seed,
+            },
+        };
+        return edit_item(
+            doc,
+            layer,
+            crate::MaskItemEdit::Set {
+                id: first.id,
+                kind: I::Component {
+                    source,
+                    op,
+                    opacity,
+                },
+                gesture: None,
+            },
+        );
+    }
     let mask = match (edit, current) {
         (MaskEdit::Add, None) => {
             let source = if stack_height {
@@ -251,6 +299,7 @@ pub(crate) fn edit_mask(
                     breakup: 0.0,
                     noise_scale: 8,
                     seed: 1,
+                    document: None,
                 },
             }
         }
@@ -295,7 +344,19 @@ pub(crate) fn edit_mask(
         ));
     }
     // Allocated source to consumer, stored consumer to source.
-    let derived = match source {
+    let derived = new_mask_branch(source, &mut allocate)?;
+    let mut stack = MaskStack::from_smart(mask, derived)?;
+    stack.sync_detail();
+    let mut changed = owner.clone();
+    changed.mask = Some(stack);
+    Ok(Some(changed))
+}
+
+fn new_mask_branch(
+    source: MaskSource,
+    allocate: &mut impl FnMut() -> Result<NodeId, CoreError>,
+) -> Result<Vec<PrivateNode>, CoreError> {
+    Ok(match source {
         MaskSource::Edges | MaskSource::Cavities => {
             let normal = PrivateNode {
                 id: allocate()?,
@@ -312,14 +373,268 @@ pub(crate) fn edit_mask(
             params: crate::material::horizon_ao(),
         }],
         MaskSource::Height | MaskSource::Noise => Vec::new(),
-    };
-    let mut stack = MaskStack {
-        items: vec![MaskItem::Smart { mask, derived }],
-    };
-    stack.sync_detail();
+    })
+}
+
+pub(crate) fn edit_item(
+    doc: &MaterialDocument,
+    layer: NodeId,
+    edit: crate::MaskItemEdit,
+) -> Result<Option<Layer>, CoreError> {
+    use crate::{MaskComponent as C, MaskItemEdit as E, MaskItemKind as I, MaskKernel};
+    let owner = doc
+        .layers
+        .layer(LayerId(layer.0))
+        .ok_or(CoreError::MissingNode(layer))?;
     let mut changed = owner.clone();
-    changed.mask = Some(stack);
-    Ok(Some(changed))
+    let stack = changed
+        .mask
+        .as_mut()
+        .ok_or(CoreError::InvalidMaterial("layer has no mask"))?;
+    let position = |id| {
+        stack
+            .items
+            .iter()
+            .position(|i| i.id == id)
+            .ok_or(CoreError::InvalidMaterial("unknown mask item"))
+    };
+    let index_error = CoreError::InvalidMaterial("mask item index out of range");
+    let update = match edit {
+        E::Add { id, index, kind } => {
+            if position(id).is_ok() {
+                return Err(CoreError::InvalidMaterial("duplicate mask item ID"));
+            }
+            if index > stack.items.len() {
+                return Err(index_error);
+            }
+            stack.items.insert(index, crate::MaskItem::new(id, kind));
+            Some((index, kind))
+        }
+        E::Set { id, kind, .. } => Some((position(id)?, kind)),
+        E::Remove { id } => {
+            let i = position(id)?;
+            stack.items.remove(i);
+            None
+        }
+        E::Move { id, index } => {
+            let i = position(id)?;
+            if index >= stack.items.len() {
+                return Err(index_error);
+            }
+            let item = stack.items.remove(i);
+            stack.items.insert(index, item);
+            None
+        }
+        E::Enable { id, enabled } => {
+            let i = position(id)?;
+            stack.items[i].enabled = enabled;
+            None
+        }
+        E::BeginGesture { .. } => {
+            return Err(CoreError::InvalidMaterial("expected a mask item edit"));
+        }
+    };
+    if let Some((index, kind)) = update {
+        let item = &mut stack.items[index];
+        item.kind = kind;
+        let branch = match kind {
+            I::Component { source, .. } => {
+                MaskKernel::Generate(source).validate()?;
+                match source {
+                    C::Curvature { .. } => Some(MaskSource::Edges),
+                    C::AmbientOcclusion { .. } => Some(MaskSource::AmbientOcclusion),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        match (branch, item.derived.as_slice()) {
+            (None, _) => item.derived.clear(),
+            (Some(MaskSource::Edges), [_, _]) | (Some(MaskSource::AmbientOcclusion), [_]) => {}
+            (Some(source), _) => {
+                let mut next = doc.max_id();
+                item.derived = new_mask_branch(source, &mut || {
+                    next = next.checked_add(1).ok_or_else(exhausted)?;
+                    Ok(NodeId(next))
+                })?;
+            }
+        }
+        stack.sync_detail();
+    }
+    stack.validate()?;
+    if let Some((fused, _)) = stack.fused() {
+        stack.output = fused;
+        if let P::SmartMask { document, .. } = &mut stack.output.params {
+            *document = None;
+        }
+    }
+    Ok((changed != *owner).then_some(changed))
+}
+
+/// Apply the legacy inspector to a fused output that also carries authored
+/// item IDs or disabled items. Only the effective slots of the fusion change.
+pub(crate) fn edit_stack_parameter(
+    layer: &Layer,
+    node: NodeId,
+    parameter: ParameterId,
+    value: ParameterValue,
+) -> Result<Layer, CoreError> {
+    use crate::{
+        MaskComponent as C, MaskItem, MaskItemKind as I, MaskModifier as M, MaskOp, NoiseKind,
+    };
+    let mut changed = layer.clone();
+    let stack = changed
+        .mask
+        .as_mut()
+        .ok_or(CoreError::InvalidMaterial("layer has no mask"))?;
+    if node != stack.output.id {
+        if matches!(
+            parameter,
+            ParameterId::ScaleWeights
+                | ParameterId::EdgeScale
+                | ParameterId::CavityScale
+                | ParameterId::RadiusSourcePx
+        ) {
+            return Err(CoreError::InvalidMaterial(
+                "private mask derivation is controlled by mask detail",
+            ));
+        }
+        let branch = stack
+            .items
+            .iter_mut()
+            .flat_map(|i| &mut i.derived)
+            .find(|n| n.id == node)
+            .ok_or(CoreError::MissingNode(node))?;
+        branch.params = branch.params.with_parameter(parameter, value)?;
+        return Ok(changed);
+    }
+    let (fused, _) = stack.fused().ok_or(CoreError::InvalidMaterial(
+        "expanded mask requires an item address",
+    ))?;
+    let mut replacement = fused.params.with_parameter(parameter, value)?;
+    let P::SmartMask {
+        detail,
+        low,
+        high,
+        invert,
+        breakup,
+        noise_scale,
+        seed,
+        document,
+        ..
+    } = &mut replacement
+    else {
+        unreachable!()
+    };
+    *document = None;
+    let noise = C::Noise {
+        kind: NoiseKind::Value,
+        octaves: 3,
+        scale: *noise_scale,
+        seed: *seed,
+    };
+    let first = stack
+        .items
+        .iter()
+        .position(|i| i.active() && matches!(i.kind, I::Component { .. }))
+        .expect("fused component");
+    let levels = stack.items[first + 1..]
+        .iter()
+        .position(|i| i.active() && matches!(i.kind, I::Modifier(M::Levels { .. })))
+        .map(|i| i + first + 1);
+    let after_levels = levels.unwrap_or(first) + 1;
+    let next_id = |items: &[MaskItem]| {
+        items
+            .iter()
+            .map(|i| i.id)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(exhausted)
+    };
+    match parameter {
+        ParameterId::MaskDetail => {
+            if let I::Component {
+                source: C::Curvature { detail: v, .. } | C::AmbientOcclusion { detail: v },
+                ..
+            } = &mut stack.items[first].kind
+            {
+                *v = *detail;
+            }
+        }
+        ParameterId::MaskLow | ParameterId::MaskHigh => {
+            let kind = I::Modifier(M::Levels {
+                low: *low,
+                high: *high,
+            });
+            if let Some(i) = levels {
+                stack.items[i].kind = kind;
+            } else {
+                let id = next_id(&stack.items)?;
+                stack.items.insert(after_levels, MaskItem::new(id, kind));
+            }
+        }
+        ParameterId::Invert => {
+            if *invert {
+                let id = next_id(&stack.items)?;
+                stack
+                    .items
+                    .insert(after_levels, MaskItem::new(id, I::Modifier(M::Invert)));
+            } else if let Some(i) = stack.items[after_levels..]
+                .iter()
+                .position(|i| i.active() && i.kind == I::Modifier(M::Invert))
+            {
+                stack.items.remove(i + after_levels);
+            }
+        }
+        ParameterId::MaskBreakup | ParameterId::MaskSeed | ParameterId::MaskNoiseScale => {
+            if let I::Component {
+                source: source @ C::Noise { .. },
+                ..
+            } = &mut stack.items[first].kind
+            {
+                *source = noise;
+            }
+            // Prefer the active breakup over any authored zero-opacity copies.
+            let slot = stack
+                .items
+                .iter()
+                .enumerate()
+                .skip(after_levels)
+                .filter(|(_, i)| {
+                    i.enabled
+                        && matches!(
+                            i.kind,
+                            I::Component {
+                                source: C::Noise {
+                                    kind: NoiseKind::Value,
+                                    octaves: 3,
+                                    ..
+                                },
+                                op: MaskOp::Subtract,
+                                ..
+                            }
+                        )
+                })
+                .max_by_key(|(_, i)| i.active())
+                .map(|(i, _)| i);
+            let kind = I::Component {
+                source: noise,
+                op: MaskOp::Subtract,
+                opacity: *breakup,
+            };
+            if let Some(i) = slot {
+                stack.items[i].kind = kind;
+            } else if *breakup > 0.0 || *noise_scale != 8 || *seed != 1 {
+                let id = next_id(&stack.items)?;
+                stack.items.push(MaskItem::new(id, kind));
+            }
+        }
+        _ => return Err(CoreError::InvalidMaterial("unknown mask control")),
+    }
+    stack.output.params = replacement;
+    stack.sync_detail();
+    Ok(changed)
 }
 
 /// Route the seamless stages and painted-mask links atomically, keeping node
@@ -474,6 +789,17 @@ pub(crate) fn write(
         Owner::Layer(index) => doc.layers.layers[index].set_node_params(params)?,
         Owner::Private(index) => {
             let layer = &mut doc.layers.layers[index];
+            if let Some(stack) = &mut layer.mask
+                && stack.output.id == node
+            {
+                let derived = stack
+                    .items
+                    .first()
+                    .map(|i| i.derived.clone())
+                    .unwrap_or_default();
+                *stack = MaskStack::from_smart(PrivateNode { id: node, params }, derived)?;
+                return Ok(());
+            }
             if let LayerKind::Material {
                 source: super::SurfaceSource::Imported(maps),
                 ..

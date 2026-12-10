@@ -146,6 +146,227 @@ fn near(actual: f64, expected: f64, tolerance: f64) {
     );
 }
 
+fn item(session: &mut Session, node: NodeId, edit: MaskItemEdit) {
+    session
+        .dispatch(CommandRequest::EditMaskItem { node, edit })
+        .unwrap();
+}
+
+#[test]
+fn expanded_blends_opacity_modifiers_and_bypass() {
+    use MaskItemEdit as E;
+    use MaskItemKind::{Component, Modifier};
+    with_gpu(|gpu| {
+        let f = height_field(gpu, 64, 32, |x| x);
+        let (mut s, node) = layer(&f, false, 255);
+        let output = attach_mask(&mut s, node, MaskSource::Height);
+        item(&mut s, node, E::Remove { id: 2 });
+        let kind = |op| Component {
+            source: MaskComponent::Solid { value: 0.6 },
+            op,
+            opacity: 0.5,
+        };
+        item(
+            &mut s,
+            node,
+            E::Add {
+                id: 8,
+                index: 1,
+                kind: kind(MaskOp::Add),
+            },
+        );
+        for (i, op) in [
+            MaskOp::Add,
+            MaskOp::Subtract,
+            MaskOp::Multiply,
+            MaskOp::Normal,
+            MaskOp::Max,
+            MaskOp::Min,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            item(
+                &mut s,
+                node,
+                E::Set {
+                    id: 8,
+                    kind: kind(op),
+                    gesture: None,
+                },
+            );
+            let values = read_mask(gpu, &f, &s, output, i as u64 + 1);
+            for (x, &v) in values[..64].iter().enumerate() {
+                let a = x as f64 / 63.0;
+                let expected = match op {
+                    MaskOp::Add => a + 0.3,
+                    MaskOp::Subtract => a - 0.3,
+                    MaskOp::Multiply => a * 0.8,
+                    MaskOp::Normal => (a + 0.6) * 0.5,
+                    MaskOp::Max => (a + a.max(0.6)) * 0.5,
+                    MaskOp::Min => (a + a.min(0.6)) * 0.5,
+                };
+                near(v, expected.clamp(0.0, 1.0), 1e-6);
+            }
+        }
+        item(
+            &mut s,
+            node,
+            E::Enable {
+                id: 8,
+                enabled: false,
+            },
+        );
+        for (x, &v) in read_mask(gpu, &f, &s, output, 7)[..64].iter().enumerate() {
+            near(v, x as f64 / 63.0, 1e-6);
+        }
+        item(
+            &mut s,
+            node,
+            E::Add {
+                id: 9,
+                index: 2,
+                kind: Modifier(MaskModifier::Blur { radius_px: 64.0 }),
+            },
+        );
+        // At width 64 the 2K radius gives a two-pixel support on either side.
+        let blurred = read_mask(gpu, &f, &s, output, 8);
+        for (x, &actual) in blurred[..64].iter().enumerate() {
+            let expected = [1, 4, 6, 4, 1]
+                .into_iter()
+                .enumerate()
+                .map(|(tap, w)| f64::from(w) * ((x + tap + 62) % 64) as f64 / (16.0 * 63.0))
+                .sum::<f64>();
+            near(actual, expected, 1e-6);
+        }
+        item(
+            &mut s,
+            node,
+            E::Add {
+                id: 10,
+                index: 3,
+                kind: Modifier(MaskModifier::Clamp { min: 0.3, max: 0.8 }),
+            },
+        );
+        for (&v, b) in read_mask(gpu, &f, &s, output, 9).iter().zip(blurred) {
+            near(v, b.clamp(0.3, 0.8), 1e-6);
+        }
+        item(&mut s, node, E::Remove { id: 1 });
+        item(&mut s, node, E::Remove { id: 8 });
+        item(
+            &mut s,
+            node,
+            E::Add {
+                id: 11,
+                index: 2,
+                kind: kind(MaskOp::Multiply),
+            },
+        );
+        assert!(read_mask(gpu, &f, &s, output, 10).iter().all(|v| *v == 0.0));
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn expanded_and_fused_masks_match_on_materials_and_decals() {
+    with_gpu(|gpu| {
+        let f = height_field(gpu, 96, 32, |x| 0.5 + 0.35 * (x * 25.0).sin());
+        let mut request = 0;
+        for material in [false, true] {
+            let (mut s, node) = layer(&f, material, 255);
+            let output = attach_mask(&mut s, node, MaskSource::Height);
+            set(&mut s, output.node, MaskLow, Float(0.13));
+            set(&mut s, output.node, MaskHigh, Float(0.87));
+            set(&mut s, output.node, Invert, Bool(true));
+            set(&mut s, output.node, MaskSeed, UInt(39));
+            set(&mut s, output.node, MaskBreakup, Float(0.6));
+            for source in [
+                MaskSource::Noise,
+                MaskSource::Edges,
+                MaskSource::Cavities,
+                MaskSource::AmbientOcclusion,
+                MaskSource::Height,
+            ] {
+                s.dispatch(CommandRequest::SetMaskSource { node, source })
+                    .unwrap();
+                set(&mut s, output.node, MaskDetail, Float(0.61));
+                request += 1;
+                let fused = read_mask(gpu, &f, &s, output, request);
+                item(
+                    &mut s,
+                    node,
+                    MaskItemEdit::Add {
+                        id: 5,
+                        index: 4,
+                        kind: MaskItemKind::Modifier(MaskModifier::Clamp { min: 0.0, max: 1.0 }),
+                    },
+                );
+                request += 1;
+                let expanded = read_mask(gpu, &f, &s, output, request);
+                // R32Float intermediates may round before the next pass.
+                for (a, b) in fused.into_iter().zip(expanded) {
+                    near(a, b, 1e-6);
+                }
+                item(&mut s, node, MaskItemEdit::Remove { id: 5 });
+            }
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn expanded_noise_repeats_across_seam_and_matches_filtered_full_resolution() {
+    with_gpu(|gpu| {
+        let f = height_field(gpu, 2048, 512, |_| 0.5);
+        let (mut s, layer) = layer(&f, false, 255);
+        let output = attach_mask(&mut s, layer, MaskSource::Noise);
+        item(&mut s, layer, MaskItemEdit::Remove { id: 2 });
+        let mut request = 0;
+        for kind in [NoiseKind::Value, NoiseKind::Perlin, NoiseKind::Worley] {
+            item(
+                &mut s,
+                layer,
+                MaskItemEdit::Set {
+                    id: 1,
+                    gesture: None,
+                    kind: MaskItemKind::Component {
+                        source: MaskComponent::Noise {
+                            kind,
+                            scale: 2,
+                            octaves: 3,
+                            seed: 27,
+                        },
+                        op: MaskOp::Normal,
+                        opacity: 1.0,
+                    },
+                },
+            );
+            request += 1;
+            let full = read_mask(gpu, &f, &s, output, request);
+            assert!(full.iter().any(|v| (v - full[0]).abs() > 0.05));
+            request += 1;
+            let mut proxy = f.request(&s.snapshot().unwrap().graph, &[], request, Quality::Proxy);
+            proxy.outputs.insert(MapKind::Mask, output);
+            let filtered = read(gpu, &f.evaluate(proxy), MapKind::Mask);
+            for y in 0..256 {
+                near(filtered[y * 1024][0], filtered[y * 1024 + 1023][0], 0.012);
+                for x in 0..1024 {
+                    let p = 2 * y * 2048 + 2 * x;
+                    near(
+                        filtered[y * 1024 + x][0],
+                        (full[p] + full[p + 1] + full[p + 2048] + full[p + 2049]) * 0.25,
+                        0.006,
+                    );
+                }
+            }
+            for x in 0..1024 {
+                near(filtered[x][0], filtered[255 * 1024 + x][0], 0.035);
+            }
+        }
+        f.worker.join().unwrap();
+    });
+}
+
 #[test]
 fn height_levels_invert_and_breakup() {
     with_gpu(|gpu| {

@@ -7,6 +7,7 @@ struct NodeUniform {
 @group(0) @binding(0) var input: texture_2d<f32>;
 @group(0) @binding(1) var output: texture_storage_2d<r32float, write>;
 @group(0) @binding(2) var<uniform> u: NodeUniform;
+@group(1) @binding(0) var component_field: texture_2d<f32>;
 
 fn lattice_value(cell: vec2<u32>, period: u32, octave: u32) -> f32 {
     let wrapped = cell % vec2<u32>(period);
@@ -83,9 +84,140 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     } else if !noise_source {
         value = textureLoad(input, id.xy, 0).r;
     }
-    var mask = smoothstep(u.parameters.x, u.parameters.y, value);
+    var mask = clamp(value, 0.0, 1.0);
+    if u.reserved.x == 0u { mask = smoothstep(u.parameters.x, u.parameters.y, value); }
     if u.flags.y != 0u { mask = 1.0 - mask; }
     // Subtract noise after levels and inversion, with exact identity at zero breakup.
     mask = clamp(mask - breakup * n, 0.0, 1.0);
     textureStore(output, id.xy, vec4<f32>(mask));
+}
+
+fn gradient(cell: vec2<u32>, period: u32, octave: u32) -> vec2<f32> {
+    let gradients = array<vec2<f32>, 8>(
+        vec2<f32>(1,0), vec2<f32>(0,1), vec2<f32>(-1,0), vec2<f32>(0,-1),
+        vec2<f32>(0.7071,0.7071), vec2<f32>(-0.7071,0.7071),
+        vec2<f32>(0.7071,-0.7071), vec2<f32>(-0.7071,-0.7071));
+    return gradients[min(7u, u32(lattice_value(cell, period, octave) * 8.0))];
+}
+
+fn perlin(p: vec2<f32>, period: u32, octave: u32) -> f32 {
+    let cell = vec2<u32>(floor(p));
+    let f = fract(p);
+    let w = f*f*f*(f*(f*6.0-15.0)+10.0);
+    let a = dot(gradient(cell, period, octave), f);
+    let b = dot(gradient(cell + vec2<u32>(1,0), period, octave), f - vec2<f32>(1,0));
+    let c = dot(gradient(cell + vec2<u32>(0,1), period, octave), f - vec2<f32>(0,1));
+    let d = dot(gradient(cell + vec2<u32>(1,1), period, octave), f - vec2<f32>(1,1));
+    return 0.5 + 0.5 * mix(mix(a,b,w.x), mix(c,d,w.x), w.y);
+}
+
+fn worley(p: vec2<f32>, period: u32, octave: u32) -> f32 {
+    let origin = vec2<i32>(floor(p));
+    let size = vec2<i32>(i32(period));
+    var nearest = 1.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let offset = vec2<i32>(x,y);
+            let cell = vec2<u32>((origin + offset + size) % size);
+            let jitter = vec2<f32>(lattice_value(cell, period, octave * 2u),
+                lattice_value(cell, period, octave * 2u + 1u));
+            let delta = vec2<f32>(offset) + 0.15 + 0.7 * jitter - fract(p);
+            nearest = min(nearest, dot(delta, delta));
+        }
+    }
+    return sqrt(nearest);
+}
+
+fn stack_noise(uv: vec2<f32>) -> f32 {
+    if u.flags.y == 0u && u.reserved.x == 3u { return tile_noise(uv); }
+    var period = u.flags.z;
+    var amplitude = 1.0;
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var octave = 0u; octave < u.reserved.x; octave++) {
+        var n: f32;
+        switch u.flags.y {
+            case 1u: { n = perlin(uv * f32(period), period, octave); }
+            case 2u: { n = worley(uv * f32(period), period, octave); }
+            default: { n = value_noise(uv, period, octave); }
+        }
+        sum += amplitude * n;
+        weight += amplitude;
+        amplitude *= 0.5;
+        period *= 2u;
+    }
+    return sum / weight;
+}
+
+fn filtered_noise(pixel: vec2<u32>) -> f32 {
+    let extent = vec2<f32>(u.dimensions.xy);
+    let center = (vec2<f32>(pixel) + 0.5) / extent;
+    // Preserve K26's sampling for both its fused and expanded representations.
+    if (u.flags.y == 0u && u.reserved.x == 3u) || all(u.dimensions.xy == u.dimensions.zw) {
+        return stack_noise(center);
+    }
+    let full = vec2<f32>(u.dimensions.zw);
+    let lo = vec2<f32>(pixel) * full / extent;
+    let hi = min(vec2<f32>(pixel + 1u) * full / extent, full);
+    var sum = 0.0;
+    for (var y = u32(lo.y); y < u32(ceil(hi.y)); y++) {
+        for (var x = u32(lo.x); x < u32(ceil(hi.x)); x++) {
+            let p = vec2<f32>(f32(x), f32(y));
+            let overlap = min(p + 1.0, hi) - max(p, lo);
+            sum += stack_noise((p + 0.5) / full) * overlap.x * overlap.y;
+        }
+    }
+    return sum / ((hi.x - lo.x) * (hi.y - lo.y));
+}
+
+fn wrapped(pixel: vec2<i32>) -> f32 {
+    let size = vec2<i32>(u.dimensions.xy);
+    return textureLoad(input, ((pixel % size) + size) % size, 0).r;
+}
+
+fn blur(pixel: vec2<u32>) -> f32 {
+    let step = u.parameters.x * vec2<f32>(u.dimensions.xy) / 4096.0;
+    let weights = array<f32, 5>(1,4,6,4,1);
+    var sum = 0.0;
+    for (var y = 0; y < 5; y++) {
+        for (var x = 0; x < 5; x++) {
+            let p = vec2<f32>(pixel) + vec2<f32>(f32(x-2),f32(y-2)) * step;
+            let i = vec2<i32>(floor(p));
+            let f = fract(p);
+            let value = mix(mix(wrapped(i), wrapped(i + vec2<i32>(1,0)), f.x),
+                mix(wrapped(i + vec2<i32>(0,1)), wrapped(i + vec2<i32>(1,1)), f.x), f.y);
+            sum += weights[x] * weights[y] * value;
+        }
+    }
+    return sum / 256.0;
+}
+
+@compute @workgroup_size(8, 8)
+fn stack_main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if any(id.xy >= u.dimensions.xy) { return; }
+    var result: f32;
+    switch u.flags.x {
+        case 1u: { result = occlusion(vec2<i32>(id.xy)); }
+        case 2u: { result = filtered_noise(id.xy); }
+        case 3u: { result = u.parameters.x; }
+        case 4u: {
+            let a = textureLoad(input, id.xy, 0).r;
+            let b = textureLoad(component_field, id.xy, 0).r;
+            let opacity = u.parameters.x;
+            switch u.flags.y {
+                case 1u: { result = a + opacity * b; }
+                case 2u: { result = a - opacity * b; }
+                case 3u: { result = mix(a, a*b, opacity); }
+                case 4u: { result = mix(a, max(a,b), opacity); }
+                case 5u: { result = mix(a, min(a,b), opacity); }
+                default: { result = mix(a, b, opacity); }
+            }
+        }
+        case 5u: { result = smoothstep(u.parameters.x, u.parameters.y, textureLoad(input, id.xy, 0).r); }
+        case 6u: { result = 1.0 - textureLoad(input, id.xy, 0).r; }
+        case 7u: { result = blur(id.xy); }
+        case 8u: { result = clamp(textureLoad(input, id.xy, 0).r, u.parameters.x, u.parameters.y); }
+        default: { result = textureLoad(input, id.xy, 0).r; }
+    }
+    textureStore(output, id.xy, vec4<f32>(clamp(result, 0.0, 1.0)));
 }

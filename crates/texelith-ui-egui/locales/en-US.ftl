@@ -35,6 +35,7 @@ command-layer-replace-material-map = Replace material map
 command-layer-add-mask = Add smart mask
 command-layer-remove-mask = Remove mask
 command-layer-set-mask-source = Set mask source
+command-mask-edit-item = Edit mask item
 command-layer-replace-material-photo = Replace material layer photo
 command-layer-add-decal = Add decal layer
 command-layer-replace-decal-image = Replace decal image

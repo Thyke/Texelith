@@ -58,9 +58,10 @@ mod stroke;
 pub use cache::*;
 pub use command::*;
 pub use document::{
-    HeightBlend, ImageSource, Layer, LayerDoc, LayerId, LayerKind, MaskItem, MaskStack,
-    MaterialDocument, PhotoGenerator, PrivateNode, SolidValues, SurfaceBinding, SurfaceMaps,
-    SurfaceSource, compile, decompile,
+    CurvatureMode, HeightBlend, ImageSource, Layer, LayerDoc, LayerId, LayerKind, MaskComponent,
+    MaskItem, MaskItemKind, MaskModifier, MaskOp, MaskStack, MaterialDocument, NoiseKind,
+    PhotoGenerator, PrivateNode, SolidValues, SurfaceBinding, SurfaceMaps, SurfaceSource, compile,
+    decompile,
 };
 pub use graph::*;
 pub use material::*;

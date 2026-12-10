@@ -3,7 +3,7 @@ use crate::{MaterialError, smart_mask as kernel};
 use texelith_core::{MaterialNode, MaterialNodeParams};
 
 #[derive(Default)]
-pub(super) struct State(Option<wgpu::ComputePipeline>);
+pub(super) struct State([Option<wgpu::ComputePipeline>; 2]);
 
 impl State {
     pub(super) fn evict(&mut self) -> bool {
@@ -12,7 +12,10 @@ impl State {
 }
 
 pub(super) fn supports(node: &MaterialNode) -> bool {
-    matches!(node.params, MaterialNodeParams::SmartMask { .. })
+    matches!(
+        node.params,
+        MaterialNodeParams::SmartMask { .. } | MaterialNodeParams::MaskStage { .. }
+    )
 }
 
 pub(super) fn scratch(node: &MaterialNode, _: Extent) -> std::result::Result<u64, MaterialError> {
@@ -22,6 +25,7 @@ pub(super) fn scratch(node: &MaterialNode, _: Extent) -> std::result::Result<u64
 
 pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Result<Lease> {
     paint_layer::current(runtime, context.work)?;
+    let expanded = matches!(context.node.params, MaterialNodeParams::MaskStage { .. });
     let extent = context.extent;
     let format = wgpu::TextureFormat::R32Float;
     let mut allocations = vec![
@@ -37,11 +41,26 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     if !noise {
         leases.push(context.input());
     }
-    let pipeline = runtime
-        .nodes
-        .smart_mask
-        .0
-        .get_or_insert_with(|| kernel::pipeline(&runtime.device));
+    let pipeline = runtime.nodes.smart_mask.0[usize::from(expanded)]
+        .get_or_insert_with(|| kernel::pipeline(&runtime.device, expanded));
+    let field = context.input_at(texelith_core::InputPort::MaskField);
+    if let Some(field) = field {
+        leases.push(field);
+    }
+    let field_group = expanded.then(|| {
+        runtime
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("mask component field"),
+                layout: &pipeline.get_bind_group_layout(1),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        leases.last().expect("mask input").view(),
+                    ),
+                }],
+            })
+    });
     let common = runtime
         .device
         .create_bind_group(&wgpu::BindGroupDescriptor {
@@ -67,6 +86,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &common, &[]);
+        if let Some(group) = &field_group {
+            pass.set_bind_group(1, group, &[]);
+        }
         pass.dispatch_workgroups(extent.width.div_ceil(8), extent.height.div_ceil(8), 1);
     }
     let uniform = kernel::uniform(extent, context.source_extent, &context.node.params);

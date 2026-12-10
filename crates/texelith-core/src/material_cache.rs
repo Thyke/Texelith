@@ -307,6 +307,7 @@ fn encode(
             // the final Normal/AO bytes are exactly those of schema 2.
             InputPort::DetailNormal => 7,
             InputPort::DetailAo => 8,
+            InputPort::MaskField => 9,
             InputPort::LayerChannel(_) => unreachable!("material layers encode channels above"),
         });
         bytes.push(output_tag(edge.source.port));
@@ -340,6 +341,7 @@ fn node_tag(params: &MaterialNodeParams) -> u8 {
         MaterialNodeParams::MaterialLayer { .. } => 18,
         MaterialNodeParams::SmartMask { .. } => 19,
         MaterialNodeParams::ScalarSource { .. } => 20,
+        MaterialNodeParams::MaskStage { .. } => 21,
     }
 }
 
@@ -442,6 +444,53 @@ fn seamless(bytes: &mut Vec<u8>, value: &SeamlessMethod) {
 
 fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams) {
     match params {
+        MaterialNodeParams::MaskStage { kernel, .. } => {
+            use crate::{MaskComponent as C, MaskKernel as K, MaskModifier as M};
+            match *kernel {
+                K::Generate(C::Height) => bytes.push(0),
+                K::Generate(C::Solid { value }) => {
+                    bytes.push(1);
+                    float_bytes(bytes, value);
+                }
+                K::Generate(C::Curvature { mode, detail }) => {
+                    bytes.extend([2, mode as u8]);
+                    float_bytes(bytes, detail);
+                }
+                K::Generate(C::AmbientOcclusion { detail }) => {
+                    bytes.push(3);
+                    float_bytes(bytes, detail);
+                }
+                K::Generate(C::Noise {
+                    kind,
+                    scale,
+                    octaves,
+                    seed,
+                }) => {
+                    bytes.extend([4, kind as u8]);
+                    for value in [scale, octaves, seed] {
+                        u32_bytes(bytes, value);
+                    }
+                }
+                K::Generate(C::Paint | C::TextureMap) => unreachable!("validated mask"),
+                K::Combine { op, opacity } => {
+                    bytes.extend([5, op as u8]);
+                    float_bytes(bytes, opacity);
+                }
+                K::Modify(M::Levels { low, high }) => {
+                    bytes.push(6);
+                    floats(bytes, &[low, high]);
+                }
+                K::Modify(M::Invert) => bytes.push(7),
+                K::Modify(M::Blur { radius_px }) => {
+                    bytes.push(8);
+                    float_bytes(bytes, radius_px);
+                }
+                K::Modify(M::Clamp { min, max }) => {
+                    bytes.push(9);
+                    floats(bytes, &[min, max]);
+                }
+            }
+        }
         MaterialNodeParams::SmartMask {
             source,
             detail,
@@ -451,6 +500,7 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams) {
             breakup,
             noise_scale,
             seed,
+            ..
         } => {
             use crate::MaskSource;
             bytes.push(match source {
@@ -461,9 +511,16 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams) {
                 MaskSource::Noise => 4,
             });
             bytes.push(u8::from(*invert));
-            floats(bytes, &[*low, *high, *breakup, *detail]);
-            u32_bytes(bytes, *noise_scale);
-            u32_bytes(bytes, *seed);
+            let (low, high) = if params.bypass_mask_levels() {
+                (0.0, 0.0)
+            } else {
+                (*low, *high)
+            };
+            // (0, 0) lies outside the valid Levels interval.
+            floats(bytes, &[low, high, *breakup, *detail]);
+            let samples_noise = *breakup > 0.0 || *source == MaskSource::Noise;
+            u32_bytes(bytes, if samples_noise { *noise_scale } else { 8 });
+            u32_bytes(bytes, if samples_noise { *seed } else { 1 });
         }
         MaterialNodeParams::PaintLayer { .. }
         | MaterialNodeParams::DecalLayer { .. }

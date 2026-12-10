@@ -26,6 +26,7 @@ macro_rules! gpu_nodes {
             pub paint_layer {} [paint_layer, "paint_layer/runtime.rs"] [];
             decal_layer {} [decal_layer, "decal_layer/runtime.rs"] [];
             material_layer {} [material_layer, "material_layer/runtime.rs"] [];
+            // Fused SmartMask and expanded MaskStage generators, modifiers and blends.
             smart_mask {} [smart_mask, "smart_mask/runtime.rs"] [];
         }
     };

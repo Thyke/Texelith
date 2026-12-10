@@ -20,6 +20,8 @@ pub enum CommandId {
     RemoveMask,
     #[serde(rename = "layer.set_mask_source")]
     SetMaskSource,
+    #[serde(rename = "mask.edit_item")]
+    EditMaskItem,
     #[serde(rename = "layer.add_paint")]
     AddPaintLayer,
     #[serde(rename = "layer.add_material")]
@@ -129,6 +131,7 @@ impl CommandId {
             Self::AddMask => "layer.add_mask",
             Self::RemoveMask => "layer.remove_mask",
             Self::SetMaskSource => "layer.set_mask_source",
+            Self::EditMaskItem => "mask.edit_item",
             Self::AddMaterialLayer => "layer.add_material",
             Self::AddMaterialSet => "layer.add_material_set",
             Self::AddMaterialSolid => "layer.add_material_solid",
@@ -198,6 +201,38 @@ pub struct ParameterAddress {
     pub parameter: ParameterId,
 }
 
+/// Item IDs are local to the mask on the addressed layer. A grouped Set is
+/// closed by the ordinary CommitGesture or CancelGesture command.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum MaskItemEdit {
+    Add {
+        id: u64,
+        index: usize,
+        kind: crate::MaskItemKind,
+    },
+    Remove {
+        id: u64,
+    },
+    Move {
+        id: u64,
+        index: usize,
+    },
+    Enable {
+        id: u64,
+        enabled: bool,
+    },
+    Set {
+        id: u64,
+        kind: crate::MaskItemKind,
+        gesture: Option<GestureId>,
+    },
+    BeginGesture {
+        id: u64,
+        gesture: GestureId,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ParameterValue {
     Float(f32),
@@ -249,6 +284,8 @@ pub enum CommandRequest {
         node: NodeId,
         source: crate::MaskSource,
     },
+    #[serde(rename = "mask.edit_item")]
+    EditMaskItem { node: NodeId, edit: MaskItemEdit },
     #[serde(rename = "layer.add_paint")]
     AddPaintLayer {},
     #[serde(rename = "layer.add_material")]
@@ -420,6 +457,7 @@ impl CommandRequest {
             Self::AddMask { .. } => CommandId::AddMask,
             Self::RemoveMask { .. } => CommandId::RemoveMask,
             Self::SetMaskSource { .. } => CommandId::SetMaskSource,
+            Self::EditMaskItem { .. } => CommandId::EditMaskItem,
             Self::AddMaterialLayer { .. } => CommandId::AddMaterialLayer,
             Self::AddMaterialSet { .. } => CommandId::AddMaterialSet,
             Self::AddMaterialSolid { .. } => CommandId::AddMaterialSolid,
@@ -474,6 +512,7 @@ impl CommandRequest {
 /// Coupled constraints such as the levels interval are validated by node DTOs.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum PayloadSchema {
+    MaskItemEdit,
     MaterialSet,
     SolidValues,
     MaterialMap,
@@ -561,7 +600,7 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
     use CommandId as C;
     use PayloadSchema as P;
     use UndoPolicy as U;
-    static DESCRIPTORS: [CommandDescriptor; 53] = [
+    static DESCRIPTORS: &[CommandDescriptor] = &[
         CommandDescriptor {
             id: C::AddMask,
             label: "layer.add_mask",
@@ -580,6 +619,13 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             id: C::SetMaskSource,
             label: "layer.set_mask_source",
             payload: P::MaskSource,
+            availability: A::MaskedLayer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::EditMaskItem,
+            label: "mask.edit_item",
+            payload: P::MaskItemEdit,
             availability: A::MaskedLayer,
             undo_policy: U::LayerDiff,
         },
@@ -936,7 +982,7 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             undo_policy: U::None,
         },
     ];
-    &DESCRIPTORS
+    DESCRIPTORS
 }
 
 /// Native work requests. Material exports own their graph/source recipe; the
