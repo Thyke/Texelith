@@ -199,6 +199,12 @@ pub struct HeightBlend {
     pub softness: f32,
     pub cover_from_above: bool,
     pub scale: f32,
+    /// How much the layer's height conforms to the stack below, `0..=1`.
+    #[serde(default, skip_serializing_if = "crate::material::is_zero")]
+    pub wrap: f32,
+    /// How much of the stack's fine height relief stays visible, `0..=1`.
+    #[serde(default, skip_serializing_if = "crate::material::is_zero")]
+    pub preserve_details: f32,
 }
 
 /// Ordered top to bottom. The accumulator starts at zero, including when the
@@ -699,6 +705,8 @@ impl Layer {
                 softness: height_blend.softness,
                 cover_from_above: height_blend.cover_from_above,
                 height_scale: height_blend.scale,
+                wrap: height_blend.wrap,
+                preserve_details: height_blend.preserve_details,
             },
         }
     }
@@ -774,6 +782,8 @@ impl Layer {
                     softness,
                     cover_from_above,
                     height_scale,
+                    wrap,
+                    preserve_details,
                     surface,
                 },
             ) => {
@@ -788,6 +798,8 @@ impl Layer {
                     softness,
                     cover_from_above,
                     scale: height_scale,
+                    wrap,
+                    preserve_details,
                 };
                 self.set_common(ordinal, opacity, visible, LayerBlend::Normal, extent);
             }

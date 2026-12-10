@@ -239,6 +239,8 @@ fn encode(
         softness,
         cover_from_above,
         height_scale,
+        wrap,
+        preserve_details,
         surface,
         opacity,
         visible,
@@ -254,6 +256,14 @@ fn encode(
         }
         if *height_blend || output == OutputPort::Height {
             float_bytes(&mut bytes, *height_scale);
+        }
+        // Wrap and Preserve details only reshape the height output; the blend
+        // weight and every other channel are independent of them. At their
+        // zero defaults nothing is added, so existing keys are unchanged.
+        if output == OutputPort::Height && (*wrap != 0.0 || *preserve_details != 0.0) {
+            bytes.extend_from_slice(b"height-relief-v1");
+            float_bytes(&mut bytes, *wrap);
+            float_bytes(&mut bytes, *preserve_details);
         }
         // Preserve the original encoding for generated materials. Imported
         // inputs are sparse, so identify their roles as well as their keys.
@@ -274,9 +284,17 @@ fn encode(
         if *height_blend && output != OutputPort::Height {
             bytes.extend_from_slice(&inputs[channel_index(node, OutputPort::Height)].0);
         }
+        let reads_channel = |port: OutputPort| {
+            if output == OutputPort::BlendMask {
+                // The diagnostic weight reads only the layer's own height.
+                *height_blend && port == OutputPort::Height
+            } else {
+                *height_blend || port == output
+            }
+        };
         for (edge, key) in node.inputs.iter().zip(inputs) {
             if edge.port == InputPort::Mask
-                || matches!(edge.port, InputPort::LayerChannel(port) if *height_blend || port == output)
+                || matches!(edge.port, InputPort::LayerChannel(port) if reads_channel(port))
             {
                 if !surface.is_generated() {
                     bytes.push(match edge.port {
@@ -357,6 +375,7 @@ fn output_tag(output: OutputPort) -> u8 {
         OutputPort::Roughness => 7,
         OutputPort::Metallic => 8,
         OutputPort::Mask => 9,
+        OutputPort::BlendMask => 10,
     }
 }
 

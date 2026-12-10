@@ -802,3 +802,265 @@ fn height_blend_is_continuous_at_transition_and_scales_layer_relief() {
         f.worker.join().unwrap();
     });
 }
+
+/// The blend weight and effective layer height of the shader, in f64.
+fn model_weight(
+    base_h: f64,
+    layer_h: f64,
+    cover: bool,
+    offset: f64,
+    softness: f64,
+    opacity: f64,
+) -> (f64, f64) {
+    let h_eff = if cover {
+        layer_h - offset
+    } else {
+        layer_h + offset
+    };
+    let d = if cover {
+        base_h - h_eff
+    } else {
+        h_eff - base_h
+    };
+    let s = (softness * 0.5).max(1e-4);
+    let t = ((d + s) / (2.0 * s)).clamp(0.0, 1.0);
+    (t * t * (3.0 - 2.0 * t) * opacity, h_eff)
+}
+
+/// The preserve-details low-pass: a periodic, bilinear 9x9 binomial blur whose
+/// taps span 1% of the larger tile side.
+fn model_lowpass(heights: &[[f64; 4]], width: usize, height: usize, x: usize, y: usize) -> f64 {
+    let step = 0.01 * width.max(height) as f64 * 0.25;
+    let at = |x: i64, y: i64| {
+        heights[y.rem_euclid(height as i64) as usize * width + x.rem_euclid(width as i64) as usize]
+            [0]
+    };
+    let binomial = [1.0, 8.0, 28.0, 56.0, 70.0, 56.0, 28.0, 8.0, 1.0];
+    let mut sum = 0.0;
+    for (j, wy) in binomial.iter().enumerate() {
+        for (i, wx) in binomial.iter().enumerate() {
+            let qx = x as f64 + (i as f64 - 4.0) * step;
+            let qy = y as f64 + (j as f64 - 4.0) * step;
+            let (ix, iy) = (qx.floor(), qy.floor());
+            let (fx, fy) = (qx - ix, qy - iy);
+            let (ix, iy) = (ix as i64, iy as i64);
+            let top = at(ix, iy) * (1.0 - fx) + at(ix + 1, iy) * fx;
+            let bottom = at(ix, iy + 1) * (1.0 - fx) + at(ix + 1, iy + 1) * fx;
+            sum += wx * wy * (top * (1.0 - fy) + bottom * fy);
+        }
+    }
+    sum / 65536.0
+}
+
+fn layer_node(graph: &Graph) -> NodeId {
+    graph
+        .material_nodes()
+        .iter()
+        .find(|node| matches!(node.params, MaterialNodeParams::MaterialLayer { .. }))
+        .unwrap()
+        .id
+}
+
+#[test]
+fn wrap_conforms_the_covered_height_to_the_stack_below() {
+    with_gpu(|gpu| {
+        use ParameterId::*;
+        use ParameterValue::{Bool, Float};
+        let f = ramp(gpu, 128, 128);
+        let photo = install(&f, 64, 64, |_, _| [0, 255, 0, 255]);
+        let base = full(&f, &f.base, &CHANNELS, 1);
+        let base_h = read(gpu, &base, MapKind::Height);
+
+        // Fully covered (no height blend, opacity one): the layer's own relief
+        // at wrap 0, exactly the underlying relief at wrap 1.
+        let own = layer(&f, &photo, &[(HeightBlend, Bool(false))]);
+        let own = full(&f, &own, &CHANNELS, 2);
+        let own_h = read(gpu, &own, MapKind::Height);
+        assert!(own_h.iter().all(|p| p[0] == 0.5));
+        for (id, wrap) in [(3, 0.5), (4, 1.0)] {
+            let graph = layer(
+                &f,
+                &photo,
+                &[(HeightBlend, Bool(false)), (HeightWrap, Float(wrap))],
+            );
+            let wrapped = full(&f, &graph, &CHANNELS, id);
+            for (i, pixel) in read(gpu, &wrapped, MapKind::Height).into_iter().enumerate() {
+                let expected = 0.5 * (1.0 - f64::from(wrap)) + base_h[i][0] * f64::from(wrap);
+                near(pixel, [expected, 0.0, 0.0, 1.0]);
+            }
+            // The weight, and so every other channel, ignores wrap.
+            for kind in [MapKind::Albedo, MapKind::Roughness, MapKind::Metallic] {
+                assert_eq!(read(gpu, &wrapped, kind), read(gpu, &own, kind));
+            }
+        }
+
+        // Partial coverage: only the covered share of the height conforms.
+        let (cover, offset, softness, opacity, wrap) = (false, 0.0, 0.4, 0.75, 1.0);
+        let graph = layer(
+            &f,
+            &photo,
+            &[
+                (HeightSoftness, Float(softness)),
+                (LayerOpacity, Float(opacity)),
+                (HeightWrap, Float(wrap)),
+            ],
+        );
+        let wrapped = full(&f, &graph, &CHANNELS, 5);
+        let mut partial = 0;
+        for (i, pixel) in read(gpu, &wrapped, MapKind::Height).into_iter().enumerate() {
+            let (w, h_eff) = model_weight(
+                base_h[i][0],
+                own_h[i][0],
+                cover,
+                offset,
+                f64::from(softness),
+                f64::from(opacity),
+            );
+            partial += usize::from(w > 0.05 && w < 0.7);
+            let covered = h_eff * (1.0 - f64::from(wrap)) + base_h[i][0] * f64::from(wrap);
+            near(
+                pixel,
+                [base_h[i][0] * (1.0 - w) + covered * w, 0.0, 0.0, 1.0],
+            );
+        }
+        assert!(partial > 0, "fixture never blends partially");
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn preserve_details_adds_the_underlying_high_pass_only_where_covered() {
+    with_gpu(|gpu| {
+        use ParameterId::*;
+        use ParameterValue::Float;
+        let (width, height) = (256usize, 256usize);
+        let f = Fixture::with_height_field(
+            gpu,
+            Extent::new(width as u32, height as u32).unwrap(),
+            |_| [128, 128, 128, 255],
+            |i| {
+                let hash = (i as u32).wrapping_mul(2_654_435_761) >> 8;
+                0.2 + 0.6 * (hash & 0xffff) as f32 / 65535.0
+            },
+        );
+        let photo = install(&f, 64, 64, |_, _| [0, 255, 0, 255]);
+        let base = full(&f, &f.base, &CHANNELS, 1);
+        let base_h = read(gpu, &base, MapKind::Height);
+        let own = layer(&f, &photo, &[(HeightBlend, ParameterValue::Bool(false))]);
+        let own = full(&f, &own, &[MapKind::Height], 2);
+        let own_h = read(gpu, &own, MapKind::Height);
+        let plain = layer(&f, &photo, &[(HeightSoftness, Float(0.0))]);
+        let plain = full(&f, &plain, &CHANNELS, 3);
+
+        for (id, preserve, wrap) in [(4, 1.0, 0.0), (5, 0.5, 0.0), (6, 1.0, 1.0)] {
+            let graph = layer(
+                &f,
+                &photo,
+                &[
+                    (HeightSoftness, Float(0.0)),
+                    (PreserveDetails, Float(preserve)),
+                    (HeightWrap, Float(wrap)),
+                ],
+            );
+            let actual = full(&f, &graph, &CHANNELS, id);
+            let (mut covered, mut uncovered, mut detail) = (0, 0, 0.0_f64);
+            for (i, pixel) in read(gpu, &actual, MapKind::Height).into_iter().enumerate() {
+                let (w, h_eff) = model_weight(base_h[i][0], own_h[i][0], false, 0.0, 0.0, 1.0);
+                let b = base_h[i][0];
+                let high_pass = b - model_lowpass(&base_h, width, height, i % width, i / width);
+                let layer_h = h_eff * (1.0 - f64::from(wrap)) + b * f64::from(wrap);
+                let expected = b * (1.0 - w)
+                    + layer_h * w
+                    + w * (1.0 - f64::from(wrap)) * f64::from(preserve) * high_pass;
+                near(pixel, [expected, 0.0, 0.0, 1.0]);
+                if w == 0.0 {
+                    uncovered += 1;
+                    assert!((pixel[0] - b).abs() < 1e-6, "uncovered pixel {i} changed");
+                } else {
+                    covered += 1;
+                    detail = detail.max(high_pass.abs());
+                }
+            }
+            assert!(covered > 1000 && uncovered > 1000);
+            assert!(detail > 0.01, "fixture has no fine relief: {detail}");
+            // Neither control moves the weight, so no other channel changes.
+            for kind in [MapKind::Albedo, MapKind::Roughness, MapKind::Metallic] {
+                assert_eq!(read(gpu, &actual, kind), read(gpu, &plain, kind));
+            }
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn blend_mask_output_is_the_weight_every_channel_uses() {
+    with_gpu(|gpu| {
+        use ParameterId::*;
+        use ParameterValue::{Bool, Float};
+        let f = ramp(gpu, 128, 128);
+        let photo = install(&f, 64, 64, |_, _| [0, 255, 0, 255]);
+        let base = full(&f, &f.base, &CHANNELS, 1);
+        let base_h = read(gpu, &base, MapKind::Height);
+        let base_green = read(gpu, &base, MapKind::Albedo)[0][1];
+        let blend_mask = |graph: &Graph, id: u64| {
+            let mut request = f.request(graph, &[MapKind::Albedo], id, Quality::Full);
+            request.outputs.insert(
+                MapKind::Mask,
+                OutputRef {
+                    node: layer_node(graph),
+                    port: OutputPort::BlendMask,
+                },
+            );
+            f.evaluate(request)
+        };
+
+        let (softness, opacity) = (0.4, 0.75);
+        let graph = layer(
+            &f,
+            &photo,
+            &[
+                (HeightSoftness, Float(softness)),
+                (LayerOpacity, Float(opacity)),
+            ],
+        );
+        let result = blend_mask(&graph, 2);
+        let weights = read(gpu, &result, MapKind::Mask);
+        let albedo = read(gpu, &result, MapKind::Albedo);
+        let mut partial = 0;
+        for (i, weight) in weights.iter().enumerate() {
+            let (expected, _) = model_weight(
+                base_h[i][0],
+                0.5,
+                false,
+                0.0,
+                f64::from(softness),
+                f64::from(opacity),
+            );
+            partial += usize::from(expected > 0.05 && expected < 0.7);
+            assert!(
+                (weight[0] - expected).abs() < 1e-4,
+                "{weight:?} vs {expected}"
+            );
+            // The albedo is the mix of the two greens by the same weight.
+            let used = (albedo[i][1] - base_green) / (1.0 - base_green);
+            assert!((weight[0] - used).abs() < 2e-3, "{weight:?} vs {used}");
+        }
+        assert!(partial > 0, "fixture never blends partially");
+
+        // Without height blending the weight is the opacity; hidden is zero.
+        let uniform = |id: u64, parameters: &[(ParameterId, ParameterValue)], expected: f64| {
+            let graph = layer(&f, &photo, parameters);
+            let result = blend_mask(&graph, id);
+            for pixel in read(gpu, &result, MapKind::Mask) {
+                near(pixel, [expected, 0.0, 0.0, 1.0]);
+            }
+        };
+        uniform(
+            3,
+            &[(HeightBlend, Bool(false)), (LayerOpacity, Float(0.5))],
+            0.5,
+        );
+        uniform(4, &[(LayerVisible, Bool(false))], 0.0);
+        f.worker.join().unwrap();
+    });
+}

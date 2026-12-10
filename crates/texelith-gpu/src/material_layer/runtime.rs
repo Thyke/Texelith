@@ -55,6 +55,8 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         softness,
         cover_from_above,
         height_scale,
+        wrap,
+        preserve_details,
         surface,
         visible,
         ..
@@ -64,9 +66,17 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     };
     paint_layer::current(runtime, context.work)?;
     let port = context.output.port;
-    let input = port.stack_input().expect("validated stack channel");
+    // The blend weight diagnostic has no stack channel of its own: it reads the
+    // stack height and the layer's own height and mask, like every other pass.
+    let diagnostic = port == OutputPort::BlendMask;
+    let input = if diagnostic {
+        InputPort::Height
+    } else {
+        port.stack_input().expect("validated stack channel")
+    };
     let edge = |port| context.node.inputs.iter().find(|edge| edge.port == port);
-    if let Some(below) = edge(input)
+    if !diagnostic
+        && let Some(below) = edge(input)
         && context.plan.keys[&context.output.into()] == context.plan.keys[&below.source.into()]
     {
         return Ok(context.live[&below.source.into()].clone());
@@ -74,7 +84,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     let base_height = context
         .input_at(InputPort::Height)
         .expect("validated stack height");
-    let below = context.input_at(input);
+    let below = context.input_at(input).filter(|_| !diagnostic);
     let has_below = below.is_some();
     let mut base = below.unwrap_or_else(|| base_height.clone());
     let extent = context.extent;
@@ -120,6 +130,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         OutputPort::Albedo => values.albedo,
         OutputPort::Roughness => [values.roughness; 3],
         OutputPort::Metallic => [values.metallic; 3],
+        // The height pass has no channel color; its lanes carry the height
+        // shaping controls (see blend.wgsl).
+        OutputPort::Height => [wrap, preserve_details, 0.0],
         _ => [0.0; 3],
     };
     params.reserved = [rgb[0], rgb[1], rgb[2], values.height].map(f32::to_bits);
@@ -152,6 +165,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         match port {
             OutputPort::Height => 1,
             OutputPort::Normal => 2,
+            OutputPort::BlendMask => 3,
             _ => 0,
         },
     ];

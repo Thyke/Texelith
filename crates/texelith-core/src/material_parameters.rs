@@ -144,7 +144,7 @@ const fn smart_mask(id: ParameterId, value_schema: ParameterSchema) -> MaterialP
     }
 }
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 63] = [
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 65] = [
     smart_mask(
         ParameterId::MaskDetail,
         float(0.0, 1.0, crate::document::default_detail()),
@@ -161,6 +161,8 @@ pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 63] = [
     material_layer(ParameterId::HeightOffset, float(-1.0, 1.0, 0.0)),
     material_layer(ParameterId::HeightSoftness, float(0.0, 1.0, 0.25)),
     material_layer(ParameterId::HeightScale, float(0.0, 4.0, 1.0)),
+    material_layer(ParameterId::HeightWrap, float(0.0, 1.0, 0.0)),
+    material_layer(ParameterId::PreserveDetails, float(0.0, 1.0, 0.0)),
     material_layer(
         ParameterId::SolidAlbedo,
         ParameterSchema::Color {
@@ -517,6 +519,8 @@ material_parameters! {
     (MaterialLayer, offset, HeightOffset, Float),
     (MaterialLayer, softness, HeightSoftness, Float),
     (MaterialLayer, height_scale, HeightScale, Float),
+    (MaterialLayer, wrap, HeightWrap, Float),
+    (MaterialLayer, preserve_details, PreserveDetails, Float),
     (MaterialLayer, cover_from_above, CoverFromAbove, Bool),
     (MaterialLayer, opacity, LayerOpacity, Float),
     (MaterialLayer, visible, LayerVisible, Bool),

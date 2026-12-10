@@ -310,6 +310,8 @@ fn layer(index: &Index, node: &MaterialNode) -> Result<Layer, CoreError> {
                     softness: 0.0,
                     cover_from_above: false,
                     scale: 1.0,
+                    wrap: 0.0,
+                    preserve_details: 0.0,
                 },
             }
         }

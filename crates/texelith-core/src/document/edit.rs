@@ -182,6 +182,8 @@ pub(crate) fn new_surface(
                 softness: 0.25,
                 cover_from_above: false,
                 scale: 1.0,
+                wrap: 0.0,
+                preserve_details: 0.0,
             },
         },
     ))

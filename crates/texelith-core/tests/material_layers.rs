@@ -145,7 +145,9 @@ fn photo_import_preserves_base_ids_and_generates_the_same_private_pipeline() {
             offset: 0.0,
             softness: 0.25,
             cover_from_above: false,
-            height_scale: 1.0
+            height_scale: 1.0,
+            wrap: 0.0,
+            preserve_details: 0.0
         }
     );
     assert_eq!(layer.inputs.len(), 8);
@@ -304,6 +306,12 @@ fn ranged_parameters_group_and_replacement_preserves_edits_and_ids() {
         (HeightScale, -0.1),
         (HeightScale, 4.1),
         (HeightScale, f32::NAN),
+        (HeightWrap, -0.1),
+        (HeightWrap, 1.1),
+        (HeightWrap, f32::NAN),
+        (PreserveDetails, -0.1),
+        (PreserveDetails, 1.1),
+        (PreserveDetails, f32::NAN),
         (HeightOffset, f32::NAN),
         (LayerOpacity, 1.1),
     ] {
@@ -322,6 +330,8 @@ fn ranged_parameters_group_and_replacement_preserves_edits_and_ids() {
         (HeightOffset, Float(-1.0)),
         (HeightSoftness, Float(1.0)),
         (HeightScale, Float(2.5)),
+        (HeightWrap, Float(0.5)),
+        (PreserveDetails, Float(1.0)),
         (CoverFromAbove, Bool(true)),
     ] {
         s.dispatch(set(id, p, v, Some(gesture))).unwrap();
@@ -836,4 +846,154 @@ fn linked_project_reopens_with_both_assets_and_exports_the_stack() {
     let mut missing = file;
     missing.assets.pop();
     assert!(validate_project(missing).is_err());
+}
+
+#[test]
+fn wrap_and_preserve_details_default_to_zero_and_only_reshape_the_height_key() {
+    use ParameterId::*;
+    use ParameterValue::Float;
+    for id in [HeightWrap, PreserveDetails] {
+        let descriptor = id.material_descriptor();
+        assert_eq!(descriptor.node_kinds, ["MaterialLayer"]);
+        assert_eq!(
+            descriptor.value_schema,
+            ParameterSchema::Float {
+                min: 0.0,
+                max: 1.0,
+                min_exclusive: false,
+                default: 0.0
+            }
+        );
+    }
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let id = add(&mut s, 2);
+    let initial = graph(&s);
+    let node = initial.material_node(id).unwrap();
+    let inputs: Vec<_> = (0..8).map(|i| CacheKey([i; 32])).collect();
+    // Defaults add nothing to the serialized layer or to any cache key.
+    let json = serde_json::to_string(&node.params).unwrap();
+    assert!(!json.contains("wrap") && !json.contains("preserve_details"));
+    assert_eq!(node.params.parameter(HeightWrap).unwrap(), Float(0.0));
+    assert_eq!(node.params.parameter(PreserveDetails).unwrap(), Float(0.0));
+    let blend_mask = key(node, OutputPort::BlendMask, &inputs);
+    for port in CHANNELS {
+        assert_ne!(blend_mask, key(node, port, &inputs));
+    }
+    for (parameter, value) in [(HeightWrap, 0.4), (PreserveDetails, 0.7)] {
+        s.dispatch(set(id, parameter, Float(value), None)).unwrap();
+        let current = graph(&s);
+        let current = current.material_node(id).unwrap();
+        for port in CHANNELS {
+            assert_eq!(
+                key(current, port, &inputs) != key(node, port, &inputs),
+                port == OutputPort::Height,
+                "{parameter:?} {port:?}"
+            );
+        }
+        // The blend weight does not depend on either control.
+        assert_eq!(key(current, OutputPort::BlendMask, &inputs), blend_mask);
+        let json = serde_json::to_string(&current.params).unwrap();
+        let restored: MaterialNodeParams = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, current.params);
+        s.dispatch(CommandRequest::Undo).unwrap();
+        assert_eq!(graph(&s), initial);
+    }
+}
+
+#[test]
+fn blend_mask_output_belongs_to_material_layers_and_follows_the_weight_inputs() {
+    use ParameterId::*;
+    use ParameterValue::{Bool, Float};
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let id = add(&mut s, 2);
+    let g = graph(&s);
+    let node = g.material_node(id).unwrap();
+    assert!(node.has_output(OutputPort::BlendMask));
+    assert_eq!(OutputPort::BlendMask.map_kind(), MapKind::Mask);
+    assert!(OutputPort::BlendMask.stack_input().is_none());
+    assert!(!node.detail_passthrough(OutputPort::BlendMask));
+    let base = g.material_node(NodeId(2)).unwrap();
+    assert!(!base.has_output(OutputPort::BlendMask));
+    let inputs: Vec<_> = (0..8).map(|i| CacheKey([i; 32])).collect();
+    let reference = key(node, OutputPort::BlendMask, &inputs);
+    for (parameter, value) in [
+        (LayerOpacity, Float(0.5)),
+        (HeightOffset, Float(0.3)),
+        (HeightSoftness, Float(0.8)),
+        (HeightScale, Float(0.5)),
+        (CoverFromAbove, Bool(true)),
+        (LayerVisible, Bool(false)),
+    ] {
+        s.dispatch(set(id, parameter, value, None)).unwrap();
+        assert_ne!(
+            key(
+                graph(&s).material_node(id).unwrap(),
+                OutputPort::BlendMask,
+                &inputs
+            ),
+            reference,
+            "{parameter:?}"
+        );
+        s.dispatch(CommandRequest::Undo).unwrap();
+    }
+    // Only the stack height and the layer's own height feed the weight.
+    let height_below = node
+        .inputs
+        .iter()
+        .position(|e| e.port == InputPort::Height)
+        .unwrap();
+    let layer_height = node
+        .inputs
+        .iter()
+        .position(|e| e.port == InputPort::LayerChannel(OutputPort::Height))
+        .unwrap();
+    for changed in 0..8 {
+        let mut modified = inputs.clone();
+        modified[changed] = CacheKey([99; 32]);
+        assert_eq!(
+            key(node, OutputPort::BlendMask, &inputs)
+                != key(node, OutputPort::BlendMask, &modified),
+            changed == height_below || changed == layer_height
+        );
+    }
+}
+
+#[test]
+fn wrap_and_preserve_details_survive_a_project_round_trip() {
+    use ParameterId::*;
+    use ParameterValue::Float;
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let id = add(&mut s, 2);
+    s.dispatch(set(id, HeightWrap, Float(0.25), None)).unwrap();
+    s.dispatch(set(id, PreserveDetails, Float(0.75), None))
+        .unwrap();
+    let edited = graph(&s);
+    let doc = s.layer_document().unwrap();
+    let file = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: 2,
+        graph: doc.base.clone(),
+        layers: doc.layers.clone(),
+        assets: [1u8, 2]
+            .map(|id| AssetRef {
+                id: u64::from(id),
+                relative_path: format!("photo-{id}.png"),
+                decoded_hash: photo(id).content_hash,
+                interpretation: InputInterpretation::SrgbPhoto,
+            })
+            .to_vec(),
+        export: plan(&edited),
+        view: s.view_state().clone().into(),
+    };
+    let bytes = serde_json::to_vec(&file).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("preserve_details"));
+    let reopened = validate_project(serde_json::from_slice(&bytes).unwrap()).unwrap();
+    assert_eq!(reopened.graph(), &edited);
+    assert_eq!(reopened.document(), &file);
+    let layer = reopened.graph().material_node(id).unwrap();
+    assert_eq!(layer.params.parameter(HeightWrap).unwrap(), Float(0.25));
+    assert_eq!(
+        layer.params.parameter(PreserveDetails).unwrap(),
+        Float(0.75)
+    );
 }

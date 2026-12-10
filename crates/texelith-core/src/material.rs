@@ -109,6 +109,11 @@ pub enum OutputPort {
     Roughness,
     Metallic,
     Mask,
+    /// Diagnostic output of a material layer: its final blend weight (opacity,
+    /// height comparison and mask) as a greyscale map. It is not a stack
+    /// channel and carries no inputs of its own; it is evaluated only when a
+    /// request names it.
+    BlendMask,
 }
 
 impl OutputPort {
@@ -123,7 +128,7 @@ impl OutputPort {
             Self::Cavity => MapKind::Cavity,
             Self::Roughness => MapKind::Roughness,
             Self::Metallic => MapKind::Metallic,
-            Self::Mask => MapKind::Mask,
+            Self::Mask | Self::BlendMask => MapKind::Mask,
         }
     }
 
@@ -301,6 +306,16 @@ pub enum MaterialNodeParams {
         cover_from_above: bool,
         #[serde(default = "default_one")]
         height_scale: f32,
+        /// How much the layer's height conforms to the stack height below it,
+        /// in `0..=1`. See the height blend in `material_layer/blend.wgsl`.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        wrap: f32,
+        /// How much of the stack height's fine relief stays visible through
+        /// the covered area, in `0..=1`. The added high-pass is
+        /// `w * (1 - wrap) * preserve_details * (base_h - lowpass(base_h))`:
+        /// a fully wrapped layer already takes the underlying relief.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        preserve_details: f32,
     },
     DecalLayer {
         ordinal: u32,
@@ -395,6 +410,10 @@ impl MaskKernel {
 
 fn default_softness() -> f32 {
     0.25
+}
+
+pub(crate) fn is_zero(value: &f32) -> bool {
+    *value == 0.0
 }
 
 fn default_one() -> f32 {
@@ -636,6 +655,8 @@ impl MaterialNodeParams {
                 offset,
                 softness,
                 height_scale,
+                wrap,
+                preserve_details,
                 surface,
                 ..
             } => {
@@ -655,7 +676,9 @@ impl MaterialNodeParams {
                 range(*opacity, 0.0, 1.0)?;
                 range(*offset, -1.0, 1.0)?;
                 range(*softness, 0.0, 1.0)?;
-                range(*height_scale, 0.0, 4.0)
+                range(*height_scale, 0.0, 4.0)?;
+                range(*wrap, 0.0, 1.0)?;
+                range(*preserve_details, 0.0, 1.0)
             }
             Self::DecalLayer {
                 ordinal,
@@ -857,6 +880,9 @@ impl MaterialNode {
 
     pub fn has_output(&self, port: OutputPort) -> bool {
         if crate::layers::is_layer(self) {
+            if port == OutputPort::BlendMask {
+                return matches!(self.params, MaterialNodeParams::MaterialLayer { .. });
+            }
             return crate::layers::STACK_CHANNELS.contains(&port)
                 && self.inputs.iter().any(|edge| {
                     (Some(edge.port) == port.stack_input()
