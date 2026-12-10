@@ -153,6 +153,10 @@ impl Controls {
                     });
                 });
             });
+        if self.empty_mix() {
+            self.show_library(root);
+            return;
+        }
         let width = root.ctx().content_rect().width();
         // egui resolves clicks against the last presented widgets before this pass.
         // Apply the toggle before reserving the panel and laying out the viewport.

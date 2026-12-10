@@ -175,7 +175,10 @@ fn registry_runtime_availability_covers_every_id_and_tracks_document_and_history
             enabled(&session, descriptor.id),
             matches!(
                 descriptor.id,
-                CommandId::NewFromImage | CommandId::OpenProject
+                CommandId::NewFromImage
+                    | CommandId::NewMix
+                    | CommandId::SetWorkspace
+                    | CommandId::OpenProject
             )
         );
     }

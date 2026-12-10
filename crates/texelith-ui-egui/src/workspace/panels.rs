@@ -46,7 +46,8 @@ impl Controls {
                         .filter(|entry| {
                             matches!(
                                 entry.id,
-                                CommandId::NewFromImage
+                                CommandId::NewMix
+                                    | CommandId::NewFromImage
                                     | CommandId::OpenProject
                                     | CommandId::SetParameter
                                     | CommandId::BeginGesture

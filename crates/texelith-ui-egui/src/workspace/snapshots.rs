@@ -172,7 +172,9 @@ impl Driver {
             && config.snapshot_decal.is_none()
             && config.snapshot_material.is_none()
             && !config.studio_resize_smoke;
-        let states = if smart_only {
+        let states = if config.mix_snapshots {
+            3
+        } else if smart_only {
             1
         } else if material {
             map_states
@@ -260,7 +262,9 @@ impl Driver {
         let smart_name = smart.map(|index| format!("workspace-mix-{}", BUILTINS[index].id));
         let name = format!(
             "studio-{}-{width}x{height}",
-            if let Some(name) = &smart_name {
+            if config.mix_snapshots {
+                ["mix-start", "mix-solid-smart", "generate-solid"][state]
+            } else if let Some(name) = &smart_name {
                 name
             } else if material {
                 match state {
@@ -353,7 +357,23 @@ impl Driver {
             c.preview.split_view = review || paint || smart.is_some() || matches!(state, 2 | 3);
             c.preview.revision += 1;
             c.workspace.inspector_open = paint.then_some(true);
-            if material {
+            if config.mix_snapshots {
+                let mode = if state == 2 {
+                    WorkspaceMode::Generate
+                } else {
+                    WorkspaceMode::Mix
+                };
+                c.action(UiAction::Request(CommandRequest::SetWorkspace { mode }));
+                c.workspace.inspector_open = Some(true);
+                c.workspace.library_filter = super::library::LibraryFilter::Smart;
+                if state == 1 {
+                    c.add_library_entry(super::library::LibraryDrag::BuiltinSmart(2), None);
+                    c.preview.split_view = true;
+                    c.action(UiAction::Request(CommandRequest::SetMode {
+                        mode: ViewMode::ThreeD,
+                    }));
+                }
+            } else if material {
                 let mode = if review {
                     [
                         WorkspaceMode::Generate,
@@ -506,7 +526,8 @@ impl Driver {
             }
         } else if (decal.is_none() || c.selected_decal())
             && (material_photo.is_none() || c.selected_material_layer())
-            && (!material || (settled && c.map_thumbnails_current()))
+            && (!(material || (config.mix_snapshots && state > 0))
+                || (settled && c.map_thumbnails_current()))
             && self.started.unwrap().elapsed() > Duration::from_millis(800)
         {
             let captures = captures.clone();

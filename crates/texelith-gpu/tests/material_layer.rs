@@ -27,6 +27,46 @@ const CHANNELS: [MapKind; 5] = [
 ];
 const GREEN: [f64; 4] = [0.0, 1.0, 0.0, 1.0];
 
+#[test]
+fn solid_mix_evaluates_all_six_maps_without_uploads() {
+    with_gpu(|gpu| {
+        let values = SolidValues {
+            albedo: [0.125, 0.25, 0.75],
+            height: 0.625,
+            roughness: 0.375,
+            metallic: 0.875,
+        };
+        let mut session = Session::new();
+        session
+            .dispatch(CommandRequest::NewMix {
+                base: values,
+                extent: 1024,
+            })
+            .unwrap();
+        let graph = session.snapshot().unwrap().graph;
+        let f = Fixture {
+            base: graph.clone(),
+            extent: Extent::new(1024, 1024).unwrap(),
+            worker: GpuWorker::spawn(gpu.device.clone(), gpu.queue.clone(), GpuConfig::default())
+                .unwrap(),
+        };
+        let expected = [
+            (MapKind::Albedo, [0.125, 0.25, 0.75, 1.]),
+            (MapKind::Height, [0.625, 0., 0., 1.]),
+            (MapKind::Roughness, [0.375, 0., 0., 1.]),
+            (MapKind::Metallic, [0.875, 0., 0., 1.]),
+            (MapKind::Normal, [0., 0., 1., 1.]),
+            (MapKind::Ao, [1., 0., 0., 1.]),
+        ];
+        let material = full(&f, &graph, &expected.map(|(kind, _)| kind), 1);
+        for (kind, value) in expected {
+            for pixel in read(gpu, &material, kind) {
+                near(pixel, value);
+            }
+        }
+    });
+}
+
 fn ramp(gpu: &Gpu, width: u32, height: u32) -> Fixture {
     Fixture::with_height_field(
         gpu,

@@ -62,6 +62,12 @@ struct Tile {
 }
 
 impl Controls {
+    pub(crate) fn library_canvas_drop(&mut self, ui: &egui::Ui) {
+        if let Some(entry) = ui.response().dnd_release_payload::<LibraryDrag>() {
+            self.add_library_entry(*entry, None);
+        }
+    }
+
     pub(crate) fn library_is_open(&self) -> bool {
         self.workspace.library_open.unwrap_or(true)
     }
@@ -304,7 +310,7 @@ impl Controls {
             });
             return;
         }
-        let available = self.material_layer_available();
+        let available = self.empty_mix() || self.material_layer_available();
         let hint = (!available).then(|| self.material_layer_unavailable_hint());
         let spacing = theme::SM;
         let edge = ((ui.available_width() - spacing * (COLUMNS - 1) as f32) / COLUMNS as f32)
@@ -476,6 +482,15 @@ impl Controls {
 
     /// Add a tile's material above `above`, or above the selected layer.
     pub(crate) fn add_library_entry(&mut self, entry: LibraryDrag, above: Option<NodeId>) {
+        if !self.session.has_document() {
+            if let LibraryDrag::Solid(index) = entry {
+                if let Some((_, values)) = SOLIDS.get(index) {
+                    self.start_mix(*values, 2048);
+                }
+                return;
+            }
+            self.start_mix(SOLIDS[0].1, 2048);
+        }
         if !self.material_layer_available() {
             return;
         }
@@ -508,7 +523,8 @@ impl Controls {
 
     /// The three ways to add a surface, the same flows as Add Layer > Material.
     fn library_actions(&mut self, ui: &mut egui::Ui) {
-        let available = self.material_layer_available();
+        let empty = self.empty_mix();
+        let available = empty || self.material_layer_available();
         let hint = (!available).then(|| self.material_layer_unavailable_hint());
         ui.horizontal_wrapped(|ui| {
             for (index, key) in [
@@ -528,8 +544,10 @@ impl Controls {
                     continue;
                 }
                 match index {
+                    0 if empty => self.browse_mix_photo(),
                     0 => self.browse_layer_photo(LayerPhotoKind::Material, None),
                     1 => self.browse_material_set(),
+                    _ if empty => self.workspace.library_filter = LibraryFilter::Solids,
                     _ => self.add_material_solid(),
                 }
             }

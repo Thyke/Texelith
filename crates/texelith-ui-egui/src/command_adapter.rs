@@ -103,6 +103,13 @@ impl CommandAdapter {
                 self.active = Some((gesture, address));
                 vec![CommandRequest::BeginGesture { gesture, address }]
             }
+            UiAction::Change {
+                address,
+                value: ParameterValue::Solid(values),
+            } => vec![CommandRequest::SetBaseSolid {
+                values,
+                gesture: self.active.filter(|(_, a)| *a == address).map(|(g, _)| g),
+            }],
             UiAction::Change { address, value } => vec![CommandRequest::SetParameter {
                 address,
                 value,

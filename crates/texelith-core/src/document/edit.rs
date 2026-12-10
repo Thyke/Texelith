@@ -333,14 +333,18 @@ pub(crate) fn new_surface(
     surface: impl FnOnce(u64) -> Result<super::SurfaceSource, CoreError>,
 ) -> Result<Layer, CoreError> {
     let (id, ordinal, extent) = defaults(doc, graph, Kind::Material)?;
+    let source = surface(id)?;
+    let first_import = doc.layers.is_empty()
+        && doc.base_solid().is_some()
+        && matches!(source, super::SurfaceSource::Imported(_));
     Ok(common(
         id,
         ordinal,
         extent,
         LayerKind::Material {
-            source: surface(id)?,
+            source,
             height_blend: HeightBlend {
-                enabled: true,
+                enabled: !first_import,
                 offset: 0.0,
                 softness: 0.25,
                 cover_from_above: false,

@@ -358,11 +358,14 @@ impl Controls {
                     | CommandRequest::Undo
                     | CommandRequest::Redo
             );
-            let render = matches!(&request, CommandRequest::InsertGroup { assets, .. } if assets.is_empty())
+            let new_mix = matches!(request, CommandRequest::NewMix { .. });
+            let render = new_mix
+                || matches!(&request, CommandRequest::InsertGroup { assets, .. } if assets.is_empty())
                 || matches!(
                     request,
                     CommandRequest::BeginGesture { .. }
                         | CommandRequest::SetParameter { .. }
+                        | CommandRequest::SetBaseSolid { .. }
                         | CommandRequest::CommitGesture { .. }
                         | CommandRequest::CancelGesture { .. }
                         | CommandRequest::Undo
@@ -398,6 +401,24 @@ impl Controls {
                 ) && self.session.view_state().mode != texelith_core::ViewMode::ThreeD);
             match self.session.dispatch(request) {
                 Ok(outcome) => {
+                    if new_mix {
+                        self.cancel_project_open();
+                        self.new_project_document();
+                        self.cancel_library_bakes();
+                        self.path.clear();
+                        self.batch_interactive_import = None;
+                        self.reset_mask_view();
+                        self.workspace.clear_thumbnails();
+                        self.workspace.inspector_open = Some(true);
+                        self.workspace.export_maps = None;
+                        self.packing.draft = None;
+                        self.preview.compare_enabled = false;
+                        self.inspectors.cancel_transients();
+                        self.inspectors.paint_tool = None;
+                        self.suppressed_slider = active_address;
+                        self.import_interrupted_drag = active_address.is_some();
+                        self.diagnostic = false;
+                    }
                     self.preview.fit_pending |= fit_camera;
                     self.batch_dirty |= batch_command;
                     if capture_a {
@@ -538,6 +559,9 @@ impl Controls {
         &mut self,
         paths: texelith_core::SurfaceMaps<std::path::PathBuf>,
     ) {
+        if self.empty_mix() {
+            self.start_mix(crate::library::SOLIDS[0].1, 2048);
+        }
         let token = self.next_import_token();
         let files = paths
             .try_map(|_, path| Ok::<_, std::convert::Infallible>(self.locator(path.clone())))
@@ -819,6 +843,7 @@ impl Controls {
             }
             CommandId::SaveProject => self.project_save_intent(false),
             CommandId::SaveProjectAs => self.project_save_intent(true),
+            CommandId::NewMix => self.input_action(crate::input_locale::InputAction::NewMix),
             CommandId::NewFromImage if self.native_files.enabled => self.browse_image(),
             CommandId::SavePng if self.material_mode => {
                 self.action(UiAction::Request(CommandRequest::SetWorkspace {

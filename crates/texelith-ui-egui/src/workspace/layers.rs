@@ -1455,6 +1455,11 @@ impl Controls {
     }
 
     fn solid_properties(&mut self, ui: &mut egui::Ui, node: NodeId, values: SolidValues) {
+        let base = self
+            .session
+            .layer_document()
+            .and_then(|doc| doc.base_solid())
+            .is_some_and(|(id, _)| id == node);
         let mut color = values.albedo;
         let address = |parameter| ParameterAddress { node, parameter };
         ui.push_id((node, "solid-color"), |ui| {
@@ -1472,7 +1477,15 @@ impl Controls {
                 }
             });
         });
-        if color != values.albedo {
+        if base && color != values.albedo {
+            self.action(UiAction::Request(CommandRequest::SetBaseSolid {
+                values: SolidValues {
+                    albedo: color,
+                    ..values
+                },
+                gesture: None,
+            }));
+        } else if color != values.albedo {
             self.action(UiAction::Change {
                 address: address(ParameterId::SolidAlbedo),
                 value: ParameterValue::Color(color),
@@ -1495,7 +1508,26 @@ impl Controls {
                 values.height,
             ),
         ] {
-            self.layer_slider(ui, address(parameter), key, value, 0.0..=1.0);
+            if base {
+                let mut next = values;
+                let field = match parameter {
+                    ParameterId::SolidRoughness => &mut next.roughness,
+                    ParameterId::SolidMetallic => &mut next.metallic,
+                    _ => &mut next.height,
+                };
+                let mut responses = Vec::new();
+                ui.push_id(key, |ui| {
+                    rows::float(ui, &label(key), field, 0.0..=1.0, &mut responses)
+                });
+                self.apply_parameter_responses(
+                    ui,
+                    address(ParameterId::BaseSolid),
+                    ParameterValue::Solid(next),
+                    &responses,
+                );
+            } else {
+                self.layer_slider(ui, address(parameter), key, value, 0.0..=1.0);
+            }
         }
     }
 
@@ -1560,10 +1592,27 @@ impl Controls {
         let (name, visible, opacity, icon) = layer.map_or_else(
             || {
                 // Mix names the base after the project file when there is one.
-                let name = if mix {
+                let name = if mix
+                    && self
+                        .session
+                        .layer_document()
+                        .and_then(|doc| doc.base_solid())
+                        .is_some()
+                {
+                    label("mix-base-solid")
+                } else if mix {
                     self.projects
                         .path
                         .as_deref()
+                        .or_else(|| {
+                            self.session
+                                .layer_document()?
+                                .base
+                                .graph
+                                .iter()
+                                .find_map(|node| photo_source(&node.params))
+                                .and_then(|source| self.project_source_path(source))
+                        })
                         .map(crate::library::project_name)
                         .unwrap_or_else(|| label("mix-base-name"))
                 } else {

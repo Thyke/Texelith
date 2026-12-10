@@ -50,6 +50,91 @@ struct MaskDrag {
 }
 
 impl Controls {
+    pub(crate) fn empty_mix(&self) -> bool {
+        self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix
+            && !self.session.has_document()
+    }
+
+    pub(crate) fn start_mix(&mut self, base: SolidValues, extent: u32) {
+        self.action(UiAction::Request(CommandRequest::NewMix { base, extent }));
+    }
+
+    pub(crate) fn mix_start_card(&mut self, ui: &mut egui::Ui) {
+        let bounds = ui.available_rect_before_wrap();
+        ui.vertical_centered(|ui| {
+            ui.add_space(((bounds.height() - 250.0) / 2.0).max(0.0));
+            egui::Frame::group(ui.style())
+                .inner_margin(theme::LG)
+                .show(ui, |ui| {
+                    ui.set_width((bounds.width() - 2.0 * theme::LG).clamp(1.0, 360.0));
+                    ui.heading(label("mix-start-title"));
+                    ui.add_space(theme::SM);
+                    let swatches = &crate::library::SOLIDS;
+                    let selected = self.workspace.mix_swatch;
+                    ui.label(format!(
+                        "{} · {}",
+                        label("mix-base-name"),
+                        label(swatches[selected].0)
+                    ));
+                    ui.horizontal_wrapped(|ui| {
+                        for (index, (name, values)) in swatches.iter().enumerate() {
+                            let [r, g, b] =
+                                values.albedo.map(egui::ecolor::gamma_u8_from_linear_f32);
+                            let mut button = egui::Button::new("")
+                                .fill(egui::Color32::from_rgb(r, g, b))
+                                .min_size(egui::vec2(32.0, 26.0));
+                            if selected == index {
+                                button = button.stroke(egui::Stroke::new(2.0, theme::ACCENT));
+                            }
+                            let response = ui.add(button).on_hover_text(label(name));
+                            response.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, label(name))
+                            });
+                            if response.clicked() {
+                                self.workspace.mix_swatch = index;
+                            }
+                        }
+                    });
+                    ui.add_space(theme::SM);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(label("resolution"));
+                        let extent = self.workspace.mix_extent.get_or_insert(2048);
+                        for size in [1024, 2048, 4096] {
+                            ui.selectable_value(extent, size, format!("{}K", size / 1024));
+                        }
+                    });
+                    ui.add_space(theme::SM);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new(label("mix-start"))
+                                        .color(egui::Color32::BLACK),
+                                )
+                                .fill(theme::ACCENT),
+                            )
+                            .clicked()
+                        {
+                            self.start_mix(
+                                swatches[self.workspace.mix_swatch].1,
+                                self.workspace.mix_extent.unwrap_or(2048),
+                            );
+                        }
+                        if ui.button(label("mix-from-photo")).clicked() {
+                            self.browse_mix_photo();
+                        }
+                    });
+                    ui.add_space(theme::XS);
+                    ui.weak(label("mix-start-hint"));
+                });
+        });
+    }
+
+    pub(crate) fn browse_mix_photo(&mut self) {
+        self.import_kind = crate::material_ui::ImportKind::Photo;
+        self.browse_image();
+    }
+
     pub(in crate::workspace) fn mix_panel(&mut self, ui: &mut egui::Ui) {
         let revision = self.session.document_revision();
         let Some(snapshot) = self.session.snapshot() else {
@@ -309,8 +394,16 @@ impl Controls {
         }
     }
 
-    /// The base is generated; it is edited in Generate, not blended in Mix.
+    /// A solid is editable here. Generated bases link to their generator.
     fn base_properties(&mut self, ui: &mut egui::Ui) {
+        if let Some((node, values)) = self
+            .session
+            .layer_document()
+            .and_then(|doc| doc.base_solid())
+        {
+            self.solid_properties(ui, node, values);
+            return;
+        }
         ui.weak(label("mix-base-hint"));
         if ui.button(label("mix-open-generate")).clicked() {
             self.action(UiAction::Request(CommandRequest::SetWorkspace {

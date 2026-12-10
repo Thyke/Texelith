@@ -19,6 +19,142 @@ fn mix_studio(size: [f32; 2], scale: f32) -> Studio {
     studio
 }
 
+#[test]
+fn empty_mix_starts_from_card_or_builtin_smart_material() {
+    for from_library in [false, true] {
+        let mut studio = Studio::new([1280., 800.], 1.);
+        studio.controls = Controls::new_material();
+        studio.settle();
+        studio.click(
+            studio
+                .layout()
+                .workspace_tab(WorkspaceMode::Mix)
+                .unwrap()
+                .center(),
+        );
+        let frame = studio.settle();
+        workspace_item(&frame, "mix-start-title");
+        assert!(studio.controls.session.snapshot().is_none());
+        if from_library {
+            studio.click(workspace_item(&frame, "library-filter-smart"));
+            studio.settle();
+            let tile = studio.layout().library_items[0].center();
+            studio.click(tile);
+        } else {
+            studio.click(workspace_item(&frame, "mix-start"));
+        }
+        let frame = studio.settle();
+        workspace_item(&frame, "mix-base-solid");
+        let doc = studio.controls.session.layer_document().unwrap();
+        assert_eq!(doc.base_solid().unwrap().1, crate::library::SOLIDS[0].1);
+        if from_library {
+            assert!(
+                matches!(doc.layers.layers.as_slice(), [layer] if matches!(layer.kind, texelith_core::LayerKind::Group { .. }))
+            );
+        } else {
+            assert!(doc.layers.is_empty());
+        }
+        for mode in [WorkspaceMode::Generate, WorkspaceMode::Tile] {
+            studio.click(studio.layout().workspace_tab(mode).unwrap().center());
+            let frame = studio.settle();
+            workspace_item(&frame, "mix-solid-empty");
+            workspace_item(&frame, "mix-replace-photo");
+        }
+    }
+}
+
+#[test]
+fn new_mix_shortcut_guards_dirty_work_and_photo_import_keeps_mix_open() {
+    use crate::input_locale::{DirtyChoice, DropIntent};
+    let mut studio = Studio::new([1280., 800.], 1.);
+    let original = studio.controls.session.snapshot();
+    studio.key(Key::N, Modifiers::CTRL | Modifiers::SHIFT);
+    assert_eq!(
+        studio.controls.pending_replacement(),
+        Some(&DropIntent::NewMix)
+    );
+    studio.controls.resolve_dirty(DirtyChoice::Cancel);
+    assert_eq!(studio.controls.session.snapshot(), original);
+    studio.key(Key::N, Modifiers::CTRL | Modifiers::SHIFT);
+    studio.controls.resolve_dirty(DirtyChoice::Discard);
+    let c = &mut studio.controls;
+    assert!(c.session.layer_document().unwrap().base_solid().is_some());
+
+    let photo = std::path::PathBuf::from("replacement.png");
+    c.request_image(photo.clone());
+    assert_eq!(c.pending_replacement(), Some(&DropIntent::Image(photo)));
+    c.resolve_dirty(DirtyChoice::Discard);
+    let [Effect::LoadImage { token, .. }]: [Effect; 1] = c.take_effects().try_into().unwrap()
+    else {
+        panic!("expected photo import");
+    };
+    c.complete_import(
+        token,
+        SourceDescriptor {
+            content_hash: [19; 32],
+            extent: Extent::new(64, 64).unwrap(),
+            interpretation: InputInterpretation::SrgbPhoto,
+        },
+    )
+    .unwrap();
+    assert_eq!(c.session.view_state().workspace, WorkspaceMode::Mix);
+    assert!(c.session.layer_document().unwrap().base_solid().is_none());
+}
+
+#[test]
+fn drop_swatch_on_empty_canvas_then_save_and_reopen_without_uploads() {
+    let mut studio = Studio::new([1280., 800.], 1.);
+    studio.controls = Controls::new_material();
+    studio
+        .controls
+        .action(UiAction::Request(CommandRequest::SetWorkspace {
+            mode: WorkspaceMode::Mix,
+        }));
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "library-filter-solids"));
+    studio.settle();
+    let from = studio.layout().library_items[2].center();
+    let to = studio.layout().center.unwrap().center();
+    studio.frame(vec![Event::PointerMoved(from)]);
+    studio.press(from, true);
+    for step in 1..=8 {
+        studio.frame(vec![Event::PointerMoved(from.lerp(to, step as f32 / 8.))]);
+    }
+    studio.press(to, false);
+    studio.settle();
+    let c = &mut studio.controls;
+    let doc = c.session.layer_document().unwrap();
+    assert_eq!(doc.base_solid().unwrap().1, crate::library::SOLIDS[2].1);
+    assert!(doc.layers.is_empty());
+    let graph = c.session.snapshot().unwrap().graph;
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/evidence/F-13")
+        .join(std::process::id().to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Clay.texelith.json");
+    c.save_project_to(path.clone(), true).unwrap();
+    let finish = |c: &mut Controls| {
+        let started = std::time::Instant::now();
+        while c.project_busy() {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "{}",
+                c.project_feedback()
+            );
+            c.poll_project_io();
+            std::thread::yield_now();
+        }
+    };
+    finish(c);
+    assert!(path.is_file(), "{}", c.project_feedback());
+    let mut reopened = Controls::new_material();
+    reopened.open_project_path(path);
+    finish(&mut reopened);
+    assert_eq!(reopened.session.snapshot().unwrap().graph, graph);
+    assert_eq!(reopened.session.view_state().workspace, WorkspaceMode::Mix);
+    assert!(reopened.take_project_upload().is_none());
+}
+
 fn add_solid(studio: &mut Studio) -> NodeId {
     studio.controls.add_material_solid();
     assert!(
@@ -1569,7 +1705,7 @@ mod library {
     fn the_mix_base_row_shows_the_project_name() {
         let mut studio = mix_studio([1920., 1080.], 1.);
         let frame = studio.settle();
-        workspace_item(&frame, "mix-base-name");
+        item(&frame, "fixture");
         studio.controls.projects.path = Some("work/Cobblestone.texelith.json".into());
         let frame = studio.settle();
         item(&frame, "Cobblestone");

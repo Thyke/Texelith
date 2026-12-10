@@ -8,6 +8,7 @@ macro_rules! gpu_nodes {
     ($consumer:ident) => {
         $consumer! {
             builtin {} [builtin, "builtin/runtime.rs"] [];
+            solid_source {} [solid_source, "solid_source/runtime.rs"] [];
             height {HeightParameters, PreparedHeight, PreparedMinMaxRemap} [height, "height/runtime.rs"] ["height", "mvp_support/height.rs", []];
             normal_filters {NormalParameters, PreparedNormal} [normal_filters, "normal_filters/runtime.rs"] ["normal", "mvp_support/t048/mod.rs", [normal_contract, "t048/contract.rs"]];
             poisson_operators {PoissonGrid, PoissonOperators, PoissonPass, PreparedPoisson} [] ["poisson_operators", "mvp_support/t049/mod.rs", []];

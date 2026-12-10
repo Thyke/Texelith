@@ -160,6 +160,8 @@ pub(crate) struct Workspace {
     pub inspector_toggle_id: Option<egui::Id>,
     /// Mix library panel; open unless the person hid it (L or the chevron).
     pub library_open: Option<bool>,
+    pub mix_swatch: usize,
+    pub mix_extent: Option<u32>,
     pub library_query: String,
     pub library_filter: super::library::LibraryFilter,
     /// The layer whose mask is shown in Mix Properties instead of the layer.

@@ -219,6 +219,7 @@ pub enum ParameterId {
     HeightScale,
     HeightWrap,
     PreserveDetails,
+    BaseSolid,
     SolidAlbedo,
     SolidRoughness,
     SolidMetallic,

@@ -13,6 +13,7 @@ use texelith_core::CommandRequest;
 pub enum InputAction {
     Request(CommandRequest),
     Palette,
+    NewMix,
     OpenProject,
     SaveProject {
         save_as: bool,
@@ -60,6 +61,7 @@ pub(crate) fn shortcut_with_physical_key(
     }
     if command {
         return match key {
+            Key::N if modifiers.shift && !editing && !palette => Some(InputAction::NewMix),
             Key::K if !modifiers.shift => Some(InputAction::Palette),
             Key::O if !modifiers.shift && !palette => Some(InputAction::OpenProject),
             Key::S if !palette => Some(InputAction::SaveProject {
@@ -119,6 +121,7 @@ pub(crate) fn shortcut_with_physical_key(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DropIntent {
+    NewMix,
     Image(PathBuf),
     Project(PathBuf),
     Batch(Vec<PathBuf>),

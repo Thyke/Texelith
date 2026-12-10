@@ -320,6 +320,7 @@ pub(crate) struct MaterialIntegration {
     seen_output: Option<OutputRef>,
     active: Option<(u64, u64, MapKind)>,
     ready: bool,
+    solid_document_id: Option<u64>,
     source_hash: Option<[u8; 32]>,
     pending_upload: Option<PendingUpload>,
     latest_import: Option<ImportToken>,
@@ -377,6 +378,7 @@ impl MaterialIntegration {
             seen_output: None,
             active: None,
             ready: false,
+            solid_document_id: None,
             source_hash: None,
             pending_upload: None,
             latest_import: None,
@@ -406,6 +408,18 @@ impl MaterialIntegration {
         })
     }
     pub fn tick(&mut self, c: &mut Controls) {
+        if self.solid_document_id != Some(c.projects.document_id)
+            && c.session()
+                .layer_document()
+                .and_then(|doc| doc.base_solid())
+                .is_some()
+        {
+            self.solid_document_id = Some(c.projects.document_id);
+            self.finish_import(c);
+            self.source_hash = None;
+            self.texture = None;
+            self.image = None;
+        }
         self.viewport.tick_assets(c);
         self.inspectors.poll(c);
         self.generation.store(
@@ -1002,6 +1016,9 @@ impl MaterialIntegration {
         c.workspace.busy = self.active.is_some() || self.presenting || self.latest_import.is_some();
         if !self.save_status.is_empty() {
             c.workspace.status.clone_from(&self.save_status);
+        }
+        if c.empty_mix() {
+            return;
         }
         if c.session().snapshot().is_none() {
             ui.vertical_centered(|ui| {

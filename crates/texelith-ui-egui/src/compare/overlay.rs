@@ -44,6 +44,13 @@ impl Controls {
             self.show_interface_pill(ui);
             return;
         }
+        if self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix {
+            self.library_canvas_drop(ui);
+            if self.empty_mix() {
+                self.mix_start_card(ui);
+                return;
+            }
+        }
         let bounds = ui.available_rect_before_wrap().shrink(theme::XS);
         let three_d = self.session.view_state().mode == ViewMode::ThreeD;
         let pane_right = if three_d && self.preview.split_view {

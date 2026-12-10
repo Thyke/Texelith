@@ -44,7 +44,7 @@ impl Controls {
                 self.palette = false;
             }
         }
-        let has_document = self.session.snapshot().is_some();
+
         let in_mix = self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix;
         for (key, action, enabled) in [
             (
@@ -52,7 +52,7 @@ impl Controls {
                 InputAction::Request(CommandRequest::SetWorkspace {
                     mode: texelith_core::WorkspaceMode::Mix,
                 }),
-                has_document,
+                true,
             ),
             ("command-toggle-library", InputAction::ToggleLibrary, in_mix),
             (
@@ -87,6 +87,7 @@ impl Controls {
                 self.palette = true;
                 self.input.palette_focus = true;
             }
+            InputAction::NewMix => self.request_intent(DropIntent::NewMix),
             InputAction::OpenProject => self.input.project_picker = true,
             InputAction::SaveProject { save_as } => self.project_save_intent(save_as),
             InputAction::SelectPaintTool(tool) => self.select_paint_tool_shortcut(tool),
@@ -146,7 +147,7 @@ impl Controls {
         }
         // The legacy four-node diagnostic has no project workflow; preserve its
         // immediate import contract. The shipped Simple workspace guards images.
-        if matches!(captured.intent, DropIntent::Project(_))
+        if matches!(captured.intent, DropIntent::Project(_) | DropIntent::NewMix)
             || (self.material_mode && matches!(captured.intent, DropIntent::Image(_)))
         {
             // Commit the focused gesture before assessing dirty state.
@@ -181,6 +182,7 @@ impl Controls {
     fn execute_intent(&mut self, captured: crate::input_locale::CapturedIntent) {
         self.input.feedback = None;
         match captured.intent {
+            DropIntent::NewMix => self.start_mix(crate::library::SOLIDS[0].1, 2048),
             DropIntent::Image(path) => {
                 self.import_kind = captured.import_kind;
                 self.normal_convention = captured.convention;
@@ -412,6 +414,7 @@ impl Controls {
         });
         if !hovered.is_empty() {
             let key = match classify_drop(&hovered) {
+                Ok(DropIntent::NewMix) => unreachable!("file drops cannot create an empty mix"),
                 Ok(DropIntent::Image(_)) => "drop-image",
                 Ok(DropIntent::Project(_)) => "drop-project",
                 Ok(DropIntent::Batch(_)) => "drop-batch",

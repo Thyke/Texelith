@@ -144,7 +144,10 @@ impl Controls {
                 button = button.fill(theme::RAISED);
             }
             let response = tabs
-                .add_enabled(enabled, button)
+                .add_enabled(
+                    enabled || matches!(mode, WorkspaceMode::Mix | WorkspaceMode::Generate),
+                    button,
+                )
                 .on_hover_text(text(tooltip));
             self.workspace.layout.workspace_tabs[Layout::tab_slot(mode)] = Some(response.rect);
             if response.clicked() {

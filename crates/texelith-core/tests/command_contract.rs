@@ -6,6 +6,176 @@ use texelith_core::{
 };
 
 #[test]
+fn solid_mix_from_creation_through_edits_and_project_reopen() {
+    use texelith_core::*;
+    let mut session = Session::new();
+    let base = SolidValues {
+        albedo: [0.43, 0.48, 0.51],
+        roughness: 0.6,
+        metallic: 0.,
+        height: 0.5,
+    };
+    let default: CommandRequest = serde_json::from_value(serde_json::json!({
+        "id": "document.new_mix", "payload": { "base": base }
+    }))
+    .unwrap();
+    assert_eq!(default, CommandRequest::NewMix { base, extent: 2048 });
+    for extent in [1024, 2048, 4096] {
+        session
+            .dispatch(CommandRequest::NewMix { base, extent })
+            .unwrap();
+        let graph = session.snapshot().unwrap().graph;
+        for output in graph.material_outputs().unwrap().values() {
+            assert_eq!(
+                graph.material_output_extent(*output).unwrap(),
+                Extent::new(extent, extent).unwrap()
+            );
+        }
+        assert_eq!(session.view_state().workspace, WorkspaceMode::Mix);
+        assert_eq!(session.history().undo_entries, 0);
+        assert!(session.layer_document().unwrap().layers.is_empty());
+        session.dispatch(CommandRequest::AddPaintLayer {}).unwrap();
+    }
+    let snapshot = session.snapshot().unwrap();
+    assert!(
+        session
+            .dispatch(CommandRequest::NewMix { base, extent: 512 })
+            .is_err()
+    );
+    assert_eq!(snapshot, session.snapshot().unwrap());
+    session
+        .dispatch(CommandRequest::AddMaterialSolid { values: base })
+        .unwrap();
+    let layer = session.view_state().selected_layer.unwrap();
+    session
+        .dispatch(CommandRequest::AddMask { node: layer })
+        .unwrap();
+    session
+        .dispatch(CommandRequest::GroupLayers { nodes: vec![layer] })
+        .unwrap();
+    let template = session
+        .layer_document()
+        .unwrap()
+        .layers
+        .layers
+        .iter()
+        .find(|layer| matches!(layer.kind, LayerKind::Group { .. }))
+        .unwrap()
+        .clone();
+    session
+        .dispatch(CommandRequest::InsertGroup {
+            token: ImportToken(27),
+            group: Box::new(template),
+            assets: vec![],
+            files: Default::default(),
+            above: None,
+        })
+        .unwrap();
+    let (node, _) = session.layer_document().unwrap().base_solid().unwrap();
+    let address = ParameterAddress {
+        node,
+        parameter: ParameterId::BaseSolid,
+    };
+    let gesture = GestureId(3);
+    let previous = session.history().undo_entries;
+    session
+        .dispatch(CommandRequest::BeginGesture { address, gesture })
+        .unwrap();
+    let edited = SolidValues {
+        albedo: [0.1, 0.2, 0.7],
+        roughness: 0.2,
+        ..base
+    };
+    for values in [
+        SolidValues {
+            roughness: 0.4,
+            ..base
+        },
+        edited,
+    ] {
+        session
+            .dispatch(CommandRequest::SetBaseSolid {
+                values,
+                gesture: Some(gesture),
+            })
+            .unwrap();
+    }
+    session
+        .dispatch(CommandRequest::CommitGesture { gesture })
+        .unwrap();
+    assert_eq!(session.history().undo_entries, previous + 1);
+    session.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(
+        session.layer_document().unwrap().base_solid(),
+        Some((node, base))
+    );
+    session.dispatch(CommandRequest::Redo).unwrap();
+    let document = session.layer_document().unwrap();
+    assert_eq!(document.base_solid(), Some((node, edited)));
+    let graph = session.snapshot().unwrap().graph;
+    let export = BuiltinExportPresets
+        .find("unreal-v1", 1)
+        .unwrap()
+        .bind(&graph, &[])
+        .unwrap();
+    let saved = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: PROJECT_SCHEMA_VERSION,
+        graph: document.base.clone(),
+        layers: document.layers.clone(),
+        assets: vec![],
+        export,
+        view: session.view_state().clone().into(),
+    };
+    let bytes = serde_json::to_vec(&saved).unwrap();
+    let loaded = validate_project(serde_json::from_slice(&bytes).unwrap()).unwrap();
+    assert_eq!(loaded.document(), &saved);
+    assert_eq!(loaded.graph(), &graph);
+}
+
+#[test]
+fn first_imported_set_covers_the_solid_base_and_later_sets_keep_their_height_blend() {
+    use texelith_core::*;
+    let mut session = Session::new();
+    session
+        .dispatch(CommandRequest::NewMix {
+            base: Default::default(),
+            extent: 1024,
+        })
+        .unwrap();
+    let maps = SurfaceMaps {
+        albedo: Some(SourceDescriptor {
+            content_hash: [17; 32],
+            extent: Extent::new(16, 16).unwrap(),
+            interpretation: InputInterpretation::SrgbPhoto,
+        }),
+        ..Default::default()
+    };
+    for (token, blend) in [(ImportToken(4), false), (ImportToken(5), true)] {
+        let files = maps
+            .try_map(|_, _| Ok::<_, ()>(OpaqueLocator("image".into())))
+            .unwrap();
+        session
+            .dispatch(CommandRequest::AddMaterialSet { token, files })
+            .unwrap();
+        session
+            .complete_material_set_import(token, maps.clone())
+            .unwrap();
+        let node = session.view_state().selected_layer.unwrap();
+        let layer = session
+            .layer_document()
+            .unwrap()
+            .layers
+            .layer(LayerId(node.0))
+            .unwrap();
+        assert_eq!(layer.opacity, 1.);
+        assert!(
+            matches!(&layer.kind, LayerKind::Material { height_blend, .. } if height_blend.enabled == blend)
+        );
+    }
+}
+
+#[test]
 fn workspace_is_view_only_and_round_trips_in_project_files() {
     use texelith_core::*;
     let source = SourceDescriptor {
@@ -66,6 +236,22 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
         parameter: ParameterId::Gamma,
     };
     let requests = [
+        (
+            CommandRequest::NewMix {
+                base: Default::default(),
+                extent: 2048,
+            },
+            "document.new_mix",
+            PayloadSchema::NewMix,
+        ),
+        (
+            CommandRequest::SetBaseSolid {
+                values: Default::default(),
+                gesture: None,
+            },
+            "material.set_base_solid",
+            PayloadSchema::BaseSolid,
+        ),
         (
             CommandRequest::InsertGroup {
                 token: ImportToken(1),

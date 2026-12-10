@@ -397,7 +397,7 @@ fn encode(
         extent_bytes(&mut bytes, source_extent);
         return bytes;
     }
-    parameters(&mut bytes, &node.params);
+    parameters(&mut bytes, &node.params, output);
     u32_bytes(&mut bytes, inputs.len() as u32);
     for (edge, key) in node.inputs.iter().zip(inputs) {
         bytes.push(match edge.port {
@@ -450,6 +450,7 @@ fn node_tag(params: &MaterialNodeParams) -> u8 {
         MaterialNodeParams::ScalarSource { .. } => 20,
         MaterialNodeParams::MaskStage { .. } => 21,
         MaterialNodeParams::GroupLayer { .. } => 22,
+        MaterialNodeParams::SolidSource { .. } => 23,
     }
 }
 
@@ -551,7 +552,7 @@ fn seamless(bytes: &mut Vec<u8>, value: &SeamlessMethod) {
     }
 }
 
-fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams) {
+fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams, output: OutputPort) {
     match params {
         MaterialNodeParams::MaskStage { kernel, .. } => {
             use crate::{MaskComponent as C, MaskKernel as K, MaskModifier as M};
@@ -640,6 +641,13 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams) {
         | MaterialNodeParams::MaterialLayer { .. } => {
             unreachable!("layer parameters are per output")
         }
+        MaterialNodeParams::SolidSource { values, .. } => match output {
+            OutputPort::Albedo => values.albedo.iter().for_each(|v| float_bytes(bytes, *v)),
+            OutputPort::Height => float_bytes(bytes, values.height),
+            OutputPort::Roughness => float_bytes(bytes, values.roughness),
+            OutputPort::Metallic => float_bytes(bytes, values.metallic),
+            _ => unreachable!("validated solid output"),
+        },
         MaterialNodeParams::NormalizeHeight {} => {}
         MaterialNodeParams::LegacySource(value)
         | MaterialNodeParams::ColorSource(value)

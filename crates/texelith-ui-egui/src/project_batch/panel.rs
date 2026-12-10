@@ -7,6 +7,15 @@ impl Controls {
         use crate::workspace::labels::text as label;
         ui.menu_button(label("menu-file"), |ui| {
             if ui
+                .button(crate::input_locale::labels::text(
+                    "command-document-new-mix",
+                ))
+                .clicked()
+            {
+                self.input_action(InputAction::NewMix);
+                ui.close();
+            }
+            if ui
                 .button(crate::input_locale::labels::text("native-open-image"))
                 .clicked()
             {

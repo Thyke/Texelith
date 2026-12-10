@@ -61,6 +61,10 @@ pub enum CommandId {
     ConfigureMaterial,
     #[serde(rename = "view.inspect_seams")]
     InspectSeams,
+    #[serde(rename = "document.new_mix")]
+    NewMix,
+    #[serde(rename = "material.set_base_solid")]
+    SetBaseSolid,
     #[serde(rename = "document.new_from_image")]
     NewFromImage,
     #[serde(rename = "node.set_parameter")]
@@ -163,6 +167,8 @@ impl CommandId {
             Self::BeginPaintStroke => "layer.begin_paint_stroke",
             Self::ConfigureMaterial => "material.configure",
             Self::InspectSeams => "view.inspect_seams",
+            Self::NewMix => "document.new_mix",
+            Self::SetBaseSolid => "material.set_base_solid",
             Self::NewFromImage => "document.new_from_image",
             Self::SetParameter => "node.set_parameter",
             Self::BeginGesture => "edit.begin_gesture",
@@ -258,6 +264,7 @@ pub enum MaskItemEdit {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ParameterValue {
+    Solid(crate::SolidValues),
     Float(f32),
     UInt(u32),
     Bool(bool),
@@ -399,6 +406,17 @@ pub enum CommandRequest {
         token: crate::ProjectOpenToken,
         source: OpaqueLocator,
     },
+    #[serde(rename = "document.new_mix")]
+    NewMix {
+        base: crate::SolidValues,
+        #[serde(default = "default_mix_extent")]
+        extent: u32,
+    },
+    #[serde(rename = "material.set_base_solid")]
+    SetBaseSolid {
+        values: crate::SolidValues,
+        gesture: Option<GestureId>,
+    },
     #[serde(rename = "document.new_from_image")]
     NewFromImage {
         token: ImportToken,
@@ -519,6 +537,10 @@ pub enum LayerMoveTarget {
     },
 }
 
+const fn default_mix_extent() -> u32 {
+    2048
+}
+
 impl CommandRequest {
     pub const fn id(&self) -> CommandId {
         match self {
@@ -548,6 +570,8 @@ impl CommandRequest {
             Self::BeginPaintStroke { .. } => CommandId::BeginPaintStroke,
             Self::ConfigureMaterial { .. } => CommandId::ConfigureMaterial,
             Self::InspectSeams { .. } => CommandId::InspectSeams,
+            Self::NewMix { .. } => CommandId::NewMix,
+            Self::SetBaseSolid { .. } => CommandId::SetBaseSolid,
             Self::NewFromImage { .. } => CommandId::NewFromImage,
             Self::SetParameter { .. } => CommandId::SetParameter,
             Self::BeginGesture { .. } => CommandId::BeginGesture,
@@ -590,6 +614,8 @@ impl CommandRequest {
 /// Coupled constraints such as the levels interval are validated by node DTOs.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum PayloadSchema {
+    NewMix,
+    BaseSolid,
     InsertGroup,
     MaskItemEdit,
     MaterialSet,
@@ -639,6 +665,7 @@ pub enum PayloadSchema {
 /// Static prerequisites, not a claim that a command is currently enabled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AvailabilityRequirement {
+    SolidBase,
     ImportedMaterial,
     UnmaskedLayer,
     MaskedLayer,
@@ -846,6 +873,20 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             undo_policy: U::None,
         },
         CommandDescriptor {
+            id: C::NewMix,
+            label: "document.new_mix",
+            payload: P::NewMix,
+            availability: A::Always,
+            undo_policy: U::NewDocument,
+        },
+        CommandDescriptor {
+            id: C::SetBaseSolid,
+            label: "material.set_base_solid",
+            payload: P::BaseSolid,
+            availability: A::SolidBase,
+            undo_policy: U::ParameterDiff,
+        },
+        CommandDescriptor {
             id: C::NewFromImage,
             label: "New from image (clears history after successful load)",
             payload: P::Import,
@@ -970,7 +1011,7 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             id: C::SetWorkspace,
             label: "view.set_workspace",
             payload: P::WorkspaceMode,
-            availability: A::Document,
+            availability: A::Always,
             undo_policy: U::None,
         },
         CommandDescriptor {

@@ -223,9 +223,6 @@ fn open(
     // Store portable references only after explicit acceptance; use the same
     // checked rebasing helper as Save As rather than persisting native paths.
     if issues.is_empty() {
-        if uploads.is_empty() {
-            return Err(text("project-no-relink"));
-        }
         for asset in &mut dto.assets {
             asset.relative_path = relative(path.parent().unwrap(), &assets[&asset.id])?;
         }

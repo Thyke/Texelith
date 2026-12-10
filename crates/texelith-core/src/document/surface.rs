@@ -135,6 +135,32 @@ pub struct SolidValues {
     pub height: f32,
 }
 
+impl SolidValues {
+    pub(crate) fn validate(&self) -> Result<(), crate::CoreError> {
+        if self
+            .albedo
+            .into_iter()
+            .chain([self.roughness, self.metallic, self.height])
+            .all(|v| (0.0..=1.0).contains(&v))
+        {
+            Ok(())
+        } else {
+            Err(crate::CoreError::InvalidMaterial(
+                "solid values must be in [0, 1]",
+            ))
+        }
+    }
+}
+
+impl super::MaterialDocument {
+    pub fn base_solid(&self) -> Option<(crate::NodeId, SolidValues)> {
+        self.base.graph.iter().find_map(|node| match node.params {
+            crate::MaterialNodeParams::SolidSource { values, .. } => Some((node.id, values)),
+            _ => None,
+        })
+    }
+}
+
 /// Missing imported channels use linear 0.5 grey, roughness 0.5, metallic 0
 /// and height 0.5. The first detail write blends from a neutral tangent
 /// normal or white AO when the base has no corresponding detail edge.

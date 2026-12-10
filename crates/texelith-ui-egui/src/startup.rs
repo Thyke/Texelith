@@ -122,6 +122,7 @@ pub struct Config {
     pub snapshot_decal: Option<PathBuf>,
     pub snapshot_material: Option<PathBuf>,
     pub snapshot_smart: Option<usize>,
+    pub mix_snapshots: bool,
     pub snapshot_mask: bool,
     pub snapshot_mask_source: Option<MaskSource>,
     pub snapshot_mask_breakup: Option<f32>,
@@ -169,6 +170,7 @@ impl Default for Config {
             snapshot_decal: None,
             snapshot_material: None,
             snapshot_smart: None,
+            mix_snapshots: false,
             snapshot_mask: false,
             snapshot_mask_source: None,
             snapshot_mask_breakup: None,
@@ -306,6 +308,11 @@ impl Config {
                         Some(args.next().ok_or("missing --ui-snapshot directory")?.into())
                 }
                 "--studio-snapshots" => config.studio_snapshots = true,
+                "--mix-snapshots" => {
+                    config.studio_snapshots = true;
+                    config.mix_snapshots = true;
+                    config.studio_snapshot_size = Some([1280, 800]);
+                }
                 "--studio-resize-smoke" => config.studio_resize_smoke = true,
                 "--readme-snapshots" => {
                     config.readme_snapshots = true;
@@ -403,6 +410,9 @@ impl Config {
             config.backend = backend;
         }
         config.backends()?;
+        if config.mix_snapshots && (config.input.is_some() || config.readme_snapshots) {
+            return Err("--mix-snapshots requires an empty starting workspace".into());
+        }
         if config.studio_resize_smoke && !config.readme_snapshots {
             return Err("--studio-resize-smoke requires --readme-snapshots".into());
         }

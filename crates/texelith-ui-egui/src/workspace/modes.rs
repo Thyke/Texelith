@@ -11,6 +11,19 @@ impl Controls {
     ) {
         let mode = self.session.view_state().workspace;
         self.inspectors.parameter_rects.clear();
+        if matches!(mode, WorkspaceMode::Generate | WorkspaceMode::Tile)
+            && self
+                .session
+                .layer_document()
+                .and_then(|doc| doc.base_solid())
+                .is_some()
+        {
+            ui.label(text("mix-solid-empty"));
+            if ui.button(text("mix-replace-photo")).clicked() {
+                self.browse_mix_photo();
+            }
+            return;
+        }
         if mode == WorkspaceMode::Export {
             self.export_panel(ui, export);
             return;

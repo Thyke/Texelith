@@ -206,6 +206,10 @@ pub struct SeamlessPlan {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum MaterialNodeParams {
+    SolidSource {
+        values: crate::SolidValues,
+        extent: Extent,
+    },
     /// A compiled scalar mask operation. The output stage also records the
     /// authored items so graph snapshots retain disabled items and their IDs.
     MaskStage {
@@ -524,6 +528,12 @@ impl MaterialNodeParams {
     }
     pub fn validate(&self) -> Result<(), CoreError> {
         match self {
+            Self::SolidSource { values, extent } => {
+                if extent.width != extent.height || !matches!(extent.width, 1024 | 2048 | 4096) {
+                    return Err(invalid("unsupported mix resolution"));
+                }
+                values.validate()
+            }
             Self::LegacySource(source) => NodeParams::Source(source.clone()).validate(),
             Self::ScalarSource { source, channel } => {
                 if !matches!(
@@ -680,13 +690,7 @@ impl MaterialNodeParams {
                 ..
             } => {
                 if let crate::SurfaceBinding::Solid(v) = surface {
-                    for value in v
-                        .albedo
-                        .into_iter()
-                        .chain([v.height, v.roughness, v.metallic])
-                    {
-                        range(value, 0.0, 1.0)?;
-                    }
+                    v.validate()?;
                 }
                 if *ordinal == 0 {
                     return Err(invalid("material layer ordinals start at one"));
@@ -805,6 +809,7 @@ impl MaterialNodeParams {
             | Self::ScalarSource { source, .. }
             | Self::NormalSource { source, .. } => Some(source.extent),
             Self::PaintMask { extent, .. }
+            | Self::SolidSource { extent, .. }
             | Self::MaskStage { extent, .. }
             | Self::GroupLayer { extent, .. }
             | Self::PaintLayer { extent, .. }
@@ -877,7 +882,9 @@ impl MaterialNode {
                 .inputs
                 .first()
                 .map_or(OutputPort::Albedo, |edge| edge.source.port),
-            MaterialNodeParams::ColorSource(_) => OutputPort::Albedo,
+            MaterialNodeParams::ColorSource(_) | MaterialNodeParams::SolidSource { .. } => {
+                OutputPort::Albedo
+            }
             MaterialNodeParams::ScalarSource { channel, .. } => *channel,
             MaterialNodeParams::NormalSource { .. }
             | MaterialNodeParams::NormalFromHeight { .. } => OutputPort::Normal,
@@ -901,6 +908,9 @@ impl MaterialNode {
     }
 
     pub fn has_output(&self, port: OutputPort) -> bool {
+        if matches!(self.params, MaterialNodeParams::SolidSource { .. }) {
+            return crate::layers::CHANNELS.contains(&port);
+        }
         if crate::layers::is_layer(self) {
             if port == OutputPort::BlendMask {
                 return true;
@@ -1140,7 +1150,8 @@ impl MaterialNode {
                 }
                 return Ok(());
             }
-            P::LegacySource(_)
+            P::SolidSource { .. }
+            | P::LegacySource(_)
             | P::ColorSource(_)
             | P::HeightSource(_)
             | P::ScalarSource { .. }
@@ -1769,6 +1780,40 @@ pub(crate) fn curvature() -> MaterialNodeParams {
         cavity_scale: 1.0,
         boundary: Boundary::Repeat,
     }
+}
+
+pub(crate) fn material_from_solid(
+    values: crate::SolidValues,
+    size: u32,
+) -> Result<Graph, CoreError> {
+    let extent = Extent {
+        width: size,
+        height: size,
+    };
+    let mut builder = MaterialBuilder::new(NodeId(1));
+    builder.add(
+        MaterialNodeParams::SolidSource { values, extent },
+        vec![],
+        &crate::layers::CHANNELS,
+    );
+    let height = builder.outputs[&MapKind::Height];
+    let normal = builder.add(
+        normal_from_height(true),
+        vec![edge(height)],
+        &[OutputPort::Normal],
+    );
+    builder.add(horizon_ao(), vec![edge(height)], &[OutputPort::Ao]);
+    builder.add(
+        curvature(),
+        vec![edge(normal)],
+        &[OutputPort::Curvature, OutputPort::Edge, OutputPort::Cavity],
+    );
+    Graph::try_from(MaterialGraphDto {
+        schema_version: MATERIAL_GRAPH_SCHEMA_VERSION,
+        graph: builder.nodes,
+        selected_output: builder.outputs[&MapKind::Albedo],
+        outputs: builder.outputs,
+    })
 }
 
 fn material_from_source_with_defaults(

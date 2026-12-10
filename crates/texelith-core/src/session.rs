@@ -458,6 +458,10 @@ impl Session {
         }
     }
 
+    pub fn has_document(&self) -> bool {
+        self.document.is_some()
+    }
+
     pub fn snapshot(&self) -> Option<EvaluationSnapshot> {
         self.document.clone()
     }
@@ -503,11 +507,12 @@ impl Session {
             CommandId::BatchStart => self.batch.as_ref().is_some_and(crate::BatchJob::can_start),
             CommandId::BatchCancel => self.batch.as_ref().is_some_and(crate::BatchJob::can_cancel),
             CommandId::BatchRetryFailed => self.batch.as_ref().is_some_and(crate::BatchJob::can_retry_failed) && self.last_batch_id != Some(u64::MAX),
-            CommandId::NewFromImage | CommandId::OpenProject => true,
+            CommandId::NewFromImage | CommandId::NewMix | CommandId::OpenProject | CommandId::SetWorkspace => true,
+            CommandId::SetBaseSolid => self.stroke.is_none() && self.material.as_ref().and_then(MaterialDocument::base_solid).is_some(),
             CommandId::CancelExport => self.export_active,
             CommandId::SetExportSettings | CommandId::SaveExportPreset | CommandId::SaveProject | CommandId::SaveProjectAs => self.document.is_some(),
             CommandId::RequestExport => self.document.is_some() && self.export_settings.is_some(),
-            CommandId::SetVisible | CommandId::SetLocked | CommandId::SetWorkspace | CommandId::SetMode | CommandId::SetMesh | CommandId::SetLight | CommandId::SetTiles | CommandId::SetPom | CommandId::SetCamera | CommandId::CaptureA | CommandId::CaptureB | CommandId::SetSplit => self.document.is_some(),
+            CommandId::SetVisible | CommandId::SetLocked | CommandId::SetMode | CommandId::SetMesh | CommandId::SetLight | CommandId::SetTiles | CommandId::SetPom | CommandId::SetCamera | CommandId::CaptureA | CommandId::CaptureB | CommandId::SetSplit => self.document.is_some(),
             CommandId::SetParameter => self.document.is_some() && self.stroke.is_none(),
             CommandId::SelectOutput => self.document.is_some(),
             CommandId::ConfigureMaterial | CommandId::InspectSeams | CommandId::SelectMap => self
@@ -581,6 +586,25 @@ impl Session {
                 self.begin_project_open(token)?;
                 effects.push(Effect::OpenProject { token, source });
                 false
+            }
+            CommandRequest::NewMix { base, extent } => {
+                let graph = crate::material::material_from_solid(base, extent)?;
+                return self.install_import(graph, crate::WorkspaceMode::Mix);
+            }
+            CommandRequest::SetBaseSolid { values, gesture } => {
+                let (node, _) = self
+                    .material
+                    .as_ref()
+                    .and_then(MaterialDocument::base_solid)
+                    .ok_or(CommandError::Disabled(CommandId::SetBaseSolid))?;
+                return self.dispatch(CommandRequest::SetParameter {
+                    address: ParameterAddress {
+                        node,
+                        parameter: crate::ParameterId::BaseSolid,
+                    },
+                    value: ParameterValue::Solid(values),
+                    gesture,
+                });
             }
             CommandRequest::NewFromImage { token, source } => {
                 self.pending_import = Some((token, ImportPurpose::Document));
@@ -1107,7 +1131,12 @@ impl Session {
                 false
             }
             CommandRequest::SetWorkspace { mode } => {
-                self.require_document()?;
+                if !matches!(
+                    mode,
+                    crate::WorkspaceMode::Generate | crate::WorkspaceMode::Mix
+                ) {
+                    self.require_document()?;
+                }
                 if self.view.workspace != mode {
                     self.commit_gesture();
                     self.commit_stroke();
@@ -1298,7 +1327,10 @@ impl Session {
             preview_changed = true;
         }
         // Visibility/lock edits already participate in the document revision.
-        if !document_changed && crate::SavedView::from(self.view.clone()) != persisted_view_before {
+        if self.document.is_some()
+            && !document_changed
+            && crate::SavedView::from(self.view.clone()) != persisted_view_before
+        {
             self.view_revision = self.view_revision.saturating_add(1);
         }
         if document_changed {
@@ -1686,7 +1718,7 @@ impl Session {
         })
         .collect();
         let graph = Graph::new(nodes, NodeId(4))?;
-        self.install_import(graph)
+        self.install_import(graph, crate::WorkspaceMode::Generate)
     }
 
     /// Install a typed material through the same token-checked import transaction.
@@ -1719,14 +1751,27 @@ impl Session {
                 *value = convention;
             }
         }
-        self.install_import(Graph::try_from(dto)?)
+        let workspace = if self.view.workspace == crate::WorkspaceMode::Mix {
+            crate::WorkspaceMode::Mix
+        } else {
+            crate::WorkspaceMode::Generate
+        };
+        self.install_import(Graph::try_from(dto)?, workspace)
     }
 
-    fn install_import(&mut self, graph: Graph) -> Result<CommandOutcome, CommandError> {
+    fn install_import(
+        &mut self,
+        graph: Graph,
+        workspace: crate::WorkspaceMode,
+    ) -> Result<CommandOutcome, CommandError> {
         let generation = self.next_generation()?;
         self.material = MaterialDocument::from_graph(&graph);
         self.document = Some(EvaluationSnapshot { generation, graph });
-        self.view = ViewState::default();
+        self.view = ViewState {
+            workspace,
+            ..Default::default()
+        };
+        self.pending_project_open = None;
         self.export_settings = None;
         self.capture_a_snapshot = None;
         self.capture_b_snapshot = None;

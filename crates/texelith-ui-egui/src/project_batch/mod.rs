@@ -88,7 +88,7 @@ pub(crate) struct State {
     /// document's path, assets and saved state alone.
     copy: bool,
     saving_copy: bool,
-    document_id: u64,
+    pub(crate) document_id: u64,
     saved_document_id: u64,
 }
 impl Controls {
@@ -142,9 +142,14 @@ impl Controls {
             self.record_project_source(source, path);
         }
         if new_document {
-            self.projects.path = None;
-            self.projects.document_id += 1;
+            self.new_project_document();
         }
+    }
+
+    pub(crate) fn new_project_document(&mut self) {
+        self.projects.path = None;
+        self.projects.pending_source = None;
+        self.projects.document_id += 1;
     }
 
     pub(crate) fn record_project_source(&mut self, source: &SourceDescriptor, path: PathBuf) {
@@ -369,7 +374,11 @@ impl Controls {
                     match result {
                         Ok(opened) => {
                             self.projects.feedback.clear();
-                            self.projects.opened = Some(*opened);
+                            if opened.issues.is_empty() && opened.uploads.is_empty() {
+                                self.finish_project_open(*opened);
+                            } else {
+                                self.projects.opened = Some(*opened);
+                            }
                         }
                         Err(error) => {
                             let _ = self.session.fail_project_open(token);
@@ -491,6 +500,11 @@ impl Controls {
             return true;
         }
         let opened = self.projects.opened.take().unwrap();
+        self.finish_project_open(opened);
+        true
+    }
+
+    fn finish_project_open(&mut self, opened: Opened) {
         let source_paths = opened
             .document
             .assets
@@ -538,7 +552,6 @@ impl Controls {
             }
             Err(error) => self.projects.feedback = error,
         }
-        true
     }
     pub fn fail_project_upload(&mut self, error: String) {
         if let Some((token, _)) = self.projects.uploading.take()
