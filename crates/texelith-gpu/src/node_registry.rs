@@ -25,6 +25,7 @@ macro_rules! gpu_nodes {
             pub seamless_histogram {} [seamless_histogram, "seamless_histogram/runtime.rs"] ["seamless_histogram", "mvp_support/t059/mod.rs", [histogram_contract, "t059/report_contract.rs"]]; // T-059
             pub paint_layer {} [paint_layer, "paint_layer/runtime.rs"] [];
             decal_layer {} [decal_layer, "decal_layer/runtime.rs"] [];
+            material_layer {} [material_layer, "material_layer/runtime.rs"] [];
         }
     };
 }

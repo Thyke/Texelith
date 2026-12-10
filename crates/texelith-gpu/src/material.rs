@@ -9,8 +9,9 @@ use std::{
     sync::Arc,
 };
 use texelith_core::{
-    CacheKey, CacheRevisions, EvaluationSnapshot, Extent, MapKind, MaterialOutputs, NodeId,
-    NormalConvention, OutputRef, material_node_cache_key,
+    CacheKey, CacheRevisions, EvaluationSnapshot, Extent, Graph, InputPort, MapKind,
+    MaterialNodeParams, MaterialOutputs, NodeId, NormalConvention, OutputPort, OutputRef,
+    material_node_cache_key,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +132,7 @@ pub struct MaterialPlan {
     pub(crate) nodes: Vec<OutputKey>,
     pub(crate) keys: BTreeMap<OutputKey, CacheKey>,
     pub(crate) last_use: BTreeMap<OutputKey, usize>,
+    pub(crate) layer_photos: BTreeSet<NodeId>,
 }
 fn add(a: u64, b: u64) -> Result<u64, MaterialError> {
     a.checked_add(b).ok_or(MaterialError::Overflow)
@@ -174,6 +176,29 @@ fn required_outputs(request: &MaterialRequest) -> Vec<OutputKey> {
         })
         .collect()
 }
+
+fn layer_photos(graph: &Graph) -> BTreeSet<NodeId> {
+    graph
+        .material_nodes()
+        .iter()
+        .filter(|node| matches!(node.params, MaterialNodeParams::MaterialLayer { .. }))
+        .map(|layer| {
+            let albedo = layer
+                .inputs
+                .iter()
+                .find(|edge| edge.port == InputPort::LayerChannel(OutputPort::Albedo))
+                .and_then(|edge| graph.material_node(edge.source.node))
+                .expect("validated material layer albedo");
+            // Core validates that the private albedo is ColorSource or Seamless(ColorSource).
+            if is_color_source(albedo) {
+                albedo.id
+            } else {
+                albedo.inputs[0].source.node
+            }
+        })
+        .collect()
+}
+
 impl MaterialPlan {
     pub fn new(
         request: &MaterialRequest,
@@ -183,6 +208,7 @@ impl MaterialPlan {
         request.validate()?;
         let graph = &request.snapshot.graph;
         let nodes = required_outputs(request);
+        let layer_photos = layer_photos(graph);
         let mut keys = BTreeMap::new();
         let mut last_use = BTreeMap::new();
         let mut sizes = BTreeMap::new();
@@ -195,6 +221,13 @@ impl MaterialPlan {
                 return Err(MaterialError::Unsupported { node: node.id });
             }
             let extent = graph.material_output_extent(output.0)?;
+            let private_photo = layer_photos.contains(&node.id);
+            let mut revisions = CacheRevisions::CURRENT;
+            if private_photo {
+                // The high bit selects periodic GPU photo sampling at the evaluation extent.
+                // The key already encodes both evaluation and native source extents.
+                revisions.color_policy |= 1 << 31;
+            }
             let inputs: Vec<_> = node
                 .inputs
                 .iter()
@@ -208,7 +241,7 @@ impl MaterialPlan {
                     &inputs,
                     request.extent,
                     extent,
-                    CacheRevisions::CURRENT,
+                    revisions,
                 )?,
             );
             last_use.insert(*output, index);
@@ -219,7 +252,7 @@ impl MaterialPlan {
                 *output,
                 map_bytes(
                     output.port.map_kind(),
-                    if is_color_source(node) {
+                    if is_color_source(node) && !private_photo {
                         extent
                     } else {
                         request.extent
@@ -247,7 +280,10 @@ impl MaterialPlan {
                 .expect("validated registration")
                 .scratch)(node, request.extent)?;
             // Source conversion at full resolution precedes the proxy downsample.
-            let full = if source_descriptor(node).is_some() && request.quality == Quality::Proxy {
+            let full = if request.quality == Quality::Proxy
+                && !layer_photos.contains(&node.id)
+                && source_descriptor(node).is_some()
+            {
                 map_bytes(
                     output.port.map_kind(),
                     graph.material_output_extent(output.0)?,
@@ -289,6 +325,7 @@ impl MaterialPlan {
             nodes,
             keys,
             last_use,
+            layer_photos,
         })
     }
     pub fn peak_bytes(&self) -> u64 {
