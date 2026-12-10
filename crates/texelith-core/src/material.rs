@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const MATERIAL_GRAPH_SCHEMA_VERSION: u32 = 2;
-pub const MAX_MATERIAL_NODES: usize = 256;
+/// Compiled nodes, including every layer's private nodes.
+pub const MAX_MATERIAL_NODES: usize = 1024;
 pub const MAX_PYRAMID_BANDS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,7 +70,7 @@ pub enum LayerBlend {
 }
 
 impl LayerBlend {
-    fn is_normal(&self) -> bool {
+    pub(crate) fn is_normal(&self) -> bool {
         *self == Self::Normal
     }
 }
@@ -180,7 +181,7 @@ pub struct SeamlessPlan {
 pub enum MaterialNodeParams {
     SmartMask {
         source: MaskSource,
-        #[serde(default = "crate::smart_masks::default_detail")]
+        #[serde(default = "crate::document::default_detail")]
         detail: f32,
         invert: bool,
         low: f32,
@@ -674,7 +675,7 @@ pub struct MaterialNode {
 impl MaterialNode {
     pub fn mask_input(&self) -> Result<Option<MaskInput>, CoreError> {
         self.validate()?;
-        if crate::smart_masks::supports_mask(self) {
+        if crate::layers::supports_mask(self) {
             return Ok(Some(
                 self.inputs
                     .last()
@@ -898,13 +899,15 @@ pub struct MaterialGraphDto {
 
 impl MaterialGraphDto {
     pub(crate) fn node(&self, id: NodeId) -> Option<&MaterialNode> {
-        self.graph.iter().find(|node| node.id == id)
+        self.index(id).ok().map(|index| &self.graph[index])
     }
 
+    /// Live and compiled graphs are sorted by ID; an untrusted DTO may not be.
     fn index(&self, id: NodeId) -> Result<usize, CoreError> {
         self.graph
-            .iter()
-            .position(|node| node.id == id)
+            .binary_search_by_key(&id, |node| node.id)
+            .ok()
+            .or_else(|| self.graph.iter().position(|node| node.id == id))
             .ok_or(CoreError::MissingNode(id))
     }
 
@@ -952,7 +955,7 @@ impl MaterialGraphDto {
         Ok(ordered)
     }
 
-    fn extents(&self) -> Result<Vec<Extent>, CoreError> {
+    pub(crate) fn extents(&self) -> Result<Vec<Extent>, CoreError> {
         let mut extents = vec![None; self.graph.len()];
         for index in self.topological_indices()? {
             let node = &self.graph[index];
@@ -968,7 +971,7 @@ impl MaterialGraphDto {
                 extent = self
                     .graph
                     .iter()
-                    .find(|owner| crate::smart_masks::mask_id(owner) == Some(node.id))
+                    .find(|owner| crate::layers::mask_id(owner) == Some(node.id))
                     .and_then(|owner| owner.params.source_extent());
             }
             for input in &node.inputs {
@@ -996,11 +999,16 @@ impl MaterialGraphDto {
     }
 
     pub fn validate(&self) -> Result<(), CoreError> {
+        self.checked().map(|_| ())
+    }
+
+    /// Validate and split into the base material and layer document.
+    pub(crate) fn checked(&self) -> Result<(Self, crate::LayerDoc), CoreError> {
         if self.schema_version != MATERIAL_GRAPH_SCHEMA_VERSION {
             return Err(CoreError::UnknownSchema(self.schema_version));
         }
         if self.graph.is_empty() || self.graph.len() > MAX_MATERIAL_NODES {
-            return Err(invalid("material graph requires 1..=256 nodes"));
+            return Err(crate::document::node_limit());
         }
         let mut ids = std::collections::BTreeSet::new();
         let mut brush_points = 0;
@@ -1042,7 +1050,7 @@ impl MaterialGraphDto {
         }
         self.check_output(self.selected_output)?;
         self.extents()?;
-        crate::layers::validate_stack(self)
+        crate::document::decompile(self)
     }
 }
 
@@ -1050,13 +1058,29 @@ impl TryFrom<MaterialGraphDto> for Graph {
     type Error = CoreError;
 
     fn try_from(mut dto: MaterialGraphDto) -> Result<Self, Self::Error> {
-        dto.validate()?;
+        let (_, layers) = dto.checked()?;
         for node in &mut dto.graph {
             if let MaterialNodeParams::DecalLayer { rotation, .. } = &mut node.params {
                 *rotation = normalized_rotation(*rotation);
             }
         }
-        crate::smart_masks::sync_detail(&mut dto);
+        // Restore Detail-derived mask settings, including those of legacy masks.
+        let derived: BTreeMap<NodeId, f32> = layers
+            .layers
+            .iter()
+            .filter_map(|layer| layer.mask.as_ref()?.smart())
+            .flat_map(|(mask, derived)| {
+                let MaterialNodeParams::SmartMask { detail, .. } = mask.params else {
+                    unreachable!("validated smart mask")
+                };
+                derived.iter().map(move |node| (node.id, detail))
+            })
+            .collect();
+        for node in &mut dto.graph {
+            if let Some(detail) = derived.get(&node.id) {
+                crate::document::derive_detail(*detail, &mut node.params);
+            }
+        }
         dto.graph.sort_unstable_by_key(|node| node.id);
         Ok(Self::from_material(dto))
     }
@@ -1109,7 +1133,7 @@ impl Graph {
             .as_ref()
             .ok_or_else(|| invalid("requires a material graph"))?;
         dto.check_output(output)?;
-        Ok(dto.extents()?[dto.index(output.node)?])
+        Ok(self.material_extent(dto.index(output.node)?))
     }
 
     pub fn output_normal_convention(
@@ -1534,87 +1558,9 @@ pub fn configure_material(
     if !graph.is_material() {
         return Err(invalid("material configuration requires a material graph"));
     }
-    let mut dto = MaterialGraphDto::from(graph.clone());
-    let selected_layer_output = dto
-        .node(dto.selected_output.node)
-        .filter(|n| crate::layers::is_layer(n))
-        .map(|_| dto.selected_output);
-    let mut layers = crate::layers::detach(&mut dto);
-    let layer_surfaces: Vec<_> = layers
-        .iter()
-        .flat_map(|layer| &layer.inputs)
-        .filter(|edge| {
-            matches!(
-                edge.port,
-                InputPort::LayerChannel(OutputPort::Roughness | OutputPort::Metallic)
-            )
-        })
-        .map(|edge| edge.source.node)
-        .collect();
-    let stages: Vec<_> = dto
-        .graph
-        .iter()
-        .filter_map(|n| match n.params {
-            MaterialNodeParams::Seamless { .. } => Some((
-                OutputRef {
-                    node: n.id,
-                    port: n.inputs[0].source.port,
-                },
-                n.inputs[0].source,
-            )),
-            _ => None,
-        })
-        .collect();
-    for (stage, original) in stages {
-        let target = if seamless { stage } else { original };
-        for node in &mut dto.graph {
-            if node.id == stage.node {
-                continue;
-            }
-            for edge in &mut node.inputs {
-                if edge.source == stage || edge.source == original {
-                    edge.source = target;
-                }
-            }
-        }
-        for edge in layers.iter_mut().flat_map(|layer| &mut layer.inputs) {
-            if matches!(edge.port, InputPort::LayerChannel(_))
-                && (edge.source == stage || edge.source == original)
-            {
-                edge.source = target;
-            }
-        }
-        for output in dto.outputs.values_mut() {
-            if *output == stage || *output == original {
-                *output = target;
-            }
-        }
-        if dto.selected_output == stage || dto.selected_output == original {
-            dto.selected_output = target;
-        }
-    }
-    let mask = dto.outputs.get(&MapKind::Mask).copied();
-    for node in &mut dto.graph {
-        if !layer_surfaces.contains(&node.id)
-            && matches!(
-                node.params,
-                MaterialNodeParams::Roughness { .. } | MaterialNodeParams::Metallic { .. }
-            )
-        {
-            node.inputs.retain(|edge| edge.port != InputPort::Mask);
-            if painted_mask {
-                node.inputs.push(InputEdge {
-                    port: InputPort::Mask,
-                    source: mask.ok_or_else(|| invalid("material has no painted mask"))?,
-                });
-            }
-        }
-    }
-    crate::layers::attach(&mut dto, layers);
-    if let Some(selected) = selected_layer_output {
-        dto.selected_output = selected;
-    }
-    Graph::try_from(dto)
+    let document = crate::MaterialDocument::from_graph(graph).expect("material graph");
+    let document = crate::document::configure(&document, seamless, painted_mask)?;
+    Graph::try_from(document.compile()?)
 }
 
 /// Discover the demo's optional seam stage and painted-mask connections.

@@ -147,7 +147,7 @@ const fn smart_mask(id: ParameterId, value_schema: ParameterSchema) -> MaterialP
 pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 59] = [
     smart_mask(
         ParameterId::MaskDetail,
-        float(0.0, 1.0, crate::smart_masks::default_detail()),
+        float(0.0, 1.0, crate::document::default_detail()),
     ),
     smart_mask(ParameterId::MaskLow, float(0.0, 1.0, 0.2)),
     smart_mask(ParameterId::MaskHigh, float(0.0, 1.0, 0.6)),

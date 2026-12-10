@@ -274,10 +274,13 @@ impl Controls {
                 let snapshot = self
                     .project_snapshot()
                     .ok_or_else(|| text("export-no-material"))?;
+                // A schema-1 document of the compiled graph; validation on save
+                // migrates it to schema 2 (base material + layer document).
                 let document = ProjectFile {
                     format: "texelith.project".into(),
                     schema_version: 1,
                     graph: snapshot.graph.into(),
+                    layers: Default::default(),
                     assets: self.session.project_assets().to_vec(),
                     export: self
                         .session

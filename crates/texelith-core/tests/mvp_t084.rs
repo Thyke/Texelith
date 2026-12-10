@@ -69,7 +69,8 @@ fn rejects_future_wrong_and_unrecognized_versions_and_fields() {
     for (field, value) in [
         ("format", json!("other")),
         ("schema_version", json!(0)),
-        ("schema_version", json!(2)),
+        // F-3: schema 2 (base material + layer document) is current.
+        ("schema_version", json!(3)),
     ] {
         let mut v = project_value();
         v[field] = value;
@@ -128,7 +129,7 @@ fn oversized_assets_nodes_and_total_brush_points_are_rejected() {
     let mut v = project_value();
     let node = v["graph"]["graph"][0].clone();
     v["graph"]["graph"] = Value::Array(
-        (0..257)
+        (0..=MAX_MATERIAL_NODES as u64)
             .map(|id| {
                 let mut n = node.clone();
                 n["id"] = json!(id);
@@ -225,8 +226,14 @@ fn diagnostic_import_is_explicit_and_project_migration_has_no_invented_v0() {
     let migrated = adapt_diagnostic_graph(diagnostic.clone()).unwrap();
     assert_eq!(migrated.schema_version, 2);
     assert_eq!(migrated, MaterialGraphDto::try_from(diagnostic).unwrap());
+    // F-3: schema 1 migrates to schema 2 by decompiling the graph once; this
+    // graph has no layers, so its base is the whole graph.
     let dto = project(project_value());
-    assert_eq!(migrate_project(dto.clone()).unwrap(), dto);
+    let migrated = migrate_project(dto.clone()).unwrap();
+    assert_eq!(migrated.schema_version, PROJECT_SCHEMA_VERSION);
+    assert_eq!(migrated.graph, dto.graph);
+    assert!(migrated.layers.is_empty());
+    assert_eq!(migrate_project(migrated.clone()).unwrap(), migrated);
     let mut old = dto;
     old.schema_version = 0;
     assert!(migrate_project(old).is_err());
@@ -484,6 +491,7 @@ fn camera_change_stays_clean_and_is_saved_and_restored_on_reopen() {
         format: "texelith.project".into(),
         schema_version: 1,
         graph: MaterialGraphDto::from(snapshot.graph),
+        layers: LayerDoc::default(),
         assets: session.project_assets().to_vec(),
         export: session.export_settings().unwrap().clone(),
         view: SavedView::from(session.view_state().clone()),

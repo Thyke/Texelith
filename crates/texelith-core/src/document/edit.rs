@@ -1,0 +1,601 @@
+//! Document edits behind the layer commands. The session records them in
+//! history and recompiles; nothing here reads ownership from graph shapes.
+use super::{
+    HeightBlend, ImageSource, Layer, LayerDoc, LayerId, LayerKind, MaskItem, MaskStack,
+    MaterialDocument, Owner, PhotoGenerator, PrivateNode, default_detail, default_levels,
+    derive_detail,
+};
+use crate::layers::CHANNELS;
+use crate::{
+    Boundary, ChannelSource, CoreError, ExportPlan, Extent, Graph, InputPort, LayerBlend, MapKind,
+    MaskSource, MaterialGraphDto, MaterialNode, MaterialNodeParams as P, MaterialOutputs, NodeId,
+    OutputRef, ParameterId, ParameterValue, SourceDescriptor,
+};
+
+fn exhausted() -> CoreError {
+    CoreError::InvalidMaterial("material node IDs exhausted")
+}
+
+/// One past the largest ID in the compiled graph.
+pub(crate) fn next_id(doc: &MaterialDocument) -> Result<u64, CoreError> {
+    doc.max_id().checked_add(1).ok_or_else(exhausted)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Paint,
+    Decal,
+    Material,
+}
+
+fn kind(layer: &Layer) -> Kind {
+    match layer.kind {
+        LayerKind::Paint { .. } => Kind::Paint,
+        LayerKind::Decal { .. } => Kind::Decal,
+        LayerKind::Material { .. } => Kind::Material,
+    }
+}
+
+/// A new layer's ID, per-kind ordinal and the extent of the stack channels.
+fn defaults(
+    doc: &MaterialDocument,
+    graph: &Graph,
+    new: Kind,
+) -> Result<(u64, u32, Extent), CoreError> {
+    let outputs = graph
+        .material_outputs()
+        .ok_or(CoreError::InvalidMaterial("layers require a material"))?;
+    let output = CHANNELS
+        .iter()
+        .find_map(|port| outputs.get(&port.map_kind()))
+        .ok_or(CoreError::InvalidMaterial("material has no stack channels"))?;
+    let ordinal = doc
+        .layers
+        .layers
+        .iter()
+        .filter(|layer| kind(layer) == new)
+        .map(|layer| layer.ordinal)
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or(CoreError::InvalidMaterial("layer ordinals exhausted"))?;
+    Ok((
+        next_id(doc)?,
+        ordinal,
+        graph.material_output_extent(*output)?,
+    ))
+}
+
+fn common(id: u64, ordinal: u32, extent: Extent, kind: LayerKind) -> Layer {
+    Layer {
+        id: LayerId(id),
+        ordinal,
+        visible: true,
+        opacity: 1.0,
+        blend: LayerBlend::Normal,
+        extent,
+        kind,
+        mask: None,
+    }
+}
+
+pub(crate) fn new_paint(doc: &MaterialDocument, graph: &Graph) -> Result<Layer, CoreError> {
+    let (id, ordinal, extent) = defaults(doc, graph, Kind::Paint)?;
+    Ok(common(
+        id,
+        ordinal,
+        extent,
+        LayerKind::Paint {
+            boundary: Boundary::Repeat,
+            stroke_digest: [0; 32],
+            strokes: Vec::new(),
+        },
+    ))
+}
+
+pub(crate) fn new_decal(
+    doc: &MaterialDocument,
+    graph: &Graph,
+    source: SourceDescriptor,
+) -> Result<Layer, CoreError> {
+    let (id, ordinal, extent) = defaults(doc, graph, Kind::Decal)?;
+    let image = NodeId(id.checked_add(1).ok_or_else(exhausted)?);
+    source.extent.validate()?;
+    let aspect = (extent.width as f32 / extent.height as f32)
+        * (source.extent.height as f32 / source.extent.width as f32);
+    let width = (1.0_f32 / 3.0).min(8.0 / aspect);
+    Ok(common(
+        id,
+        ordinal,
+        extent,
+        LayerKind::Decal {
+            image: ImageSource {
+                node: image,
+                source,
+            },
+            center: [0.5; 2],
+            size: [width, (width * aspect).min(8.0)],
+            rotation: 0.0,
+            wrap: true,
+            roughness: None,
+            metallic: None,
+            height: None,
+        },
+    ))
+}
+
+pub(crate) fn new_material(
+    doc: &MaterialDocument,
+    graph: &Graph,
+    source: SourceDescriptor,
+) -> Result<Layer, CoreError> {
+    let (id, ordinal, extent) = defaults(doc, graph, Kind::Material)?;
+    id.checked_add(6).ok_or_else(exhausted)?;
+    let seamless = crate::material_options(graph).0;
+    let (nodes, _) = crate::material::layer_photo(NodeId(id + 1), source, seamless);
+    let [color, stage, bands, normalize, roughness, metallic] =
+        <[MaterialNode; 6]>::try_from(nodes).expect("six photo pipeline nodes");
+    let P::ColorSource(source) = color.params else {
+        unreachable!("photo pipelines start at the color source")
+    };
+    let private = |node: MaterialNode| PrivateNode {
+        id: node.id,
+        params: node.params,
+    };
+    Ok(common(
+        id,
+        ordinal,
+        extent,
+        LayerKind::Material {
+            photo: ImageSource {
+                node: color.id,
+                source,
+            },
+            generator: Box::new(PhotoGenerator {
+                seamless,
+                stage: private(stage),
+                bands: private(bands),
+                normalize: private(normalize),
+                roughness: private(roughness),
+                metallic: private(metallic),
+            }),
+            height_blend: HeightBlend {
+                enabled: true,
+                offset: 0.0,
+                softness: 0.25,
+                cover_from_above: false,
+                scale: 1.0,
+            },
+        },
+    ))
+}
+
+pub(crate) enum MaskEdit {
+    Add,
+    Remove,
+    Source(MaskSource),
+}
+
+/// The layer with its mask added, removed or re-sourced; `None` when nothing
+/// changes. The mask node keeps its ID across source changes.
+pub(crate) fn edit_mask(
+    doc: &MaterialDocument,
+    layer: NodeId,
+    edit: MaskEdit,
+) -> Result<Option<Layer>, CoreError> {
+    let Some(owner) = doc.layers.layer(LayerId(layer.0)) else {
+        return Err(if doc.owner(layer).is_some() {
+            CoreError::InvalidMaterial("smart masks require a material or decal layer")
+        } else {
+            CoreError::MissingNode(layer)
+        });
+    };
+    if !owner.supports_mask() {
+        return Err(CoreError::InvalidMaterial(
+            "smart masks require a material or decal layer",
+        ));
+    }
+    let stack_height = doc.base.outputs.contains_key(&MapKind::Height);
+    let mut next = next_id(doc)? - 1;
+    let mut allocate = || {
+        next = next.checked_add(1).ok_or_else(exhausted)?;
+        Ok::<_, CoreError>(NodeId(next))
+    };
+    let current = owner
+        .mask
+        .as_ref()
+        .and_then(MaskStack::smart)
+        .map(|(m, _)| m);
+    let mask = match (edit, current) {
+        (MaskEdit::Add, None) => {
+            let source = if stack_height {
+                MaskSource::Cavities
+            } else {
+                MaskSource::Noise
+            };
+            let [low, high] = default_levels(source);
+            PrivateNode {
+                id: allocate()?,
+                params: P::SmartMask {
+                    source,
+                    detail: default_detail(),
+                    invert: false,
+                    low,
+                    high,
+                    breakup: 0.0,
+                    noise_scale: 8,
+                    seed: 1,
+                },
+            }
+        }
+        (MaskEdit::Remove, Some(_)) => {
+            let mut changed = owner.clone();
+            changed.mask = None;
+            return Ok(Some(changed));
+        }
+        (MaskEdit::Source(source), Some(old)) => {
+            let mut mask = old.clone();
+            let P::SmartMask {
+                source: prior,
+                low,
+                high,
+                ..
+            } = &mut mask.params
+            else {
+                return Err(CoreError::InvalidMaterial(
+                    "invalid private smart mask branch",
+                ));
+            };
+            if *prior == source {
+                return Ok(None);
+            }
+            if [*low, *high] == default_levels(*prior) {
+                [*low, *high] = default_levels(source);
+            }
+            *prior = source;
+            mask
+        }
+        (MaskEdit::Add, Some(_)) => {
+            return Err(CoreError::InvalidMaterial("layer already has a mask"));
+        }
+        (_, None) => return Err(CoreError::InvalidMaterial("layer has no mask")),
+    };
+    let P::SmartMask { source, .. } = mask.params else {
+        unreachable!("smart mask")
+    };
+    if source != MaskSource::Noise && !stack_height {
+        return Err(CoreError::InvalidMaterial(
+            "mask source requires stack height",
+        ));
+    }
+    // Allocated source to consumer, stored consumer to source.
+    let derived = match source {
+        MaskSource::Edges | MaskSource::Cavities => {
+            let normal = PrivateNode {
+                id: allocate()?,
+                params: crate::material::normal_from_height(true),
+            };
+            let curvature = PrivateNode {
+                id: allocate()?,
+                params: crate::material::curvature(),
+            };
+            vec![curvature, normal]
+        }
+        MaskSource::AmbientOcclusion => vec![PrivateNode {
+            id: allocate()?,
+            params: crate::material::horizon_ao(),
+        }],
+        MaskSource::Height | MaskSource::Noise => Vec::new(),
+    };
+    let mut stack = MaskStack {
+        items: vec![MaskItem::Smart { mask, derived }],
+    };
+    stack.sync_detail();
+    let mut changed = owner.clone();
+    changed.mask = Some(stack);
+    Ok(Some(changed))
+}
+
+/// Route the seamless stages and painted-mask links atomically, keeping node
+/// edits. A material layer's stage follows the same switch as the base's.
+pub(crate) fn configure(
+    doc: &MaterialDocument,
+    seamless: bool,
+    painted_mask: bool,
+) -> Result<MaterialDocument, CoreError> {
+    let mut doc = doc.clone();
+    let base = &mut doc.base;
+    let stages: Vec<_> = base
+        .graph
+        .iter()
+        .filter_map(|n| match n.params {
+            P::Seamless { .. } => Some((
+                OutputRef {
+                    node: n.id,
+                    port: n.inputs[0].source.port,
+                },
+                n.inputs[0].source,
+            )),
+            _ => None,
+        })
+        .collect();
+    for (stage, original) in stages {
+        let target = if seamless { stage } else { original };
+        for node in &mut base.graph {
+            if node.id == stage.node {
+                continue;
+            }
+            for edge in &mut node.inputs {
+                if edge.source == stage || edge.source == original {
+                    edge.source = target;
+                }
+            }
+        }
+        for output in base.outputs.values_mut() {
+            if *output == stage || *output == original {
+                *output = target;
+            }
+        }
+        if base.selected_output == stage || base.selected_output == original {
+            base.selected_output = target;
+        }
+    }
+    let mask = base.outputs.get(&MapKind::Mask).copied();
+    for node in &mut base.graph {
+        if matches!(node.params, P::Roughness { .. } | P::Metallic { .. }) {
+            node.inputs.retain(|edge| edge.port != InputPort::Mask);
+            if painted_mask {
+                node.inputs.push(crate::InputEdge {
+                    port: InputPort::Mask,
+                    source: mask
+                        .ok_or(CoreError::InvalidMaterial("material has no painted mask"))?,
+                });
+            }
+        }
+    }
+    for layer in &mut doc.layers.layers {
+        if let LayerKind::Material {
+            photo, generator, ..
+        } = &mut layer.kind
+        {
+            generator.seamless = seamless;
+            let albedo = |node| OutputRef {
+                node,
+                port: crate::OutputPort::Albedo,
+            };
+            let (stage, color) = (albedo(generator.stage.id), albedo(photo.node));
+            let selected = &mut doc.base.selected_output;
+            if *selected == stage || *selected == color {
+                *selected = if seamless { stage } else { color };
+            }
+        }
+    }
+    Ok(doc)
+}
+
+/// The compiled nodes a validated parameter write changes. The node rules own
+/// parameter semantics; a mask's Detail also re-derives its private chain.
+pub(crate) fn parameter_updates(
+    doc: &MaterialDocument,
+    graph: &Graph,
+    node: NodeId,
+    parameter: ParameterId,
+    value: ParameterValue,
+) -> Result<Vec<(NodeId, crate::MaterialNodeParams)>, CoreError> {
+    let owner = doc.owner(node).ok_or(CoreError::MissingNode(node))?;
+    let mask = match owner {
+        Owner::Private(index) => doc.layers.layers[index]
+            .mask
+            .as_ref()
+            .and_then(MaskStack::smart),
+        _ => None,
+    };
+    if matches!(
+        parameter,
+        ParameterId::ScaleWeights
+            | ParameterId::EdgeScale
+            | ParameterId::CavityScale
+            | ParameterId::RadiusSourcePx
+    ) && mask.is_some_and(|(_, derived)| derived.iter().any(|n| n.id == node))
+    {
+        return Err(CoreError::InvalidMaterial(
+            "private mask derivation is controlled by mask detail",
+        ));
+    }
+    let target = graph
+        .material_node(node)
+        .ok_or(CoreError::MissingNode(node))?;
+    let replacement = target.params.with_parameter(parameter, value)?;
+    if matches!(replacement, P::DecalLayer { .. }) {
+        MaterialNode {
+            id: node,
+            inputs: target.inputs.clone(),
+            params: replacement.clone(),
+        }
+        .validate()?;
+    }
+    let mut updates = Vec::new();
+    if let (ParameterId::MaskDetail, P::SmartMask { detail, .. }, Some((mask, derived))) =
+        (parameter, &replacement, mask)
+        && mask.id == node
+    {
+        for private in derived {
+            let mut params = private.params.clone();
+            derive_detail(*detail, &mut params);
+            updates.push((private.id, params));
+        }
+    }
+    updates.insert(0, (node, replacement));
+    Ok(updates)
+}
+
+/// Store a compiled node's parameters in the document slot it compiles from.
+pub(crate) fn write(
+    doc: &mut MaterialDocument,
+    node: NodeId,
+    params: crate::MaterialNodeParams,
+) -> Result<(), CoreError> {
+    match doc.owner(node).ok_or(CoreError::MissingNode(node))? {
+        Owner::Base => {
+            let index = doc
+                .base
+                .graph
+                .binary_search_by_key(&node, |n| n.id)
+                .map_err(|_| CoreError::MissingNode(node))?;
+            doc.base.graph[index].params = params;
+        }
+        Owner::Layer(index) => doc.layers.layers[index].set_node_params(params)?,
+        Owner::Private(index) => {
+            let layer = &mut doc.layers.layers[index];
+            if let Some(image) = layer.image_mut().filter(|image| image.node == node) {
+                let P::ColorSource(source) = params else {
+                    return Err(CoreError::InvalidMaterial("layer images are color sources"));
+                };
+                image.source = source;
+            } else {
+                layer
+                    .private_node_mut(node)
+                    .expect("owned private node")
+                    .params = params;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Replace a decal image or material photo, returning the previous source.
+pub(crate) fn set_image(
+    doc: &mut MaterialDocument,
+    layer: NodeId,
+    source: SourceDescriptor,
+) -> Result<SourceDescriptor, CoreError> {
+    let image = doc
+        .layers
+        .layers
+        .iter_mut()
+        .find(|l| l.id.node() == layer)
+        .and_then(Layer::image_mut)
+        .ok_or(CoreError::InvalidMaterial(
+            "target must be a decal or material layer",
+        ))?;
+    Ok(std::mem::replace(&mut image.source, source))
+}
+
+/// A structural stack edit: insert, remove, move, or change a layer in place.
+#[derive(Clone, Debug)]
+pub(crate) struct LayerDiff {
+    pub(crate) from: Option<usize>,
+    pub(crate) to: Option<usize>,
+    /// The layer at `from`, or the inserted layer.
+    pub(crate) layer: Layer,
+    /// The layer at `to` when its content changes in place.
+    pub(crate) changed: Option<Box<Layer>>,
+}
+
+impl LayerDiff {
+    pub(crate) fn id(&self) -> LayerId {
+        self.layer.id
+    }
+
+    /// The layer removed from the stack when replayed in this direction.
+    pub(crate) fn removes(&self, redo: bool) -> bool {
+        if redo {
+            self.to.is_none()
+        } else {
+            self.from.is_none()
+        }
+    }
+
+    pub(crate) fn in_place(&self) -> bool {
+        self.changed.is_some()
+    }
+
+    /// Validates both indices before changing the document.
+    pub(crate) fn apply(&self, doc: &mut LayerDoc, redo: bool) -> Result<(), CoreError> {
+        let (from, to, inserted) = if redo {
+            (
+                self.from,
+                self.to,
+                self.changed.as_deref().unwrap_or(&self.layer),
+            )
+        } else {
+            (self.to, self.from, &self.layer)
+        };
+        if let Some(index) = from
+            && doc
+                .layers
+                .get(index)
+                .is_none_or(|layer| layer.id != self.layer.id)
+        {
+            return Err(CoreError::InvalidMaterial("incorrect layer index"));
+        }
+        if to.is_some_and(|index| index > doc.layers.len() - usize::from(from.is_some())) {
+            return Err(CoreError::InvalidMaterial("layer index out of range"));
+        }
+        if let Some(index) = from {
+            doc.layers.remove(index);
+        }
+        if let Some(index) = to {
+            doc.layers.insert(index, inserted.clone());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn byte_count(&self) -> usize {
+        self.layer.owned_bytes() + self.changed.as_ref().map_or(0, |layer| layer.owned_bytes())
+    }
+}
+
+/// The selection after an insert, removal or move: a named channel follows the
+/// stack; a removed layer's channel falls back to the base output it read;
+/// anything else that disappears falls back to the first named output.
+pub(crate) fn reselect(
+    before: &MaterialGraphDto,
+    base: &MaterialGraphDto,
+    stack: &[NodeId],
+    after: &MaterialGraphDto,
+) -> OutputRef {
+    let selected = before.selected_output;
+    let map = selected.port.map_kind();
+    if before.outputs.get(&map) == Some(&selected) {
+        return after.outputs[&map];
+    }
+    if after.node(selected.node).is_some() {
+        return selected;
+    }
+    if stack.contains(&selected.node)
+        && CHANNELS.contains(&selected.port)
+        && let Some(below) = base.outputs.get(&map)
+    {
+        return *below;
+    }
+    *after
+        .outputs
+        .values()
+        .next()
+        .expect("material has named outputs")
+}
+
+/// Named bindings follow the stack. Other bindings keep their exact source, so
+/// removing a layer that owns one of those sources would invalidate the plan.
+pub(crate) fn rebind_export(
+    plan: &mut ExportPlan,
+    before: &MaterialOutputs,
+    after: &MaterialGraphDto,
+) -> Result<(), CoreError> {
+    for output in &mut plan.outputs {
+        for channel in &mut output.channels {
+            let ChannelSource::Map(reference, _) = &mut channel.source else {
+                continue;
+            };
+            let map = reference.port.map_kind();
+            if before.get(&map) == Some(reference) {
+                // A layer edit preserves the set of named channels.
+                *reference = after.outputs[&map];
+            } else if after.node(reference.node).is_none() {
+                return Err(CoreError::LayerOutputUsedByExport(*reference));
+            }
+        }
+    }
+    Ok(())
+}

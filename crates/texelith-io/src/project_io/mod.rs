@@ -19,7 +19,8 @@ pub use persistence::{
 
 use std::{fmt, io};
 use texelith_core::{
-    CoreError, MATERIAL_GRAPH_SCHEMA_VERSION, ProjectFile, ValidatedProject, validate_project,
+    CoreError, MATERIAL_GRAPH_SCHEMA_VERSION, PROJECT_SCHEMA_VERSION, ProjectFile,
+    ValidatedProject, validate_project,
 };
 
 #[derive(Debug)]
@@ -98,18 +99,19 @@ impl From<crate::IoError> for ProjectIoError {
 /// Checks text limits and duplicate keys before deserializing/validating a new DTO.
 pub fn read_project(bytes: &[u8]) -> Result<ValidatedProject, ProjectIoError> {
     let value = parse_json(bytes)?;
-    probe_future_schemas(&value, 1, true)?;
-    // Inspect the version before v1 deserialization: a newer schema can change
+    probe_future_schemas(&value, PROJECT_SCHEMA_VERSION, true)?;
+    // Inspect the version before deserialization: a newer schema can change
     // required fields and shapes, which must not be mistaken for corruption.
+    // Schema 1 is migrated to the current schema on validation.
     if let Some(found) = value
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
-        && found != 1
+        && !(1..=u64::from(PROJECT_SCHEMA_VERSION)).contains(&found)
     {
         return Err(ProjectIoError::UnsupportedSchema {
             found,
             supported_min: 1,
-            supported_max: 1,
+            supported_max: PROJECT_SCHEMA_VERSION,
         });
     }
     let dto: ProjectFile = serde_json::from_value(value)?;
@@ -130,7 +132,8 @@ fn probe_future_schemas(
             {
                 return Err(ProjectIoError::UnsupportedSchema {
                     found,
-                    supported_min: supported,
+                    // Every project schema from 1 opens; sections have one.
+                    supported_min: if project_root { 1 } else { supported },
                     supported_max: supported,
                 });
             }

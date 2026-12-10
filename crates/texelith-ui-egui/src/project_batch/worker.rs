@@ -151,12 +151,14 @@ fn open(
         }
         let old_hash = asset.decoded_hash;
         let key = source_key(old_hash, asset.interpretation);
+        // Schema-2 documents keep layer images in the layer stack.
         let differs = old_hash != upload.descriptor.content_hash
             || dto
                 .graph
                 .graph
                 .iter_mut()
                 .filter_map(|n| source_mut(&mut n.params))
+                .chain(dto.layers.sources_mut())
                 .any(|s| {
                     source_key(s.content_hash, s.interpretation) == key
                         && s.extent != upload.descriptor.extent
@@ -191,6 +193,7 @@ fn open(
             .graph
             .iter_mut()
             .filter_map(|n| source_mut(&mut n.params))
+            .chain(dto.layers.sources_mut())
         {
             if let Some(replacement) =
                 replacements.get(&source_key(source.content_hash, source.interpretation))
@@ -328,6 +331,7 @@ mod tests {
             format: "texelith.project".into(),
             schema_version: 1,
             graph: graph.into(),
+            layers: Default::default(),
             assets: vec![asset.clone()],
             export,
             view: ViewState::default().into(),

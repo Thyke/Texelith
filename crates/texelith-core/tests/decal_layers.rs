@@ -625,6 +625,7 @@ fn project() -> ProjectFile {
         export: plan(&g),
         view: s.view_state().clone().into(),
         graph: g.into(),
+        layers: LayerDoc::default(),
         assets: [(1, "input.png"), (2, "decal.png")]
             .into_iter()
             .map(|(id, path)| AssetRef {

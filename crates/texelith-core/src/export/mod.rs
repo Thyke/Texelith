@@ -508,24 +508,11 @@ pub fn validate_export(plan: &ExportPlan) -> Result<(), CoreError> {
 /// Settings and export requests both pass through this boundary.
 pub fn validate_export_for_graph(plan: &ExportPlan, graph: &Graph) -> Result<(), CoreError> {
     validate_export(plan)?;
-    let mut private = Vec::new();
-    if let Some(dto) = &graph.material {
-        for layer in dto
-            .graph
-            .iter()
-            .filter(|n| matches!(n.params, crate::MaterialNodeParams::MaterialLayer { .. }))
-        {
-            private.extend(crate::layers::owned_nodes(dto, layer)?);
-        }
-        for mask in dto
-            .graph
-            .iter()
-            .filter(|n| matches!(n.params, crate::MaterialNodeParams::DecalLayer { .. }))
-            .filter_map(crate::smart_masks::mask_id)
-        {
-            private.extend(crate::smart_masks::branch(dto, mask)?);
-        }
-    }
+    let private: Vec<_> = crate::MaterialDocument::from_graph(graph)
+        .iter()
+        .flat_map(|document| &document.layers.layers)
+        .flat_map(crate::Layer::export_private_ids)
+        .collect();
     let mut referenced = false;
     for output in &plan.outputs {
         for channel in &output.channels {

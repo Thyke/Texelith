@@ -577,6 +577,7 @@ fn project_roundtrip_exports_the_layer_and_rejects_private_outputs() {
                 })
                 .to_vec(),
             graph: g.clone().into(),
+            layers: LayerDoc::default(),
             view: s.view_state().clone().into(),
         };
         let json = serde_json::to_string(&file).unwrap();

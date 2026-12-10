@@ -1,13 +1,14 @@
 //! Synchronous document commands. Frontends execute effects and schedule snapshots.
 
+use crate::document::{LayerDiff, MaskEdit};
 use crate::stroke::StrokeBuilder;
 use crate::{
     Brush, BrushSample, BrushStroke, CaptureIdentity, CommandAvailability, CommandError, CommandId,
     CommandOutcome, CommandRequest, CoreError, Effect, EvaluationSnapshot, ExportCapture,
-    ExportPlan, GestureId, Graph, HistoryState, ImportToken, MapKind, MapView, MaterialNode,
-    MaterialNodeParams, Node, NodeId, NodeKind, NodeParams, PaintStroke, PaintValues,
-    ParameterAddress, ParameterDiff, ParameterValue, SourceDescriptor, StrokeId, ViewState,
-    command_descriptors, validate_export_for_graph,
+    ExportPlan, GestureId, Graph, HistoryState, ImportToken, LayerId, LayerKind, MapKind, MapView,
+    MaterialDocument, MaterialNode, MaterialNodeParams, Node, NodeId, NodeKind, NodeParams,
+    PaintStroke, PaintValues, ParameterAddress, ParameterDiff, ParameterValue, SourceDescriptor,
+    StrokeId, ViewState, command_descriptors, validate_export_for_graph,
 };
 
 #[derive(Clone, Debug)]
@@ -21,7 +22,8 @@ struct StrokeDiff<T> {
 
 #[derive(Clone, Debug)]
 enum HistoryDiff {
-    Mask(crate::smart_masks::Diff),
+    /// A layer inserted, removed, moved, or changed in place (its mask).
+    Layer(Box<LayerDiff>),
     MaterialOptions {
         before: (bool, bool),
         after: (bool, bool),
@@ -33,18 +35,12 @@ enum HistoryDiff {
     Parameter(ParameterDiff),
     Parameters(Vec<ParameterDiff>),
     LayerImage {
-        node: NodeId,
+        layer: NodeId,
         before: SourceDescriptor,
         after: SourceDescriptor,
     },
     Stroke(StrokeDiff<BrushStroke>),
     PaintStroke(StrokeDiff<PaintStroke>),
-    Layer {
-        layer: MaterialNode,
-        owned: Vec<MaterialNode>,
-        before: Option<usize>,
-        after: Option<usize>,
-    },
     Map {
         map: MapKind,
         before: MapView,
@@ -63,29 +59,13 @@ impl HistoryDiff {
         size_of::<Self>()
             + match self {
                 Self::MaterialOptions { .. } => 0,
-                Self::Mask(diff) => diff.owned_bytes(),
+                Self::Layer(diff) => diff.byte_count(),
                 Self::Parameter(diff) => diff.byte_count() - size_of::<ParameterDiff>(),
                 Self::Parameters(diffs) => diffs.iter().map(ParameterDiff::byte_count).sum(),
                 Self::LayerImage { .. } => 0,
                 Self::Stroke(diff) => diff.stroke.points.len() * size_of::<BrushSample>(),
                 Self::PaintStroke(diff) => {
                     diff.stroke.stroke.points.len() * size_of::<BrushSample>()
-                }
-                Self::Layer { layer, owned, .. } => {
-                    let strokes = match &layer.params {
-                        MaterialNodeParams::PaintLayer { strokes, .. } => strokes.as_slice(),
-                        _ => &[],
-                    };
-                    owned
-                        .iter()
-                        .map(crate::smart_masks::private_node_bytes)
-                        .sum::<usize>()
-                        + layer.inputs.len() * size_of::<crate::InputEdge>()
-                        + std::mem::size_of_val(strokes)
-                        + strokes
-                            .iter()
-                            .map(|s| s.stroke.points.len() * size_of::<BrushSample>())
-                            .sum::<usize>()
                 }
                 Self::Map { .. } => 0,
                 Self::ExportSettings { before, after } => before
@@ -202,10 +182,21 @@ enum PhotoKind {
 }
 
 impl PhotoKind {
-    fn image(self, graph: &Graph, layer: NodeId) -> Result<(NodeId, &SourceDescriptor), CoreError> {
-        match self {
-            Self::Decal => crate::layers::decal_image(graph, layer),
-            Self::Material => crate::layers::material_image(graph, layer),
+    fn image(
+        self,
+        material: Option<&MaterialDocument>,
+        layer: NodeId,
+    ) -> Result<&SourceDescriptor, CoreError> {
+        let kind = material
+            .and_then(|m| m.layers.layer(LayerId(layer.0)))
+            .map(|l| &l.kind);
+        match (self, kind) {
+            (Self::Decal, Some(LayerKind::Decal { image, .. })) => Ok(&image.source),
+            (Self::Material, Some(LayerKind::Material { photo, .. })) => Ok(&photo.source),
+            (Self::Decal, _) => Err(CoreError::InvalidMaterial("target must be a decal layer")),
+            (Self::Material, _) => Err(CoreError::InvalidMaterial(
+                "target must be a material layer",
+            )),
         }
     }
 }
@@ -219,6 +210,8 @@ pub struct Session {
     batch: Option<crate::BatchJob>,
     last_batch_id: Option<u64>,
     document: Option<EvaluationSnapshot>,
+    /// The edited layer document of a material; `document` holds its compilation.
+    material: Option<MaterialDocument>,
     view: ViewState,
     export_settings: Option<ExportPlan>,
     export_active: bool,
@@ -250,9 +243,16 @@ impl Session {
     /// This is not a project-loading or graph-replacement command.
     pub fn from_snapshot(snapshot: EvaluationSnapshot) -> Self {
         Self {
+            material: MaterialDocument::from_graph(&snapshot.graph),
             document: Some(snapshot),
             ..Self::default()
         }
+    }
+
+    /// The layer document the material graph is compiled from; `None` for a
+    /// legacy graph or without a document.
+    pub fn layer_document(&self) -> Option<&MaterialDocument> {
+        self.material.as_ref()
     }
 
     pub fn batch(&self) -> Option<&crate::BatchJob> {
@@ -438,8 +438,8 @@ impl Session {
             }),
             CommandId::BeginGesture => self.document.is_some() && self.gesture.is_none() && self.stroke.is_none(),
             CommandId::AddMask | CommandId::RemoveMask | CommandId::SetMaskSource => self.gesture.is_none() && self.stroke.is_none()
-                && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter().any(|n|
-                    crate::smart_masks::supports_mask(n) && (crate::smart_masks::mask_id(n).is_none() == (id == CommandId::AddMask)))),
+                && self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l|
+                    l.supports_mask() && (l.mask.is_none() == (id == CommandId::AddMask)))),
             CommandId::CommitGesture | CommandId::CancelGesture => self.gesture.is_some(),
             CommandId::AddPaintLayer | CommandId::AddDecalLayer => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.is_material()),
@@ -454,7 +454,7 @@ impl Session {
                     .any(|node| matches!(node.params, MaterialNodeParams::DecalLayer { .. }))),
             CommandId::SelectLayer => self.document.as_ref().is_some_and(|d| d.graph.is_material()),
             CommandId::RemoveLayer | CommandId::MoveLayer => self.gesture.is_none() && self.stroke.is_none()
-                && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter().any(crate::layers::is_layer)),
+                && self.material.as_ref().is_some_and(|m| !m.layers.is_empty()),
             CommandId::BeginPaintStroke =>
                 self.gesture.is_none() && self.stroke.is_none() && self.document.as_ref()
                     .is_some_and(|d| d.graph.material_nodes().iter().any(|n| matches!(n.params, MaterialNodeParams::PaintLayer { .. }))),
@@ -619,17 +619,26 @@ impl Session {
             CommandRequest::AddMask { node }
             | CommandRequest::RemoveMask { node }
             | CommandRequest::SetMaskSource { node, .. } => {
-                use crate::smart_masks::{Diff, Edit};
                 if self.stroke.is_some() || self.gesture.is_some() {
                     return Err(CommandError::GestureAlreadyActive);
                 }
                 let edit = match request {
-                    CommandRequest::AddMask { .. } => Edit::Add,
-                    CommandRequest::SetMaskSource { source, .. } => Edit::Source(source),
-                    _ => Edit::Remove,
+                    CommandRequest::AddMask { .. } => MaskEdit::Add,
+                    CommandRequest::SetMaskSource { source, .. } => MaskEdit::Source(source),
+                    _ => MaskEdit::Remove,
                 };
-                if let Some(diff) = Diff::new(&self.require_document()?.graph, node, edit)? {
-                    let diff = HistoryDiff::Mask(diff);
+                self.require_document()?;
+                let material = self.material.as_ref().ok_or(CoreError::InvalidMaterial(
+                    "smart masks require a material graph",
+                ))?;
+                if let Some(changed) = crate::document::edit_mask(material, node, edit)? {
+                    let index = material.layers.position(changed.id).expect("edited layer");
+                    let diff = HistoryDiff::Layer(Box::new(LayerDiff {
+                        from: Some(index),
+                        to: Some(index),
+                        layer: material.layers.layers[index].clone(),
+                        changed: Some(Box::new(changed)),
+                    }));
                     self.change_diff(&diff, true)?;
                     self.commit_diff(diff);
                     true
@@ -639,46 +648,47 @@ impl Session {
             }
             CommandRequest::AddPaintLayer {} => {
                 let graph = &self.require_document()?.graph;
-                let layer = crate::layers::new_layer(graph)?;
-                let id = layer.id;
-                let index = crate::layer_stack(graph).len();
-                self.edit_layer(layer, Vec::new(), None, Some(index))?;
+                let material = self
+                    .material
+                    .as_ref()
+                    .ok_or(CoreError::InvalidMaterial("layers require a material"))?;
+                let layer = crate::document::new_paint(material, graph)?;
+                let id = layer.id.node();
+                let index = material.layers.layers.len();
+                self.edit_layer(LayerDiff {
+                    from: None,
+                    to: Some(index),
+                    layer,
+                    changed: None,
+                })?;
                 self.view.selected_layer = Some(id);
                 true
             }
             CommandRequest::RemoveLayer { node } | CommandRequest::MoveLayer { node, .. } => {
-                let graph = &self.require_document()?.graph;
-                let stack = crate::layer_stack(graph);
-                let index = stack
-                    .iter()
-                    .position(|id| *id == node)
+                self.require_document()?;
+                let layers = self.material.as_ref().map(|m| &m.layers);
+                let index = layers
+                    .and_then(|layers| layers.position(LayerId(node.0)))
                     .ok_or(CoreError::InvalidMaterial("target must be a layer"))?;
                 let to = match request {
                     CommandRequest::MoveLayer { index, .. } => Some(index),
                     _ => None,
                 };
-                let layer = graph.material_node(node).expect("stack node");
-                self.edit_layer(
-                    layer.clone(),
-                    if to.is_none() {
-                        crate::layers::owned_nodes(
-                            graph.material.as_ref().expect("material stack"),
-                            layer,
-                        )?
-                        .into_iter()
-                        .map(|id| graph.material_node(id).expect("owned node").clone())
-                        .collect()
-                    } else {
-                        Vec::new()
-                    },
-                    Some(index),
+                let layer = layers.expect("material stack").layers[index].clone();
+                self.edit_layer(LayerDiff {
+                    from: Some(index),
                     to,
-                )?
+                    layer,
+                    changed: None,
+                })?
             }
             CommandRequest::SelectLayer { node } => {
-                let graph = &self.require_document()?.graph;
-                if !graph.is_material()
-                    || node.is_some_and(|n| !crate::layer_stack(graph).contains(&n))
+                self.require_document()?;
+                let layers = self.material.as_ref().map(|m| &m.layers);
+                if layers.is_none()
+                    || node.is_some_and(|n| {
+                        layers.is_some_and(|layers| layers.position(LayerId(n.0)).is_none())
+                    })
                 {
                     return Err(CoreError::InvalidMaterial("target must be a layer").into());
                 }
@@ -740,6 +750,7 @@ impl Session {
                 let document = self.document.as_mut().ok_or(CommandError::NoDocument)?;
                 let changed = document.graph.selected_output() != output;
                 document.graph.select_output(output)?;
+                self.sync_selection();
                 preview_changed = changed;
                 changed
             }
@@ -762,21 +773,22 @@ impl Session {
                 if self.gesture.is_some() || self.stroke.is_some() {
                     return Err(CommandError::GestureAlreadyActive);
                 }
-                let before = self
-                    .document
-                    .as_ref()
-                    .ok_or(CommandError::NoDocument)?
-                    .graph
-                    .clone();
-                let after = crate::configure_material(&before, seamless, painted_mask)?;
-                if before != after {
+                let before = &self.require_document()?.graph;
+                let material = self.material.as_ref().ok_or(CoreError::InvalidMaterial(
+                    "material configuration requires a material graph",
+                ))?;
+                let material = crate::document::configure(material, seamless, painted_mask)?;
+                let after = Graph::try_from(material.compile()?)?;
+                if *before != after {
+                    let options = crate::material_options(before);
                     let generation = self.next_generation()?;
                     self.document = Some(EvaluationSnapshot {
                         generation,
-                        graph: after.clone(),
+                        graph: after,
                     });
+                    self.material = Some(material);
                     self.commit_diff(HistoryDiff::MaterialOptions {
-                        before: crate::material_options(&before),
+                        before: options,
                         after: (seamless, painted_mask),
                     });
                     true
@@ -787,6 +799,7 @@ impl Session {
             CommandRequest::SelectMap { map } => {
                 let document = self.document.as_mut().ok_or(CommandError::NoDocument)?;
                 let changed = document.graph.select_map(map)?;
+                self.sync_selection();
                 preview_changed = true;
                 changed
             }
@@ -1050,6 +1063,7 @@ impl Session {
     ) -> Result<CommandOutcome, CommandError> {
         self.match_project_open(token)?;
         let generation = self.next_generation()?;
+        self.material = Some(project.material());
         self.document = Some(EvaluationSnapshot {
             generation,
             graph: project.graph,
@@ -1091,7 +1105,8 @@ impl Session {
             return Err(CommandError::Disabled(command));
         }
         if let Some(node) = replace {
-            kind.image(&self.require_document()?.graph, node)?;
+            self.require_document()?;
+            kind.image(self.material.as_ref(), node)?;
         } else if !self.enabled(command) {
             return Err(CommandError::Disabled(command));
         }
@@ -1138,16 +1153,16 @@ impl Session {
             _ => return Err(CommandError::StaleImport(token)),
         };
         let graph = &self.require_document()?.graph;
-        let changed = if let Some(node) = replace {
+        let changed = if let Some(layer) = replace {
             if self.gesture.is_some() || self.stroke.is_some() {
                 return Err(CommandError::GestureAlreadyActive);
             }
-            let (node, before) = kind.image(graph, node)?;
+            let before = kind.image(self.material.as_ref(), layer)?;
             if *before == descriptor {
                 false
             } else {
                 let diff = HistoryDiff::LayerImage {
-                    node,
+                    layer,
                     before: before.clone(),
                     after: descriptor,
                 };
@@ -1156,21 +1171,27 @@ impl Session {
                 true
             }
         } else {
-            let stack = crate::layer_stack(graph);
+            let material = self
+                .material
+                .as_ref()
+                .ok_or(CoreError::InvalidMaterial("layers require a material"))?;
+            let stack = &material.layers;
             let index = self
                 .view
                 .selected_layer
-                .and_then(|id| stack.iter().position(|n| *n == id))
-                .map_or(stack.len(), |i| i + 1);
-            let (layer, owned) = match kind {
-                PhotoKind::Decal => {
-                    let (layer, image) = crate::layers::new_decal(graph, descriptor)?;
-                    (layer, vec![image])
-                }
-                PhotoKind::Material => crate::layers::new_material(graph, descriptor)?,
+                .and_then(|id| stack.position(LayerId(id.0)))
+                .map_or(stack.layers.len(), |i| i + 1);
+            let layer = match kind {
+                PhotoKind::Decal => crate::document::new_decal(material, graph, descriptor)?,
+                PhotoKind::Material => crate::document::new_material(material, graph, descriptor)?,
             };
-            let id = layer.id;
-            self.edit_layer(layer, owned, None, Some(index))?;
+            let id = layer.id.node();
+            self.edit_layer(LayerDiff {
+                from: None,
+                to: Some(index),
+                layer,
+                changed: None,
+            })?;
             self.view.selected_layer = Some(id);
             true
         };
@@ -1243,6 +1264,7 @@ impl Session {
 
     fn install_import(&mut self, graph: Graph) -> Result<CommandOutcome, CommandError> {
         let generation = self.next_generation()?;
+        self.material = MaterialDocument::from_graph(&graph);
         self.document = Some(EvaluationSnapshot { generation, graph });
         self.view = ViewState::default();
         self.export_settings = None;
@@ -1355,12 +1377,69 @@ impl Session {
             return Ok(false);
         }
         let generation = self.next_generation()?;
-        let document = self.document.as_mut().ok_or(CommandError::NoDocument)?;
-        document
-            .graph
-            .set_parameter(address.node, address.parameter, value)?;
-        document.generation = generation;
+        if self.material.is_some() {
+            self.write_material_parameter(address, value)?;
+        } else {
+            let document = self.document.as_mut().ok_or(CommandError::NoDocument)?;
+            document
+                .graph
+                .set_parameter(address.node, address.parameter, value)?;
+        }
+        self.document.as_mut().expect("edited document").generation = generation;
         Ok(true)
+    }
+
+    /// Write a validated parameter into its document slot and patch the compiled
+    /// node in place. Returns the previous parameters of every changed node.
+    fn write_material_parameter(
+        &mut self,
+        address: ParameterAddress,
+        value: ParameterValue,
+    ) -> Result<Vec<(NodeId, MaterialNodeParams)>, CommandError> {
+        let material = self.material.as_mut().expect("material document");
+        let graph = &mut self
+            .document
+            .as_mut()
+            .ok_or(CommandError::NoDocument)?
+            .graph;
+        let updates = crate::document::parameter_updates(
+            material,
+            graph,
+            address.node,
+            address.parameter,
+            value,
+        )?;
+        let mut previous = Vec::with_capacity(updates.len());
+        for (node, params) in updates {
+            let old = graph
+                .material_node(node)
+                .expect("updated node")
+                .params
+                .clone();
+            crate::document::write(material, node, params.clone())?;
+            graph.set_material_params(node, params)?;
+            previous.push((node, old));
+        }
+        Ok(previous)
+    }
+
+    /// Undo `write_material_parameter` results, newest first.
+    fn restore_material_params(&mut self, previous: Vec<(NodeId, MaterialNodeParams)>) {
+        let material = self.material.as_mut().expect("material document");
+        let graph = &mut self.document.as_mut().expect("material document").graph;
+        for (node, params) in previous.into_iter().rev() {
+            crate::document::write(material, node, params.clone()).expect("restored node");
+            graph
+                .set_material_params(node, params)
+                .expect("restored node");
+        }
+    }
+
+    /// Keep the document's selection with the compiled graph's.
+    fn sync_selection(&mut self) {
+        if let (Some(material), Some(document)) = (&mut self.material, &self.document) {
+            material.base.selected_output = document.graph.selected_output_ref();
+        }
     }
 
     fn commit_diff(&mut self, diff: impl Into<HistoryDiff>) {
@@ -1425,28 +1504,87 @@ impl Session {
         Ok((changed, is_map, is_export))
     }
 
-    fn edit_layer(
-        &mut self,
-        layer: MaterialNode,
-        owned: Vec<MaterialNode>,
-        before: Option<usize>,
-        after: Option<usize>,
-    ) -> Result<bool, CommandError> {
+    fn edit_layer(&mut self, diff: LayerDiff) -> Result<bool, CommandError> {
         if self.stroke.is_some() || self.gesture.is_some() {
             return Err(CommandError::GestureAlreadyActive);
         }
-        if before == after {
+        if diff.from == diff.to {
             return Ok(false);
         }
-        let diff = HistoryDiff::Layer {
-            layer,
-            owned,
-            before,
-            after,
-        };
+        let diff = HistoryDiff::Layer(Box::new(diff));
         self.change_diff(&diff, true)?;
         self.commit_diff(diff);
         Ok(true)
+    }
+
+    /// Apply a structural edit to the document and recompile. Named export
+    /// bindings and the selected output follow the stack; nothing changes on
+    /// error.
+    fn change_layers(&mut self, diff: &LayerDiff, redo: bool) -> Result<(), CommandError> {
+        let generation = self.next_generation()?;
+        let material = self
+            .material
+            .as_mut()
+            .ok_or(CoreError::InvalidMaterial("layers require a material"))?;
+        let before = self
+            .document
+            .as_ref()
+            .and_then(|d| d.graph.material.as_ref())
+            .expect("material document");
+        let stack = material.layers.ids();
+        diff.apply(&mut material.layers, redo)?;
+        let mut settings = self.export_settings.clone();
+        let compiled = (|| {
+            let mut dto = material.compile()?;
+            dto.selected_output = if diff.in_place() {
+                // A mask edit keeps the selection unless its node disappears.
+                let layer = dto.node(diff.id().node()).expect("compiled layer");
+                let fallback = crate::OutputRef {
+                    node: layer.id,
+                    port: layer.primary_output(),
+                };
+                Some(dto.selected_output)
+                    .filter(|s| dto.node(s.node).is_some())
+                    .unwrap_or(fallback)
+            } else {
+                crate::document::reselect(before, &material.base, &stack, &dto)
+            };
+            if let Some(plan) = &mut settings {
+                crate::document::rebind_export(plan, &before.outputs, &dto)?;
+            }
+            Graph::try_from(dto)
+        })();
+        let graph = match compiled {
+            Ok(graph) => graph,
+            Err(error) => {
+                diff.apply(&mut material.layers, !redo)
+                    .expect("revert a validated layer edit");
+                return Err(error.into());
+            }
+        };
+        material.base.selected_output = graph.selected_output_ref();
+        self.document = Some(EvaluationSnapshot { generation, graph });
+        self.export_settings = settings;
+        if diff.removes(redo) {
+            let id = diff.id().node();
+            if self.view.selected_layer == Some(id) {
+                self.view.selected_layer = None;
+            }
+            if matches!(self.pending_import, Some((_, ImportPurpose::Layer { replace: Some(target), .. })) if target == id)
+            {
+                self.pending_import = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// Compile and install a changed document; nothing changes on error.
+    fn install_material(&mut self, material: MaterialDocument) -> Result<(), CommandError> {
+        let graph = Graph::try_from(material.compile()?)?;
+        let generation = self.next_generation()?;
+        self.document = Some(EvaluationSnapshot { generation, graph });
+        self.material = Some(material);
+        Ok(())
     }
 
     fn match_stroke(&self, id: StrokeId) -> Result<&StrokeGesture, CommandError> {
@@ -1615,21 +1753,17 @@ impl Session {
 
     fn change_diff(&mut self, diff: &HistoryDiff, redo: bool) -> Result<bool, CommandError> {
         match diff {
-            HistoryDiff::Mask(diff) => {
-                let graph = diff.apply(&self.require_document()?.graph, redo)?;
-                let generation = self.next_generation()?;
-                self.document = Some(EvaluationSnapshot { generation, graph });
+            HistoryDiff::Layer(diff) => {
+                self.change_layers(diff, redo)?;
                 Ok(true)
             }
             HistoryDiff::MaterialOptions { before, after } => {
                 let (seamless, painted_mask) = if redo { *after } else { *before };
-                let graph = crate::configure_material(
-                    &self.require_document()?.graph,
-                    seamless,
-                    painted_mask,
-                )?;
-                let generation = self.next_generation()?;
-                self.document = Some(EvaluationSnapshot { generation, graph });
+                let material = self.material.as_ref().ok_or(CoreError::InvalidMaterial(
+                    "material configuration requires a material graph",
+                ))?;
+                let material = crate::document::configure(material, seamless, painted_mask)?;
+                self.install_material(material)?;
                 Ok(true)
             }
             HistoryDiff::ExportSettings { before, after } => {
@@ -1651,7 +1785,7 @@ impl Session {
                 },
             ),
             HistoryDiff::Parameters(diffs) => {
-                let mut graph = self.require_document()?.graph.clone();
+                self.require_document()?;
                 // Expand a smart mask's interval before contracting the other end.
                 // A drag can cross both old endpoints in either replay direction.
                 let mut ordered: Vec<_> = diffs.iter().collect();
@@ -1671,29 +1805,55 @@ impl Session {
                         _ => true,
                     }
                 });
-                for diff in ordered {
-                    let value = if redo { &diff.after } else { &diff.before };
-                    let address = restore_address(diff.address, value);
-                    graph.set_parameter(address.node, address.parameter, value.clone())?;
-                }
                 let generation = self.next_generation()?;
-                self.document = Some(EvaluationSnapshot { generation, graph });
+                if self.material.is_some() {
+                    // All or nothing, without copying the document.
+                    let mut previous = Vec::new();
+                    for diff in ordered {
+                        let value = if redo { &diff.after } else { &diff.before };
+                        let address = restore_address(diff.address, value);
+                        match self.write_material_parameter(address, value.clone()) {
+                            Ok(changed) => previous.extend(changed),
+                            Err(error) => {
+                                self.restore_material_params(previous);
+                                return Err(error);
+                            }
+                        }
+                    }
+                } else {
+                    let mut graph = self.require_document()?.graph.clone();
+                    for diff in ordered {
+                        let value = if redo { &diff.after } else { &diff.before };
+                        let address = restore_address(diff.address, value);
+                        graph.set_parameter(address.node, address.parameter, value.clone())?;
+                    }
+                    self.document.as_mut().expect("document").graph = graph;
+                }
+                self.document.as_mut().expect("document").generation = generation;
                 Ok(true)
             }
             HistoryDiff::LayerImage {
-                node,
+                layer,
                 before,
                 after,
             } => {
                 let descriptor = if redo { after } else { before }.clone();
-                let graph = crate::layers::replace_layer_source(
-                    &self.require_document()?.graph,
-                    *node,
-                    descriptor,
-                )?;
                 let generation = self.next_generation()?;
-                self.document = Some(EvaluationSnapshot { generation, graph });
-                Ok(true)
+                let material = self.material.as_mut().ok_or(CoreError::InvalidMaterial(
+                    "layer photos require a material",
+                ))?;
+                let previous = crate::document::set_image(material, *layer, descriptor)?;
+                match material.compile().and_then(Graph::try_from) {
+                    Ok(graph) => {
+                        self.document = Some(EvaluationSnapshot { generation, graph });
+                        Ok(true)
+                    }
+                    Err(error) => {
+                        crate::document::set_image(material, *layer, previous)
+                            .expect("restore layer image");
+                        Err(error.into())
+                    }
+                }
             }
             HistoryDiff::Stroke(diff) => self.change_stroke(
                 diff.node,
@@ -1731,39 +1891,6 @@ impl Session {
                     diff.before_digest
                 }),
             ),
-            HistoryDiff::Layer {
-                layer,
-                owned,
-                before,
-                after,
-            } => {
-                let (from, to) = if redo {
-                    (*before, *after)
-                } else {
-                    (*after, *before)
-                };
-                let (graph, settings) = crate::layers::edit(
-                    &self.require_document()?.graph,
-                    self.export_settings.as_ref(),
-                    layer,
-                    owned,
-                    from,
-                    to,
-                )?;
-                let generation = self.next_generation()?;
-                self.document = Some(EvaluationSnapshot { generation, graph });
-                self.export_settings = settings;
-                if to.is_none() {
-                    if self.view.selected_layer == Some(layer.id) {
-                        self.view.selected_layer = None;
-                    }
-                    if matches!(self.pending_import, Some((_, ImportPurpose::Layer { replace: Some(id), .. })) if id == layer.id)
-                    {
-                        self.pending_import = None;
-                    }
-                }
-                Ok(true)
-            }
         }
     }
 
@@ -1849,17 +1976,10 @@ impl Session {
             .into());
         }
         let generation = self.next_generation()?;
+        let material = self.material.as_mut().expect("material stroke target");
+        crate::document::write(material, node, params.clone())?;
         let document = self.document.as_mut().expect("validated stroke target");
-        document
-            .graph
-            .material
-            .as_mut()
-            .expect("material")
-            .graph
-            .iter_mut()
-            .find(|n| n.id == node)
-            .expect("validated stroke target")
-            .params = params;
+        document.graph.set_material_params(node, params)?;
         document.generation = generation;
         Ok(true)
     }

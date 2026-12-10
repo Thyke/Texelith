@@ -371,6 +371,10 @@ pub struct Graph {
     nodes: Vec<Node>,
     selected_output: NodeId,
     pub(crate) material: Option<crate::MaterialGraphDto>,
+    /// Material node extents in `material.graph` order, derived once at
+    /// validation so per-output queries stay constant time on large stacks.
+    /// Parameter edits never change an extent.
+    extents: Vec<Extent>,
 }
 
 impl Graph {
@@ -380,6 +384,7 @@ impl Graph {
             nodes,
             selected_output,
             material: None,
+            extents: Vec::new(),
         };
         validate(&graph)?;
         Ok(graph)
@@ -399,45 +404,32 @@ impl Graph {
         self.selected_output
     }
 
+    /// `dto` must be validated and sorted by ID.
     pub(crate) fn from_material(dto: crate::MaterialGraphDto) -> Self {
         Self {
             nodes: Vec::new(),
             selected_output: dto.selected_output.node,
+            extents: dto.extents().expect("validated material extents"),
             material: Some(dto),
         }
     }
 
+    pub(crate) fn material_extent(&self, index: usize) -> Extent {
+        self.extents[index]
+    }
+
+    /// Legacy graphs only. Material parameters are written into the layer
+    /// document and patched in with `set_material_params`.
     pub(crate) fn set_parameter(
         &mut self,
         node: NodeId,
         parameter: ParameterId,
         value: crate::ParameterValue,
     ) -> Result<(), CoreError> {
-        if let Some(material) = &mut self.material {
-            if crate::smart_masks::owns_detail_parameter(material, node, parameter) {
-                return Err(CoreError::InvalidMaterial(
-                    "private mask derivation is controlled by mask detail",
-                ));
-            }
-            let target = material
-                .graph
-                .iter_mut()
-                .find(|target| target.id == node)
-                .ok_or(CoreError::MissingNode(node))?;
-            let replacement = target.params.with_parameter(parameter, value)?;
-            if matches!(replacement, crate::MaterialNodeParams::DecalLayer { .. }) {
-                let old = std::mem::replace(&mut target.params, replacement);
-                if let Err(error) = target.validate() {
-                    target.params = old;
-                    return Err(error);
-                }
-            } else {
-                target.params = replacement;
-            }
-            if parameter == ParameterId::MaskDetail {
-                crate::smart_masks::apply_detail(material, node);
-            }
-            return Ok(());
+        if self.material.is_some() {
+            return Err(CoreError::InvalidMaterial(
+                "material parameters are edited through the layer document",
+            ));
         }
         let index = self.index(node).ok_or(CoreError::MissingNode(node))?;
         let crate::ParameterValue::Float(value) = value else {
@@ -446,6 +438,25 @@ impl Graph {
             ));
         };
         self.nodes[index].params = self.nodes[index].params.with_parameter(parameter, value)?;
+        Ok(())
+    }
+
+    /// Patch a compiled node with the parameters its document slot now holds;
+    /// exactly what recompiling would produce, without copying the graph.
+    pub(crate) fn set_material_params(
+        &mut self,
+        node: NodeId,
+        params: crate::MaterialNodeParams,
+    ) -> Result<(), CoreError> {
+        let material = self
+            .material
+            .as_mut()
+            .ok_or(CoreError::InvalidMaterial("material required"))?;
+        let index = material
+            .graph
+            .binary_search_by_key(&node, |target| target.id)
+            .map_err(|_| CoreError::MissingNode(node))?;
+        material.graph[index].params = params;
         Ok(())
     }
 

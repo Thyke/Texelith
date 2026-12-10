@@ -58,7 +58,7 @@ impl Failure {
         if matches!(
             error,
             CommandError::Core(CoreError::InvalidMaterial(
-                "material graph requires 1..=256 nodes"
+                "material graph requires 1..=1024 nodes"
             ))
         ) {
             return Self::limit("graph_nodes", error);

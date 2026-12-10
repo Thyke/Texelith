@@ -37,6 +37,7 @@ fn workspace_is_view_only_and_round_trips_in_project_files() {
         format: "texelith.project".into(),
         schema_version: 1,
         graph: graph.into(),
+        layers: LayerDoc::default(),
         assets: vec![AssetRef {
             id: 1,
             relative_path: "source.png".into(),

@@ -582,6 +582,7 @@ fn linked_project_reopens_with_both_assets_and_exports_the_stack() {
             })
             .to_vec(),
         graph: g.clone().into(),
+        layers: LayerDoc::default(),
         view: s.view_state().clone().into(),
     };
     let mut json = serde_json::to_value(&file).unwrap();

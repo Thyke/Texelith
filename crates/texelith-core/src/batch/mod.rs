@@ -11,25 +11,16 @@ pub use checkpoint::*;
 /// Substitute the single recipe source without changing the original graph.
 /// Paint masks use the replacement extent; their strokes remain in source UV units.
 pub fn instantiate_recipe(recipe: &Graph, source: SourceDescriptor) -> Result<Graph, CoreError> {
-    if let Some(mut dto) = recipe.material.clone() {
-        let mut owned = HashSet::new();
-        for layer in dto.graph.iter().filter(|n| crate::layers::is_layer(n)) {
-            owned.extend(crate::layers::owned_nodes(&dto, layer)?);
-        }
+    // Layer-owned images keep their sources; every layer takes the new extent.
+    if let Some(mut document) = crate::MaterialDocument::from_graph(recipe) {
         let mut count = 0;
-        for node in &mut dto.graph {
-            if owned.contains(&node.id) {
-                continue;
-            }
+        for node in &mut document.base.graph {
             let target = match &mut node.params {
                 MaterialNodeParams::LegacySource(s)
                 | MaterialNodeParams::ColorSource(s)
                 | MaterialNodeParams::HeightSource(s)
                 | MaterialNodeParams::NormalSource { source: s, .. } => Some(s),
-                MaterialNodeParams::PaintMask { extent, .. }
-                | MaterialNodeParams::PaintLayer { extent, .. }
-                | MaterialNodeParams::MaterialLayer { extent, .. }
-                | MaterialNodeParams::DecalLayer { extent, .. } => {
+                MaterialNodeParams::PaintMask { extent, .. } => {
                     *extent = source.extent;
                     None
                 }
@@ -45,7 +36,10 @@ pub fn instantiate_recipe(recipe: &Graph, source: SourceDescriptor) -> Result<Gr
                 "batch recipe must have exactly one source",
             ));
         }
-        Graph::try_from(dto)
+        for layer in &mut document.layers.layers {
+            layer.extent = source.extent;
+        }
+        Graph::try_from(document.compile()?)
     } else {
         let mut nodes = recipe.nodes().to_vec();
         let mut count = 0;

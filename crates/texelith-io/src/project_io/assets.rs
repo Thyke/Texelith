@@ -95,7 +95,9 @@ pub fn resolve_assets_with(
             ));
         }
         source.extent.validate()?;
-        let matches_extent = validated.document().graph.graph.iter().all(|node| {
+        // The compiled graph includes layer-owned images, which the schema-2
+        // document keeps in its layer stack rather than its base graph.
+        let matches_extent = validated.graph().material_nodes().iter().all(|node| {
             let expected = match &node.params {
                 texelith_core::MaterialNodeParams::LegacySource(s)
                 | texelith_core::MaterialNodeParams::ColorSource(s)

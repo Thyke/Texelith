@@ -49,6 +49,7 @@ fn fixture() -> ProjectFile {
         format: "texelith.project".into(),
         schema_version: 1,
         graph: MaterialGraphDto::from(graph),
+        layers: LayerDoc::default(),
         assets: vec![AssetRef {
             id: 1,
             relative_path: "../textures/source.png".into(),
@@ -72,7 +73,12 @@ fn canonical_project_roundtrip_is_stable_and_validated() {
             .contains("\n  \"format\"")
     );
     let loaded = read_project(&bytes).unwrap();
-    assert_eq!(loaded.document(), &dto);
+    // Saving writes schema 2; this layer-free graph is its own base.
+    let expected = ProjectFile {
+        schema_version: PROJECT_SCHEMA_VERSION,
+        ..dto
+    };
+    assert_eq!(loaded.document(), &expected);
     assert_eq!(canonical_json(loaded.document()).unwrap(), bytes);
 }
 
@@ -105,15 +111,16 @@ fn generic_json_helpers_are_usable_by_other_persistence_schemas() {
 fn rejects_future_versions_unknown_fields_and_duplicate_project_fields() {
     let value = serde_json::to_value(fixture()).unwrap();
     let mut future = value.clone();
-    future["schema_version"] = json!(2);
+    future["schema_version"] = json!(3);
     assert!(read_project(&serde_json::to_vec(&future).unwrap()).is_err());
     let mut unknown = value;
     unknown["future_setting"] = json!(true);
     assert!(read_project(&serde_json::to_vec(&unknown).unwrap()).is_err());
+    // Saved projects are schema 2; the root's version precedes the graph's.
     let encoded = String::from_utf8(canonical_json(&fixture()).unwrap()).unwrap();
     let duplicate = encoded.replacen(
-        "\"schema_version\": 1",
-        "\"schema_version\": 1, \"schema_version\": 1",
+        "\"schema_version\": 2",
+        "\"schema_version\": 2, \"schema_version\": 2",
         1,
     );
     assert_ne!(duplicate, encoded);
@@ -213,9 +220,13 @@ fn interrupted_rollback_retains_recoverable_backup() {
     assert!(result.is_err());
     recover_project(&path).unwrap();
     assert_eq!(fs::read(&path).unwrap(), old);
+    // Saved projects are schema 2; this layer-free graph is its own base.
     assert_eq!(
         read_project(&fs::read(&path).unwrap()).unwrap().document(),
-        &fixture()
+        &ProjectFile {
+            schema_version: PROJECT_SCHEMA_VERSION,
+            ..fixture()
+        }
     );
     recover_project(&path).unwrap();
     assert_eq!(fs::read(&path).unwrap(), old);
@@ -334,7 +345,7 @@ fn recovery_falls_back_when_main_is_missing_or_invalid() {
 
 #[test]
 fn recovery_preserves_unsupported_main_and_all_recovery_entries() {
-    for schema in [0, 2, u64::MAX] {
+    for schema in [0, 3, u64::MAX] {
         for changed_shape in [false, true] {
             let dir = Dir::new();
             let path = dir.0.join("project.texelith.json");
@@ -361,7 +372,7 @@ fn recovery_preserves_unsupported_main_and_all_recovery_entries() {
                 Err(ProjectIoError::UnsupportedSchema {
                     found,
                     supported_min: 1,
-                    supported_max: 1,
+                    supported_max: 2,
                 }) if found == schema
             ));
             for (entry, bytes) in entries {
@@ -531,7 +542,7 @@ fn save_as_rebases_saved_mesh_environment_and_missing_asset_references() {
     );
 }
 
-fn assert_future_schema_preserved(value: Value, version: u64, supported: u32) {
+fn assert_future_schema_preserved(value: Value, version: u64, (min, max): (u32, u32)) {
     let dir = Dir::new();
     let path = dir.0.join("project.texelith.json");
     let paths = recovery_paths(&path).unwrap();
@@ -557,7 +568,7 @@ fn assert_future_schema_preserved(value: Value, version: u64, supported: u32) {
                     found,
                     supported_min,
                     supported_max,
-                }) if found == version && supported_min == supported && supported_max == supported
+                }) if found == version && supported_min == min && supported_max == max
             ),
             "expected unsupported schema {version}, got {result:?}"
         );
@@ -569,11 +580,11 @@ fn assert_future_schema_preserved(value: Value, version: u64, supported: u32) {
 
 #[test]
 fn future_project_schema_precedes_invalid_content() {
-    for version in [2, u64::MAX] {
+    for version in [3, u64::MAX] {
         assert_future_schema_preserved(
             json!({"schema_version": version, "format": false, "graph": null}),
             version,
-            1,
+            (1, 2),
         );
     }
 }
@@ -589,7 +600,7 @@ fn future_graph_schema_precedes_invalid_project_and_graph_content() {
             value["graph"]["schema_version"] = json!(version);
             value["assets"] = json!(false);
             value["unknown_project_field"] = json!(true);
-            assert_future_schema_preserved(value, version, 2);
+            assert_future_schema_preserved(value, version, (2, 2));
         }
     }
 }
@@ -607,13 +618,13 @@ fn future_nested_section_schema_precedes_invalid_content() {
             *value.pointer_mut(pointer).unwrap() =
                 json!({"schema_version": version, "future_shape": [null]});
             value["format"] = json!(false);
-            assert_future_schema_preserved(value, version, 1);
+            assert_future_schema_preserved(value, version, (1, 1));
         }
     }
     // Future sections may also appear inside new fields and arrays.
     let mut value = serde_json::to_value(fixture()).unwrap();
     value["future_sections"] = json!([{"schema_version": 2}]);
-    assert_future_schema_preserved(value, 2, 1);
+    assert_future_schema_preserved(value, 2, (1, 1));
 }
 
 #[test]

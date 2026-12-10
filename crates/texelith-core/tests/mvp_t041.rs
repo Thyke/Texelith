@@ -430,11 +430,13 @@ fn scalar_chain(count: u64) -> Value {
 
 #[test]
 fn node_limit_is_inclusive_and_counts_unselected_nodes() {
-    assert!(validate(&graph(scalar_chain(256))).is_ok());
-    let mut bad = scalar_chain(257);
+    // F-3 raised the compiled-node limit from 256 to MAX_MATERIAL_NODES.
+    let limit = texelith_core::MAX_MATERIAL_NODES as u64;
+    assert!(validate(&graph(scalar_chain(limit))).is_ok());
+    let mut bad = scalar_chain(limit + 1);
     bad["outputs"]["Height"] = output(1, "Height");
     bad["selected_output"] = output(1, "Height");
-    rejects(bad, "257 nodes including unselected nodes");
+    rejects(bad, "limit + 1 nodes including unselected nodes");
     rejects(
         json!({"schema_version": 2, "graph": [], "outputs": {}, "selected_output": output(1, "Height")}),
         "empty graph",

@@ -74,12 +74,20 @@ impl From<SavedView> for ViewState {
     }
 }
 
+/// The project schema `validate_project` writes.
+pub const PROJECT_SCHEMA_VERSION: u32 = 2;
+
+/// Schema 2 stores the base material in `graph` and the layer stack in
+/// `layers`; the evaluation graph is compiled from both. Schema 1 stored the
+/// compiled graph alone and has no `layers`; it is migrated on validation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectFile {
     pub format: String,
     pub schema_version: u32,
     pub graph: MaterialGraphDto,
+    #[serde(default, skip_serializing_if = "crate::LayerDoc::is_empty")]
+    pub layers: crate::LayerDoc,
     pub assets: Vec<AssetRef>,
     #[serde(deserialize_with = "wire::ExportPlan::deserialize")]
     pub export: ExportPlan,
@@ -92,22 +100,42 @@ pub struct ValidatedProject {
     pub(crate) graph: Graph,
 }
 impl ValidatedProject {
+    /// The canonical schema-2 document.
     pub fn document(&self) -> &ProjectFile {
         &self.dto
     }
+    /// The compiled evaluation graph.
     pub fn graph(&self) -> &Graph {
         &self.graph
     }
     pub fn into_document(self) -> ProjectFile {
         self.dto
     }
+    pub(crate) fn material(&self) -> crate::MaterialDocument {
+        crate::MaterialDocument {
+            base: self.dto.graph.clone(),
+            layers: self.dto.layers.clone(),
+        }
+    }
 }
 
-pub fn migrate_project(dto: ProjectFile) -> Result<ProjectFile, CoreError> {
-    if dto.schema_version != 1 {
-        return Err(CoreError::UnknownSchema(dto.schema_version));
+/// Schema 1 is decompiled once into the base material and layer document.
+pub fn migrate_project(mut dto: ProjectFile) -> Result<ProjectFile, CoreError> {
+    match dto.schema_version {
+        1 => {
+            if !dto.layers.is_empty() {
+                return Err(CoreError::InvalidMaterial(
+                    "schema-1 projects have no layer document",
+                ));
+            }
+            dto.graph.validate()?;
+            (dto.graph, dto.layers) = crate::decompile(&dto.graph)?;
+            dto.schema_version = PROJECT_SCHEMA_VERSION;
+            Ok(dto)
+        }
+        PROJECT_SCHEMA_VERSION => Ok(dto),
+        version => Err(CoreError::UnknownSchema(version)),
     }
-    Ok(dto)
 }
 pub fn adapt_diagnostic_graph(dto: GraphDto) -> Result<MaterialGraphDto, CoreError> {
     MaterialGraphDto::try_from(dto)
@@ -175,7 +203,18 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
             return Err(CoreError::InvalidMaterial("invalid project asset"));
         }
     }
-    let graph = Graph::try_from(dto.graph)?;
+    let graph = Graph::try_from(crate::compile(&dto.graph, &dto.layers)?)?;
+    // The stored document must be what the compiled graph decompiles to, up to
+    // the normalization every graph receives (reduced decal rotations and
+    // Detail-derived mask settings).
+    let (base, layers) = crate::decompile(graph.material.as_ref().expect("material"))?;
+    let mut stored = std::mem::take(&mut dto.layers);
+    stored.layers.iter_mut().for_each(crate::Layer::normalize);
+    dto.graph.graph.sort_by_key(|node| node.id);
+    if stored != layers || dto.graph != base {
+        return Err(CoreError::InvalidMaterial("invalid project layer document"));
+    }
+    (dto.graph, dto.layers) = (base, layers);
     for node in graph.material_nodes() {
         let source = match &node.params {
             crate::MaterialNodeParams::LegacySource(source)
@@ -191,7 +230,6 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
             return Err(CoreError::InvalidMaterial("missing matching source asset"));
         }
     }
-    dto.graph = graph.clone().into();
     dto.assets.sort_by_key(|asset| asset.id);
     validate_export_for_graph(&dto.export, &graph)?;
     let v = &dto.view;

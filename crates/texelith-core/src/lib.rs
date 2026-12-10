@@ -29,6 +29,9 @@
 //! schema if this layout changes. [`CacheRevisions`] allows explicit backend
 //! algorithm revisions; production defaults are [`CacheRevisions::CURRENT`].
 //!
+//! Layered materials are edited as an explicit [`LayerDoc`] over a base material
+//! and compiled into the material graph; see [`compile`] for the node-ID scheme.
+//!
 //! Graph serde retains the diagnostic [`GraphDto`] envelope for legacy graphs and
 //! uses [`MaterialGraphDto`] schema 2 for typed material graphs. Both store nodes
 //! sorted by ID and validate before producing live state. [`MaterialGraphDto`]
@@ -42,6 +45,7 @@
 
 mod cache;
 mod command;
+mod document;
 mod graph;
 mod layers;
 pub use layers::layer_stack;
@@ -49,11 +53,14 @@ mod material;
 mod material_cache;
 mod material_parameters;
 mod session;
-pub(crate) use layers::smart_masks;
 mod stroke;
 
 pub use cache::*;
 pub use command::*;
+pub use document::{
+    HeightBlend, ImageSource, Layer, LayerDoc, LayerId, LayerKind, MaskItem, MaskStack,
+    MaterialDocument, PhotoGenerator, PrivateNode, compile, decompile,
+};
 pub use graph::*;
 pub use material::*;
 pub use material_cache::*;

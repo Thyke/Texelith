@@ -347,6 +347,7 @@ fn blend_is_one_history_edit_and_round_trips_through_the_project() {
             format: "texelith.project".into(),
             schema_version: 1,
             graph: MaterialGraphDto::from(graph.clone()),
+            layers: LayerDoc::default(),
             assets: vec![AssetRef {
                 id: 1,
                 relative_path: "color.png".into(),
