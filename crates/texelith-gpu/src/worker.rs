@@ -43,10 +43,41 @@ pub struct GpuConfig {
     pub max_cache_entries: usize,
 }
 impl Default for GpuConfig {
+    /// Adapter-independent and deterministic: the conservative 1 GiB pool.
+    /// Use [`GpuConfig::for_adapter`] to follow the GPU that is actually present.
     fn default() -> Self {
         Self {
-            budget_bytes: 1024 * 1024 * 1024,
+            budget_bytes: crate::MIN_BUDGET_BYTES,
             max_cache_entries: 128,
+        }
+    }
+}
+impl GpuConfig {
+    /// Budget from the adapter's reported memory (see [`crate::budget_policy`]),
+    /// or the `TEXELITH_GPU_BUDGET_MB` override. Logs the choice once.
+    pub fn for_adapter(adapter: &wgpu::Adapter) -> Self {
+        let reported = crate::adapter_memory_budget(adapter);
+        let over = std::env::var(crate::BUDGET_ENV).ok();
+        let device_type = adapter.get_info().device_type;
+        let budget_bytes = crate::resolve_budget_for(reported, device_type, over.as_deref());
+        let quota = crate::source_quota(budget_bytes);
+        let origin = if crate::parse_budget_override(over.as_deref()).is_some() {
+            "override"
+        } else if reported.is_some() {
+            "adapter"
+        } else {
+            "default"
+        };
+        eprintln!(
+            "GPU memory budget: {} MiB ({origin}; adapter reports {}), source quota {} MiB / {} sources",
+            budget_bytes >> 20,
+            reported.map_or_else(|| "unknown".into(), |b| format!("{} MiB", b >> 20)),
+            quota.max_bytes >> 20,
+            quota.max_count,
+        );
+        Self {
+            budget_bytes,
+            ..Self::default()
         }
     }
 }

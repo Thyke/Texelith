@@ -869,7 +869,7 @@ fn run_inner(
                 Some(Arc::new(spawn(
                     gpu.device.clone(),
                     gpu.queue.clone(),
-                    Default::default(),
+                    texelith_gpu::GpuConfig::for_adapter(&state.adapter),
                 )?))
             } else {
                 None

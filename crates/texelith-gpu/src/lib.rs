@@ -21,6 +21,12 @@ pub use worker::*;
 mod material;
 mod pyramid;
 mod resources;
+pub use resources::{
+    BUDGET_ENV, BUDGET_PERCENT, INTEGRATED_BUDGET_PERCENT, INTEGRATED_MAX_BUDGET_BYTES,
+    MAX_BUDGET_BYTES, MIN_BUDGET_BYTES, MIN_SOURCE_BYTES, SourceQuota, adapter_memory_budget,
+    budget_policy, budget_policy_for, parse_budget_override, resolve_budget, resolve_budget_for,
+    source_quota,
+};
 mod sources;
 pub use material::{
     CompletedMaterial, JobId, MaterialError, MaterialPlan, MaterialRequest, ResourceReservations,

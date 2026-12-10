@@ -801,15 +801,15 @@ impl Runtime {
         };
         // A bounded, content-addressed resident registry. Eviction never substitutes
         // another image: a request for an evicted hash returns a missing-source error.
-        const MAX_SOURCE_BYTES: u64 = 128 * 1024 * 1024;
-        while self.sources.len() >= 8
+        let quota = crate::source_quota(self.config.budget_bytes);
+        while self.sources.len() >= quota.max_count
             || self
                 .sources
                 .iter()
                 .map(|(s, _, _)| u64::from(s.extent.width) * u64::from(s.extent.height) * 4)
                 .sum::<u64>()
                 + data.len() as u64
-                > MAX_SOURCE_BYTES
+                > quota.max_bytes
         {
             let protected = self.shared.lock().unwrap().export.request.clone();
             let victim = self

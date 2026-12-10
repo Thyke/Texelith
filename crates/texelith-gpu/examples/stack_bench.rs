@@ -12,15 +12,24 @@ use texelith_core::{
     ParameterValue, Session, SizePolicy, SourceDescriptor, StrokeId, Transfer,
 };
 use texelith_gpu::{
-    ExportRequest, ExportStage, GpuConfig, GpuWorker, JobId, MaterialRequest, Quality,
-    SourceUpload, WorkerDiagnostics, WorkerEvent, proxy_extent, viewport_shared::MATERIAL_MAPS,
+    ExportRequest, ExportStage, GpuConfig, GpuWorker, JobId, MaterialRequest, Quality, SourceQuota,
+    SourceUpload, WorkerDiagnostics, WorkerEvent, proxy_extent, source_quota,
+    viewport_shared::MATERIAL_MAPS,
 };
 
 const RUNS: usize = 10;
 const TIMEOUT: Duration = Duration::from_secs(45);
 const REPORT: &str = "target/stack-bench/report.json";
-const SOURCE_COUNT_LIMIT: usize = 8;
-const SOURCE_BYTE_LIMIT: u64 = 128 * 1024 * 1024;
+/// Chosen once from the adapter in `adapter()`; every case worker uses it.
+static CONFIG: std::sync::OnceLock<GpuConfig> = std::sync::OnceLock::new();
+
+fn config() -> GpuConfig {
+    CONFIG.get().cloned().unwrap_or_default()
+}
+
+fn quota() -> SourceQuota {
+    source_quota(config().budget_bytes)
+}
 
 #[derive(Debug)]
 struct Failure {
@@ -396,12 +405,8 @@ struct Device {
 impl Device {
     fn worker(&self) -> Result<Worker> {
         Ok(Worker {
-            gpu: GpuWorker::spawn(
-                self.device.clone(),
-                self.queue.clone(),
-                GpuConfig::default(),
-            )
-            .map_err(Failure::unexpected)?,
+            gpu: GpuWorker::spawn(self.device.clone(), self.queue.clone(), config())
+                .map_err(Failure::unexpected)?,
             next_id: 0,
         })
     }
@@ -445,6 +450,19 @@ fn adapter(report: &mut Value) -> Result<Device> {
         "vram_source": dedicated_vram_bytes.map(|_| "DXGI adapter descriptor"),
     });
     println!("Adapter {}", report["adapter"]);
+    let config = GpuConfig::for_adapter(&adapter);
+    let limits = source_quota(config.budget_bytes);
+    report["pool_budget_bytes"] = json!(config.budget_bytes);
+    report["adapter_memory_budget_bytes"] = json!(texelith_gpu::adapter_memory_budget(&adapter));
+    report["source_registry_limit_count"] = json!(limits.max_count);
+    report["source_registry_limit_bytes"] = json!(limits.max_bytes);
+    println!(
+        "Pool budget {} MiB, source quota {} MiB / {} sources",
+        config.budget_bytes >> 20,
+        limits.max_bytes >> 20,
+        limits.max_count
+    );
+    let _ = CONFIG.set(config);
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("stack benchmark"),
         required_limits: wgpu::Limits {
@@ -489,7 +507,7 @@ fn sources_report(sources: &[&SourceUpload]) -> Value {
     json!({
         "distinct_count": sources.len(),
         "raw_bytes": bytes,
-        "exceeds_quota": sources.len() > SOURCE_COUNT_LIMIT || bytes > SOURCE_BYTE_LIMIT,
+        "exceeds_quota": sources.len() > quota().max_count || bytes > quota().max_bytes,
     })
 }
 
@@ -876,9 +894,6 @@ fn execute(report: &mut Value) -> Result<()> {
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut report = json!({
         "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
-        "pool_budget_bytes": GpuConfig::default().budget_bytes,
-        "source_registry_limit_count": SOURCE_COUNT_LIMIT,
-        "source_registry_limit_bytes": SOURCE_BYTE_LIMIT,
         "graph_node_limit": MAX_MATERIAL_NODES,
         "successful_samples_per_case": RUNS,
         "cases": [],
