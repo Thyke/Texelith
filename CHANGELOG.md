@@ -2,6 +2,23 @@
 
 Changes are recorded using the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [Unreleased]
+
+### Added
+
+- Decal layers for placing PNG and JPEG images on materials, with 2D transform controls, tile-edge wrapping, optional roughness, metallic and height values under the image, and image replacement.
+- Material layers generated from a second photo and blended over the layer stack by height, with offset, softness and fill-from-below or cover-from-above controls.
+- Smart masks for material and decal layers, computed from the material below using edges, cavities, ambient occlusion, height or noise, with invert, range, detail, breakup noise and mask view controls.
+- A 3D view mesh menu with “Load model…” and drag-and-drop support for OBJ, glTF and GLB models and HDR and EXR environments.
+
+### Changed
+
+- Layer numbering is per kind: Paint 1, Decal 1 and Material 1.
+
+### Fixed
+
+- Dropping a model or environment file no longer reports it as unavailable.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added
