@@ -163,7 +163,8 @@ impl Default for UiState {
 
 pub(crate) fn active(c: &crate::controls::Controls) -> bool {
     let v = c.session().view_state();
-    v.mode == texelith_core::ViewMode::ThreeD
+    c.mask_view_active()
+        || v.mode == texelith_core::ViewMode::ThreeD
         || (c.preview.compare_enabled && v.capture_a.is_some())
         || v.tiles.random_rotation
         // The CPU-presented map already supports tiled diagnostic overlays;
