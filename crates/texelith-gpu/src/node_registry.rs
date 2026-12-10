@@ -24,6 +24,7 @@ macro_rules! gpu_nodes {
             pub seam_heatmap {PreparedSeamHeatmap, SeamMetrics} [] ["seam_heatmap", "mvp_support/t060/mod.rs", [seam_heatmap_contract, "t060/report_contract.rs"]]; // T-060
             pub seamless_histogram {} [seamless_histogram, "seamless_histogram/runtime.rs"] ["seamless_histogram", "mvp_support/t059/mod.rs", [histogram_contract, "t059/report_contract.rs"]]; // T-059
             pub paint_layer {} [paint_layer, "paint_layer/runtime.rs"] [];
+            decal_layer {} [decal_layer, "decal_layer/runtime.rs"] [];
         }
     };
 }
