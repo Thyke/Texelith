@@ -49,6 +49,7 @@ mod material;
 mod material_cache;
 mod material_parameters;
 mod session;
+pub(crate) use layers::smart_masks;
 mod stroke;
 
 pub use cache::*;

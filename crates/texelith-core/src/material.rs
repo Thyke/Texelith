@@ -37,6 +37,27 @@ pub enum MaskMode {
     Subtract,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MaskSource {
+    Edges,
+    Cavities,
+    AmbientOcclusion,
+    Height,
+    Noise,
+}
+
+impl MaskSource {
+    pub(crate) fn input(self) -> Option<OutputPort> {
+        match self {
+            Self::Edges => Some(OutputPort::Edge),
+            Self::Cavities => Some(OutputPort::Cavity),
+            Self::AmbientOcclusion => Some(OutputPort::Ao),
+            Self::Height => Some(OutputPort::Height),
+            Self::Noise => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LayerBlend {
     #[default]
@@ -157,6 +178,15 @@ pub struct SeamlessPlan {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum MaterialNodeParams {
+    SmartMask {
+        source: MaskSource,
+        invert: bool,
+        low: f32,
+        high: f32,
+        breakup: f32,
+        noise_scale: u32,
+        seed: u32,
+    },
     /// Schema-1 luminance/linear-red source, never promoted to color implicitly.
     LegacySource(SourceDescriptor),
     ColorSource(SourceDescriptor),
@@ -401,6 +431,20 @@ impl MaterialNodeParams {
                 finite(*coarse_weight)
             }
             Self::NormalizeHeight {} => Ok(()),
+            Self::SmartMask {
+                low,
+                high,
+                breakup,
+                noise_scale,
+                ..
+            } => {
+                range(*low, 0.0, 1.0)?;
+                range(*high, 0.0, 1.0)?;
+                if low >= high || !(1..=64).contains(noise_scale) {
+                    return Err(invalid("invalid smart mask interval or noise scale"));
+                }
+                range(*breakup, 0.0, 1.0)
+            }
             Self::NormalFromHeight {
                 strength,
                 scale_weights,
@@ -618,6 +662,14 @@ pub struct MaterialNode {
 impl MaterialNode {
     pub fn mask_input(&self) -> Result<Option<MaskInput>, CoreError> {
         self.validate()?;
+        if crate::smart_masks::supports_mask(self) {
+            return Ok(Some(
+                self.inputs
+                    .last()
+                    .filter(|e| e.port == InputPort::Mask)
+                    .map_or(MaskInput::ConstantOne, |e| MaskInput::Output(e.source)),
+            ));
+        }
         if !matches!(
             self.params,
             MaterialNodeParams::Roughness { .. } | MaterialNodeParams::Metallic { .. }
@@ -644,7 +696,9 @@ impl MaterialNode {
             MaterialNodeParams::Curvature { .. } => OutputPort::Curvature,
             MaterialNodeParams::Roughness { .. } => OutputPort::Roughness,
             MaterialNodeParams::Metallic { .. } => OutputPort::Metallic,
-            MaterialNodeParams::PaintMask { .. } => OutputPort::Mask,
+            MaterialNodeParams::PaintMask { .. } | MaterialNodeParams::SmartMask { .. } => {
+                OutputPort::Mask
+            }
             MaterialNodeParams::Seamless { .. }
                 if self
                     .inputs
@@ -659,10 +713,11 @@ impl MaterialNode {
 
     pub fn has_output(&self, port: OutputPort) -> bool {
         if crate::layers::is_layer(self) {
-            return self
-                .inputs
-                .iter()
-                .any(|edge| Some(edge.port) == port.input_port() && edge.source.port == port);
+            return crate::layers::CHANNELS.contains(&port)
+                && self
+                    .inputs
+                    .iter()
+                    .any(|edge| Some(edge.port) == port.input_port() && edge.source.port == port);
         }
         self.primary_output() == port
             || (matches!(self.params, MaterialNodeParams::Curvature { .. })
@@ -674,9 +729,32 @@ impl MaterialNode {
     pub fn validate(&self) -> Result<(), CoreError> {
         self.params.validate()?;
         use MaterialNodeParams as P;
+        let layer_inputs = match self.inputs.split_last() {
+            Some((mask, rest))
+                if mask.port == InputPort::Mask && mask.source.port == OutputPort::Mask =>
+            {
+                rest
+            }
+            _ => &self.inputs,
+        };
         let (required, optional_mask) = match self.params {
+            P::SmartMask { source, .. } => {
+                let valid = match (source.input(), self.inputs.as_slice()) {
+                    (None, []) => true,
+                    (Some(port), [edge]) => {
+                        edge.source.port == port
+                            && edge.port == port.input_port().unwrap_or(InputPort::Mask)
+                    }
+                    _ => false,
+                };
+                return if valid {
+                    Ok(())
+                } else {
+                    Err(invalid("incorrect smart mask input"))
+                };
+            }
             P::MaterialLayer { .. } => {
-                let (stack, material) = self.inputs.split_at(self.inputs.len().saturating_sub(4));
+                let (stack, material) = layer_inputs.split_at(layer_inputs.len().saturating_sub(4));
                 let mut channels = stack.iter().peekable();
                 for port in crate::layers::CHANNELS {
                     let present = channels.next_if(|edge| {
@@ -705,7 +783,7 @@ impl MaterialNode {
                 height,
                 ..
             } => {
-                let Some((image, channels)) = self.inputs.split_last() else {
+                let Some((image, channels)) = layer_inputs.split_last() else {
                     return Err(invalid("decal requires an image"));
                 };
                 if image.port != InputPort::DecalImage
@@ -867,6 +945,20 @@ impl MaterialGraphDto {
         for index in self.topological_indices()? {
             let node = &self.graph[index];
             let mut extent = node.params.source_extent();
+            // Procedural noise has no parent. Its tile size belongs to the layer.
+            if matches!(
+                node.params,
+                MaterialNodeParams::SmartMask {
+                    source: MaskSource::Noise,
+                    ..
+                }
+            ) {
+                extent = self
+                    .graph
+                    .iter()
+                    .find(|owner| crate::smart_masks::mask_id(owner) == Some(node.id))
+                    .and_then(|owner| owner.params.source_extent());
+            }
             for input in &node.inputs {
                 if matches!(
                     input.port,
@@ -1279,6 +1371,39 @@ pub(crate) fn layer_photo(
     (builder.nodes, inputs)
 }
 
+pub(crate) fn normal_from_height(photo: bool) -> MaterialNodeParams {
+    MaterialNodeParams::NormalFromHeight {
+        // Derivatives are in UV units, so photo relief needs a small scale.
+        strength: if photo { 0.015 } else { 1.0 },
+        filter: NormalFilter::Sobel,
+        scale_weights: if photo {
+            vec![0.0, 0.0, 1.0]
+        } else {
+            vec![1.0]
+        },
+        boundary: Boundary::Repeat,
+        convention: NormalConvention::OpenGl,
+    }
+}
+
+pub(crate) fn horizon_ao() -> MaterialNodeParams {
+    MaterialNodeParams::HorizonAo {
+        directions: 8,
+        steps: 8,
+        radius_source_px: 32.0,
+        bias: 0.01,
+        boundary: Boundary::Repeat,
+    }
+}
+
+pub(crate) fn curvature() -> MaterialNodeParams {
+    MaterialNodeParams::Curvature {
+        edge_scale: 1.0,
+        cavity_scale: 1.0,
+        boundary: Boundary::Repeat,
+    }
+}
+
 fn material_from_source_with_defaults(
     source: SourceDescriptor,
     photo_defaults: bool,
@@ -1336,43 +1461,14 @@ fn material_from_source_with_defaults(
         normal
     } else {
         builder.add(
-            MaterialNodeParams::NormalFromHeight {
-                // Derivatives are in UV units, so photo relief needs a small scale.
-                strength: if photo_defaults && albedo.is_some() {
-                    0.015
-                } else {
-                    1.0
-                },
-                filter: NormalFilter::Sobel,
-                scale_weights: if photo_defaults && albedo.is_some() {
-                    vec![0.0, 0.0, 1.0]
-                } else {
-                    vec![1.0]
-                },
-                boundary: Boundary::Repeat,
-                convention: NormalConvention::OpenGl,
-            },
+            normal_from_height(photo_defaults && albedo.is_some()),
             vec![edge(height)],
             &[OutputPort::Normal],
         )
     };
+    builder.add(horizon_ao(), vec![edge(height)], &[OutputPort::Ao]);
     builder.add(
-        MaterialNodeParams::HorizonAo {
-            directions: 8,
-            steps: 8,
-            radius_source_px: 32.0,
-            bias: 0.01,
-            boundary: Boundary::Repeat,
-        },
-        vec![edge(height)],
-        &[OutputPort::Ao],
-    );
-    builder.add(
-        MaterialNodeParams::Curvature {
-            edge_scale: 1.0,
-            cavity_scale: 1.0,
-            boundary: Boundary::Repeat,
-        },
+        curvature(),
         vec![edge(normal)],
         &[OutputPort::Curvature, OutputPort::Edge, OutputPort::Cavity],
     );
@@ -1522,9 +1618,11 @@ pub fn material_options(graph: &Graph) -> (bool, bool) {
             .material_nodes()
             .iter()
             .any(|node| node.inputs.iter().any(|edge| is_seam(edge.source.node)));
-    let painted_mask = graph
-        .material_nodes()
-        .iter()
-        .any(|node| node.inputs.iter().any(|edge| edge.port == InputPort::Mask));
+    let painted_mask = graph.material_nodes().iter().any(|node| {
+        matches!(
+            node.params,
+            MaterialNodeParams::Roughness { .. } | MaterialNodeParams::Metallic { .. }
+        ) && node.inputs.iter().any(|edge| edge.port == InputPort::Mask)
+    });
     (seamless, painted_mask)
 }

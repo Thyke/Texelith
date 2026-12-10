@@ -136,7 +136,20 @@ const fn material_layer(
     }
 }
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 52] = [
+const fn smart_mask(id: ParameterId, value_schema: ParameterSchema) -> MaterialParameterDescriptor {
+    MaterialParameterDescriptor {
+        id,
+        node_kinds: &["SmartMask"],
+        value_schema,
+    }
+}
+
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 57] = [
+    smart_mask(ParameterId::MaskLow, float(0.0, 1.0, 0.2)),
+    smart_mask(ParameterId::MaskHigh, float(0.0, 1.0, 0.6)),
+    smart_mask(ParameterId::MaskBreakup, float(0.0, 1.0, 0.0)),
+    smart_mask(ParameterId::MaskNoiseScale, uint(1, 64, 8)),
+    smart_mask(ParameterId::MaskSeed, uint(0, u32::MAX, 1)),
     material_layer(
         ParameterId::HeightBlend,
         ParameterSchema::Bool { default: true },
@@ -359,7 +372,7 @@ pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 52] = [
     },
     MaterialParameterDescriptor {
         id: ParameterId::Invert,
-        node_kinds: &["Roughness"],
+        node_kinds: &["Roughness", "SmartMask"],
         value_schema: ParameterSchema::Bool { default: false },
     },
     MaterialParameterDescriptor {
@@ -469,6 +482,12 @@ material_parameters! {
     (metallic, DecalMetallicEnabled, DecalMetallicValue, 0.0),
     (height, DecalHeightEnabled, DecalHeightValue, 0.5);
     fields:
+    (SmartMask, invert, Invert, Bool),
+    (SmartMask, low, MaskLow, Float),
+    (SmartMask, high, MaskHigh, Float),
+    (SmartMask, breakup, MaskBreakup, Float),
+    (SmartMask, noise_scale, MaskNoiseScale, UInt),
+    (SmartMask, seed, MaskSeed, UInt),
     (MaterialLayer, height_blend, HeightBlend, Bool),
     (MaterialLayer, offset, HeightOffset, Float),
     (MaterialLayer, softness, HeightSoftness, Float),

@@ -21,6 +21,7 @@ struct StrokeDiff<T> {
 
 #[derive(Clone, Debug)]
 enum HistoryDiff {
+    Mask(crate::smart_masks::Diff),
     MaterialOptions {
         before: (bool, bool),
         after: (bool, bool),
@@ -62,6 +63,7 @@ impl HistoryDiff {
         size_of::<Self>()
             + match self {
                 Self::MaterialOptions { .. } => 0,
+                Self::Mask(diff) => diff.owned_bytes(),
                 Self::Parameter(diff) => diff.byte_count() - size_of::<ParameterDiff>(),
                 Self::Parameters(diffs) => diffs.iter().map(ParameterDiff::byte_count).sum(),
                 Self::LayerImage { .. } => 0,
@@ -76,19 +78,7 @@ impl HistoryDiff {
                     };
                     owned
                         .iter()
-                        .map(|n| {
-                            size_of::<MaterialNode>()
-                                + n.inputs.len() * size_of::<crate::InputEdge>()
-                                + match &n.params {
-                                    MaterialNodeParams::HeightFromAlbedo {
-                                        band_weights, ..
-                                    } => band_weights.len() * size_of::<f32>(),
-                                    MaterialNodeParams::Roughness { curve, .. } => {
-                                        curve.len() * size_of::<[f32; 2]>()
-                                    }
-                                    _ => 0,
-                                }
-                        })
+                        .map(crate::smart_masks::private_node_bytes)
                         .sum::<usize>()
                         + layer.inputs.len() * size_of::<crate::InputEdge>()
                         + std::mem::size_of_val(strokes)
@@ -170,7 +160,9 @@ fn groups_parameters(node: Option<&MaterialNode>) -> bool {
     node.is_some_and(|node| {
         matches!(
             node.params,
-            MaterialNodeParams::DecalLayer { .. } | MaterialNodeParams::MaterialLayer { .. }
+            MaterialNodeParams::DecalLayer { .. }
+                | MaterialNodeParams::MaterialLayer { .. }
+                | MaterialNodeParams::SmartMask { .. }
         )
     })
 }
@@ -445,6 +437,9 @@ impl Session {
                     .any(|node| node.params.kind() != NodeKind::Source)
             }),
             CommandId::BeginGesture => self.document.is_some() && self.gesture.is_none() && self.stroke.is_none(),
+            CommandId::AddMask | CommandId::RemoveMask | CommandId::SetMaskSource => self.gesture.is_none() && self.stroke.is_none()
+                && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter().any(|n|
+                    crate::smart_masks::supports_mask(n) && (crate::smart_masks::mask_id(n).is_none() == (id == CommandId::AddMask)))),
             CommandId::CommitGesture | CommandId::CancelGesture => self.gesture.is_some(),
             CommandId::AddPaintLayer | CommandId::AddDecalLayer => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.is_material()),
@@ -620,6 +615,27 @@ impl Session {
                     source,
                 )?);
                 false
+            }
+            CommandRequest::AddMask { node }
+            | CommandRequest::RemoveMask { node }
+            | CommandRequest::SetMaskSource { node, .. } => {
+                use crate::smart_masks::{Diff, Edit};
+                if self.stroke.is_some() || self.gesture.is_some() {
+                    return Err(CommandError::GestureAlreadyActive);
+                }
+                let edit = match request {
+                    CommandRequest::AddMask { .. } => Edit::Add,
+                    CommandRequest::SetMaskSource { source, .. } => Edit::Source(source),
+                    _ => Edit::Remove,
+                };
+                if let Some(diff) = Diff::new(&self.require_document()?.graph, node, edit)? {
+                    let diff = HistoryDiff::Mask(diff);
+                    self.change_diff(&diff, true)?;
+                    self.commit_diff(diff);
+                    true
+                } else {
+                    false
+                }
             }
             CommandRequest::AddPaintLayer {} => {
                 let graph = &self.require_document()?.graph;
@@ -1599,6 +1615,12 @@ impl Session {
 
     fn change_diff(&mut self, diff: &HistoryDiff, redo: bool) -> Result<bool, CommandError> {
         match diff {
+            HistoryDiff::Mask(diff) => {
+                let graph = diff.apply(&self.require_document()?.graph, redo)?;
+                let generation = self.next_generation()?;
+                self.document = Some(EvaluationSnapshot { generation, graph });
+                Ok(true)
+            }
             HistoryDiff::MaterialOptions { before, after } => {
                 let (seamless, painted_mask) = if redo { *after } else { *before };
                 let graph = crate::configure_material(
@@ -1630,7 +1652,26 @@ impl Session {
             ),
             HistoryDiff::Parameters(diffs) => {
                 let mut graph = self.require_document()?.graph.clone();
-                for diff in diffs {
+                // Expand a smart mask's interval before contracting the other end.
+                // A drag can cross both old endpoints in either replay direction.
+                let mut ordered: Vec<_> = diffs.iter().collect();
+                ordered.sort_by_key(|diff| {
+                    let (from, to) = if redo {
+                        (&diff.before, &diff.after)
+                    } else {
+                        (&diff.after, &diff.before)
+                    };
+                    let (ParameterValue::Float(from), ParameterValue::Float(to)) = (from, to)
+                    else {
+                        return true;
+                    };
+                    match diff.address.parameter {
+                        crate::ParameterId::MaskLow => to >= from,
+                        crate::ParameterId::MaskHigh => to <= from,
+                        _ => true,
+                    }
+                });
+                for diff in ordered {
                     let value = if redo { &diff.after } else { &diff.before };
                     let address = restore_address(diff.address, value);
                     graph.set_parameter(address.node, address.parameter, value.clone())?;

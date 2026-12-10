@@ -517,6 +517,14 @@ pub fn validate_export_for_graph(plan: &ExportPlan, graph: &Graph) -> Result<(),
         {
             private.extend(crate::layers::owned_nodes(dto, layer)?);
         }
+        for mask in dto
+            .graph
+            .iter()
+            .filter(|n| matches!(n.params, crate::MaterialNodeParams::DecalLayer { .. }))
+            .filter_map(crate::smart_masks::mask_id)
+        {
+            private.extend(crate::smart_masks::branch(dto, mask)?);
+        }
     }
     let mut referenced = false;
     for output in &plan.outputs {

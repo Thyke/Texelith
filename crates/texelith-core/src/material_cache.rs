@@ -200,7 +200,11 @@ fn encode(
     } = &node.params
     {
         bytes.extend_from_slice(&inputs[channel_index(node, output)].0);
-        bytes.extend_from_slice(&inputs.last().expect("validated decal image").0);
+        for (edge, key) in node.inputs.iter().zip(inputs) {
+            if matches!(edge.port, InputPort::DecalImage | InputPort::Mask) {
+                bytes.extend_from_slice(&key.0);
+            }
+        }
         extent_bytes(&mut bytes, *tile);
         floats(&mut bytes, center);
         floats(&mut bytes, size);
@@ -245,8 +249,8 @@ fn encode(
             bytes.extend_from_slice(&inputs[channel_index(node, OutputPort::Height)].0);
         }
         for (edge, key) in node.inputs.iter().zip(inputs) {
-            if let InputPort::LayerChannel(port) = edge.port
-                && (*height_blend || port == output)
+            if edge.port == InputPort::Mask
+                || matches!(edge.port, InputPort::LayerChannel(port) if *height_blend || port == output)
             {
                 bytes.extend_from_slice(&key.0);
             }
@@ -298,6 +302,7 @@ fn node_tag(params: &MaterialNodeParams) -> u8 {
         MaterialNodeParams::PaintLayer { .. } => 16,
         MaterialNodeParams::DecalLayer { .. } => 17,
         MaterialNodeParams::MaterialLayer { .. } => 18,
+        MaterialNodeParams::SmartMask { .. } => 19,
     }
 }
 
@@ -400,6 +405,28 @@ fn seamless(bytes: &mut Vec<u8>, value: &SeamlessMethod) {
 
 fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams) {
     match params {
+        MaterialNodeParams::SmartMask {
+            source,
+            invert,
+            low,
+            high,
+            breakup,
+            noise_scale,
+            seed,
+        } => {
+            use crate::MaskSource;
+            bytes.push(match source {
+                MaskSource::Edges => 0,
+                MaskSource::Cavities => 1,
+                MaskSource::AmbientOcclusion => 2,
+                MaskSource::Height => 3,
+                MaskSource::Noise => 4,
+            });
+            bytes.push(u8::from(*invert));
+            floats(bytes, &[*low, *high, *breakup]);
+            u32_bytes(bytes, *noise_scale);
+            u32_bytes(bytes, *seed);
+        }
         MaterialNodeParams::PaintLayer { .. }
         | MaterialNodeParams::DecalLayer { .. }
         | MaterialNodeParams::MaterialLayer { .. } => {

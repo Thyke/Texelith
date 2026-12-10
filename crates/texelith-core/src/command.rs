@@ -14,6 +14,12 @@ pub use view::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CommandId {
+    #[serde(rename = "layer.add_mask")]
+    AddMask,
+    #[serde(rename = "layer.remove_mask")]
+    RemoveMask,
+    #[serde(rename = "layer.set_mask_source")]
+    SetMaskSource,
     #[serde(rename = "layer.add_paint")]
     AddPaintLayer,
     #[serde(rename = "layer.add_material")]
@@ -114,6 +120,9 @@ impl CommandId {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::AddPaintLayer => "layer.add_paint",
+            Self::AddMask => "layer.add_mask",
+            Self::RemoveMask => "layer.remove_mask",
+            Self::SetMaskSource => "layer.set_mask_source",
             Self::AddMaterialLayer => "layer.add_material",
             Self::ReplaceMaterialPhoto => "layer.replace_material_photo",
             Self::AddDecalLayer => "layer.add_decal",
@@ -222,6 +231,15 @@ impl ParameterValue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "id", content = "payload", deny_unknown_fields)]
 pub enum CommandRequest {
+    #[serde(rename = "layer.add_mask")]
+    AddMask { node: NodeId },
+    #[serde(rename = "layer.remove_mask")]
+    RemoveMask { node: NodeId },
+    #[serde(rename = "layer.set_mask_source")]
+    SetMaskSource {
+        node: NodeId,
+        source: crate::MaskSource,
+    },
     #[serde(rename = "layer.add_paint")]
     AddPaintLayer {},
     #[serde(rename = "layer.add_material")]
@@ -376,6 +394,9 @@ impl CommandRequest {
             Self::SaveProject { .. } => CommandId::SaveProject,
             Self::SaveProjectAs { .. } => CommandId::SaveProjectAs,
             Self::AddPaintLayer { .. } => CommandId::AddPaintLayer,
+            Self::AddMask { .. } => CommandId::AddMask,
+            Self::RemoveMask { .. } => CommandId::RemoveMask,
+            Self::SetMaskSource { .. } => CommandId::SetMaskSource,
             Self::AddMaterialLayer { .. } => CommandId::AddMaterialLayer,
             Self::ReplaceMaterialPhoto { .. } => CommandId::ReplaceMaterialPhoto,
             Self::AddDecalLayer { .. } => CommandId::AddDecalLayer,
@@ -427,6 +448,7 @@ impl CommandRequest {
 /// Coupled constraints such as the levels interval are validated by node DTOs.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum PayloadSchema {
+    MaskSource,
     Layer,
     LayerMove,
     LayerSelection,
@@ -467,6 +489,8 @@ pub enum PayloadSchema {
 /// Static prerequisites, not a claim that a command is currently enabled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AvailabilityRequirement {
+    UnmaskedLayer,
+    MaskedLayer,
     Always,
     Document,
     NoActiveGesture,
@@ -507,7 +531,28 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
     use CommandId as C;
     use PayloadSchema as P;
     use UndoPolicy as U;
-    static DESCRIPTORS: [CommandDescriptor; 47] = [
+    static DESCRIPTORS: [CommandDescriptor; 50] = [
+        CommandDescriptor {
+            id: C::AddMask,
+            label: "layer.add_mask",
+            payload: P::Layer,
+            availability: A::UnmaskedLayer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::RemoveMask,
+            label: "layer.remove_mask",
+            payload: P::Layer,
+            availability: A::MaskedLayer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::SetMaskSource,
+            label: "layer.set_mask_source",
+            payload: P::MaskSource,
+            availability: A::MaskedLayer,
+            undo_policy: U::LayerDiff,
+        },
         CommandDescriptor {
             id: C::AddMaterialLayer,
             label: "layer.add_material",

@@ -207,6 +207,11 @@ impl NodeParams {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParameterId {
+    MaskLow,
+    MaskHigh,
+    MaskBreakup,
+    MaskNoiseScale,
+    MaskSeed,
     HeightBlend,
     HeightOffset,
     HeightSoftness,

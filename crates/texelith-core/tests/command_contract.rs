@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use texelith_core::{
     Brush, BrushSample, CommandId, CommandRequest, Effect, GestureId, ImportToken,
-    MATERIAL_PARAMETER_DESCRIPTORS, MapKind, MaskMode, NodeId, OpaqueLocator, ParameterAddress,
-    ParameterId, ParameterValue, PayloadSchema, StrokeId, command_descriptors,
+    MATERIAL_PARAMETER_DESCRIPTORS, MapKind, MaskMode, MaskSource, NodeId, OpaqueLocator,
+    ParameterAddress, ParameterId, ParameterValue, PayloadSchema, StrokeId, command_descriptors,
 };
 
 #[test]
@@ -65,6 +65,24 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
         parameter: ParameterId::Gamma,
     };
     let requests = [
+        (
+            CommandRequest::AddMask { node: NodeId(2) },
+            "layer.add_mask",
+            PayloadSchema::Layer,
+        ),
+        (
+            CommandRequest::RemoveMask { node: NodeId(2) },
+            "layer.remove_mask",
+            PayloadSchema::Layer,
+        ),
+        (
+            CommandRequest::SetMaskSource {
+                node: NodeId(2),
+                source: MaskSource::Height,
+            },
+            "layer.set_mask_source",
+            PayloadSchema::MaskSource,
+        ),
         (
             CommandRequest::AddMaterialLayer {
                 token: ImportToken(4),

@@ -1,4 +1,7 @@
 //! Layer order is encoded by the channel edges, independently of node IDs.
+#[path = "smart_masks.rs"]
+pub(crate) mod smart_masks;
+
 use crate::{
     Boundary, ChannelSource, CoreError, ExportPlan, Graph, InputEdge, InputPort, MapKind,
     MaterialGraphDto, MaterialNode, MaterialNodeParams, MaterialOutputs, NodeId, OutputPort,
@@ -24,8 +27,8 @@ pub(crate) fn is_layer(node: &MaterialNode) -> bool {
 fn image_edge(layer: &MaterialNode) -> Option<InputEdge> {
     layer
         .inputs
-        .last()
-        .filter(|e| e.port == crate::InputPort::DecalImage)
+        .iter()
+        .find(|e| e.port == crate::InputPort::DecalImage)
         .cloned()
 }
 
@@ -87,13 +90,18 @@ pub(crate) fn owned_nodes(
     dto: &MaterialGraphDto,
     layer: &MaterialNode,
 ) -> Result<Vec<NodeId>, CoreError> {
-    if matches!(layer.params, MaterialNodeParams::MaterialLayer { .. }) {
-        return Ok(photo_nodes(dto, layer)?.to_vec());
+    let mut owned = if matches!(layer.params, MaterialNodeParams::MaterialLayer { .. }) {
+        photo_nodes(dto, layer)?.to_vec()
+    } else {
+        image_edge(layer)
+            .map(|e| e.source.node)
+            .into_iter()
+            .collect()
+    };
+    if let Some(mask) = crate::smart_masks::mask_id(layer) {
+        owned.extend(crate::smart_masks::branch(dto, mask)?);
     }
-    Ok(image_edge(layer)
-        .map(|e| e.source.node)
-        .into_iter()
-        .collect())
+    Ok(owned)
 }
 
 pub(crate) fn material_image(
@@ -177,6 +185,7 @@ pub fn layer_stack(graph: &Graph) -> Vec<NodeId> {
 
 // The graph is already acyclic and its output references have been validated.
 pub(crate) fn validate_stack(dto: &MaterialGraphDto) -> Result<(), CoreError> {
+    crate::smart_masks::validate(dto)?;
     let ids = stack(dto);
     let invalid = CoreError::InvalidMaterial("layers must form a single channel stack");
     if ids.len() != dto.graph.iter().filter(|node| is_layer(node)).count() {
@@ -247,7 +256,17 @@ pub(crate) fn validate_stack(dto: &MaterialGraphDto) -> Result<(), CoreError> {
 
 fn replace_height(dto: &mut MaterialGraphDto, before: Option<OutputRef>, after: Option<OutputRef>) {
     if let (Some(before), Some(after)) = (before, after) {
-        for node in dto.graph.iter_mut().filter(|n| !is_layer(n)) {
+        let private: Vec<_> = dto
+            .graph
+            .iter()
+            .filter_map(crate::smart_masks::mask_id)
+            .flat_map(|id| crate::smart_masks::branch(dto, id).expect("validated mask branch"))
+            .collect();
+        for node in dto
+            .graph
+            .iter_mut()
+            .filter(|n| !is_layer(n) && !private.contains(&n.id))
+        {
             for edge in &mut node.inputs {
                 if edge.source == before {
                     edge.source = after;
@@ -266,7 +285,7 @@ pub(crate) fn detach(dto: &mut MaterialGraphDto) -> Vec<MaterialNode> {
     let old_height = dto.outputs.get(&MapKind::Height).copied();
     for edge in base
         .into_iter()
-        .filter(|e| Some(e.port) == e.source.port.input_port())
+        .filter(|e| CHANNELS.contains(&e.source.port) && Some(e.port) == e.source.port.input_port())
     {
         dto.outputs.insert(edge.source.port.map_kind(), edge.source);
         if ids.contains(&dto.selected_output.node) && dto.selected_output.port == edge.source.port {
@@ -290,9 +309,12 @@ pub(crate) fn detach(dto: &mut MaterialGraphDto) -> Vec<MaterialNode> {
 pub(crate) fn attach(dto: &mut MaterialGraphDto, layers: Vec<MaterialNode>) {
     let base_height = dto.outputs.get(&MapKind::Height).copied();
     for mut layer in layers {
-        let private = std::mem::take(&mut layer.inputs)
-            .into_iter()
-            .filter(|e| matches!(e.port, InputPort::DecalImage | InputPort::LayerChannel(_)));
+        let private = std::mem::take(&mut layer.inputs).into_iter().filter(|e| {
+            matches!(
+                e.port,
+                InputPort::DecalImage | InputPort::LayerChannel(_) | InputPort::Mask
+            )
+        });
         for port in CHANNELS {
             if let Some(output) = dto.outputs.get_mut(&port.map_kind()) {
                 layer.inputs.push(InputEdge {
@@ -306,6 +328,7 @@ pub(crate) fn attach(dto: &mut MaterialGraphDto, layers: Vec<MaterialNode>) {
             }
         }
         layer.inputs.extend(private);
+        crate::smart_masks::rebind(dto, &layer);
         dto.graph.push(layer);
     }
     let top_height = dto.outputs.get(&MapKind::Height).copied();
