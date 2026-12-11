@@ -942,6 +942,38 @@ fn projection_controls_edit_the_mask_field_in_one_gesture() {
 }
 
 #[test]
+fn weathering_items_are_in_the_menus_and_dragging_a_remap_stop_is_one_step() {
+    let mut studio = mix_studio([1920., 1400.], 1.);
+    let node = masked_solid(&mut studio);
+    for (component, key) in [
+        (true, "mask-position-gradient"),
+        (true, "mask-normal-direction"),
+        (false, "mask-distort"),
+        (false, "mask-gradient-remap"),
+    ] {
+        let history = undo_entries(&studio);
+        open_mask_menu(&mut studio, component, key);
+        assert_eq!(undo_entries(&studio), history + 1);
+        assert!(studio.controls.message.is_empty());
+    }
+    let item = mask_items(&studio, node).pop().unwrap();
+    let bar = studio.layout().mask_item_fields[&(item.id, "mask-remap-bar")][0];
+    let history = undo_entries(&studio);
+    let from = egui::pos2(bar.left() + 6.0, bar.bottom() - 5.0);
+    let to = egui::pos2(bar.left() + bar.width() * 0.3, from.y);
+    drag_in_one_gesture(&mut studio, from, to);
+    let MaskItemKind::Modifier(MaskModifier::GradientRemap { stops }) =
+        mask_items(&studio, node).pop().unwrap().kind
+    else {
+        panic!("expected a gradient remap");
+    };
+    assert!((0.25..0.35).contains(&stops[0].position));
+    assert_eq!(undo_entries(&studio), history + 1);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(mask_items(&studio, node).last(), Some(&item));
+}
+
+#[test]
 fn mask_item_op_and_opacity_edits_are_one_undo_step_each() {
     let mut studio = mix_studio([1920., 1080.], 1.);
     let node = masked_solid(&mut studio);

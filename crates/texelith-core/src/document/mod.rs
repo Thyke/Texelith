@@ -630,6 +630,17 @@ pub enum MaskComponent {
     AmbientOcclusion {
         detail: f32,
     },
+    PositionGradient {
+        angle: f32,
+        offset: f32,
+        softness: f32,
+        mirror: bool,
+    },
+    NormalDirection {
+        angle: f32,
+        tilt: f32,
+        softness: f32,
+    },
     Height,
     Noise {
         kind: NoiseKind,
@@ -663,7 +674,43 @@ pub enum MaskComponent {
     },
 }
 
+/// A position and output value on a scalar mask remap curve.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GradientStop {
+    pub position: f32,
+    pub value: f32,
+}
+
+impl GradientStop {
+    pub const MAX_COUNT: usize = 8;
+
+    pub const fn new(position: f32, value: f32) -> Self {
+        Self { position, value }
+    }
+
+    pub fn identity() -> Vec<Self> {
+        vec![Self::new(0.0, 0.0), Self::new(1.0, 1.0)]
+    }
+
+    /// Sample sorted stops, holding the endpoints. Coincident stops jump to
+    /// the last stop at that position, allowing hard steps.
+    pub fn sample(stops: &[Self], value: f32) -> f32 {
+        let next = stops.partition_point(|stop| stop.position <= value);
+        match (next.checked_sub(1), stops.get(next)) {
+            (Some(prev), Some(b)) => {
+                let a = stops[prev];
+                let t = (value - a.position) / (b.position - a.position);
+                a.value + (b.value - a.value) * t
+            }
+            (None, Some(first)) => first.value,
+            (Some(prev), None) => stops[prev].value,
+            (None, None) => value,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum MaskModifier {
     Projection {
@@ -682,6 +729,15 @@ pub enum MaskModifier {
     Clamp {
         min: f32,
         max: f32,
+    },
+    GradientRemap {
+        stops: Vec<GradientStop>,
+    },
+    Distort {
+        strength: f32,
+        scale: u32,
+        seed: u32,
+        kind: NoiseKind,
     },
 }
 
@@ -719,15 +775,23 @@ impl MaskItem {
 
     pub(crate) fn active(&self) -> bool {
         self.enabled
-            && !matches!(
-                self.kind,
+            && match &self.kind {
                 MaskItemKind::Component { opacity: 0.0, .. }
-                    | MaskItemKind::Modifier(MaskModifier::Projection {
+                | MaskItemKind::Modifier(
+                    MaskModifier::Projection {
                         scale: [1.0, 1.0],
                         offset: [0.0, 0.0],
                         rotation: 0.0,
-                    })
-            )
+                    }
+                    | MaskModifier::Distort { strength: 0.0, .. },
+                ) => false,
+                MaskItemKind::Modifier(MaskModifier::GradientRemap { stops }) => {
+                    !(stops.first().is_some_and(|stop| stop.position == 0.0)
+                        && stops.last().is_some_and(|stop| stop.position == 1.0)
+                        && stops.iter().all(|stop| stop.position == stop.value))
+                }
+                _ => true,
+            }
     }
 }
 
@@ -839,6 +903,9 @@ impl MaskStack {
                         (MaskComponent::AmbientOcclusion { .. }, [ao]) => {
                             matches!(ao.params, P::HorizonAo { .. })
                         }
+                        (MaskComponent::NormalDirection { .. }, [normal]) => {
+                            matches!(normal.params, P::NormalFromHeight { .. })
+                        }
                         (MaskComponent::Paint { .. }, [paint]) => matches!(
                             paint.params,
                             P::PaintMask {
@@ -849,14 +916,15 @@ impl MaskStack {
                         (
                             MaskComponent::Curvature { .. }
                             | MaskComponent::AmbientOcclusion { .. }
+                            | MaskComponent::NormalDirection { .. }
                             | MaskComponent::Paint { .. },
                             _,
                         ) => false,
                         (_, derived) => derived.is_empty(),
                     }
                 }
-                MaskItemKind::Modifier(modifier) => {
-                    MaskKernel::Modify(modifier).validate()?;
+                MaskItemKind::Modifier(ref modifier) => {
+                    MaskKernel::Modify(modifier.clone()).validate()?;
                     item.derived.is_empty()
                 }
             };

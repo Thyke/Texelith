@@ -242,6 +242,151 @@ fn ordered_items_roundtrip_history_and_node_counts() {
 }
 
 #[test]
+fn weathering_mask_items_roundtrip_and_identity_remap_skips_a_pass() {
+    let mut s = session();
+    let lower = add_layer(&mut s, true);
+    let node = add_layer(&mut s, true);
+    let component = |source, op| MaskItemKind::Component {
+        source,
+        op,
+        opacity: 1.0,
+    };
+    let request = |index, kind| CommandRequest::EditMaskItem {
+        node,
+        edit: MaskItemEdit::Add {
+            id: index as u64 + 1,
+            index,
+            kind,
+        },
+    };
+    edit(
+        &mut s,
+        request(
+            0,
+            component(
+                MaskComponent::PositionGradient {
+                    angle: 33.0,
+                    offset: -0.1,
+                    softness: 0.9,
+                    mirror: true,
+                },
+                MaskOp::Normal,
+            ),
+        ),
+    );
+    let direction = edit(
+        &mut s,
+        request(
+            1,
+            component(
+                MaskComponent::NormalDirection {
+                    angle: 90.0,
+                    tilt: 20.0,
+                    softness: 0.2,
+                },
+                MaskOp::Multiply,
+            ),
+        ),
+    );
+    let normal_stage = direction
+        .material_nodes()
+        .iter()
+        .find(|n| {
+            matches!(
+                n.params,
+                MaterialNodeParams::MaskStage {
+                    kernel: MaskKernel::Generate(MaskComponent::NormalDirection { .. }),
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let normal = input(&direction, normal_stage.id, InputPort::Normal);
+    assert_ne!(
+        normal,
+        direction.material_outputs().unwrap()[&MapKind::Normal]
+    );
+    assert_eq!(
+        input(&direction, normal.node, InputPort::Height).node,
+        lower
+    );
+    let before = edit(
+        &mut s,
+        request(
+            2,
+            MaskItemKind::Modifier(MaskModifier::Distort {
+                strength: 0.03,
+                scale: 12,
+                seed: 35,
+                kind: NoiseKind::Perlin,
+            }),
+        ),
+    );
+    let identity = edit(
+        &mut s,
+        request(
+            3,
+            MaskItemKind::Modifier(MaskModifier::GradientRemap {
+                stops: GradientStop::identity(),
+            }),
+        ),
+    );
+    assert_eq!(
+        identity.material_nodes().len(),
+        before.material_nodes().len()
+    );
+    let output = input(&identity, node, InputPort::Mask);
+    assert_eq!(key(&identity, output), key(&before, output));
+    let band = vec![
+        GradientStop::new(0.0, 0.0),
+        GradientStop::new(0.5, 1.0),
+        GradientStop::new(1.0, 0.0),
+    ];
+    let changed = edit(
+        &mut s,
+        CommandRequest::EditMaskItem {
+            node,
+            edit: MaskItemEdit::Set {
+                id: 4,
+                gesture: None,
+                kind: MaskItemKind::Modifier(MaskModifier::GradientRemap { stops: band }),
+            },
+        },
+    );
+    assert_eq!(
+        changed.material_nodes().len(),
+        before.material_nodes().len() + 1
+    );
+    assert_ne!(key(&changed, output), key(&before, output));
+    let authored = s.layer_document().unwrap();
+    let file = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: PROJECT_SCHEMA_VERSION,
+        export: plan(&changed),
+        assets: [1u8, 2]
+            .map(|id| AssetRef {
+                id: u64::from(id),
+                relative_path: format!("{id}.png"),
+                decoded_hash: photo(id).content_hash,
+                interpretation: InputInterpretation::SrgbPhoto,
+            })
+            .to_vec(),
+        graph: authored.base.clone(),
+        layers: authored.layers.clone(),
+        view: s.view_state().clone().into(),
+    };
+    let decoded = serde_json::from_slice(&serde_json::to_vec(&file).unwrap()).unwrap();
+    let mut reopened = Session::new();
+    let token = ProjectOpenToken(1);
+    reopened.begin_project_open(token).unwrap();
+    reopened
+        .complete_project_open(token, validate_project(decoded).unwrap())
+        .unwrap();
+    assert_eq!(reopened.layer_document().unwrap().layers, authored.layers);
+    assert_eq!(graph(&reopened), changed);
+}
+
+#[test]
 fn fused_stack_without_levels_keeps_inactive_items_through_inspector_edits() {
     let mut s = session();
     let node = add_layer(&mut s, false);

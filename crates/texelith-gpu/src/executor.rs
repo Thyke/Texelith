@@ -550,6 +550,14 @@ pub(crate) fn common_layout(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
 ) -> wgpu::BindGroupLayout {
+    common_layout_with_uniform(device, format, 64)
+}
+
+pub(crate) fn common_layout_with_uniform(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    uniform_size: u64,
+) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("Texelith common ABI"),
         entries: &[
@@ -573,7 +581,7 @@ pub(crate) fn common_layout(
                 },
                 count: None,
             },
-            uniform_entry(2, 64),
+            uniform_entry(2, uniform_size),
         ],
     })
 }

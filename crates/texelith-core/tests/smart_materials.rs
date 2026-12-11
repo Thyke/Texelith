@@ -236,7 +236,7 @@ fn round_trip_and_insert_nested_group_at_double_resolution() {
 }
 
 #[test]
-fn smart_material_preserves_surface_placement_and_mask_projection() {
+fn smart_material_preserves_surface_placement_and_mask_items() {
     let mut s = session(1024);
     let source = photo(32, 2);
     let token = ImportToken(3);
@@ -287,17 +287,43 @@ fn smart_material_preserves_surface_placement_and_mask_projection() {
         offset: [0.1, 0.],
         rotation: -45.,
     });
-    for (index, kind) in [
+    let mask_items = [
         MaskItemKind::Component {
             source: MaskComponent::Height,
             op: MaskOp::Normal,
             opacity: 1.,
         },
-        projection.clone(),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+        projection,
+        MaskItemKind::Component {
+            source: MaskComponent::PositionGradient {
+                angle: 30.0,
+                offset: 0.1,
+                softness: 0.8,
+                mirror: true,
+            },
+            op: MaskOp::Multiply,
+            opacity: 0.7,
+        },
+        MaskItemKind::Component {
+            source: MaskComponent::NormalDirection {
+                angle: 110.0,
+                tilt: 25.0,
+                softness: 0.2,
+            },
+            op: MaskOp::Max,
+            opacity: 0.4,
+        },
+        MaskItemKind::Modifier(MaskModifier::GradientRemap {
+            stops: vec![GradientStop::new(0.0, 1.0), GradientStop::new(1.0, 0.0)],
+        }),
+        MaskItemKind::Modifier(MaskModifier::Distort {
+            strength: 0.04,
+            scale: 8,
+            seed: 123,
+            kind: NoiseKind::Perlin,
+        }),
+    ];
+    for (index, kind) in mask_items.iter().cloned().enumerate() {
         s.dispatch(CommandRequest::EditMaskItem {
             node,
             edit: MaskItemEdit::Add {
@@ -332,7 +358,17 @@ fn smart_material_preserves_surface_placement_and_mask_projection() {
     assert_eq!(layer.placement, placement);
     assert_eq!(layer.channels, channels);
     assert_eq!(layer.tag, Some(TagColour::Orange));
-    assert_eq!(layer.mask.as_ref().unwrap().items[1].kind, projection);
+    assert_eq!(
+        layer
+            .mask
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .map(|item| &item.kind)
+            .collect::<Vec<_>>(),
+        mask_items.iter().collect::<Vec<_>>(),
+    );
 }
 
 #[test]

@@ -3,6 +3,7 @@ struct NodeUniform {
     parameters: vec4<f32>, // low, high, breakup, AO sample spacing in source pixels
     flags: vec4<u32>,      // source mode, invert, noise scale, seed
     reserved: vec4<u32>,
+    stops: array<vec4<f32>, 4>,
 }
 @group(0) @binding(0) var input: texture_2d<f32>;
 @group(0) @binding(1) var output: texture_storage_2d<r32float, write>;
@@ -192,9 +193,56 @@ fn blur(pixel: vec2<u32>) -> f32 {
     return sum / 256.0;
 }
 
+fn stop_at(index: u32) -> vec2<f32> {
+    let pair = u.stops[index / 2u];
+    return select(pair.xy, pair.zw, index % 2u == 1u);
+}
+
+fn gradient_remap(value: f32) -> f32 {
+    var a = stop_at(0u);
+    var result = a.y;
+    for (var i = 1u; i < u.flags.y; i++) {
+        let b = stop_at(i);
+        if value >= a.x {
+            let width = b.x - a.x;
+            let t = select(1.0, clamp((value - a.x) / select(1.0, width, width > 0.0), 0.0, 1.0), width > 0.0);
+            result = mix(a.y, b.y, t);
+        }
+        a = b;
+    }
+    return result;
+}
+
+// Plane UVs for now. P-6 will supply a world/object-space position in 3D.
+fn position_gradient(uv: vec2<f32>) -> f32 {
+    let direction = u.parameters.xy;
+    let axis = dot(uv * 2.0 - 1.0, direction) / (abs(direction.x) + abs(direction.y));
+    let mirrored = u.flags.y != 0u;
+    let distance = select(axis, abs(axis), mirrored) - u.parameters.z;
+    let softness = u.parameters.w;
+    if softness == 0.0 { return step(0.0, distance); }
+    return select(0.5 + distance / (2.0 * softness), distance / softness, mirrored);
+}
+
+fn normal_direction(uv: vec2<f32>) -> f32 {
+    let threshold = u.parameters.z;
+    if u.flags.y == 0u { return select(0.0, 1.0, threshold == 0.0); }
+    let n = sample_uv(input, uv, false).xyz;
+    let tangent = vec2<f32>(n.x, select(n.y, -n.y, u.flags.z != 0u));
+    if all(tangent == vec2<f32>(0.0)) {
+        return select(0.0, 1.0, threshold == 0.0);
+    }
+    let facing = dot(tangent, u.parameters.xy);
+    let tilt = atan2(facing, max(n.z, 1e-8));
+    let end = min(1.57079632679, threshold + u.parameters.w);
+    if end <= threshold { return step(threshold, tilt); }
+    return smoothstep(threshold, end, tilt);
+}
+
 @compute @workgroup_size(8, 8)
 fn stack_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= u.dimensions.xy) { return; }
+    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(u.dimensions.xy);
     var result: f32;
     switch u.flags.x {
         case 1u: { result = occlusion(vec2<i32>(id.xy)); }
@@ -219,8 +267,25 @@ fn stack_main(@builtin(global_invocation_id) id: vec3<u32>) {
         case 8u: { result = clamp(textureLoad(input, id.xy, 0).r, u.parameters.x, u.parameters.y); }
         case 9u: { result = dot(textureLoad(input, id.xy, 0).rgb, vec3<f32>(0.2126, 0.7152, 0.0722)); }
         case 11u: { result = sample_uv(input, placed_uv(id.xy), true).r; }
+        case 12u: { result = gradient_remap(textureLoad(input, id.xy, 0).r); }
+        case 13u: {
+            let strength = u.parameters.x;
+            if strength == 0.0 {
+                result = textureLoad(input, id.xy, 0).r;
+            } else {
+                var offset: vec2<f32>;
+                if u.flags.y == 1u {
+                    let p = uv * f32(u.flags.z);
+                    offset = vec2<f32>(perlin(p, u.flags.z, 0u), perlin(p, u.flags.z, 1u));
+                } else {
+                    offset = vec2<f32>(value_noise(uv, u.flags.z, 0u), value_noise(uv, u.flags.z, 1u));
+                }
+                result = sample_uv(input, uv + strength * (offset - 0.5) * 2.0, true).r;
+            }
+        }
+        case 14u: { result = position_gradient(uv); }
+        case 15u: { result = normal_direction(uv); }
         case 10u: {
-            let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(u.dimensions.xy);
             let tiled = fract(uv * f32(u.flags.z) + u.parameters.xy);
             let size = textureDimensions(input);
             let pixel = min(vec2<u32>(tiled * vec2<f32>(size)), size - vec2<u32>(1u));

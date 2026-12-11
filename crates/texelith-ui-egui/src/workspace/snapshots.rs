@@ -171,6 +171,9 @@ impl Driver {
         if let Some(path) = &config.snapshot_mask_image {
             return self.linked_masks(ctx, c, settled, path, captures);
         }
+        if config.snapshot_weathering {
+            return self.weathering(ctx, c, settled, captures);
+        }
         if let Some(path) = &config.snapshot_placement {
             return self.surface_controls(ctx, c, settled, path, captures, false);
         }
@@ -708,6 +711,155 @@ impl Driver {
             && self
                 .started
                 .is_some_and(|t| t.elapsed() > Duration::from_millis(800))
+        {
+            let captures = captures.clone();
+            ctx.request_screenshot(move |image| {
+                captures.lock().unwrap().insert(name.into(), image);
+            });
+            self.requested = true;
+        }
+        false
+    }
+
+    fn weathering(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        captures: &Captures,
+    ) -> bool {
+        let Some(&name) =
+            ["weathering-mask", "weathering-albedo", "position-gradient"].get(self.stage)
+        else {
+            return true;
+        };
+        if self.requested && captures.lock().unwrap().contains_key(name) {
+            self.stage += 1;
+            self.requested = false;
+            self.started = None;
+            return false;
+        }
+        if !settled || c.batch_interactive_import.is_some() || c.session().snapshot().is_none() {
+            return false;
+        }
+        if self.started.is_none() {
+            let component = |source| MaskItemKind::Component {
+                source,
+                op: MaskOp::Normal,
+                opacity: 1.0,
+            };
+            if self.stage == 0 {
+                c.close_palette();
+                c.workspace.library_open = Some(false);
+                c.workspace.inspector_open = Some(true);
+                c.action(UiAction::Request(CommandRequest::SetWorkspace {
+                    mode: WorkspaceMode::Mix,
+                }));
+                let rock = c.session().view_state().selected_layer.expect("rock layer");
+                // Use the full rock photo and relief over Mix's neutral base.
+                c.action(UiAction::Change {
+                    address: ParameterAddress {
+                        node: rock,
+                        parameter: ParameterId::HeightBlend,
+                    },
+                    value: ParameterValue::Bool(false),
+                });
+                c.action(UiAction::Request(CommandRequest::AddMaterialSolid {
+                    values: SolidValues {
+                        albedo: [0.032, 0.024, 0.015],
+                        roughness: 0.88,
+                        ..Default::default()
+                    },
+                }));
+                let node = c
+                    .session()
+                    .view_state()
+                    .selected_layer
+                    .expect("grime layer");
+                c.action(UiAction::Change {
+                    address: ParameterAddress {
+                        node,
+                        parameter: ParameterId::HeightBlend,
+                    },
+                    value: ParameterValue::Bool(false),
+                });
+                for (index, kind) in [
+                    component(MaskComponent::AmbientOcclusion { detail: 0.45 }),
+                    MaskItemKind::Modifier(MaskModifier::GradientRemap {
+                        stops: vec![
+                            GradientStop::new(0.0, 0.0),
+                            GradientStop::new(0.5, 1.0),
+                            GradientStop::new(1.0, 0.0),
+                        ],
+                    }),
+                    MaskItemKind::Modifier(MaskModifier::Distort {
+                        strength: 0.018,
+                        scale: 18,
+                        seed: 7,
+                        kind: NoiseKind::Perlin,
+                    }),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    c.action(UiAction::Request(CommandRequest::EditMaskItem {
+                        node,
+                        edit: MaskItemEdit::Add {
+                            id: index as u64 + 1,
+                            index,
+                            kind,
+                        },
+                    }));
+                }
+                c.workspace.mix_mask_view = Some(node);
+                c.workspace.mix_mask_item = Some(2);
+                c.action(UiAction::Request(CommandRequest::SetMode {
+                    mode: ViewMode::TwoD,
+                }));
+                c.action(UiAction::Request(CommandRequest::SelectMap {
+                    map: MapKind::Albedo,
+                }));
+            }
+            let node = c
+                .session()
+                .view_state()
+                .selected_layer
+                .expect("grime layer");
+            if self.stage == 2 {
+                for id in [3, 2] {
+                    c.action(UiAction::Request(CommandRequest::EditMaskItem {
+                        node,
+                        edit: MaskItemEdit::Remove { id },
+                    }));
+                }
+                c.action(UiAction::Request(CommandRequest::EditMaskItem {
+                    node,
+                    edit: MaskItemEdit::Set {
+                        id: 1,
+                        gesture: None,
+                        kind: component(MaskComponent::PositionGradient {
+                            angle: 35.0,
+                            offset: 0.0,
+                            softness: 0.75,
+                            mirror: false,
+                        }),
+                    },
+                }));
+                c.workspace.mix_mask_item = Some(1);
+            }
+            if self.stage == 1 {
+                c.end_mask_view();
+            } else {
+                let snapshot = c.session().snapshot().expect("weathering snapshot");
+                let mask =
+                    super::layers::layer_mask(&snapshot.graph, node).expect("weathering mask");
+                c.select_mask_view(mask);
+            }
+            self.started = Some(Instant::now());
+        } else if !self.requested
+            && self
+                .started
+                .is_some_and(|started| started.elapsed() > Duration::from_millis(800))
         {
             let captures = captures.clone();
             ctx.request_screenshot(move |image| {

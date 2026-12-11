@@ -1,12 +1,24 @@
 //! Shared scalar mask kernels for fused smart masks and individual stack stages.
-use crate::{NodeUniform, executor::common_layout};
-use texelith_core::{Extent, MaskSource, MaterialNodeParams};
+use crate::{NodeUniform, executor::common_layout_with_uniform};
+use bytemuck::{Pod, Zeroable};
+use texelith_core::{Extent, GradientStop, MaskSource, MaterialNodeParams};
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct MaskUniform {
+    pub node: NodeUniform,
+    // Each vec4 packs two (position, value) pairs at WGSL uniform alignment.
+    stops: [[f32; 4]; GradientStop::MAX_COUNT / 2],
+}
+
+pub(crate) const UNIFORM_BYTES: u64 = std::mem::size_of::<MaskUniform>() as u64;
 
 pub(crate) fn uniform(
     extent: Extent,
     source_extent: Extent,
     params: &MaterialNodeParams,
-) -> NodeUniform {
+) -> MaskUniform {
+    let mut stops_uniform = [[0.0; 4]; GradientStop::MAX_COUNT / 2];
     if let MaterialNodeParams::MaskStage { kernel, .. } = params {
         use texelith_core::{MaskComponent as C, MaskKernel as K, MaskModifier as M};
         let mut u = NodeUniform::new(extent, source_extent);
@@ -31,6 +43,31 @@ pub(crate) fn uniform(
             K::Generate(C::Solid { value }) => {
                 u.parameters[0] = value;
                 3
+            }
+            K::Generate(C::PositionGradient {
+                angle,
+                offset,
+                softness,
+                mirror,
+            }) => {
+                let (sin, cos) = angle.to_radians().sin_cos();
+                u.parameters = [cos, -sin, offset, softness];
+                u.flags[1] = u32::from(mirror);
+                14
+            }
+            K::Generate(C::NormalDirection {
+                angle,
+                tilt,
+                softness,
+            }) => {
+                let (sin, cos) = angle.to_radians().sin_cos();
+                u.parameters = [
+                    cos,
+                    sin,
+                    tilt.to_radians(),
+                    softness * std::f32::consts::FRAC_PI_2,
+                ];
+                15
             }
             K::Generate(C::Layer { channel, .. }) => {
                 if channel == texelith_core::LayerMaskChannel::AlbedoLuminance {
@@ -87,8 +124,29 @@ pub(crate) fn uniform(
                 u.parameters = [min, max, 0.0, 0.0];
                 8
             }
+            K::Modify(M::GradientRemap { ref stops }) => {
+                u.flags[1] = stops.len() as u32;
+                let (pairs, _) = stops_uniform.as_flattened_mut().as_chunks_mut::<2>();
+                for (stop, pair) in stops.iter().zip(pairs) {
+                    *pair = [stop.position, stop.value];
+                }
+                12
+            }
+            K::Modify(M::Distort {
+                strength,
+                scale,
+                seed,
+                kind,
+            }) => {
+                u.parameters[0] = strength;
+                u.flags = [13, kind as u32, scale, seed];
+                13
+            }
         };
-        return u;
+        return MaskUniform {
+            node: u,
+            stops: stops_uniform,
+        };
     }
     let MaterialNodeParams::SmartMask {
         source,
@@ -117,12 +175,15 @@ pub(crate) fn uniform(
         noise_scale,
         seed,
     ];
-    uniform
+    MaskUniform {
+        node: uniform,
+        stops: stops_uniform,
+    }
 }
 
 pub(crate) fn pipeline(device: &wgpu::Device, expanded: bool) -> wgpu::ComputePipeline {
     let label = Some("smart mask");
-    let common = common_layout(device, wgpu::TextureFormat::R32Float);
+    let common = common_layout_with_uniform(device, wgpu::TextureFormat::R32Float, UNIFORM_BYTES);
     let field = expanded.then(|| {
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mask component field"),

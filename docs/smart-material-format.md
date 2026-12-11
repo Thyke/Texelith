@@ -36,6 +36,15 @@ A material layer can store a `placement` object. Its `scale` contains X and Y re
 
 Layer masks stay in canvas space. A `Projection` mask modifier applies its own `scale`, `rotation` and `offset` to the accumulated mask field with wrap addressing. An image component's tiling and offset take effect before a subsequent Projection modifier.
 
+Projects and smart materials store the following mask items in the layer's ordered mask stack.
+
+| Item | Stored parameters and evaluation |
+| --- | --- |
+| `GradientRemap` modifier | `stops` contains one to eight objects with `position` and `value` in [0, 1], ordered by nondecreasing position. Values interpolate linearly, holding the curve's endpoints. At a repeated position the last stop takes effect. The default identity curve adds no evaluation pass. |
+| `Distort` modifier | `strength` in [0, 0.25] UV, integer `scale` in [1, 64], unsigned 32-bit `seed`, and `kind` of `Value` or `Perlin`. Two periodic noise samples offset the UVs independently. The accumulated field is sampled with wrap addressing. Zero strength leaves the field unchanged. |
+| `PositionGradient` component | `angle` in [0, 360] degrees, `offset` in [−1, 1], `softness` in [0, 1], and boolean `mirror`. The planar ramp at 0° increases left to right. Mirroring increases away from its center line on both sides. Zero softness produces a hard edge. |
+| `NormalDirection` component | `angle` in [0, 360] degrees, `tilt` in [0, 90] degrees, and `softness` in [0, 1]. Selects the tangent-space slope of the normal entering the layer, with 0° pointing right and 90° up. Softness fades the result in above the tilt threshold. Flat normals pass only at a zero threshold. |
+
 Image mask components use the same asset records as decal images. Each component retains its selected channel, tile count and UV offset. Saving a group detaches mask references to layers outside the group and warns the author. The detached components stay visible as inactive rows.
 
 Insert assigns new layer and private-node IDs and per-kind ordinals. Layer and paint-mask extents take the destination stack's pixel dimensions. Decal center and size, stroke points, clone offsets, and brush radius use normalized UV units and retain their values. Linked images retain their original decoded dimensions.

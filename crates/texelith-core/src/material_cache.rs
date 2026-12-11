@@ -643,6 +643,23 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams, output: OutputPo
                     floats(bytes, &offset);
                 }
                 K::Generate(C::Layer { channel, .. }) => bytes.extend([12, channel as u8]),
+                K::Generate(C::PositionGradient {
+                    angle,
+                    offset,
+                    softness,
+                    mirror,
+                }) => {
+                    bytes.extend([14, u8::from(mirror)]);
+                    floats(bytes, &[angle, offset, softness]);
+                }
+                K::Generate(C::NormalDirection {
+                    angle,
+                    tilt,
+                    softness,
+                }) => {
+                    bytes.push(15);
+                    floats(bytes, &[angle, tilt, softness]);
+                }
                 K::Combine { op, opacity } => {
                     bytes.extend([5, op as u8]);
                     float_bytes(bytes, opacity);
@@ -669,6 +686,23 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams, output: OutputPo
                 K::Modify(M::Clamp { min, max }) => {
                     bytes.push(9);
                     floats(bytes, &[min, max]);
+                }
+                K::Modify(M::GradientRemap { ref stops }) => {
+                    bytes.extend([16, stops.len() as u8]);
+                    for stop in stops {
+                        floats(bytes, &[stop.position, stop.value]);
+                    }
+                }
+                K::Modify(M::Distort {
+                    strength,
+                    scale,
+                    seed,
+                    kind,
+                }) => {
+                    bytes.extend([17, kind as u8]);
+                    float_bytes(bytes, strength);
+                    u32_bytes(bytes, scale);
+                    u32_bytes(bytes, seed);
                 }
             }
         }

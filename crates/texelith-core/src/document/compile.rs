@@ -99,6 +99,7 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
     };
     compile_level(
         doc,
+        base,
         &doc.layers,
         &mut dto,
         &mut detail,
@@ -152,6 +153,7 @@ struct DetailStack {
 
 fn compile_level(
     doc: &LayerDoc,
+    material: &MaterialGraphDto,
     layers: &[Layer],
     dto: &mut MaterialGraphDto,
     detail: &mut DetailStack,
@@ -181,11 +183,12 @@ fn compile_level(
             .iter()
             .find(|edge| edge.port == InputPort::Height)
             .map(|edge| edge.source);
+        let incoming_normal = detail.heads[0];
         match &layer.kind {
             LayerKind::Group { children } => {
                 // The group reads the saved entering edges and the final child heads.
                 let entering = *detail;
-                compile_level(doc, children, dto, detail, finals, temporary)?;
+                compile_level(doc, material, children, dto, detail, finals, temporary)?;
                 for port in CHANNELS {
                     if let Some(&source) = dto.outputs.get(&port.map_kind()) {
                         inputs.push(InputEdge {
@@ -306,7 +309,18 @@ fn compile_level(
             base = Some(layer.id.node());
         }
         if let Some(mask) = &layer.mask {
-            let id = compile_mask(doc, &mut dto.graph, layer, mask, incoming_height, temporary)?;
+            let id = compile_mask(
+                doc,
+                &mut dto.graph,
+                layer,
+                mask,
+                MaskInputs {
+                    base: material,
+                    height: incoming_height,
+                    normal_detail: incoming_normal,
+                },
+                temporary,
+            )?;
             inputs.push(edge(InputPort::Mask, id, OutputPort::Mask));
         }
         dto.graph.push(MaterialNode {
@@ -378,16 +392,24 @@ fn photo_pipeline(
     ]
 }
 
+struct MaskInputs<'a> {
+    base: &'a MaterialGraphDto,
+    height: Option<OutputRef>,
+    normal_detail: Option<OutputRef>,
+}
+
 /// Fuse representable stacks or emit their scalar stages. Each height-derived
-/// field reads the height entering the layer.
+/// field reads the height entering the layer. Direction reads the normal at
+/// that same point in the stack.
 fn compile_mask(
     doc: &LayerDoc,
     graph: &mut Vec<MaterialNode>,
     layer: &Layer,
     stack: &MaskStack,
-    height: Option<OutputRef>,
+    entering: MaskInputs<'_>,
     temporary: &mut impl FnMut() -> crate::NodeId,
 ) -> Result<crate::NodeId, CoreError> {
+    let height = entering.height;
     if !layer.supports_mask() {
         return Err(CoreError::InvalidMaterial(
             "smart masks require a material layer, decal or group",
@@ -427,6 +449,12 @@ fn compile_mask(
             } => {
                 let inputs = match *source {
                     C::Height => branch_inputs(graph, start, MaskSource::Height, &[], height)?,
+                    C::NormalDirection { .. } => {
+                        let [normal] = item.derived.as_slice() else {
+                            return Err(invalid_mask());
+                        };
+                        normal_direction_input(graph, normal, &entering)
+                    }
                     C::Layer {
                         layer: target,
                         channel,
@@ -500,7 +528,7 @@ fn compile_mask(
                     ));
                 }
             }
-            I::Modifier(modifier) => {
+            I::Modifier(ref modifier) => {
                 let Some(below) = value else {
                     continue;
                 };
@@ -508,7 +536,7 @@ fn compile_mask(
                     graph,
                     temporary(),
                     layer.extent,
-                    K::Modify(modifier),
+                    K::Modify(modifier.clone()),
                     vec![edge(InputPort::Mask, below, OutputPort::Mask)],
                 ));
             }
@@ -527,6 +555,56 @@ fn compile_mask(
     *document = Some(Box::new(stack.clone()));
     tail.id = stack.output.id;
     Ok(tail.id)
+}
+
+fn normal_direction_input(
+    graph: &mut Vec<MaterialNode>,
+    private_normal: &PrivateNode,
+    entering: &MaskInputs<'_>,
+) -> Vec<InputEdge> {
+    let mut normal = entering.base.outputs.get(&MapKind::Normal).copied();
+    if let Some(output) = normal
+        && let Some(template) = entering
+            .base
+            .graph
+            .iter()
+            .find(|node| node.id == output.node)
+        && matches!(template.params, P::NormalFromHeight { .. })
+    {
+        // The named final normal reads the top of the stack and would form a
+        // cycle here. Replay that derivation with this layer's entering edges.
+        let mut local = template.clone();
+        local.id = private_normal.id;
+        local.inputs.retain(|edge| edge.port == InputPort::Height);
+        for edge in &mut local.inputs {
+            if Some(edge.source) == entering.base.outputs.get(&MapKind::Height).copied()
+                && let Some(height) = entering.height
+            {
+                edge.source = height;
+            }
+        }
+        if let Some(source) = entering.normal_detail {
+            local.inputs.push(InputEdge {
+                port: OutputPort::Normal
+                    .stack_input()
+                    .expect("normal detail port"),
+                source,
+            });
+        }
+        graph.push(local);
+        normal = Some(OutputRef {
+            node: private_normal.id,
+            port: OutputPort::Normal,
+        });
+    }
+    normal
+        .map(|source| {
+            vec![InputEdge {
+                port: InputPort::Normal,
+                source,
+            }]
+        })
+        .unwrap_or_default()
 }
 
 fn zero(graph: &mut Vec<MaterialNode>, id: crate::NodeId, extent: crate::Extent) -> crate::NodeId {

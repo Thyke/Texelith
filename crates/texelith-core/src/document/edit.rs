@@ -595,6 +595,7 @@ fn new_mask_output(id: NodeId, stack_height: bool) -> PrivateNode {
 enum Branch {
     Smart(MaskSource),
     Paint,
+    DirectionNormal,
 }
 
 fn new_mask_branch(
@@ -767,6 +768,7 @@ pub(crate) fn edit_item(
                 match source {
                     C::Curvature { .. } => Some(Branch::Smart(MaskSource::Edges)),
                     C::AmbientOcclusion { .. } => Some(Branch::Smart(MaskSource::AmbientOcclusion)),
+                    C::NormalDirection { .. } => Some(Branch::DirectionNormal),
                     C::Paint { .. } => Some(Branch::Paint),
                     _ => None,
                 }
@@ -782,6 +784,8 @@ pub(crate) fn edit_item(
             (Some(Branch::Smart(MaskSource::AmbientOcclusion)), [ao])
                 if matches!(ao.params, P::HorizonAo { .. }) => {}
             (Some(Branch::Paint), [paint]) if matches!(paint.params, P::PaintMask { .. }) => {}
+            (Some(Branch::DirectionNormal), [normal])
+                if matches!(normal.params, P::NormalFromHeight { .. }) => {}
             (Some(Branch::Smart(source)), _) => {
                 item.derived = new_mask_branch(source, &mut allocate)?;
             }
@@ -794,6 +798,12 @@ pub(crate) fn edit_item(
                         stroke_digest: [0; 32],
                         strokes: Vec::new(),
                     },
+                }];
+            }
+            (Some(Branch::DirectionNormal), _) => {
+                item.derived = vec![PrivateNode {
+                    id: allocate()?,
+                    params: crate::material::normal_from_height(false),
                 }];
             }
         }

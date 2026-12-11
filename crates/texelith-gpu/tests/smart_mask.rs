@@ -216,6 +216,131 @@ fn item(session: &mut Session, node: NodeId, edit: MaskItemEdit) {
 }
 
 #[test]
+fn weathering_mask_kernels_remap_distort_and_select_direction() {
+    with_gpu(|gpu| {
+        let f = height_field(gpu, 33, 16, |_| 0.5);
+        let (mut s, node) = layer(&f, true, 255);
+        let component = |source| MaskItemKind::Component {
+            source,
+            op: MaskOp::Normal,
+            opacity: 1.0,
+        };
+        let gradient = component(MaskComponent::PositionGradient {
+            angle: 0.0,
+            offset: 0.0,
+            softness: 1.0,
+            mirror: false,
+        });
+        item(
+            &mut s,
+            node,
+            MaskItemEdit::Add {
+                id: 1,
+                index: 0,
+                kind: gradient.clone(),
+            },
+        );
+        let output = s
+            .snapshot()
+            .unwrap()
+            .graph
+            .material_node(node)
+            .unwrap()
+            .inputs
+            .iter()
+            .find(|edge| edge.port == InputPort::Mask)
+            .unwrap()
+            .source;
+        let base = read_mask(gpu, &f, &s, output, 1);
+        for row in base.as_chunks::<33>().0 {
+            assert!(row.windows(2).all(|samples| samples[0] < samples[1]));
+        }
+
+        let remap = |stops| MaskItemKind::Modifier(MaskModifier::GradientRemap { stops });
+        let set_item = |s: &mut Session, id, kind| {
+            item(
+                s,
+                node,
+                MaskItemEdit::Set {
+                    id,
+                    kind,
+                    gesture: None,
+                },
+            )
+        };
+        let stop = GradientStop::new;
+        item(
+            &mut s,
+            node,
+            MaskItemEdit::Add {
+                id: 2,
+                index: 1,
+                kind: remap(vec![stop(0.0, 1.0), stop(1.0, 0.0)]),
+            },
+        );
+        let inverted = read_mask(gpu, &f, &s, output, 2);
+        for (&actual, &input) in inverted.iter().zip(&base) {
+            near(actual, 1.0 - input, 1e-6);
+        }
+        set_item(
+            &mut s,
+            2,
+            remap(vec![stop(0.0, 0.0), stop(0.5, 1.0), stop(1.0, 0.0)]),
+        );
+        let band = read_mask(gpu, &f, &s, output, 3);
+        for x in [8, 16, 24] {
+            near(band[x], 1.0 - (2.0 * base[x] - 1.0).abs(), 1e-6);
+        }
+
+        let distort = |strength, kind| {
+            MaskItemKind::Modifier(MaskModifier::Distort {
+                strength,
+                kind,
+                scale: 5,
+                seed: 31,
+            })
+        };
+        item(
+            &mut s,
+            node,
+            MaskItemEdit::Add {
+                id: 3,
+                index: 2,
+                kind: distort(0.0, NoiseKind::Value),
+            },
+        );
+        assert_eq!(read_mask(gpu, &f, &s, output, 4), band);
+        for (kind, request) in [(NoiseKind::Value, 5), (NoiseKind::Perlin, 6)] {
+            set_item(&mut s, 3, distort(0.16, kind));
+            let warped = read_mask(gpu, &f, &s, output, request);
+            assert!(warped.iter().all(|value| (0.0..=1.0).contains(value)));
+            assert!(warped.iter().zip(&band).any(|(a, b)| (a - b).abs() > 0.02));
+        }
+
+        for id in [2, 3] {
+            item(&mut s, node, MaskItemEdit::Remove { id });
+        }
+        for (tilt, expected, request) in [(15.0, 0.0, 7), (0.0, 1.0, 8)] {
+            set_item(
+                &mut s,
+                1,
+                component(MaskComponent::NormalDirection {
+                    angle: 90.0,
+                    tilt,
+                    softness: 0.25,
+                }),
+            );
+            assert!(
+                read_mask(gpu, &f, &s, output, request)
+                    .into_iter()
+                    .all(|pixel| pixel == expected)
+            );
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
 fn linked_mask_samples_image_tiles_and_layer_outputs() {
     with_gpu(|gpu| {
         let f = height_field(gpu, 16, 8, |x| x);

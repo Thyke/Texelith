@@ -950,6 +950,7 @@ fn run_inner(
             }
             if let Some(path) = &app_config.input {
                 if app_config.snapshot_mask_image.is_some()
+                    || app_config.snapshot_weathering
                     || app_config.snapshot_placement.is_some()
                     || app_config.snapshot_channels.is_some()
                 {

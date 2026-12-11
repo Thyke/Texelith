@@ -126,6 +126,7 @@ pub struct Config {
     pub send_snapshots: bool,
     pub snapshot_mask: bool,
     pub snapshot_mask_image: Option<PathBuf>,
+    pub snapshot_weathering: bool,
     pub snapshot_placement: Option<PathBuf>,
     pub snapshot_channels: Option<PathBuf>,
     pub snapshot_mask_source: Option<MaskSource>,
@@ -178,6 +179,7 @@ impl Default for Config {
             send_snapshots: false,
             snapshot_mask: false,
             snapshot_mask_image: None,
+            snapshot_weathering: false,
             snapshot_placement: None,
             snapshot_channels: None,
             snapshot_mask_source: None,
@@ -357,6 +359,11 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1280, 800]);
                 }
+                "--snapshot-weathering" => {
+                    config.snapshot_weathering = true;
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1280, 800]);
+                }
                 "--snapshot-channels" => {
                     config.snapshot_channels =
                         Some(args.next().ok_or("missing surface photo")?.into());
@@ -480,6 +487,9 @@ impl Config {
         }
         if config.snapshot_mask_image.is_some() && config.input.is_none() {
             return Err("--snapshot-mask-image requires a base --input".into());
+        }
+        if config.snapshot_weathering && config.input.is_none() {
+            return Err("--snapshot-weathering requires a base --input".into());
         }
         if config.snapshot_channels.is_some() && config.input.is_none() {
             return Err("--snapshot-channels requires a base --input".into());

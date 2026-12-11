@@ -398,6 +398,25 @@ impl MaskKernel {
                 range(detail, 0.0, 1.0)
             }
             Self::Generate(C::Solid { value }) => range(value, 0.0, 1.0),
+            Self::Generate(C::PositionGradient {
+                angle,
+                offset,
+                softness,
+                ..
+            }) => {
+                range(angle, 0.0, 360.0)?;
+                range(offset, -1.0, 1.0)?;
+                range(softness, 0.0, 1.0)
+            }
+            Self::Generate(C::NormalDirection {
+                angle,
+                tilt,
+                softness,
+            }) => {
+                range(angle, 0.0, 360.0)?;
+                range(tilt, 0.0, 90.0)?;
+                range(softness, 0.0, 1.0)
+            }
             Self::Generate(C::Noise { scale, octaves, .. })
                 if !(1..=64).contains(&scale) || !(1..=8).contains(&octaves) =>
             {
@@ -431,6 +450,31 @@ impl MaskKernel {
                 range(max, min, 1.0)
             }
             Self::Modify(M::Blur { radius_px }) => range(radius_px, 0.0, 2048.0),
+            Self::Modify(M::GradientRemap { ref stops }) => {
+                if !(1..=crate::GradientStop::MAX_COUNT).contains(&stops.len())
+                    || stops
+                        .windows(2)
+                        .any(|pair| pair[0].position > pair[1].position)
+                {
+                    return Err(invalid("mask remap requires 1..=8 sorted stops"));
+                }
+                for stop in stops {
+                    range(stop.position, 0.0, 1.0)?;
+                    range(stop.value, 0.0, 1.0)?;
+                }
+                Ok(())
+            }
+            Self::Modify(M::Distort {
+                strength,
+                scale,
+                kind,
+                ..
+            }) => {
+                if !(1..=64).contains(&scale) || kind == crate::NoiseKind::Worley {
+                    return Err(invalid("invalid mask distort noise"));
+                }
+                range(strength, 0.0, 0.25)
+            }
             Self::Modify(M::Projection {
                 scale,
                 offset,
@@ -1037,6 +1081,9 @@ impl MaterialNode {
                     MaskKernel::Generate(source) => {
                         let input = match *source {
                             C::Height => Some((InputPort::Height, OutputPort::Height)),
+                            C::NormalDirection { .. } if !self.inputs.is_empty() => {
+                                Some((InputPort::Normal, OutputPort::Normal))
+                            }
                             C::Curvature { mode, .. } => Some((
                                 InputPort::Mask,
                                 if mode == CurvatureMode::Edges {

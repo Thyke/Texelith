@@ -1,6 +1,8 @@
 use super::*;
 use crate::{MaterialError, smart_mask as kernel};
-use texelith_core::{MaterialNode, MaterialNodeParams};
+use texelith_core::{
+    MaskComponent, MaskKernel, MaterialNode, MaterialNodeParams, NormalConvention,
+};
 
 #[derive(Default)]
 pub(super) struct State([Option<wgpu::ComputePipeline>; 2]);
@@ -20,7 +22,7 @@ pub(super) fn supports(node: &MaterialNode) -> bool {
 
 pub(super) fn scratch(node: &MaterialNode, _: Extent) -> std::result::Result<u64, MaterialError> {
     // Uniform, staging, and a dummy scalar texel for the zero-input noise source.
-    Ok(128 + 4 * u64::from(node.inputs.is_empty()))
+    Ok(2 * kernel::UNIFORM_BYTES + 4 * u64::from(node.inputs.is_empty()))
 }
 
 pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Result<Lease> {
@@ -30,8 +32,12 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     let format = wgpu::TextureFormat::R32Float;
     let mut allocations = vec![
         texture_desc(extent, format),
-        AllocationDesc::Buffer { bytes: 64 },
-        AllocationDesc::Staging { bytes: 64 },
+        AllocationDesc::Buffer {
+            bytes: kernel::UNIFORM_BYTES,
+        },
+        AllocationDesc::Staging {
+            bytes: kernel::UNIFORM_BYTES,
+        },
     ];
     let noise = context.node.inputs.is_empty();
     if noise {
@@ -40,11 +46,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     let mut leases = runtime.allocate(&allocations)?;
     let mut uniform = kernel::uniform(extent, context.source_extent, &context.node.params);
     if let MaterialNodeParams::MaskStage {
-        kernel:
-            texelith_core::MaskKernel::Generate(texelith_core::MaskComponent::TextureMap {
-                ref image,
-                ..
-            }),
+        kernel: MaskKernel::Generate(MaskComponent::TextureMap { ref image, .. }),
         ..
     } = context.node.params
     {
@@ -55,10 +57,29 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             .ok_or_else(|| crate::GpuError("mask image is not installed".into()))?
             .1
             .clone();
-        uniform.reserved[0] = u32::from(upload.texture().format() == wgpu::TextureFormat::R32Float);
+        uniform.node.reserved[0] =
+            u32::from(upload.texture().format() == wgpu::TextureFormat::R32Float);
         leases.push(upload);
     } else if !noise {
         leases.push(context.input());
+    }
+    if let MaterialNodeParams::MaskStage {
+        kernel: MaskKernel::Generate(MaskComponent::NormalDirection { .. }),
+        ..
+    } = context.node.params
+        && let Some(edge) = context.node.inputs.first()
+    {
+        let graph = &context
+            .work
+            .material
+            .as_ref()
+            .expect("material work")
+            .snapshot
+            .graph;
+        uniform.node.flags[1] = 1;
+        uniform.node.flags[2] = u32::from(
+            graph.output_normal_convention(edge.source)? == Some(NormalConvention::DirectX),
+        );
     }
     let pipeline = runtime.nodes.smart_mask.0[usize::from(expanded)]
         .get_or_insert_with(|| kernel::pipeline(&runtime.device, expanded));

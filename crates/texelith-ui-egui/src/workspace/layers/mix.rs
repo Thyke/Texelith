@@ -3,8 +3,8 @@
 use super::*;
 use std::ops::RangeInclusive;
 use texelith_core::{
-    CurvatureMode, LayerMaskChannel, MaskChannel, MaskComponent, MaskItem, MaskItemEdit,
-    MaskItemKind, MaskModifier, MaskOp, NoiseKind,
+    CurvatureMode, GradientStop, LayerMaskChannel, MaskChannel, MaskComponent, MaskItem,
+    MaskItemEdit, MaskItemKind, MaskModifier, MaskOp, NoiseKind,
 };
 
 /// Where a mask row put its controls, for tests that click them.
@@ -37,10 +37,30 @@ const NOISES: [(NoiseKind, &str); 3] = [
     (NoiseKind::Worley, "mask-noise-worley"),
 ];
 
+const REMAP_PRESETS: [(usize, &str); 5] = [
+    (0, "mask-remap-identity"),
+    (1, "mask-invert"),
+    (2, "mask-remap-band"),
+    (3, "mask-remap-steps"),
+    (4, "mask-remap-smooth-s"),
+];
+
 const CURVATURES: [(CurvatureMode, &str); 2] = [
     (CurvatureMode::Edges, "mask-edges"),
     (CurvatureMode::Cavities, "mask-cavities"),
 ];
+
+struct MaskSlider {
+    key: &'static str,
+    value: f32,
+    range: RangeInclusive<f32>,
+}
+
+impl MaskSlider {
+    fn new(key: &'static str, value: f32, range: RangeInclusive<f32>) -> Self {
+        Self { key, value, range }
+    }
+}
 
 /// Dragging a mask row's grip onto another row moves it there.
 struct MaskDrag {
@@ -938,6 +958,90 @@ impl Controls {
                 ..
             } => {
                 match *source {
+                    MaskComponent::PositionGradient {
+                        angle,
+                        offset,
+                        softness,
+                        mirror,
+                    } => {
+                        let edit = |angle, offset, softness, mirror| {
+                            edit_component(
+                                kind,
+                                MaskComponent::PositionGradient {
+                                    angle,
+                                    offset,
+                                    softness,
+                                    mirror,
+                                },
+                            )
+                        };
+                        self.mask_item_float(
+                            ui,
+                            node,
+                            id,
+                            MaskSlider::new("mask-angle", angle, 0.0..=360.0),
+                            |v| edit(v, offset, softness, mirror),
+                        );
+                        self.mask_item_float(
+                            ui,
+                            node,
+                            id,
+                            MaskSlider::new("mask-gradient-offset", offset, -1.0..=1.0),
+                            |v| edit(angle, v, softness, mirror),
+                        );
+                        self.mask_item_float(
+                            ui,
+                            node,
+                            id,
+                            MaskSlider::new("mask-softness", softness, 0.0..=1.0),
+                            |v| edit(angle, offset, v, mirror),
+                        );
+                        let mut next = mirror;
+                        if ui.checkbox(&mut next, label("mask-mirror")).changed() {
+                            self.action(UiAction::MaskItemSet {
+                                node,
+                                id,
+                                kind: edit(angle, offset, softness, next),
+                            });
+                        }
+                    }
+                    MaskComponent::NormalDirection {
+                        angle,
+                        tilt,
+                        softness,
+                    } => {
+                        let edit = |angle, tilt, softness| {
+                            edit_component(
+                                kind,
+                                MaskComponent::NormalDirection {
+                                    angle,
+                                    tilt,
+                                    softness,
+                                },
+                            )
+                        };
+                        self.mask_item_float(
+                            ui,
+                            node,
+                            id,
+                            MaskSlider::new("mask-angle", angle, 0.0..=360.0),
+                            |v| edit(v, tilt, softness),
+                        );
+                        self.mask_item_float(
+                            ui,
+                            node,
+                            id,
+                            MaskSlider::new("mask-tilt", tilt, 0.0..=90.0),
+                            |v| edit(angle, v, softness),
+                        );
+                        self.mask_item_float(
+                            ui,
+                            node,
+                            id,
+                            MaskSlider::new("mask-softness", softness, 0.0..=1.0),
+                            |v| edit(angle, tilt, v),
+                        );
+                    }
                     MaskComponent::Curvature { mode, detail } => {
                         ui.horizontal(|ui| {
                             ui.label(label("mask-curvature-mode"));
@@ -959,14 +1063,22 @@ impl Controls {
                                 });
                             }
                         });
-                        self.mask_item_float(ui, node, id, "mask-detail", detail, 0.0..=1.0, |v| {
-                            edit_component(kind, MaskComponent::Curvature { mode, detail: v })
-                        });
+                        self.mask_item_float(
+                            ui,
+                            node,
+                            id,
+                            MaskSlider::new("mask-detail", detail, 0.0..=1.0),
+                            |v| edit_component(kind, MaskComponent::Curvature { mode, detail: v }),
+                        );
                     }
                     MaskComponent::AmbientOcclusion { detail } => {
-                        self.mask_item_float(ui, node, id, "mask-detail", detail, 0.0..=1.0, |v| {
-                            edit_component(kind, MaskComponent::AmbientOcclusion { detail: v })
-                        });
+                        self.mask_item_float(
+                            ui,
+                            node,
+                            id,
+                            MaskSlider::new("mask-detail", detail, 0.0..=1.0),
+                            |v| edit_component(kind, MaskComponent::AmbientOcclusion { detail: v }),
+                        );
                     }
                     MaskComponent::Height => {
                         ui.weak(label("mask-height-hint"));
@@ -1046,9 +1158,13 @@ impl Controls {
                         }
                     }
                     MaskComponent::Solid { value } => {
-                        self.mask_item_float(ui, node, id, "mask-value", value, 0.0..=1.0, |v| {
-                            edit_component(kind, MaskComponent::Solid { value: v })
-                        });
+                        self.mask_item_float(
+                            ui,
+                            node,
+                            id,
+                            MaskSlider::new("mask-value", value, 0.0..=1.0),
+                            |v| edit_component(kind, MaskComponent::Solid { value: v }),
+                        );
                     }
                     MaskComponent::Paint { .. } => {
                         ui.weak(label("mask-paint-hint"));
@@ -1108,9 +1224,7 @@ impl Controls {
                                 ui,
                                 node,
                                 id,
-                                key,
-                                offset[axis],
-                                -1.0..=1.0,
+                                MaskSlider::new(key, offset[axis], -1.0..=1.0),
                                 |v| {
                                     let mut offset = offset;
                                     offset[axis] = v;
@@ -1171,27 +1285,90 @@ impl Controls {
                 {
                     ui.weak(label("mask-needs-height"));
                 }
-                self.mask_item_float(ui, node, id, "opacity", opacity, 0.0..=1.0, |v| {
-                    let MaskItemKind::Component { source, op, .. } = kind else {
-                        return kind.clone();
-                    };
-                    MaskItemKind::Component {
-                        source: source.clone(),
-                        op: *op,
-                        opacity: v,
-                    }
-                });
+                self.mask_item_float(
+                    ui,
+                    node,
+                    id,
+                    MaskSlider::new("opacity", opacity, 0.0..=1.0),
+                    |v| {
+                        let MaskItemKind::Component { source, op, .. } = kind else {
+                            return kind.clone();
+                        };
+                        MaskItemKind::Component {
+                            source: source.clone(),
+                            op: *op,
+                            opacity: v,
+                        }
+                    },
+                );
             }
             MaskItemKind::Modifier(MaskModifier::Levels { low, high }) => {
-                self.mask_item_float(ui, node, id, "mask-low", low, 0.0..=high.next_down(), |v| {
-                    MaskItemKind::Modifier(MaskModifier::Levels { low: v, high })
-                });
-                self.mask_item_float(ui, node, id, "mask-high", high, low.next_up()..=1.0, |v| {
-                    MaskItemKind::Modifier(MaskModifier::Levels { low, high: v })
-                });
+                self.mask_item_float(
+                    ui,
+                    node,
+                    id,
+                    MaskSlider::new("mask-low", low, 0.0..=high.next_down()),
+                    |v| MaskItemKind::Modifier(MaskModifier::Levels { low: v, high }),
+                );
+                self.mask_item_float(
+                    ui,
+                    node,
+                    id,
+                    MaskSlider::new("mask-high", high, low.next_up()..=1.0),
+                    |v| MaskItemKind::Modifier(MaskModifier::Levels { low, high: v }),
+                );
             }
             MaskItemKind::Modifier(MaskModifier::Invert) => {
                 ui.weak(label("mask-invert-hint"));
+            }
+            MaskItemKind::Modifier(MaskModifier::GradientRemap { ref stops }) => {
+                self.gradient_remap_fields(ui, node, id, stops);
+            }
+            MaskItemKind::Modifier(MaskModifier::Distort {
+                strength,
+                scale,
+                seed,
+                kind,
+            }) => {
+                let edit = |strength, scale, seed, kind| {
+                    MaskItemKind::Modifier(MaskModifier::Distort {
+                        strength,
+                        scale,
+                        seed,
+                        kind,
+                    })
+                };
+                ui.horizontal(|ui| {
+                    ui.label(label("mask-noise-type"));
+                    if let Some(kind) = choice_combo(
+                        ui,
+                        (node, id, "distort-noise"),
+                        kind,
+                        &NOISES[..2],
+                        theme::XL * 4.,
+                    )
+                    .1
+                    {
+                        self.action(UiAction::MaskItemSet {
+                            node,
+                            id,
+                            kind: edit(strength, scale, seed, kind),
+                        });
+                    }
+                });
+                self.mask_item_float(
+                    ui,
+                    node,
+                    id,
+                    MaskSlider::new("mask-distort-strength", strength, 0.0..=0.25),
+                    |v| edit(v, scale, seed, kind),
+                );
+                self.mask_item_uint(ui, node, id, "mask-noise-scale", scale, 1..=64, |v| {
+                    edit(strength, v, seed, kind)
+                });
+                self.mask_item_uint(ui, node, id, "mask-seed", seed, 0..=u32::MAX, |v| {
+                    edit(strength, scale, v, kind)
+                });
             }
             MaskItemKind::Modifier(MaskModifier::Projection {
                 scale,
@@ -1216,32 +1393,199 @@ impl Controls {
                 });
             }
             MaskItemKind::Modifier(MaskModifier::Blur { radius_px }) => {
-                self.mask_item_float(ui, node, id, "mask-radius", radius_px, 0.0..=100.0, |v| {
-                    MaskItemKind::Modifier(MaskModifier::Blur { radius_px: v })
-                });
+                self.mask_item_float(
+                    ui,
+                    node,
+                    id,
+                    MaskSlider::new("mask-radius", radius_px, 0.0..=100.0),
+                    |v| MaskItemKind::Modifier(MaskModifier::Blur { radius_px: v }),
+                );
             }
             MaskItemKind::Modifier(MaskModifier::Clamp { min, max }) => {
-                self.mask_item_float(ui, node, id, "mask-min", min, 0.0..=max, |v| {
-                    MaskItemKind::Modifier(MaskModifier::Clamp { min: v, max })
-                });
-                self.mask_item_float(ui, node, id, "mask-max", max, min..=1.0, |v| {
-                    MaskItemKind::Modifier(MaskModifier::Clamp { min, max: v })
-                });
+                self.mask_item_float(
+                    ui,
+                    node,
+                    id,
+                    MaskSlider::new("mask-min", min, 0.0..=max),
+                    |v| MaskItemKind::Modifier(MaskModifier::Clamp { min: v, max }),
+                );
+                self.mask_item_float(
+                    ui,
+                    node,
+                    id,
+                    MaskSlider::new("mask-max", max, min..=1.0),
+                    |v| MaskItemKind::Modifier(MaskModifier::Clamp { min, max: v }),
+                );
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    fn gradient_remap_fields(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        id: u64,
+        stops: &[GradientStop],
+    ) {
+        let selected_key = ui.make_persistent_id((node, id, "selected-stop"));
+        let drag_key = selected_key.with("drag");
+        let mut selected = ui
+            .data_mut(|data| data.get_temp::<usize>(selected_key))
+            .unwrap_or(0)
+            .min(stops.len() - 1);
+        let preset = REMAP_PRESETS
+            .iter()
+            .position(|(i, _)| remap_preset(*i) == stops)
+            .unwrap_or(REMAP_PRESETS.len());
+        let mut choices = REMAP_PRESETS.to_vec();
+        if preset == REMAP_PRESETS.len() {
+            choices.push((preset, "mask-remap-custom"));
+        }
+        let picked = ui
+            .horizontal(|ui| {
+                ui.label(label("mask-remap-preset"));
+                choice_combo(
+                    ui,
+                    (node, id, "remap-preset"),
+                    preset,
+                    &choices,
+                    theme::XL * 4.,
+                )
+                .1
+            })
+            .inner;
+        if let Some(picked) = picked {
+            ui.data_mut(|data| data.insert_temp(selected_key, 0usize));
+            self.action(UiAction::MaskItemSet {
+                node,
+                id,
+                kind: remap_kind(remap_preset(picked).to_vec()),
+            });
+            return;
+        }
+
+        const HANDLE: f32 = 6.0;
+        let (rect, mut bar) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width().max(2.0 * HANDLE + 1.0), 30.0),
+            egui::Sense::click_and_drag(),
+        );
+        let strip = egui::Rect::from_min_max(
+            rect.min + egui::vec2(HANDLE, 0.0),
+            rect.max - egui::vec2(HANDLE, 12.0),
+        );
+        let position = |x: f32| ((x - strip.left()) / strip.width()).clamp(0.0, 1.0);
+        let stop_x = |stop: GradientStop| strip.left() + stop.position * strip.width();
+        let hit = |x: f32, selected: usize| {
+            let distance = |stop| (stop_x(stop) - x).abs();
+            (0..stops.len())
+                .map(|step| (selected + step + 1) % stops.len())
+                .filter(|&i| distance(stops[i]) <= HANDLE)
+                .min_by(|&a, &b| distance(stops[a]).total_cmp(&distance(stops[b])))
+        };
+        let mut next = stops.to_vec();
+        if bar.clicked()
+            && let Some(pointer) = bar.interact_pointer_pos()
+        {
+            if let Some(index) = hit(pointer.x, selected) {
+                selected = index;
+            } else if next.len() < GradientStop::MAX_COUNT {
+                let position = position(pointer.x);
+                selected = next.partition_point(|stop| stop.position <= position);
+                next.insert(
+                    selected,
+                    GradientStop::new(position, GradientStop::sample(stops, position)),
+                );
+                bar.mark_changed();
+            }
+        }
+        if bar.drag_started() {
+            let grab = ui
+                .input(|i| i.pointer.press_origin())
+                .and_then(|p| hit(p.x, selected));
+            ui.data_mut(|data| data.insert_temp(drag_key, grab));
+        }
+        if (bar.dragged() || bar.drag_stopped())
+            && let Some(index) = ui
+                .data_mut(|data| data.get_temp::<Option<usize>>(drag_key))
+                .flatten()
+            && let Some(pointer) = bar.interact_pointer_pos()
+        {
+            selected = index;
+            let range = stop_range(stops, selected);
+            let position = position(pointer.x).clamp(*range.start(), *range.end());
+            if position != next[selected].position {
+                next[selected].position = position;
+                bar.mark_changed();
+            }
+        }
+        if bar.drag_stopped() {
+            ui.data_mut(|data| data.remove::<Option<usize>>(drag_key));
+        }
+        paint_remap(ui, strip, &next, selected);
+        self.apply_item_responses(
+            ui,
+            node,
+            id,
+            "mask-remap-bar",
+            remap_kind(next.clone()),
+            &[bar],
+        );
+
+        let remove = ui
+            .add_enabled(next.len() > 1, egui::Button::new("−"))
+            .on_hover_text(label("mask-remap-remove"));
+        if remove.clicked() {
+            next.remove(selected);
+            selected = selected.min(next.len() - 1);
+            self.action(UiAction::MaskItemSet {
+                node,
+                id,
+                kind: remap_kind(next.clone()),
+            });
+        }
+        ui.data_mut(|data| data.insert_temp(selected_key, selected));
+        let stop = next[selected];
+        self.mask_item_float(
+            ui,
+            node,
+            id,
+            MaskSlider::new(
+                "mask-remap-position",
+                stop.position,
+                stop_range(&next, selected),
+            ),
+            |v| {
+                let mut next = next.clone();
+                next[selected].position = v;
+                remap_kind(next)
+            },
+        );
+        self.mask_item_float(
+            ui,
+            node,
+            id,
+            MaskSlider::new("mask-remap-value", stop.value, 0.0..=1.0),
+            |v| {
+                let mut next = next.clone();
+                next[selected].value = v;
+                remap_kind(next)
+            },
+        );
+    }
+
     fn mask_item_float(
         &mut self,
         ui: &mut egui::Ui,
         node: NodeId,
         id: u64,
-        key: &'static str,
-        mut value: f32,
-        range: RangeInclusive<f32>,
+        slider: MaskSlider,
         build: impl Fn(f32) -> MaskItemKind,
     ) {
+        let MaskSlider {
+            key,
+            mut value,
+            range,
+        } = slider;
         let mut responses = Vec::new();
         ui.push_id((node, id, key), |ui| {
             rows::float(ui, &label(key), &mut value, range.clone(), &mut responses);
@@ -1311,6 +1655,99 @@ impl Controls {
     }
 }
 
+fn remap_kind(stops: Vec<GradientStop>) -> MaskItemKind {
+    MaskItemKind::Modifier(MaskModifier::GradientRemap { stops })
+}
+
+fn remap_preset(index: usize) -> &'static [GradientStop] {
+    use GradientStop as Stop;
+    const PRESETS: [&[Stop]; REMAP_PRESETS.len()] = [
+        &[Stop::new(0.0, 0.0), Stop::new(1.0, 1.0)],
+        &[Stop::new(0.0, 1.0), Stop::new(1.0, 0.0)],
+        &[
+            Stop::new(0.0, 0.0),
+            Stop::new(0.5, 1.0),
+            Stop::new(1.0, 0.0),
+        ],
+        &[
+            Stop::new(0.0, 0.0),
+            Stop::new(1.0 / 3.0, 0.0),
+            Stop::new(1.0 / 3.0, 0.5),
+            Stop::new(2.0 / 3.0, 0.5),
+            Stop::new(2.0 / 3.0, 1.0),
+            Stop::new(1.0, 1.0),
+        ],
+        &[
+            Stop::new(0.0, 0.0),
+            Stop::new(0.125, 0.043),
+            Stop::new(0.25, 0.156),
+            Stop::new(0.5, 0.5),
+            Stop::new(0.75, 0.844),
+            Stop::new(0.875, 0.957),
+            Stop::new(1.0, 1.0),
+        ],
+    ];
+    PRESETS[index]
+}
+
+fn stop_range(stops: &[GradientStop], index: usize) -> RangeInclusive<f32> {
+    let low = index
+        .checked_sub(1)
+        .map_or(0.0, |previous| stops[previous].position);
+    let high = stops.get(index + 1).map_or(1.0, |next| next.position);
+    low..=high
+}
+
+fn paint_remap(ui: &egui::Ui, strip: egui::Rect, stops: &[GradientStop], selected: usize) {
+    let x = |position| strip.left() + position * strip.width();
+    let gray = |value: f32| egui::Color32::from_gray((value * 255.0).round() as u8);
+    let painter = ui.painter();
+    const SAMPLES: u32 = 64;
+    for i in 0..SAMPLES {
+        let from = i as f32 / SAMPLES as f32;
+        let to = (i + 1) as f32 / SAMPLES as f32;
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(x(from), strip.top()),
+                egui::pos2(x(to), strip.bottom()),
+            ),
+            0.0,
+            gray(GradientStop::sample(stops, (from + to) * 0.5)),
+        );
+    }
+    painter.rect_stroke(
+        strip,
+        0.0,
+        egui::Stroke::new(1.0, theme::SEPARATOR),
+        egui::StrokeKind::Inside,
+    );
+    for (index, stop) in stops
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != selected)
+        .chain(std::iter::once((selected, &stops[selected])))
+    {
+        let center = x(stop.position);
+        let y = strip.bottom();
+        let outline = if index == selected {
+            theme::ACCENT
+        } else {
+            ui.visuals().text_color()
+        };
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                egui::pos2(center, y),
+                egui::pos2(center + 5.0, y + 6.0),
+                egui::pos2(center + 5.0, y + 11.0),
+                egui::pos2(center - 5.0, y + 11.0),
+                egui::pos2(center - 5.0, y + 6.0),
+            ],
+            gray(stop.value),
+            egui::Stroke::new(1.0, outline),
+        ));
+    }
+}
+
 /// What the stack's menus offer, with whether each entry reads the layer's height.
 /// The first component starts the mask; later ones multiply into it.
 fn component_entries(first: bool) -> Vec<(String, MaskItemKind, bool)> {
@@ -1353,6 +1790,22 @@ fn component_entries(first: bool) -> Vec<(String, MaskItemKind, bool)> {
     }
     let solid = component(MaskComponent::Solid { value: 0.5 });
     entries.push((item_name(&solid), solid, false));
+    for source in [
+        MaskComponent::PositionGradient {
+            angle: 0.0,
+            offset: 0.0,
+            softness: 1.0,
+            mirror: false,
+        },
+        MaskComponent::NormalDirection {
+            angle: 90.0,
+            tilt: 15.0,
+            softness: 0.25,
+        },
+    ] {
+        let item = component(source);
+        entries.push((item_name(&item), item, false));
+    }
     for white in [true, false] {
         let paint = paint_component(white, first);
         entries.push((item_name(&paint), paint, false));
@@ -1388,6 +1841,15 @@ fn modifier_entries() -> Vec<(String, MaskItemKind, bool)> {
             scale: [1.; 2],
             offset: [0.; 2],
             rotation: 0.,
+        },
+        MaskModifier::GradientRemap {
+            stops: remap_preset(0).to_vec(),
+        },
+        MaskModifier::Distort {
+            strength: 0.03,
+            scale: 8,
+            seed: 1,
+            kind: NoiseKind::Perlin,
         },
     ]
     .into_iter()
@@ -1462,6 +1924,8 @@ fn item_name(kind: &MaskItemKind) -> String {
             } => label("mask-cavities"),
             MaskComponent::AmbientOcclusion { .. } => label("mask-ambient-occlusion"),
             MaskComponent::Height => label("mask-height"),
+            MaskComponent::PositionGradient { .. } => label("mask-position-gradient"),
+            MaskComponent::NormalDirection { .. } => label("mask-normal-direction"),
             MaskComponent::Noise { kind, .. } => {
                 let mut args = FluentArgs::new();
                 let key = NOISES
@@ -1477,12 +1941,14 @@ fn item_name(kind: &MaskItemKind) -> String {
             MaskComponent::TextureMap { .. } => label("mask-item-texture"),
             MaskComponent::Layer { .. } => label("mask-from-layer"),
         },
-        MaskItemKind::Modifier(modifier) => label(match modifier {
+        MaskItemKind::Modifier(ref modifier) => label(match modifier {
             MaskModifier::Levels { .. } => "mask-levels",
             MaskModifier::Invert => "mask-invert",
             MaskModifier::Blur { .. } => "mask-blur",
             MaskModifier::Clamp { .. } => "mask-clamp",
             MaskModifier::Projection { .. } => "mask-projection",
+            MaskModifier::GradientRemap { .. } => "mask-gradient-remap",
+            MaskModifier::Distort { .. } => "mask-distort",
         }),
     }
 }
@@ -1543,6 +2009,27 @@ fn preview_value(kind: &MaskItemKind, u: f32, v: f32) -> f32 {
                 (((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt() * 1.8).clamp(0.1, 0.9)
             }
             MaskComponent::Height => 0.15 + 0.7 * (u * 0.6 + v * 0.4),
+            MaskComponent::PositionGradient {
+                angle,
+                offset,
+                softness,
+                mirror,
+            } => {
+                let (sin, cos) = angle.to_radians().sin_cos();
+                let axis = ((2. * u - 1.) * cos - (2. * v - 1.) * sin) / (cos.abs() + sin.abs());
+                let distance = if mirror { axis.abs() } else { axis } - offset;
+                if softness == 0.0 {
+                    if distance >= 0.0 { 1.0 } else { 0.0 }
+                } else if mirror {
+                    distance / softness
+                } else {
+                    0.5 + distance / (2.0 * softness)
+                }
+            }
+            MaskComponent::NormalDirection { angle, .. } => {
+                let (sin, cos) = angle.to_radians().sin_cos();
+                0.5 + ((u - 0.5) * cos - (v - 0.5) * sin) * 1.4
+            }
             MaskComponent::Noise { kind, seed, .. } => noise_preview(kind, seed, u, v),
             MaskComponent::Solid { value } => value,
             // A diagonal stroke across the starting value.
@@ -1561,7 +2048,7 @@ fn preview_value(kind: &MaskItemKind, u: f32, v: f32) -> f32 {
                 }
             }
         },
-        MaskItemKind::Modifier(modifier) => match modifier {
+        MaskItemKind::Modifier(ref modifier) => match *modifier {
             MaskModifier::Levels { low, high } => {
                 ((u - low) / (high - low).max(1e-3)).clamp(0., 1.)
             }
@@ -1571,6 +2058,13 @@ fn preview_value(kind: &MaskItemKind, u: f32, v: f32) -> f32 {
                 t * t * (3. - 2. * t)
             }
             MaskModifier::Clamp { min, max } => u.clamp(min, max),
+            MaskModifier::GradientRemap { ref stops } => GradientStop::sample(stops, u),
+            MaskModifier::Distort {
+                strength,
+                kind,
+                seed,
+                ..
+            } => (u + strength * (2.0 * noise_preview(kind, seed, u, v) - 1.0)).rem_euclid(1.0),
             MaskModifier::Projection {
                 scale,
                 offset,
