@@ -7,6 +7,77 @@ use std::{sync::Mutex, time::Duration};
 static GPU: Mutex<()> = Mutex::new(());
 
 #[test]
+fn mesh_picker_load_failure_is_visible_in_status_and_viewport() {
+    if gpu_availability::skip_if_no_gpu() {
+        return;
+    }
+    let _serial = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = Harness::new();
+    let mut c = Controls::new_material();
+    h.decoded(&mut c, height_upload(0.5));
+    h.until(&mut c, |r| r.publications > 0);
+    c.action(UiAction::Request(CommandRequest::SetMode {
+        mode: texelith_core::ViewMode::ThreeD,
+    }));
+    let previous_mesh = c.session().view_state().mesh.clone();
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/verify/mesh-picker");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("missing-uv.fbx");
+    std::fs::write(
+        &path,
+        r#"; FBX 7.4.0 project file
+FBXHeaderExtension: { FBXHeaderVersion: 1003 FBXVersion: 7400 }
+Objects: {
+    Geometry: 1, "Geometry::Triangle", "Mesh" {
+        Vertices: *9 { a: 0,0,0,1,0,0,0,1,0 }
+        PolygonVertexIndex: *3 { a: 0,1,-3 }
+    }
+    Model: 2, "Model::Triangle", "Mesh" { Version: 232 }
+}
+Connections: {
+    C: "OO",1,2
+    C: "OO",2,0
+}"#,
+    )
+    .unwrap();
+    c.workspace.preview_picker_path = Some(path);
+    c.browse_preview_asset(true);
+    assert!(c.workspace.requested_mesh_picker);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while c.preview.mesh_error.is_none() {
+        h.runtime.viewport.tick_assets(&mut c);
+        assert!(Instant::now() < deadline, "timed out loading mesh");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let error = "The model has no UV set 0. Export it with UVs.";
+    assert_eq!(c.preview.mesh_error.as_deref(), Some(error));
+    assert_eq!(c.session().view_state().mesh, previous_mesh);
+
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        },
+        |ui| {
+            c.show(ui);
+            crate::workspace::center_slot(ui, |ui| {
+                c.viewport_controls(ui);
+                ui.allocate_space(ui.available_size());
+            });
+        },
+    );
+    output.textures_delta.clear();
+    let visible_errors = output.shapes.iter().filter(
+        |shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == error),
+    );
+    assert_eq!(visible_errors.count(), 2);
+}
+
+#[test]
 fn studio_split_pairs_selected_map_with_lit_material_and_refreshes_selection() {
     if gpu_availability::skip_if_no_gpu() {
         return;

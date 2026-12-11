@@ -330,6 +330,9 @@ impl Controls {
                             Some(Load::Mesh(self.preview.mesh_path.clone().into()));
                     }
                 });
+                if let Some(error) = &self.preview.mesh_error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
                 ui.horizontal_wrapped(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.preview.hdr_path)

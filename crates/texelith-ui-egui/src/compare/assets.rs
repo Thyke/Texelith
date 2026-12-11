@@ -5,6 +5,7 @@ use std::{
 };
 use texelith_core::{Extent, MeshData, Vertex};
 use texelith_gpu::ibl::Environment;
+use texelith_io::mesh::MeshError;
 #[derive(Clone)]
 pub(crate) enum Load {
     Mesh(PathBuf),
@@ -15,9 +16,19 @@ pub(crate) enum Loaded {
     Mesh(Arc<MeshData>),
     Hdr(Arc<Environment>, String),
 }
+#[derive(Debug)]
+pub(crate) enum LoadError {
+    MissingUvSetZero,
+    Detail(String),
+}
+impl From<String> for LoadError {
+    fn from(detail: String) -> Self {
+        Self::Detail(detail)
+    }
+}
 pub(crate) struct Assets {
     send: crossbeam_channel::Sender<(u64, Load)>,
-    pub recv: crossbeam_channel::Receiver<(u64, Result<Loaded, String>)>,
+    pub recv: crossbeam_channel::Receiver<(u64, Result<Loaded, LoadError>)>,
 }
 impl Assets {
     pub fn new() -> Self {
@@ -53,7 +64,7 @@ fn read(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
-pub(crate) fn decode(load: Load) -> Result<Loaded, String> {
+pub(crate) fn decode(load: Load) -> Result<Loaded, LoadError> {
     match load {
         Load::Sky => Ok(Loaded::Hdr(
             Arc::new(Environment::procedural()),
@@ -90,7 +101,7 @@ pub(crate) fn decode(load: Load) -> Result<Loaded, String> {
                 "fbx" => MeshFormat::Fbx,
                 "gltf" => MeshFormat::Gltf,
                 "glb" => MeshFormat::Glb,
-                _ => return Err(super::labels::text("mesh-path")),
+                _ => return Err(super::labels::text("mesh-path").into()),
             };
             let mut local = Vec::<(String, Vec<u8>)>::new();
             if format == MeshFormat::Gltf {
@@ -105,11 +116,15 @@ pub(crate) fn decode(load: Load) -> Result<Loaded, String> {
                 for buffer in json["buffers"].as_array().into_iter().flatten() {
                     if let Some(uri) = buffer["uri"].as_str() {
                         if uri.contains(':') || uri.contains('%') || uri.contains('\\') {
-                            return Err("Only bounded local geometry buffers are supported".into());
+                            return Err(LoadError::Detail(
+                                "Only bounded local geometry buffers are supported".into(),
+                            ));
                         }
                         let target = root.join(uri).canonicalize().map_err(|e| e.to_string())?;
                         if !target.starts_with(&root) {
-                            return Err("Mesh buffer escapes its local folder".into());
+                            return Err(LoadError::Detail(
+                                "Mesh buffer escapes its local folder".into(),
+                            ));
                         }
                         let data = read(&target, remaining)?;
                         remaining -= data.len() as u64;
@@ -121,7 +136,10 @@ pub(crate) fn decode(load: Load) -> Result<Loaded, String> {
                 .iter()
                 .map(|(name, data)| (name.as_str(), data.as_slice()))
                 .collect();
-            let mesh = decode_mesh_bytes(&bytes, format, &refs).map_err(|e| e.to_string())?;
+            let mesh = decode_mesh_bytes(&bytes, format, &refs).map_err(|e| match e {
+                MeshError::MissingUvSetZero => LoadError::MissingUvSetZero,
+                MeshError::Invalid(detail) => LoadError::Detail(detail),
+            })?;
             let mesh = MeshData {
                 vertices: mesh
                     .vertices

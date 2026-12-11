@@ -1,5 +1,8 @@
 use super::{assets::*, *};
-use crate::{command_adapter::UiAction, controls::Controls, display::NativePreview};
+use crate::{
+    command_adapter::UiAction, controls::Controls, display::NativePreview,
+    input_locale::labels::text as input_text,
+};
 use std::{sync::Arc, time::Instant};
 use texelith_core::*;
 use texelith_gpu::{viewport_shared::PreviewContent, *};
@@ -205,6 +208,9 @@ impl Viewport {
             };
             match self.assets.request(id, load) {
                 Ok(()) => {
+                    if mesh_name.is_some() {
+                        c.preview.mesh_error = None;
+                    }
                     self.loading_mesh_name = mesh_name;
                     self.asset_id = id;
                     self.waiting_asset = true;
@@ -239,8 +245,18 @@ impl Viewport {
                     self.error = None;
                     self.asset_status.clear();
                 }
-                Err(e) => {
-                    self.asset_status = format!("Asset load failed: {e}. Previous frame retained.");
+                Err(LoadError::MissingUvSetZero) => {
+                    self.loading_mesh_name = None;
+                    c.preview.mesh_error = Some(input_text("mesh-missing-uv"));
+                }
+                Err(LoadError::Detail(detail)) => {
+                    if self.loading_mesh_name.take().is_some() {
+                        c.preview.mesh_error =
+                            Some(format!("{} {detail}", input_text("mesh-load-failed")));
+                    } else {
+                        self.asset_status =
+                            format!("Asset load failed: {detail}. Previous frame retained.");
+                    }
                 }
             }
             c.preview.revision += 1;

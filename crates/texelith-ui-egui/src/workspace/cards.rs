@@ -89,12 +89,17 @@ impl Controls {
                     let busy = self.export_busy() || self.workspace.busy || bake.is_some();
                     let failed = !self.export_feedback.is_empty();
                     let command_failed = !self.export_busy() && !self.message.is_empty();
+                    let mesh_error = self
+                        .preview
+                        .mesh_error
+                        .as_ref()
+                        .filter(|_| !failed && !self.export_busy());
                     if busy {
                         ui.spinner();
                     } else {
                         let (rect, _) =
                             ui.allocate_exact_size(egui::vec2(18., 18.), egui::Sense::hover());
-                        let color = if failed {
+                        let color = if failed || mesh_error.is_some() {
                             ui.visuals().error_fg_color
                         } else {
                             theme::SUCCESS
@@ -105,6 +110,8 @@ impl Controls {
                         self.export_feedback.clone()
                     } else if self.export_busy() {
                         crate::input_locale::labels::text("export-busy")
+                    } else if let Some(error) = mesh_error {
+                        error.clone()
                     } else if command_failed {
                         self.message.clone()
                     } else if let Some(status) = &bake {
@@ -120,7 +127,13 @@ impl Controls {
                     } else {
                         label("ready")
                     };
-                    let status = if failed || command_failed {
+                    let hover = mesh_error.cloned().unwrap_or_else(|| {
+                        format!(
+                            "{}\n{}",
+                            self.workspace.status, self.native_files.export_detail
+                        )
+                    });
+                    let status = if failed || command_failed || mesh_error.is_some() {
                         egui::RichText::new(status).color(ui.visuals().error_fg_color)
                     } else {
                         egui::RichText::new(status)
@@ -135,10 +148,7 @@ impl Controls {
                         self.cancel_library_bakes();
                     }
                     ui.add(egui::Label::new(status).truncate())
-                        .on_hover_text(format!(
-                            "{}\n{}",
-                            self.workspace.status, self.native_files.export_detail
-                        ));
+                        .on_hover_text(hover);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label("sRGB / Linear (Auto)")
                             .on_hover_text(&self.workspace.gpu);

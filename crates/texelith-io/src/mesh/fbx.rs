@@ -12,6 +12,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<RawMesh, MeshError> {
             file_format: ufbx::FileFormat::Fbx,
             temp_allocator: allocator(),
             result_allocator: allocator(),
+            ignore_animation: true,
             ignore_embedded: true,
             load_external_files: false,
             target_axes: ufbx::CoordinateAxes::right_handed_y_up(),
@@ -24,20 +25,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<RawMesh, MeshError> {
         },
     )
     .map_err(|e| error(format!("Invalid FBX: {}", e.description)))?;
-    if !scene.anim_curves.is_empty() {
-        return Err(error("Animated FBX geometry is unsupported"));
-    }
     let mut raw = RawMesh::default();
     for (mesh, node) in scene
         .meshes
         .iter()
         .flat_map(|mesh| mesh.element.instances.iter().map(move |node| (mesh, node)))
     {
-        if !mesh.all_deformers.is_empty() {
-            return Err(error("Deformed FBX geometry is unsupported"));
-        }
         if !mesh.vertex_uv.exists {
-            return Err(error("FBX mesh needs UV set 0"));
+            return Err(MeshError::MissingUvSetZero);
         }
         if !mesh.vertex_position.exists || !mesh.vertex_normal.exists {
             return Err(error("Invalid FBX mesh positions or normals"));

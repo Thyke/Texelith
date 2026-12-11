@@ -52,18 +52,24 @@ pub struct ImportedMesh {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MeshError(String);
+pub enum MeshError {
+    MissingUvSetZero,
+    Invalid(String),
+}
 
 impl std::fmt::Display for MeshError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(match self {
+            Self::MissingUvSetZero => "Mesh has no UV set 0. Export it with UVs.",
+            Self::Invalid(message) => message,
+        })
     }
 }
 
 impl std::error::Error for MeshError {}
 
 fn error(message: impl Into<String>) -> MeshError {
-    MeshError(message.into())
+    MeshError::Invalid(message.into())
 }
 
 fn counts(vertices: usize, indices: usize) -> Result<(), MeshError> {

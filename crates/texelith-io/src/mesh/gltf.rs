@@ -265,7 +265,7 @@ fn primitive_counts(p: &::gltf::Primitive<'_>) -> Result<(usize, usize), MeshErr
     }
     let uv = p
         .get(&Semantic::TexCoords(0))
-        .ok_or_else(|| error("Missing UV coordinates"))?;
+        .ok_or(MeshError::MissingUvSetZero)?;
     if uv.dimensions() != Dimensions::Vec2
         || !matches!(uv.data_type(), DataType::F32 | DataType::U8 | DataType::U16)
         || (uv.data_type() != DataType::F32 && !uv.normalized())
@@ -275,9 +275,6 @@ fn primitive_counts(p: &::gltf::Primitive<'_>) -> Result<(usize, usize), MeshErr
     for (semantic, attr) in p.attributes() {
         if attr.count() != pos.count() {
             return Err(error("Attribute count differs from positions"));
-        }
-        if matches!(semantic, Semantic::Joints(_) | Semantic::Weights(_)) {
-            return Err(error("Skinned attributes are unsupported"));
         }
         if semantic == Semantic::Normals
             && (attr.dimensions() != Dimensions::Vec3
@@ -316,18 +313,20 @@ pub(super) fn decode(
     if compression(&root) {
         return Err(error("Compressed geometry is unsupported"));
     }
-    if !array(&root, "skins")?.is_empty() || !array(&root, "animations")?.is_empty() {
-        return Err(error("Skins and animation are unsupported"));
-    }
-    for name in ["nodes", "meshes", "accessors", "bufferViews", "scenes"] {
+    for name in [
+        "nodes",
+        "meshes",
+        "accessors",
+        "bufferViews",
+        "scenes",
+        "skins",
+        "animations",
+    ] {
         if array(&root, name)?.len() > MAX_VERTICES {
             return Err(error("glTF metadata count limit exceeded"));
         }
     }
     for node in array(&root, "nodes")? {
-        if node.get("skin").is_some() || node.get("weights").is_some() {
-            return Err(error("Skin/morph nodes are unsupported"));
-        }
         if node.get("matrix").is_some()
             && ["translation", "rotation", "scale"]
                 .iter()
@@ -354,9 +353,6 @@ pub(super) fn decode(
     let buffers = resolve(&root, bin, bytes.len(), local)?;
     if let Some(meshes) = root.get_mut("meshes").and_then(Value::as_array_mut) {
         for mesh in meshes {
-            if mesh.get("weights").is_some() {
-                return Err(error("Morph targets are unsupported"));
-            }
             let primitives = mesh
                 .get_mut("primitives")
                 .and_then(Value::as_array_mut)
@@ -365,9 +361,6 @@ pub(super) fn decode(
                 return Err(error("Primitive count limit exceeded"));
             }
             for p in primitives {
-                if p.get("targets").is_some() {
-                    return Err(error("Morph targets are unsupported"));
-                }
                 if let Some(o) = p.as_object_mut() {
                     o.remove("material");
                 }
@@ -473,9 +466,9 @@ pub(super) fn decode(
         }
         stack[start..].reverse();
     }
-    // Ignore unused accessor payloads, and validate each consumed accessor once
-    // even when primitives or instances alias it. Geometry/instance preflight
-    // above must finish before any sparse index scan or geometry allocation.
+    // Read only base geometry, ignoring skinning, animation and morph payloads.
+    // Validate consumed accessors once after geometry/instance preflight, even
+    // when primitives or instances alias them.
     let mut used_meshes = vec![false; meshes.len()];
     let mut used_accessors = vec![false; doc.accessors().len()];
     let mut accessors = Vec::new();

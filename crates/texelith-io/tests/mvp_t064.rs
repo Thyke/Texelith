@@ -5,7 +5,7 @@ mod fixtures;
 
 use fixtures::{GltfFixture, OBJ, TRIANGLE, UV};
 use serde_json::json;
-use texelith_io::mesh::{ImportedMesh, MeshFormat, MeshWarning, decode_mesh_bytes};
+use texelith_io::mesh::{ImportedMesh, MeshError, MeshFormat, MeshWarning, decode_mesh_bytes};
 
 const EPS: f32 = 2e-5;
 const MAX_INPUT: usize = 64 * 1024 * 1024;
@@ -478,7 +478,19 @@ fn repeated_imports_are_bitwise_deterministic_for_all_three_formats() {
 #[test]
 fn missing_or_partial_uvs_return_a_clear_error() {
     let fixture = GltfFixture::new(&TRIANGLE, None, None, Some(&[0, 1, 2]));
-    assert!(reject_gltf(&fixture).contains("uv"));
+    assert_eq!(
+        reject_gltf(&fixture),
+        "mesh has no uv set 0. export it with uvs."
+    );
+    let (geometry, rest) = include_str!("mvp_t064/z_up_quad.fbx")
+        .split_once("        LayerElementUV:")
+        .unwrap();
+    let (_, models) = rest.split_once("    Model: 2,").unwrap();
+    let no_uv_fbx = format!("{geometry}\n    }}\n    Model: 2,{models}");
+    assert_eq!(
+        decode_mesh_bytes(no_uv_fbx.as_bytes(), MeshFormat::Fbx, &[]).unwrap_err(),
+        MeshError::MissingUvSetZero
+    );
     for bytes in [
         &b"v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3\n"[..],
         &b"v 0 0 0\nv 2 0 0\nv 0 2 0\nvt 0 0\nvt 1 0\nf 1/1 2/2 3\n"[..],
@@ -577,17 +589,79 @@ fn nontriangle_gltf_modes_and_obj_primitives_are_rejected() {
 }
 
 #[test]
-fn skins_animations_and_morph_targets_are_explicitly_unsupported() {
-    let mut skin = GltfFixture::triangle();
-    skin.json["skins"] = json!([{"joints": [1]}]);
-    skin.json["nodes"] = json!([{"mesh": 0, "skin": 0}, {}]);
-    reject_gltf(&skin);
-    // Valid scalar/VEC3 animation accessors; rejection must not depend on junk JSON.
-    reject_gltf(&GltfFixture::animated());
-    let mut morph = GltfFixture::triangle();
-    morph.json["meshes"][0]["primitives"][0]["targets"] = json!([{"POSITION": 0}]);
-    morph.json["meshes"][0]["weights"] = json!([1.0]);
-    reject_gltf(&morph);
+fn skinned_gltf_and_glb_use_base_geometry() {
+    let base = GltfFixture::new(
+        &TRIANGLE,
+        Some(&UV),
+        Some(&[[0.0, 0.0, 1.0]; 3]),
+        Some(&[0, 1, 2]),
+    );
+    let expected = gltf(&base);
+    let skinned = base.with_skin_animation_and_morph();
+    assert_eq!(gltf(&skinned), expected);
+    assert_eq!(
+        decode_mesh_bytes(&skinned.glb(), MeshFormat::Glb, &[]).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn multiple_gltf_mesh_nodes_merge_with_their_transforms() {
+    let mut fixture = GltfFixture::triangle();
+    let second_mesh = fixture.json["meshes"][0].clone();
+    fixture.json["meshes"]
+        .as_array_mut()
+        .unwrap()
+        .push(second_mesh);
+    fixture.json["nodes"] = json!([{"mesh": 0}, {"mesh": 1, "translation": [0, 0, 2]}]);
+    fixture.json["scenes"][0]["nodes"] = json!([0, 1]);
+    let mesh = gltf(&fixture);
+    assert_eq!(mesh.indices, [0, 1, 2, 3, 4, 5]);
+    assert_eq!(mesh.vertices.len(), 6);
+    for i in 0..3 {
+        let (a, b) = (mesh.vertices[i], mesh.vertices[i + 3]);
+        assert_eq!(a.uv, b.uv);
+        assert_eq!(a.position[2], -1.0);
+        assert_eq!(b.position[2], 1.0);
+    }
+}
+
+#[test]
+fn skinned_fbx_uses_undeformed_geometry() {
+    let base = include_str!("mvp_t064/z_up_quad.fbx");
+    let skinned = base.replace(
+        "}\nConnections: {",
+        r#"    Model: 3, "Model::Bone", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,25
+        }
+    }
+    Deformer: 4, "Deformer::Skin", "Skin" {
+        Version: 101
+    }
+    Deformer: 5, "SubDeformer::Bone", "Cluster" {
+        Version: 100
+        Indexes: *2 { a: 0,1 }
+        Weights: *2 { a: 1,1 }
+        Transform: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 }
+        TransformLink: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 }
+    }
+}
+Connections: {
+    C: "OO",3,0
+    C: "OO",4,1
+    C: "OO",5,4
+    C: "OO",3,5"#,
+    );
+    let scene = ufbx::load_memory(skinned.as_bytes(), Default::default()).unwrap();
+    let skin = &scene.meshes[0].skin_deformers[0];
+    assert_eq!(skin.clusters[0].num_weights, 2);
+    assert!(skin.clusters[0].bone_node.is_some());
+    assert_eq!(
+        decode_mesh_bytes(skinned.as_bytes(), MeshFormat::Fbx, &[]).unwrap(),
+        decode_mesh_bytes(base.as_bytes(), MeshFormat::Fbx, &[]).unwrap()
+    );
 }
 
 #[test]

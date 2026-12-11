@@ -43,33 +43,36 @@ impl GltfFixture {
         Self::new(&TRIANGLE, Some(&UV), None, Some(&[0, 1, 2]))
     }
 
-    pub fn animated() -> Self {
-        let mut fixture = Self::triangle();
-        let input = fixture.json["accessors"].as_array().unwrap().len();
-        let offset = fixture.bin.len();
-        for time in [0.0f32, 1.0, 2.0] {
-            fixture.bin.extend_from_slice(&time.to_le_bytes());
-        }
-        let view = fixture.json["bufferViews"].as_array().unwrap().len();
-        fixture.json["bufferViews"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "buffer": 0, "byteOffset": offset, "byteLength": 12
-            }));
-        fixture.json["accessors"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "bufferView": view, "componentType": 5126, "count": 3, "type": "SCALAR",
-                "min": [0.0], "max": [2.0]
-            }));
-        fixture.json["buffers"][0]["byteLength"] = json!(fixture.bin.len());
-        fixture.json["animations"] = json!([{
-            "samplers": [{"input": input, "output": 0}],
-            "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]
+    pub fn with_skin_animation_and_morph(mut self) -> Self {
+        let start = self.bin.len();
+        self.bin.extend([0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+        let joints = self.accessor(start, 3, 5121, "VEC4");
+        let weights = self.floats(&[[1.0, 0.0, 0.0, 0.0]; 3], "VEC4");
+        let deltas = self.floats(&[[0.0; 3], [0.0, 0.0, 4.0], [0.0; 3]], "VEC3");
+        self.json["accessors"][deltas]["min"] = json!([0.0, 0.0, 0.0]);
+        self.json["accessors"][deltas]["max"] = json!([0.0, 0.0, 4.0]);
+        let times = self.floats(&[[0.0], [1.0]], "SCALAR");
+        self.json["accessors"][times]["min"] = json!([0.0]);
+        self.json["accessors"][times]["max"] = json!([1.0]);
+        let translations = self.floats(&[[0.0, 0.0, 2.0], [0.0, 0.0, 3.0]], "VEC3");
+        let primitive = &mut self.json["meshes"][0]["primitives"][0];
+        primitive["attributes"]["JOINTS_0"] = json!(joints);
+        primitive["attributes"]["WEIGHTS_0"] = json!(weights);
+        primitive["targets"] = json!([{"POSITION": deltas}]);
+        self.json["meshes"][0]["weights"] = json!([1.0]);
+        self.json["nodes"] = json!([
+            {"mesh": 0, "skin": 0, "weights": [0.5]},
+            {"children": [2]},
+            {"translation": [0.0, 0.0, 2.0]}
+        ]);
+        self.json["scenes"][0]["nodes"] = json!([0, 1]);
+        self.json["skins"] = json!([{"joints": [1, 2], "skeleton": 1}]);
+        self.json["animations"] = json!([{
+            "samplers": [{"input": times, "output": translations}],
+            "channels": [{"sampler": 0, "target": {"node": 2, "path": "translation"}}]
         }]);
-        fixture
+        self.json["buffers"][0]["byteLength"] = json!(self.bin.len());
+        self
     }
 
     pub fn new(

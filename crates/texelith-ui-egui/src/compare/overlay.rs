@@ -220,6 +220,23 @@ impl Controls {
                 .layout
                 .viewport_buttons
                 .insert("mesh-pill", mesh);
+            if let Some(error) = &self.preview.mesh_error {
+                pill(
+                    ui,
+                    "mesh-error",
+                    egui::pos2(mesh.right(), mesh.top() - theme::XS),
+                    Align2::RIGHT_BOTTOM,
+                    |ui| {
+                        ui.set_max_width((bounds.width() - 2. * theme::SM).clamp(1., 320.));
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(error).color(ui.visuals().error_fg_color),
+                            )
+                            .wrap(),
+                        );
+                    },
+                );
+            }
         }
     }
 
