@@ -87,9 +87,10 @@ pub(crate) fn decode(load: Load) -> Result<Loaded, String> {
                 .as_str()
             {
                 "obj" => MeshFormat::Obj,
+                "fbx" => MeshFormat::Fbx,
                 "gltf" => MeshFormat::Gltf,
                 "glb" => MeshFormat::Glb,
-                _ => return Err("Choose OBJ, glTF or GLB geometry".into()),
+                _ => return Err(super::labels::text("mesh-path")),
             };
             let mut local = Vec::<(String, Vec<u8>)>::new();
             if format == MeshFormat::Gltf {

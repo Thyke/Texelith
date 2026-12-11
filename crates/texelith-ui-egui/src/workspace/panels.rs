@@ -59,6 +59,7 @@ impl Controls {
                                     | CommandId::SavePng
                                     | CommandId::SelectMap
                                     | CommandId::ConfigureMaterial
+                                    | CommandId::SetMaterialIntent
                                     | CommandId::InspectSeams
                             )
                         })
@@ -69,6 +70,9 @@ impl Controls {
                             && ui
                                 .add_enabled(
                                     e.enabled
+                                        && (e.id != CommandId::ConfigureMaterial
+                                            || self.session.material_intent()
+                                                == texelith_core::MaterialIntent::Tileable)
                                         && (e.id != CommandId::SendToMix || self.can_send_to_mix()),
                                     egui::Button::new(e.label),
                                 )

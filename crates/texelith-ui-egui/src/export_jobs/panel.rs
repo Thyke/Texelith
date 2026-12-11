@@ -420,49 +420,55 @@ impl Controls {
     }
     fn show_export_options(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            let size_label = match self.export_options.size {
-                SizePolicy::Keep => text("export-source-size"),
-                SizePolicy::Resize { width, height } | SizePolicy::Pad { width, height } => {
-                    format!("{width} × {height}")
-                }
-            };
-            egui::ComboBox::from_id_salt("export-size")
-                .width(100.0)
-                .selected_text(size_label)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut self.export_options.size,
-                        SizePolicy::Keep,
-                        text("export-source-size"),
-                    );
-                    let (width, height) = match self.export_options.size {
-                        SizePolicy::Keep => (1024, 1024),
-                        SizePolicy::Pad { width, height }
-                        | SizePolicy::Resize { width, height } => (width, height),
-                    };
-                    for (policy, key) in [
-                        (SizePolicy::Resize { width, height }, "packing-resize"),
-                        (SizePolicy::Pad { width, height }, "packing-pad"),
-                    ] {
-                        ui.selectable_value(&mut self.export_options.size, policy, text(key));
+            let uv = self.session.material_intent() == texelith_core::MaterialIntent::UvTexture;
+            if uv {
+                ui.label(text("export-source-size"))
+                    .on_hover_text(text("uv-pixels"));
+            } else {
+                let size_label = match self.export_options.size {
+                    SizePolicy::Keep => text("export-source-size"),
+                    SizePolicy::Resize { width, height } | SizePolicy::Pad { width, height } => {
+                        format!("{width} × {height}")
                     }
-                    for size in [512, 1024, 2048, 4096] {
+                };
+                egui::ComboBox::from_id_salt("export-size")
+                    .width(100.0)
+                    .selected_text(size_label)
+                    .show_ui(ui, |ui| {
                         ui.selectable_value(
                             &mut self.export_options.size,
-                            SizePolicy::Resize {
-                                width: size,
-                                height: size,
-                            },
-                            format!("{size} × {size}"),
+                            SizePolicy::Keep,
+                            text("export-source-size"),
                         );
-                    }
-                });
-            if let SizePolicy::Resize { width, height } | SizePolicy::Pad { width, height } =
-                &mut self.export_options.size
-            {
-                ui.add(egui::DragValue::new(width).range(1..=8192));
-                ui.label("×");
-                ui.add(egui::DragValue::new(height).range(1..=8192));
+                        let (width, height) = match self.export_options.size {
+                            SizePolicy::Keep => (1024, 1024),
+                            SizePolicy::Pad { width, height }
+                            | SizePolicy::Resize { width, height } => (width, height),
+                        };
+                        for (policy, key) in [
+                            (SizePolicy::Resize { width, height }, "packing-resize"),
+                            (SizePolicy::Pad { width, height }, "packing-pad"),
+                        ] {
+                            ui.selectable_value(&mut self.export_options.size, policy, text(key));
+                        }
+                        for size in [512, 1024, 2048, 4096] {
+                            ui.selectable_value(
+                                &mut self.export_options.size,
+                                SizePolicy::Resize {
+                                    width: size,
+                                    height: size,
+                                },
+                                format!("{size} × {size}"),
+                            );
+                        }
+                    });
+                if let SizePolicy::Resize { width, height } | SizePolicy::Pad { width, height } =
+                    &mut self.export_options.size
+                {
+                    ui.add(egui::DragValue::new(width).range(1..=8192));
+                    ui.label("×");
+                    ui.add(egui::DragValue::new(height).range(1..=8192));
+                }
             }
             egui::ComboBox::from_id_salt("export-format")
                 .width(110.0)

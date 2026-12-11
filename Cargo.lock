@@ -2600,6 +2600,7 @@ dependencies = [
  "serde_json",
  "texelith-core",
  "tobj",
+ "ufbx",
 ]
 
 [[package]]
@@ -2766,6 +2767,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb30dbbd9036155e74adad6812e9898d03ec374946234fbcebd5dfc7b9187b90"
 dependencies = [
  "rustc-hash 2.1.3",
+]
+
+[[package]]
+name = "ufbx"
+version = "0.11.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "addb7ab25d67cc43ad6ff9d0d6f2148ae181c0d80cc8a380baa803964f3d61e7"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

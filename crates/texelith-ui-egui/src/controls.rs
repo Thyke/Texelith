@@ -594,6 +594,7 @@ impl Controls {
                         | CommandRequest::SelectOutput { .. }
                         | CommandRequest::SelectMap { .. }
                         | CommandRequest::ConfigureMaterial { .. }
+                        | CommandRequest::SetMaterialIntent { .. }
                         | CommandRequest::AddPaintLayer {}
                         | CommandRequest::AddMaterialSolid { .. }
                         | CommandRequest::AddMaterialNoise { .. }
@@ -732,12 +733,27 @@ impl Controls {
         self.paths.remove(&locator.0)
     }
     pub fn open_image(&mut self, path: std::path::PathBuf) {
+        self.open_image_with_intent(path, self.default_image_intent());
+    }
+    pub(crate) fn default_image_intent(&self) -> texelith_core::MaterialIntent {
+        if self.preview.imported_mesh.is_some() {
+            texelith_core::MaterialIntent::UvTexture
+        } else {
+            self.input.preferred_intent.unwrap_or_default()
+        }
+    }
+    pub(crate) fn open_image_with_intent(
+        &mut self,
+        path: std::path::PathBuf,
+        intent: texelith_core::MaterialIntent,
+    ) {
         self.path = path.to_string_lossy().into_owned();
         self.next_import = self
             .next_import
             .checked_add(1)
             .expect("import IDs exhausted");
         let source = self.locator(path);
+        self.input.import_intent = Some((ImportToken(self.next_import), intent));
         self.action(UiAction::Request(CommandRequest::NewFromImage {
             token: ImportToken(self.next_import),
             source,
@@ -908,15 +924,33 @@ impl Controls {
         } else {
             self.session.view_state().mode
         };
+        let mesh = self.preview.imported_mesh.clone();
+        let intent = self
+            .input
+            .import_intent
+            .filter(|(id, _)| *id == token)
+            .map(|(_, intent)| intent)
+            .unwrap_or_default();
         if self.material_mode {
-            self.session
-                .complete_material_import_with_convention(token, source.clone(), convention)
+            self.session.complete_material_import_with_intent(
+                token,
+                source.clone(),
+                convention,
+                intent,
+            )
         } else {
             self.session.complete_import(token, source.clone())
         }
         .map_err(|e| e.to_string())?;
         self.reset_mask_view();
+        self.preview.mesh_hint = Default::default();
+        if self.material_mode && source.interpretation == InputInterpretation::SrgbPhoto {
+            self.input.preferred_intent.get_or_insert(intent);
+        }
         if self.material_mode {
+            if let Some(mesh) = mesh {
+                self.action(UiAction::Request(CommandRequest::SetMesh { mesh }));
+            }
             self.preview.compare_enabled = false;
             self.action(UiAction::Request(CommandRequest::SetMode {
                 mode: preferred_mode,
@@ -1058,6 +1092,20 @@ impl Controls {
     fn invoke(&mut self, id: CommandId, origin: ActionOrigin) {
         if self.material_mode {
             match id {
+                CommandId::SetMaterialIntent => {
+                    let intent = match self.session.material_intent() {
+                        texelith_core::MaterialIntent::Tileable => {
+                            texelith_core::MaterialIntent::UvTexture
+                        }
+                        texelith_core::MaterialIntent::UvTexture => {
+                            texelith_core::MaterialIntent::Tileable
+                        }
+                    };
+                    self.action(UiAction::Request(CommandRequest::SetMaterialIntent {
+                        intent,
+                    }));
+                    return;
+                }
                 CommandId::ConfigureMaterial => {
                     if let Some(snapshot) = self.session.snapshot() {
                         let (seamless, painted_mask) = crate::material_ui::options(&snapshot.graph);

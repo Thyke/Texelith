@@ -745,6 +745,13 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             PayloadSchema::MaterialOptions,
         ),
         (
+            CommandRequest::SetMaterialIntent {
+                intent: texelith_core::MaterialIntent::UvTexture,
+            },
+            "material.set_intent",
+            PayloadSchema::MaterialIntent,
+        ),
+        (
             CommandRequest::InspectSeams { enabled: true },
             "view.inspect_seams",
             PayloadSchema::Toggle,

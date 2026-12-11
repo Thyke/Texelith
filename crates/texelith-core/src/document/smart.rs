@@ -44,6 +44,7 @@ impl SmartMaterial {
         group.clip_to_below = false;
         let layers = LayerDoc {
             layers: vec![group],
+            ..Default::default()
         };
         let graph = Graph::try_from(compile(&doc.base, &layers)?)?;
         let (_, recovered) = decompile(graph.material.as_ref().expect("typed graph"))?;

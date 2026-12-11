@@ -221,11 +221,10 @@ impl Viewport {
             match result {
                 Ok(Loaded::Mesh(mesh)) => {
                     self.custom = Some(mesh);
-                    c.preview.imported_mesh_name =
-                        self.loading_mesh_name.take().unwrap_or_default();
-                    let mesh = PreviewMesh::Custom(OpaqueLocator(format!("mesh-{id}")));
-                    c.preview.imported_mesh = Some(mesh.clone());
-                    c.action(UiAction::Request(CommandRequest::SetMesh { mesh }));
+                    c.mesh_loaded(
+                        OpaqueLocator(format!("mesh-{id}")),
+                        self.loading_mesh_name.take().unwrap_or_default(),
+                    );
                     self.error = None;
                     self.asset_status.clear();
                 }

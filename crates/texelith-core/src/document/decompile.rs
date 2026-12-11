@@ -205,7 +205,10 @@ pub fn decompile(dto: &MaterialGraphDto) -> Result<(MaterialGraphDto, LayerDoc),
             }
         }
     }
-    let doc = LayerDoc { layers };
+    let doc = LayerDoc {
+        layers,
+        ..Default::default()
+    };
     let compiled = super::compile(&base, &doc)?;
     if !same_graph(&compiled, dto) {
         return Err(stack_error());
@@ -419,7 +422,7 @@ fn photo_pipeline(
         matches!(n.params, P::Seamless { .. })
             && n.inputs.first().is_some_and(|e| e.source.node == color.id)
     });
-    let stage = stages.next().ok_or_else(photo_error)?;
+    let stage = stages.next();
     if stages.next().is_some() {
         return Err(Private::Photo.error());
     }
@@ -427,7 +430,7 @@ fn photo_pipeline(
         photo,
         PhotoGenerator {
             seamless,
-            stage: private(stage),
+            stage: stage.map(|n| private(n)),
             bands: private(bands),
             normalize: private(normalize),
             roughness: private(roughness),

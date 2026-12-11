@@ -60,8 +60,8 @@ pub use command::*;
 pub use document::{
     AlbedoAdjustment, CurvatureMode, GradientStop, HeightBlend, ImageSource, Layer, LayerChannels,
     LayerDoc, LayerId, LayerKind, LayerMaskChannel, LiquidSurface, MaskChannel, MaskComponent,
-    MaskItem, MaskItemKind, MaskModifier, MaskOp, MaskStack, MaterialDocument, NoiseKind,
-    NoiseSurface, PhotoGenerator, Placement, PlacementMode, PrivateNode, SmartMaterial,
+    MaskItem, MaskItemKind, MaskModifier, MaskOp, MaskStack, MaterialDocument, MaterialIntent,
+    NoiseKind, NoiseSurface, PhotoGenerator, Placement, PlacementMode, PrivateNode, SmartMaterial,
     SolidValues, SurfaceBinding, SurfaceMaps, SurfaceProvenance, SurfaceSource, TagColour, compile,
     decompile,
 };

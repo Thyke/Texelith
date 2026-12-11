@@ -142,7 +142,10 @@ impl Controls {
     }
 
     fn request_captured(&mut self, captured: crate::input_locale::CapturedIntent) {
-        if self.input.pending.is_some() || self.projects.sending_copy {
+        if self.input.image_choice.is_some()
+            || self.input.pending.is_some()
+            || self.projects.sending_copy
+        {
             self.input.feedback = Some("drop-busy");
             return;
         }
@@ -212,7 +215,15 @@ impl Controls {
                 self.import_kind = captured.import_kind;
                 self.normal_convention = captured.convention;
                 self.linear_height = captured.linear_height;
-                self.open_image(path);
+                if self.material_mode
+                    && captured.import_kind == crate::material_ui::ImportKind::Photo
+                    && !captured.linear_height
+                    && self.input.preferred_intent.is_none()
+                {
+                    self.input.image_choice = Some(path);
+                } else {
+                    self.open_image(path);
+                }
             }
             DropIntent::Project(path) => {
                 self.next_import = self
@@ -271,6 +282,8 @@ impl Controls {
                     self.projects.save_picker = false;
                 } else if !self.project_asset_issues().is_empty() {
                     self.cancel_project_open();
+                } else if self.input.image_choice.take().is_some() {
+                    self.input.feedback = None;
                 } else if self.input.pending.is_some() {
                     self.resolve_dirty(DirtyChoice::Cancel);
                 } else if self.projects.batch_open {
@@ -297,6 +310,7 @@ impl Controls {
                 modifiers,
             } = event
                 && self.input.pending.is_none()
+                && self.input.image_choice.is_none()
                 && !self.input.project_picker
                 && !self.projects.save_picker
                 && self.project_asset_issues().is_empty()
@@ -376,7 +390,46 @@ impl Controls {
         if self.projects.save_picker || !self.project_asset_issues().is_empty() {
             return;
         }
-        if self.input.pending.is_some() {
+        if self.input.image_choice.is_some() {
+            use texelith_core::MaterialIntent::{Tileable, UvTexture};
+            egui::Modal::new(egui::Id::unique("photo-intent")).show(&ctx, |ui| {
+                ui.heading(text("image-intent"));
+                let default = self.default_image_intent();
+                for (intent, key) in [(Tileable, "intent-tileable"), (UvTexture, "intent-uv")] {
+                    if ui
+                        .add_sized(
+                            [250., 38.],
+                            egui::Button::new(text(key)).selected(intent == default),
+                        )
+                        .clicked()
+                    {
+                        let path = self.input.image_choice.take().expect("pending photo");
+                        self.input.preferred_intent = Some(intent);
+                        self.open_image_with_intent(path, intent);
+                    }
+                }
+                if ui.button(text("cancel")).clicked() {
+                    self.input.image_choice = None;
+                }
+            });
+        } else if self.preview.mesh_hint == crate::compare::MeshHint::Visible
+            && self.input.pending.is_none()
+            && self.session.material_intent() == texelith_core::MaterialIntent::Tileable
+        {
+            egui::Window::new(text("image-intent"))
+                .collapsible(false)
+                .show(root, |ui| {
+                    if ui.button(text("uv-mesh-hint")).clicked() {
+                        self.action(UiAction::Request(CommandRequest::SetMaterialIntent {
+                            intent: texelith_core::MaterialIntent::UvTexture,
+                        }));
+                        self.preview.mesh_hint = crate::compare::MeshHint::Dismissed;
+                    }
+                    if ui.button(text("cancel")).clicked() {
+                        self.preview.mesh_hint = crate::compare::MeshHint::Dismissed;
+                    }
+                });
+        } else if self.input.pending.is_some() {
             egui::Modal::new(egui::Id::unique("dirty-replacement")).show(&ctx, |ui| {
                 ui.set_max_width(420.0);
                 ui.heading(format!("{} · {}", self.family_label(), text("dirty-title")));

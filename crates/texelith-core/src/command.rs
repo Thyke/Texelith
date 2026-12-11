@@ -65,6 +65,8 @@ pub enum CommandId {
     BeginPaintStroke,
     #[serde(rename = "material.configure")]
     ConfigureMaterial,
+    #[serde(rename = "material.set_intent")]
+    SetMaterialIntent,
     #[serde(rename = "view.inspect_seams")]
     InspectSeams,
     #[serde(rename = "document.new_mix")]
@@ -177,6 +179,7 @@ impl CommandId {
             Self::SelectLayer => "layer.select",
             Self::BeginPaintStroke => "layer.begin_paint_stroke",
             Self::ConfigureMaterial => "material.configure",
+            Self::SetMaterialIntent => "material.set_intent",
             Self::InspectSeams => "view.inspect_seams",
             Self::NewMix => "document.new_mix",
             Self::SendToMix => "document.send_to_mix",
@@ -440,6 +443,8 @@ pub enum CommandRequest {
     SaveProjectAs { destination: OpaqueLocator },
     #[serde(rename = "material.configure")]
     ConfigureMaterial { seamless: bool, painted_mask: bool },
+    #[serde(rename = "material.set_intent")]
+    SetMaterialIntent { intent: crate::MaterialIntent },
     #[serde(rename = "view.inspect_seams")]
     InspectSeams { enabled: bool },
     #[serde(rename = "project.open")]
@@ -616,6 +621,7 @@ impl CommandRequest {
             Self::SelectLayer { .. } => CommandId::SelectLayer,
             Self::BeginPaintStroke { .. } => CommandId::BeginPaintStroke,
             Self::ConfigureMaterial { .. } => CommandId::ConfigureMaterial,
+            Self::SetMaterialIntent { .. } => CommandId::SetMaterialIntent,
             Self::InspectSeams { .. } => CommandId::InspectSeams,
             Self::NewMix { .. } => CommandId::NewMix,
             Self::SendToMix { .. } => CommandId::SendToMix,
@@ -680,6 +686,7 @@ pub enum PayloadSchema {
     LayerSelection,
     BeginPaintStroke,
     MaterialOptions,
+    MaterialIntent,
     Toggle,
     Import,
     LayerImport,
@@ -934,6 +941,13 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             id: C::ConfigureMaterial,
             label: "material.configure",
             payload: P::MaterialOptions,
+            availability: A::Document,
+            undo_policy: U::ParameterDiff,
+        },
+        CommandDescriptor {
+            id: C::SetMaterialIntent,
+            label: "material.set_intent",
+            payload: P::MaterialIntent,
             availability: A::Document,
             undo_policy: U::ParameterDiff,
         },

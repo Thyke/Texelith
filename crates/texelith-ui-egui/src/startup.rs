@@ -132,6 +132,7 @@ pub struct Config {
     pub send_snapshots: bool,
     pub snapshot_mask: bool,
     pub snapshot_mask_image: Option<PathBuf>,
+    pub snapshot_uv_mesh: Option<PathBuf>,
     pub snapshot_weathering: bool,
     pub snapshot_flatten: bool,
     pub snapshot_surface: Option<SnapshotSurface>,
@@ -188,6 +189,7 @@ impl Default for Config {
             send_snapshots: false,
             snapshot_mask: false,
             snapshot_mask_image: None,
+            snapshot_uv_mesh: None,
             snapshot_weathering: false,
             snapshot_flatten: false,
             snapshot_surface: None,
@@ -371,6 +373,12 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1280, 800]);
                 }
+                "--snapshot-uv-mesh" => {
+                    config.snapshot_uv_mesh =
+                        Some(args.next().ok_or("missing UV mesh path")?.into());
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1280, 800]);
+                }
                 option @ ("--snapshot-liquid" | "--snapshot-noise") => {
                     config.snapshot_surface = Some(if option == "--snapshot-liquid" {
                         SnapshotSurface::Liquid
@@ -518,6 +526,9 @@ impl Config {
         }
         if config.snapshot_mask_image.is_some() && config.input.is_none() {
             return Err("--snapshot-mask-image requires a base --input".into());
+        }
+        if config.snapshot_uv_mesh.is_some() && config.input.is_none() {
+            return Err("--snapshot-uv-mesh requires an atlas --input".into());
         }
         if config.snapshot_surface.is_some() && config.input.is_none() {
             return Err("surface snapshots require a base --input".into());

@@ -421,6 +421,86 @@ fn texture_view_and_help_keep_their_controls_and_actions() {
 }
 
 #[test]
+fn uv_texture_choice_hint_and_tile_controls_follow_document_intent() {
+    use texelith_core::{MaterialIntent, OpaqueLocator, PreviewMesh};
+    let mut studio = Studio::new([1600., 1000.], 1.);
+    studio.controls = Controls::new_material();
+    studio
+        .controls
+        .mesh_loaded(OpaqueLocator("first".into()), "first.fbx".into());
+    assert_eq!(
+        studio.controls.default_image_intent(),
+        MaterialIntent::UvTexture
+    );
+    studio.controls.drop_paths(vec!["atlas.png".into()]);
+    let choice = studio.settle();
+    input_item(&choice, "intent-tileable");
+    studio.click(input_item(&choice, "intent-uv"));
+    let Effect::LoadImage { token, .. } = studio.controls.take_effects().remove(0) else {
+        panic!("expected image import");
+    };
+    studio
+        .controls
+        .complete_import(
+            token,
+            SourceDescriptor {
+                content_hash: [22; 32],
+                extent: Extent::new(32, 16).unwrap(),
+                interpretation: InputInterpretation::SrgbPhoto,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        studio.controls.session.material_intent(),
+        MaterialIntent::UvTexture
+    );
+    assert_eq!(studio.controls.session.history().undo_entries, 0);
+    assert_eq!(
+        studio.controls.session.view_state().mesh,
+        PreviewMesh::Custom(OpaqueLocator("first".into()))
+    );
+    studio
+        .controls
+        .action(UiAction::Request(CommandRequest::SetMaterialIntent {
+            intent: MaterialIntent::Tileable,
+        }));
+    studio
+        .controls
+        .mesh_loaded(OpaqueLocator("second".into()), "second.glb".into());
+    let before = studio.controls.session.history().undo_entries;
+    let hint = studio.settle();
+    studio.click(input_item(&hint, "uv-mesh-hint"));
+    assert_eq!(studio.controls.session.history().undo_entries, before + 1);
+    studio.click(
+        studio
+            .layout()
+            .workspace_tab(WorkspaceMode::Tile)
+            .unwrap()
+            .center(),
+    );
+    let tile = studio.settle();
+    input_item(&tile, "uv-pixels");
+    studio.click(input_item(&tile, "seamless-switch"));
+    studio.click(item(&tile, "3×"));
+    assert_eq!(studio.controls.session.view_state().tiles.count, 1);
+    assert_eq!(studio.controls.session.history().undo_entries, before + 1);
+    studio
+        .controls
+        .action(UiAction::Request(CommandRequest::Undo));
+    assert_eq!(
+        studio.controls.session.material_intent(),
+        MaterialIntent::Tileable
+    );
+    studio
+        .controls
+        .mesh_loaded(OpaqueLocator("third".into()), "third.obj".into());
+    assert_eq!(
+        studio.controls.preview.mesh_hint,
+        crate::compare::MeshHint::Dismissed
+    );
+}
+
+#[test]
 fn command_field_and_shortcut_open_the_same_palette() {
     let mut studio = Studio::new([1280., 800.], 1.);
     studio.click(studio.layout().command_field.unwrap().center());

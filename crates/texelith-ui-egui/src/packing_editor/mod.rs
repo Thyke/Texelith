@@ -213,6 +213,10 @@ impl Controls {
         Ok(())
     }
     pub fn packing_plan(&self) -> Result<ExportPlan, String> {
+        let mut options = self.export_options.clone();
+        if self.session.material_intent() == texelith_core::MaterialIntent::UvTexture {
+            options.size = texelith_core::SizePolicy::Keep;
+        }
         let snapshot = self
             .session
             .snapshot()
@@ -229,13 +233,13 @@ impl Controls {
             });
         let mut plan = if let Some(recipe) = recipe {
             let mut recipe = recipe.clone();
-            recipe.size = self.export_options.size;
+            recipe.size = options.size;
             let mut plan = recipe
                 .bind(&snapshot.graph, &[])
                 .map_err(|e| e.to_string())?;
             if self.export_options.format == crate::export_jobs::FormatChoice::FloatDisplacement {
                 // Reuse the existing displacement conversion, retaining custom channels.
-                let mut options = self.export_options.clone();
+                let mut options = options.clone();
                 options.preset = "blender-v1".into();
                 let base = crate::export_jobs::build_plan(&snapshot.graph, &options)?;
                 plan.outputs.retain(|o| !o.channels.iter().any(|c| matches!(c.source, ChannelSource::Map(r, _) if r.port == OutputPort::Height)));
@@ -249,7 +253,7 @@ impl Controls {
             }
             plan
         } else {
-            crate::export_jobs::build_plan(&snapshot.graph, &self.export_options)?
+            crate::export_jobs::build_plan(&snapshot.graph, &options)?
         };
         if let Some(template) = &self.native_files.naming {
             plan.naming.clone_from(template);

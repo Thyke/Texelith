@@ -25,6 +25,7 @@ pollster = "=1.0.1"
 exr = { version = "=1.74.3", default-features = false }
 gltf = { version = "=1.4.1", default-features = false, features = ["utils"] }
 tobj = { version = "=4.0.5", default-features = false }
+ufbx = "=0.11.7"
 fluent-bundle = "=0.16.0"
 unic-langid = "=0.9.6"
 [profile.release]

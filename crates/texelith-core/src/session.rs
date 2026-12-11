@@ -38,6 +38,13 @@ enum HistoryDiff {
         before: (bool, bool),
         after: (bool, bool),
     },
+    Intent {
+        before: crate::MaterialIntent,
+        after: crate::MaterialIntent,
+        previous_size: Option<crate::SizePolicy>,
+        previous_tiles: crate::Tiles,
+        previous_pom: crate::Pom,
+    },
     ExportSettings {
         before: Option<ExportPlan>,
         after: Option<ExportPlan>,
@@ -76,7 +83,7 @@ impl HistoryDiff {
     fn byte_count(&self) -> usize {
         size_of::<Self>()
             + match self {
-                Self::MaterialOptions { .. } | Self::Tag { .. } => 0,
+                Self::MaterialOptions { .. } | Self::Intent { .. } | Self::Tag { .. } => 0,
                 Self::Layer(diff) => diff.byte_count(),
                 Self::Arrangement { before, after, .. } => {
                     2 * size_of::<Arrangement>()
@@ -534,7 +541,7 @@ impl Session {
             CommandId::SetVisible | CommandId::SetLocked | CommandId::SetMode | CommandId::SetMesh | CommandId::SetLight | CommandId::SetTiles | CommandId::SetPom | CommandId::SetCamera | CommandId::CaptureA | CommandId::CaptureB | CommandId::SetSplit => self.document.is_some(),
             CommandId::SetParameter => self.document.is_some() && self.stroke.is_none(),
             CommandId::SelectOutput => self.document.is_some(),
-            CommandId::ConfigureMaterial | CommandId::InspectSeams | CommandId::SelectMap => self
+            CommandId::ConfigureMaterial | CommandId::SetMaterialIntent | CommandId::InspectSeams | CommandId::SelectMap => self
                 .document
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.graph.is_material()),
@@ -1207,6 +1214,31 @@ impl Session {
                 preview_changed = true;
                 false
             }
+            CommandRequest::SetMaterialIntent { intent } => {
+                if self.gesture.is_some() || self.stroke.is_some() {
+                    return Err(CommandError::GestureAlreadyActive);
+                }
+                let before = self
+                    .material
+                    .as_ref()
+                    .ok_or(CommandError::NoDocument)?
+                    .layers
+                    .intent;
+                if intent != before {
+                    let diff = HistoryDiff::Intent {
+                        before,
+                        after: intent,
+                        previous_size: self.export_settings.as_ref().map(|s| s.size),
+                        previous_tiles: self.view.tiles,
+                        previous_pom: self.view.pom,
+                    };
+                    self.change_diff(&diff, true)?;
+                    self.commit_diff(diff);
+                    true
+                } else {
+                    false
+                }
+            }
             CommandRequest::ConfigureMaterial {
                 seamless,
                 painted_mask,
@@ -1302,6 +1334,11 @@ impl Session {
             }
             CommandRequest::SetTiles { tiles } => {
                 self.require_document()?;
+                let tiles = if self.material_intent() == crate::MaterialIntent::UvTexture {
+                    crate::Tiles::default()
+                } else {
+                    tiles
+                };
                 if !(1..=3).contains(&tiles.count) {
                     return Err(CoreError::InvalidMaterial("invalid tile count").into());
                 }
@@ -1311,6 +1348,11 @@ impl Session {
             }
             CommandRequest::SetPom { pom } => {
                 self.require_document()?;
+                let pom = if self.material_intent() == crate::MaterialIntent::UvTexture {
+                    crate::Pom::default()
+                } else {
+                    pom
+                };
                 if !pom.scale.is_finite() || pom.scale < 0.0 {
                     return Err(CoreError::InvalidMaterial("invalid POM scale").into());
                 }
@@ -1356,7 +1398,10 @@ impl Session {
                 self.view.split_fraction = fraction;
                 false
             }
-            CommandRequest::SetExportSettings { settings } => {
+            CommandRequest::SetExportSettings { mut settings } => {
+                if self.material_intent() == crate::MaterialIntent::UvTexture {
+                    settings.size = crate::SizePolicy::Keep;
+                }
                 self.require_document()?;
                 if self.gesture.is_some() || self.stroke.is_some() {
                     return Err(CommandError::GestureAlreadyActive);
@@ -1520,6 +1565,10 @@ impl Session {
             graph: project.graph,
         });
         self.view = project.dto.view.into();
+        if self.material_intent() == crate::MaterialIntent::UvTexture {
+            self.view.tiles = Default::default();
+            self.view.pom = Default::default();
+        }
         self.export_settings = Some(project.dto.export);
         self.project_assets = project.dto.assets;
         self.capture_a_snapshot = None;
@@ -2048,6 +2097,28 @@ impl Session {
         source: SourceDescriptor,
         convention: crate::NormalConvention,
     ) -> Result<CommandOutcome, CommandError> {
+        self.complete_material_import_with_intent(
+            token,
+            source,
+            convention,
+            crate::MaterialIntent::Tileable,
+        )
+    }
+
+    pub fn material_intent(&self) -> crate::MaterialIntent {
+        self.material
+            .as_ref()
+            .map(|doc| doc.layers.intent)
+            .unwrap_or_default()
+    }
+
+    pub fn complete_material_import_with_intent(
+        &mut self,
+        token: ImportToken,
+        source: SourceDescriptor,
+        convention: crate::NormalConvention,
+        intent: crate::MaterialIntent,
+    ) -> Result<CommandOutcome, CommandError> {
         self.match_import(token, ImportPurpose::Document)?;
         let mut dto = crate::MaterialGraphDto::from(crate::demo_material_from_source(source)?);
         for node in &mut dto.graph {
@@ -2063,7 +2134,14 @@ impl Session {
         } else {
             crate::WorkspaceMode::Generate
         };
-        self.install_import(Graph::try_from(dto)?, workspace)
+        let mut doc = MaterialDocument {
+            base: dto,
+            layers: Default::default(),
+        };
+        doc.layers.intent = intent;
+        let outcome = self.install_import(Graph::try_from(doc.compile()?)?, workspace)?;
+        self.material = Some(doc);
+        Ok(outcome)
     }
 
     fn install_import(
@@ -2915,6 +2993,54 @@ impl Session {
                 ))?;
                 let material = crate::document::configure(material, seamless, painted_mask)?;
                 self.install_material(material)?;
+                Ok(true)
+            }
+            HistoryDiff::Intent {
+                before,
+                after,
+                previous_size,
+                previous_tiles,
+                previous_pom,
+            } => {
+                let intent = if redo { *after } else { *before };
+                let current = self
+                    .require_document()?
+                    .graph
+                    .material
+                    .as_ref()
+                    .ok_or(CommandError::NoDocument)?;
+                let mut doc = self.material.clone().ok_or(CommandError::NoDocument)?;
+                doc.layers.intent = intent;
+                let mut dto = doc.compile()?;
+                let selected_map = current.selected_output.port.map_kind();
+                if current.outputs.get(&selected_map) == Some(&current.selected_output) {
+                    dto.selected_output = dto.outputs[&selected_map];
+                    doc.base.selected_output = dto.selected_output;
+                }
+                let mut settings = self.export_settings.clone();
+                if let Some(plan) = &mut settings {
+                    crate::document::rebind_export(plan, &current.outputs, &dto)?;
+                    if intent == crate::MaterialIntent::UvTexture {
+                        plan.size = crate::SizePolicy::Keep;
+                    } else if !redo && let Some(size) = previous_size {
+                        plan.size = *size;
+                    }
+                }
+                let graph = Graph::try_from(dto)?;
+                if let Some(plan) = &settings {
+                    crate::validate_export_for_graph(plan, &graph)?;
+                }
+                let generation = self.next_generation()?;
+                self.document = Some(EvaluationSnapshot { generation, graph });
+                self.material = Some(doc);
+                self.export_settings = settings;
+                if intent == crate::MaterialIntent::UvTexture {
+                    self.view.tiles = Default::default();
+                    self.view.pom = Default::default();
+                } else if !redo {
+                    self.view.tiles = *previous_tiles;
+                    self.view.pom = *previous_pom;
+                }
                 Ok(true)
             }
             HistoryDiff::ExportSettings { before, after } => {

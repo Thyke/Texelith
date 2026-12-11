@@ -73,6 +73,7 @@ pub(crate) fn prepare_group(
 ) -> Result<Layer, CoreError> {
     let mut layers = LayerDoc {
         layers: vec![group],
+        ..Default::default()
     };
     let clipped = layers.layers[0].clip_to_below;
     layers.layers[0].clip_to_below = false;
@@ -340,7 +341,7 @@ pub(crate) fn new_material(
             },
             generator: Box::new(PhotoGenerator {
                 seamless,
-                stage: private(stage),
+                stage: Some(private(stage)),
                 bands: private(bands),
                 normalize: private(normalize),
                 roughness: private(roughness),
@@ -999,7 +1000,28 @@ pub(crate) fn configure(
     painted_mask: bool,
 ) -> Result<MaterialDocument, CoreError> {
     let mut doc = doc.clone();
+    if doc.layers.intent == crate::MaterialIntent::UvTexture && seamless {
+        return Err(CoreError::InvalidMaterial(
+            "UV textures preserve their texel positions",
+        ));
+    }
     let base = &mut doc.base;
+    let mask = base.outputs.get(&MapKind::Mask).copied();
+    for node in &mut base.graph {
+        if matches!(node.params, P::Roughness { .. } | P::Metallic { .. }) {
+            node.inputs.retain(|edge| edge.port != InputPort::Mask);
+            if painted_mask {
+                node.inputs.push(crate::InputEdge {
+                    port: InputPort::Mask,
+                    source: mask
+                        .ok_or(CoreError::InvalidMaterial("material has no painted mask"))?,
+                });
+            }
+        }
+    }
+    if doc.layers.intent == crate::MaterialIntent::UvTexture {
+        return Ok(doc);
+    }
     let stages: Vec<_> = base
         .graph
         .iter()
@@ -1035,31 +1057,21 @@ pub(crate) fn configure(
             base.selected_output = target;
         }
     }
-    let mask = base.outputs.get(&MapKind::Mask).copied();
-    for node in &mut base.graph {
-        if matches!(node.params, P::Roughness { .. } | P::Metallic { .. }) {
-            node.inputs.retain(|edge| edge.port != InputPort::Mask);
-            if painted_mask {
-                node.inputs.push(crate::InputEdge {
-                    port: InputPort::Mask,
-                    source: mask
-                        .ok_or(CoreError::InvalidMaterial("material has no painted mask"))?,
-                });
-            }
-        }
-    }
     doc.layers.visit_mut(|layer| {
         if let LayerKind::Material {
             source: super::SurfaceSource::Generated { photo, generator },
             ..
         } = &mut layer.kind
         {
-            generator.seamless = seamless;
             let albedo = |node| OutputRef {
                 node,
                 port: crate::OutputPort::Albedo,
             };
-            let (stage, color) = (albedo(generator.stage.id), albedo(photo.node));
+            let Some(stage) = &generator.stage else {
+                return;
+            };
+            generator.seamless = seamless;
+            let (stage, color) = (albedo(stage.id), albedo(photo.node));
             let selected = &mut doc.base.selected_output;
             if *selected == stage || *selected == color {
                 *selected = if seamless { stage } else { color };

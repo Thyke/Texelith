@@ -139,6 +139,40 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
         }
     }
     dto.graph.sort_unstable_by_key(|node| node.id);
+    if doc.intent == crate::MaterialIntent::UvTexture {
+        // The authored stages (including IDs, methods and mask connections) stay
+        // in the project. Only the graph given to evaluators bypasses them.
+        let mut bypass = std::collections::BTreeMap::new();
+        for node in &dto.graph {
+            if matches!(node.params, P::Seamless { .. }) {
+                let input = node
+                    .inputs
+                    .first()
+                    .ok_or(CoreError::InvalidMaterial("missing seamless input"))?;
+                bypass.insert(node.id, input.source);
+            }
+        }
+        dto.graph.retain(|n| !bypass.contains_key(&n.id));
+        for output in dto
+            .outputs
+            .values_mut()
+            .chain(std::iter::once(&mut dto.selected_output))
+            .chain(
+                dto.graph
+                    .iter_mut()
+                    .flat_map(|n| n.inputs.iter_mut().map(|e| &mut e.source)),
+            )
+        {
+            let mut depth = 0;
+            while let Some(source) = bypass.get(&output.node) {
+                *output = *source;
+                depth += 1;
+                if depth > bypass.len() {
+                    return Err(CoreError::InvalidMaterial("cyclic seamless stages"));
+                }
+            }
+        }
+    }
     Ok(dto)
 }
 
@@ -365,17 +399,19 @@ fn photo_pipeline(
     color: crate::NodeId,
     generator: &PhotoGenerator,
 ) -> [InputEdge; 4] {
-    let albedo = if generator.seamless {
-        generator.stage.id
-    } else {
-        color
-    };
+    let albedo = generator
+        .stage
+        .as_ref()
+        .filter(|_| generator.seamless)
+        .map_or(color, |s| s.id);
     let albedo = |port| edge(port, albedo, OutputPort::Albedo);
-    graph.extend([
-        private(
-            &generator.stage,
+    if let Some(stage) = &generator.stage {
+        graph.push(private(
+            stage,
             vec![edge(InputPort::Color, color, OutputPort::Albedo)],
-        ),
+        ));
+    }
+    graph.extend([
         private(&generator.bands, vec![albedo(InputPort::Color)]),
         private(
             &generator.normalize,

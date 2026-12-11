@@ -319,15 +319,19 @@ impl Controls {
                 let snapshot = self
                     .project_snapshot()
                     .ok_or_else(|| text("export-no-material"))?;
-                // A schema-1 document of the compiled graph; validation on save
-                // migrates it to schema 2 (base material + layer document).
+                let authored = self
+                    .session
+                    .layer_document()
+                    .ok_or_else(|| text("export-no-material"))?;
+                let mut base = authored.base.clone();
+                base.selected_output = snapshot.graph.selected_output_ref();
                 let mut view = SavedView::from(self.session.view_state().clone());
                 view.mix_document = self.family == crate::controls::DocumentFamily::Mix;
                 let document = ProjectFile {
                     format: "texelith.project".into(),
-                    schema_version: 1,
-                    graph: snapshot.graph.into(),
-                    layers: Default::default(),
+                    schema_version: texelith_core::PROJECT_SCHEMA_VERSION,
+                    graph: base,
+                    layers: authored.layers.clone(),
                     assets: self.session.project_assets().to_vec(),
                     export: self
                         .session
@@ -603,6 +607,7 @@ impl Controls {
             Ok(_) => {
                 self.reset_mask_view();
                 self.remember_recent_project(&opened.path);
+                self.preview.mesh_hint = Default::default();
                 self.projects.path = Some(opened.path);
                 self.projects.source_paths = source_paths.into_iter().collect();
                 self.projects.latest = None;

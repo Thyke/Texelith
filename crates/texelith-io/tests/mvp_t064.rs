@@ -160,6 +160,47 @@ fn obj_gltf_and_glb_import_a_triangle_without_materials() {
 }
 
 #[test]
+fn top_left_atlas_marker_stays_on_the_top_left_of_the_quad() {
+    let fixture = GltfFixture::new(
+        &[[-1., 1., 0.], [-1., -1., 0.], [1., -1., 0.], [1., 1., 0.]],
+        Some(&[[0., 0.], [0., 1.], [1., 1.], [1., 0.]]),
+        None,
+        Some(&[0, 1, 2, 0, 2, 3]),
+    );
+    let fbx = decode_mesh_bytes(
+        include_bytes!("mvp_t064/z_up_quad.fbx"),
+        MeshFormat::Fbx,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(fbx.indices.len(), 6);
+    assert_mesh(&fbx);
+    near3(fbx.bounds.min, [-1., -1., 0.]);
+    near3(fbx.bounds.max, [1., 1., 0.]);
+    // Distinct corners expose both vertical flips and transposed coordinates.
+    let atlas = [[1, 2, 3], [4, 5, 6]];
+    for mesh in [
+        gltf(&fixture),
+        decode_mesh_bytes(&fixture.glb(), MeshFormat::Glb, &[]).unwrap(),
+        fbx,
+    ] {
+        let mut corners = [false; 4];
+        for &index in &mesh.indices {
+            let vertex = mesh.vertices[index as usize];
+            let [u, v] = vertex.uv;
+            let x = ((u * 3.) as usize).min(2);
+            let y = ((v * 2.) as usize).min(1);
+            let corner =
+                usize::from(vertex.position[0] > 0.) + 2 * usize::from(vertex.position[1] < 0.);
+            assert_eq!([u, v], [[0., 0.], [1., 0.], [0., 1.], [1., 1.]][corner]);
+            assert_eq!(atlas[y][x], [1, 3, 4, 6][corner]);
+            corners[corner] = true;
+        }
+        assert_eq!(corners, [true; 4]);
+    }
+}
+
+#[test]
 fn nonindexed_gltf_and_negative_obj_indices_are_supported() {
     let fixture = GltfFixture::new(&TRIANGLE, Some(&UV), None, None);
     let gltf = gltf(&fixture);
@@ -657,7 +698,12 @@ fn truncated_glb_and_invalid_headers_never_return_partial_geometry() {
 
 #[test]
 fn empty_inputs_and_documents_without_triangles_are_errors() {
-    for format in [MeshFormat::Obj, MeshFormat::Gltf, MeshFormat::Glb] {
+    for format in [
+        MeshFormat::Obj,
+        MeshFormat::Gltf,
+        MeshFormat::Glb,
+        MeshFormat::Fbx,
+    ] {
         for bytes in [&b""[..], &b"garbage"[..]] {
             rejected(bytes, format, &[]);
         }
@@ -684,7 +730,12 @@ fn input_cap_is_inclusive_and_includes_external_geometry_buffers() {
     bytes.resize(MAX_INPUT, b'x');
     assert_mesh(&obj(&bytes));
     bytes.push(b'x');
-    for format in [MeshFormat::Obj, MeshFormat::Gltf, MeshFormat::Glb] {
+    for format in [
+        MeshFormat::Obj,
+        MeshFormat::Gltf,
+        MeshFormat::Glb,
+        MeshFormat::Fbx,
+    ] {
         rejected(&bytes, format, &[]);
     }
     drop(bytes);

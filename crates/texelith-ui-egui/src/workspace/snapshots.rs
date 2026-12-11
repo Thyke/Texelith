@@ -168,6 +168,9 @@ impl Driver {
         if config.send_snapshots {
             return self.send_to_mix(ctx, c, settled, captures);
         }
+        if let Some(mesh) = &config.snapshot_uv_mesh {
+            return self.uv_texture(ctx, c, settled, mesh, captures);
+        }
         if config.snapshot_flatten {
             return self.flatten(ctx, c, settled, captures);
         }
@@ -600,6 +603,74 @@ impl Driver {
                     && c.session.view_state().selected_layer.is_some())
         {
             c.workspace.inspector_open = Some(true);
+            let captures = captures.clone();
+            ctx.request_screenshot(move |image| {
+                captures.lock().unwrap().insert(name.into(), image);
+            });
+            self.requested = true;
+        }
+        false
+    }
+
+    fn uv_texture(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        mesh: &std::path::Path,
+        captures: &Captures,
+    ) -> bool {
+        if !c.session.has_document() {
+            return false;
+        }
+        if self.stage == 0 {
+            c.close_palette();
+            c.preview.split_view = false;
+            c.workspace.inspector_open = Some(true);
+            c.preview.pending = Some(crate::compare::assets::Load::Mesh(mesh.into()));
+            c.action(UiAction::Request(CommandRequest::SetMode {
+                mode: ViewMode::ThreeD,
+            }));
+            c.action(UiAction::Request(CommandRequest::SetWorkspace {
+                mode: WorkspaceMode::Tile,
+            }));
+            self.stage = 1;
+            return false;
+        }
+        if !settled || !matches!(c.session.view_state().mesh, PreviewMesh::Custom(_)) {
+            return false;
+        }
+        if self.stage == 1 && self.started.is_none() {
+            c.action(UiAction::Request(CommandRequest::SetCamera {
+                camera: Camera {
+                    yaw: 0.62,
+                    pitch: 0.50,
+                    distance: 5.8,
+                    target: [0.; 3],
+                },
+            }));
+            self.started = Some(Instant::now());
+            return false;
+        }
+        c.preview.mesh_hint = crate::compare::MeshHint::Dismissed;
+        let name = if self.stage == 1 {
+            "tileable-model"
+        } else {
+            "uv-model-tile-panel"
+        };
+        if captures.lock().unwrap().contains_key(name) {
+            if self.stage == 2 {
+                return true;
+            }
+            c.action(UiAction::Request(CommandRequest::SetMaterialIntent {
+                intent: MaterialIntent::UvTexture,
+            }));
+            self.stage = 2;
+            self.started = None;
+            self.requested = false;
+        } else if !self.requested
+            && self.started.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(800)
+        {
             let captures = captures.clone();
             ctx.request_screenshot(move |image| {
                 captures.lock().unwrap().insert(name.into(), image);

@@ -168,7 +168,7 @@ pub fn classify_drop(paths: &[PathBuf]) -> Result<DropIntent, &'static str> {
         .as_str()
     {
         "hdr" | "exr" => Ok(DropIntent::Environment(path.clone())),
-        "obj" | "gltf" | "glb" => Ok(DropIntent::Mesh(path.clone())),
+        "obj" | "gltf" | "glb" | "fbx" => Ok(DropIntent::Mesh(path.clone())),
         _ => Err("drop-unsupported"),
     }
 }
@@ -182,6 +182,9 @@ pub enum DirtyChoice {
 
 #[derive(Default)]
 pub(crate) struct InputState {
+    pub image_choice: Option<PathBuf>,
+    pub preferred_intent: Option<texelith_core::MaterialIntent>,
+    pub import_intent: Option<(texelith_core::ImportToken, texelith_core::MaterialIntent)>,
     pub pending: Option<CapturedIntent>,
     pub batch: Vec<PathBuf>,
     pub feedback: Option<&'static str>,

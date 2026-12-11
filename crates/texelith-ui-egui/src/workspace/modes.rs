@@ -70,7 +70,41 @@ impl Controls {
     fn tile_panel(&mut self, ui: &mut egui::Ui) {
         let header = ui.heading(text("seamless-tiling"));
         self.workspace.layout.tile_tools = Some(header.rect);
-        self.seamless_actions(ui, true);
+        use crate::input_locale::labels::text as label;
+        use texelith_core::MaterialIntent::{Tileable, UvTexture};
+        let intent = self.session.material_intent();
+        for (value, key) in [(Tileable, "intent-tileable"), (UvTexture, "intent-uv")] {
+            if ui.selectable_label(intent == value, label(key)).clicked() && value != intent {
+                self.action(crate::command_adapter::UiAction::Request(
+                    texelith_core::CommandRequest::SetMaterialIntent { intent: value },
+                ));
+            }
+        }
+        let uv = self.session.material_intent() == UvTexture;
+        if uv {
+            ui.label(label("uv-pixels"));
+        }
+        if let Some(snapshot) = self.session.snapshot() {
+            let (mut seamless, painted_mask) = material_ui::options(&snapshot.graph);
+            if ui
+                .add_enabled(
+                    !uv,
+                    egui::Checkbox::new(&mut seamless, label("seamless-switch")),
+                )
+                .on_disabled_hover_text(label("uv-pixels"))
+                .changed()
+            {
+                self.action(crate::command_adapter::UiAction::Request(
+                    texelith_core::CommandRequest::ConfigureMaterial {
+                        seamless,
+                        painted_mask,
+                    },
+                ));
+            }
+        }
+        if !uv {
+            self.seamless_actions(ui, true);
+        }
         if let Some(snapshot) = self.session.snapshot() {
             let parameter = ParameterId::SeamlessMethod;
             for node in snapshot.graph.material_nodes() {

@@ -428,7 +428,7 @@ impl Controls {
         let dialog = if mesh {
             dialog
                 .set_title(text("native-mesh"))
-                .add_filter("OBJ / glTF", &["obj", "gltf", "glb"])
+                .add_filter("OBJ / glTF / FBX", &["obj", "gltf", "glb", "fbx"])
         } else {
             dialog
                 .set_title(text("native-hdri"))

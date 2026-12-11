@@ -114,7 +114,16 @@ pub(crate) fn frame_camera(mesh: &texelith_core::PreviewMesh, aspect: f32) -> Ca
     camera
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MeshHint {
+    #[default]
+    Unseen,
+    Visible,
+    Dismissed,
+}
+
 pub(crate) struct UiState {
+    pub mesh_hint: MeshHint,
     pub split_view: bool,
     pub zoom: f32,
     pub pan: egui::Vec2,
@@ -145,6 +154,7 @@ impl Default for UiState {
             mesh_path: String::new(),
             imported_mesh_name: String::new(),
             imported_mesh: None,
+            mesh_hint: MeshHint::Unseen,
             hdr_path: String::new(),
             exposure: 0.,
             revision: 0,

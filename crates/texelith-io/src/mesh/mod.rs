@@ -1,8 +1,9 @@
 //! Bounded, geometry-only static mesh import. Call on the IO worker.
 //!
 //! No filesystem, material, image or network loading is performed. Coordinates
-//! remain right-handed; UVs have no origin flip or color-space conversion.
+//! are right-handed and Y-up. FBX UVs are converted to the glTF image origin.
 
+mod fbx;
 mod gltf;
 mod math;
 mod obj;
@@ -16,6 +17,7 @@ const MAX_DECODED: usize = 128 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MeshFormat {
+    Fbx,
     Gltf,
     Glb,
     Obj,
@@ -90,6 +92,7 @@ pub fn decode_mesh_bytes(
         return Err(error("Mesh input exceeds 64 MiB"));
     }
     let raw = match format {
+        MeshFormat::Fbx => fbx::decode(bytes)?,
         MeshFormat::Obj => obj::decode(bytes)?,
         MeshFormat::Gltf | MeshFormat::Glb => gltf::decode(bytes, format, local_buffers)?,
     };

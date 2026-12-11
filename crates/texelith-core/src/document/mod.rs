@@ -64,10 +64,26 @@ impl LayerId {
     }
 }
 
-/// The layer stack, bottom to top.
+/// Controls whether compilation can reposition a photo to generate a repeat.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MaterialIntent {
+    #[default]
+    Tileable,
+    UvTexture,
+}
+
+impl MaterialIntent {
+    fn is_tileable(&self) -> bool {
+        *self == Self::Tileable
+    }
+}
+
+/// The authored material intent and layer stack, bottom to top.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LayerDoc {
+    #[serde(default, skip_serializing_if = "MaterialIntent::is_tileable")]
+    pub intent: MaterialIntent,
     pub layers: Vec<Layer>,
 }
 
@@ -517,7 +533,9 @@ pub struct PhotoGenerator {
     /// through `stage`; otherwise directly, and the bypassed stage stays owned
     /// and editable.
     pub seamless: bool,
-    pub stage: PrivateNode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // UV evaluation snapshots have no seam stage. The authored document keeps it.
+    pub stage: Option<PrivateNode>,
     pub bands: PrivateNode,
     pub normalize: PrivateNode,
     pub roughness: PrivateNode,
@@ -525,24 +543,22 @@ pub struct PhotoGenerator {
 }
 
 impl PhotoGenerator {
-    fn nodes(&self) -> [&PrivateNode; 5] {
-        [
-            &self.stage,
+    fn nodes(&self) -> impl Iterator<Item = &PrivateNode> {
+        self.stage.iter().chain([
             &self.bands,
             &self.normalize,
             &self.roughness,
             &self.metallic,
-        ]
+        ])
     }
 
-    fn nodes_mut(&mut self) -> [&mut PrivateNode; 5] {
-        [
-            &mut self.stage,
+    fn nodes_mut(&mut self) -> impl Iterator<Item = &mut PrivateNode> {
+        self.stage.iter_mut().chain([
             &mut self.bands,
             &mut self.normalize,
             &mut self.roughness,
             &mut self.metallic,
-        ]
+        ])
     }
 }
 

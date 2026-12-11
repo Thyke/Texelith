@@ -17,3 +17,4 @@ serde_json.workspace = true
 exr.workspace = true
 gltf.workspace = true
 tobj.workspace = true
+ufbx.workspace = true

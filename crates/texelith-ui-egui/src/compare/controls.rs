@@ -17,6 +17,21 @@ const BUILTIN_MESHES: [(PreviewMesh, &str); 6] = [
 ];
 
 impl Controls {
+    pub(crate) fn mesh_loaded(&mut self, locator: texelith_core::OpaqueLocator, name: String) {
+        if self.preview.mesh_hint == crate::compare::MeshHint::Unseen
+            && self.session.has_document()
+            && self.session.material_intent() == texelith_core::MaterialIntent::Tileable
+        {
+            self.preview.mesh_hint = crate::compare::MeshHint::Visible;
+        }
+        let mesh = PreviewMesh::Custom(locator);
+        self.preview.imported_mesh_name = name;
+        self.preview.imported_mesh = Some(mesh.clone());
+        if self.session.has_document() {
+            self.action(UiAction::Request(CommandRequest::SetMesh { mesh }));
+        }
+    }
+
     pub(crate) fn viewport_header(&mut self, ui: &mut egui::Ui) {
         for (index, (mode, label, split)) in [
             (ViewMode::TwoD, "2D", false),
@@ -51,8 +66,14 @@ impl Controls {
     pub(crate) fn tile_counts(&mut self, ui: &mut egui::Ui) -> [egui::Rect; 3] {
         let mut buttons = [egui::Rect::NOTHING; 3];
         let mut tiles = self.session.view_state().tiles;
+        let uv = self.session.material_intent() == texelith_core::MaterialIntent::UvTexture;
         for count in 1..=3 {
-            let button = theme::segment(ui, tiles.count == count, format!("{count}×"));
+            let button = ui
+                .add_enabled_ui(!uv, |ui| {
+                    theme::segment(ui, tiles.count == count, format!("{count}×"))
+                })
+                .inner
+                .on_disabled_hover_text(crate::input_locale::labels::text("uv-tiling"));
             buttons[count as usize - 1] = button.rect;
             if button.clicked() {
                 tiles.count = count;
@@ -94,7 +115,12 @@ impl Controls {
         .into_iter()
         .enumerate()
         {
-            let enabled = self.session.snapshot().is_some();
+            if explanations && index == 0 {
+                ui.small(label("make-seamless-help"));
+                continue;
+            }
+            let enabled = self.session.snapshot().is_some()
+                && self.session.material_intent() == texelith_core::MaterialIntent::Tileable;
             let response = if explanations {
                 ui.add_enabled(enabled, egui::Button::new(label(key)))
             } else {
@@ -106,7 +132,10 @@ impl Controls {
                 self.workspace.layout.seamless[index] = Some(button.rect);
                 button
             };
-            if response.clicked() {
+            if response
+                .on_disabled_hover_text(crate::input_locale::labels::text("uv-pixels"))
+                .clicked()
+            {
                 self.studio_seamless(method);
             }
             if explanations {
@@ -231,14 +260,21 @@ impl Controls {
                 if mesh != view.mesh {
                     self.select_preview_mesh(mesh);
                 }
-                let mut pom = view.pom;
-                let changed = ui.checkbox(&mut pom.enabled, "POM").changed();
-                ui.label(text("depth"));
-                let scale =
-                    theme::slider(ui, egui::Slider::new(&mut pom.scale, 0.0..=0.2)).changed();
-                if changed || scale {
-                    self.action(UiAction::Request(CommandRequest::SetPom { pom }));
-                }
+                ui.add_enabled_ui(
+                    self.session.material_intent() == texelith_core::MaterialIntent::Tileable,
+                    |ui| {
+                        let mut pom = view.pom;
+                        let changed = ui.checkbox(&mut pom.enabled, "POM").changed();
+                        ui.label(text("depth"));
+                        let scale = theme::slider(ui, egui::Slider::new(&mut pom.scale, 0.0..=0.2))
+                            .changed();
+                        if changed || scale {
+                            self.action(UiAction::Request(CommandRequest::SetPom { pom }));
+                        }
+                    },
+                )
+                .response
+                .on_disabled_hover_text(crate::input_locale::labels::text("uv-pixels"));
             }
         });
         if view.mode == ViewMode::ThreeD {
@@ -262,8 +298,12 @@ impl Controls {
         }
         ui.horizontal_wrapped(|ui| {
             let mut tiles = view.tiles;
-            ui.checkbox(&mut tiles.random_rotation, text("rotation"))
-                .on_hover_text(text("rotation-warning"));
+            ui.add_enabled(
+                self.session.material_intent() == texelith_core::MaterialIntent::Tileable,
+                egui::Checkbox::new(&mut tiles.random_rotation, text("rotation")),
+            )
+            .on_disabled_hover_text(crate::input_locale::labels::text("uv-tiling"))
+            .on_hover_text(text("rotation-warning"));
             if tiles.random_rotation {
                 ui.add(egui::DragValue::new(&mut tiles.seed));
             }

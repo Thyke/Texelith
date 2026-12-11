@@ -384,17 +384,22 @@ impl Controls {
     ) {
         theme::separator(ui);
         let mut tiles = self.session.view_state().tiles;
-        ui.horizontal(|ui| {
-            ui.label(label("tiling"));
-            for count in [1, 2, 3] {
-                if ui
-                    .selectable_value(&mut tiles.count, count, format!("{count} x {count}"))
-                    .changed()
-                {
-                    self.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
+        let tileable = self.session.material_intent() == texelith_core::MaterialIntent::Tileable;
+        ui.add_enabled_ui(tileable, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(label("tiling"));
+                for count in [1, 2, 3] {
+                    if ui
+                        .selectable_value(&mut tiles.count, count, format!("{count} x {count}"))
+                        .changed()
+                    {
+                        self.action(UiAction::Request(CommandRequest::SetTiles { tiles }));
+                    }
                 }
-            }
-        });
+            })
+        })
+        .response
+        .on_disabled_hover_text(crate::input_locale::labels::text("uv-tiling"));
         let mut heatmap = self.heatmap;
         if ui.checkbox(&mut heatmap, text("Seam heatmap")).changed() {
             self.action(UiAction::Request(CommandRequest::InspectSeams {
@@ -402,7 +407,13 @@ impl Controls {
             }));
         }
         let (mut seamless, mut mask) = material_ui::options(&snapshot.graph);
-        if ui.checkbox(&mut seamless, text("Seamless")).changed()
+        if ui
+            .add_enabled(
+                tileable,
+                egui::Checkbox::new(&mut seamless, text("Seamless")),
+            )
+            .on_disabled_hover_text(crate::input_locale::labels::text("uv-pixels"))
+            .changed()
             | ui.checkbox(&mut mask, text("Use painted mask")).changed()
         {
             self.action(UiAction::Request(CommandRequest::ConfigureMaterial {

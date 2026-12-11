@@ -90,7 +90,7 @@ pub struct ProjectFile {
     pub format: String,
     pub schema_version: u32,
     pub graph: MaterialGraphDto,
-    #[serde(default, skip_serializing_if = "crate::LayerDoc::is_empty")]
+    #[serde(default, skip_serializing_if = "default_layers")]
     pub layers: crate::LayerDoc,
     pub assets: Vec<AssetRef>,
     #[serde(deserialize_with = "wire::ExportPlan::deserialize")]
@@ -102,6 +102,9 @@ pub struct ProjectFile {
 pub struct ValidatedProject {
     pub(crate) dto: ProjectFile,
     pub(crate) graph: Graph,
+}
+fn default_layers(layers: &crate::LayerDoc) -> bool {
+    layers.is_empty() && layers.intent == crate::MaterialIntent::Tileable
 }
 impl ProjectFile {
     pub fn is_mix_document(&self) -> bool {
@@ -138,7 +141,7 @@ impl ValidatedProject {
 pub fn migrate_project(mut dto: ProjectFile) -> Result<ProjectFile, CoreError> {
     match dto.schema_version {
         1 => {
-            if !dto.layers.is_empty() {
+            if !default_layers(&dto.layers) {
                 return Err(CoreError::InvalidMaterial(
                     "schema-1 projects have no layer document",
                 ));
@@ -222,11 +225,12 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
             return Err(CoreError::InvalidMaterial("invalid project asset"));
         }
     }
-    let graph = Graph::try_from(crate::compile(&dto.graph, &dto.layers)?)?;
+    let intent = std::mem::take(&mut dto.layers.intent);
+    let authored = Graph::try_from(crate::compile(&dto.graph, &dto.layers)?)?;
     // The stored document must be what the compiled graph decompiles to, up to
     // the normalization every graph receives (reduced decal rotations and
     // Detail-derived mask settings).
-    let (base, mut layers) = crate::decompile(graph.material.as_ref().expect("material"))?;
+    let (base, mut layers) = crate::decompile(authored.material.as_ref().expect("material"))?;
     // Colour tags exist only in the document. Restore them before comparing the graph-derived fields.
     let tags: BTreeMap<_, _> = dto
         .layers
@@ -247,6 +251,17 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
     }
     (dto.graph, dto.layers) = (base, layers);
     dto.layers.restore_provenance(provenance);
+    dto.layers.intent = intent;
+    let graph = if intent == crate::MaterialIntent::UvTexture {
+        if dto.export.size != crate::SizePolicy::Keep {
+            return Err(CoreError::InvalidMaterial(
+                "UV textures export at source size",
+            ));
+        }
+        Graph::try_from(crate::compile(&dto.graph, &dto.layers)?)?
+    } else {
+        authored
+    };
     for node in graph.material_nodes() {
         let source = match &node.params {
             crate::MaterialNodeParams::LegacySource(source)
