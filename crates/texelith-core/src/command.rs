@@ -485,7 +485,8 @@ pub enum CommandRequest {
     SendToMix {},
     #[serde(rename = "document.new_mix")]
     NewMix {
-        base: crate::SolidValues,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<crate::SolidValues>,
         #[serde(default = "default_mix_extent")]
         extent: u32,
     },

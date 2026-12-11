@@ -84,6 +84,7 @@ enum ScenarioKind {
     SendToMix,
     Model,
     Displacement,
+    MixBase,
     UvTexture,
     Flatten,
     Atlas,
@@ -107,6 +108,7 @@ impl Scenario {
         const FLAGS: &[ScenarioFlag] = &[
             (|c| c.panel_cleanup_snapshots, PanelCleanup, 6), // --panel-cleanup-snapshots
             (|c| c.send_snapshots, SendToMix, 2),             // --send-to-mix-snapshots
+            (|c| c.mix_base_snapshots, MixBase, 5),           // --mix-base-snapshots
             (|c| c.snapshot_displacement.is_some(), Displacement, 8), // --snapshot-displacement
             (
                 |c| c.snapshot_model.is_some() && c.input.is_some(),
@@ -287,7 +289,7 @@ impl Driver {
             return true;
         };
         use ScenarioKind::*;
-        if matches!(kind, Model | Displacement)
+        if matches!(kind, Model | Displacement | MixBase)
             && self.stage == 0
             && let Some([width, height]) = config.studio_snapshot_size
         {
@@ -302,6 +304,7 @@ impl Driver {
             PanelCleanup => self.panel_cleanup(ctx, c, settled, config, captures),
             SendToMix => self.send_to_mix(ctx, c, settled, captures),
             Displacement => self.displacement(ctx, c, settled, config, captures),
+            MixBase => self.mix_base(ctx, c, settled, config, captures),
             Model => self.model(
                 ctx,
                 c,
@@ -1036,6 +1039,122 @@ impl Driver {
             _ => {}
         }
         StepResult::Pending
+    }
+
+    fn mix_base(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        config: &Config,
+        captures: &Captures,
+    ) -> StepResult {
+        let name = [
+            "empty-mix",
+            "first-material",
+            "plane-on",
+            "second-material",
+            "blend-section",
+        ][self.stage];
+        if self.step.started.is_none() {
+            if !settled || c.document_busy() {
+                return StepResult::Pending;
+            }
+            match self.stage {
+                0 => {
+                    if !c.session.has_document() {
+                        return StepResult::Pending;
+                    }
+                    c.start_screen = false;
+                    c.start_mix(None, 1024);
+                    c.action(UiAction::Request(CommandRequest::SetMode {
+                        mode: ViewMode::ThreeD,
+                    }));
+                    c.action(UiAction::Request(CommandRequest::SetCamera {
+                        camera: Camera {
+                            yaw: 0.62,
+                            pitch: 0.19,
+                            distance: 2.6,
+                            ..Default::default()
+                        },
+                    }));
+                }
+                1 => {
+                    let Some(height) = c.session.snapshot().and_then(|s| {
+                        s.graph.material_nodes().iter().find_map(|node| {
+                            matches!(node.params, MaterialNodeParams::HeightFromAlbedo { .. })
+                                .then_some(node.id)
+                        })
+                    }) else {
+                        return StepResult::Pending;
+                    };
+                    for (parameter, value) in [
+                        (
+                            ParameterId::BandWeights,
+                            ParameterValue::FloatVector(vec![0., -0.5, -1.]),
+                        ),
+                        (ParameterId::CoarseWeight, ParameterValue::Float(-1.)),
+                    ] {
+                        c.action(UiAction::Change {
+                            address: ParameterAddress {
+                                node: height,
+                                parameter,
+                            },
+                            value,
+                        });
+                    }
+                }
+                2 => c.action(UiAction::Request(CommandRequest::SetDisplacement {
+                    displacement: Displacement {
+                        enabled: true,
+                        strength: 0.15,
+                        ..Default::default()
+                    },
+                })),
+                3 => {
+                    c.action(UiAction::Request(CommandRequest::SetDisplacement {
+                        displacement: Displacement::default(),
+                    }));
+                    c.add_library_solid(
+                        SolidValues {
+                            albedo: [0.10, 0.30, 0.035],
+                            roughness: 0.85,
+                            height: 0.58,
+                            ..Default::default()
+                        },
+                        None,
+                    );
+                    let node = c.session.view_state().selected_layer.expect("top material");
+                    c.action(UiAction::Change {
+                        address: ParameterAddress {
+                            node,
+                            parameter: ParameterId::HeightSoftness,
+                        },
+                        value: ParameterValue::Float(0.055),
+                    });
+                }
+                4 => c.blend_view = c.session.view_state().selected_layer,
+                _ => unreachable!(),
+            }
+            self.step.started = Some(Instant::now());
+            return StepResult::Pending;
+        }
+        if self.capture_when(ctx, captures, name, settled && !c.document_busy()) {
+            if self.stage == 0 {
+                c.request_layer_photo(
+                    LayerPhotoKind::Material,
+                    config.input.clone().unwrap(),
+                    None,
+                );
+            }
+            if self.stage == 4 {
+                StepResult::Complete
+            } else {
+                StepResult::Advance
+            }
+        } else {
+            StepResult::Pending
+        }
     }
 
     fn displacement(
@@ -1783,7 +1902,7 @@ impl Driver {
             match self.stage {
                 0 => {
                     c.close_palette();
-                    c.start_mix(Default::default(), 1024);
+                    c.start_mix(Some(Default::default()), 1024);
                     c.workspace.library_open = Some(false);
                     c.workspace.inspector_open = Some(true);
                     c.action(UiAction::Request(CommandRequest::AddMaterialNoise {

@@ -19,10 +19,19 @@ fn solid_mix_from_creation_through_edits_and_project_reopen() {
         "id": "document.new_mix", "payload": { "base": base }
     }))
     .unwrap();
-    assert_eq!(default, CommandRequest::NewMix { base, extent: 2048 });
+    assert_eq!(
+        default,
+        CommandRequest::NewMix {
+            base: Some(base),
+            extent: 2048
+        }
+    );
     for extent in [1024, 2048, 4096] {
         session
-            .dispatch(CommandRequest::NewMix { base, extent })
+            .dispatch(CommandRequest::NewMix {
+                base: Some(base),
+                extent,
+            })
             .unwrap();
         let graph = session.snapshot().unwrap().graph;
         for output in graph.material_outputs().unwrap().values() {
@@ -39,7 +48,10 @@ fn solid_mix_from_creation_through_edits_and_project_reopen() {
     let snapshot = session.snapshot().unwrap();
     assert!(
         session
-            .dispatch(CommandRequest::NewMix { base, extent: 512 })
+            .dispatch(CommandRequest::NewMix {
+                base: Some(base),
+                extent: 512
+            })
             .is_err()
     );
     assert_eq!(snapshot, session.snapshot().unwrap());
@@ -130,9 +142,125 @@ fn solid_mix_from_creation_through_edits_and_project_reopen() {
         view: session.view_state().clone().into(),
     };
     let bytes = serde_json::to_vec(&saved).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("placeholder"));
     let loaded = validate_project(serde_json::from_slice(&bytes).unwrap()).unwrap();
     assert_eq!(loaded.document(), &saved);
     assert_eq!(loaded.graph(), &graph);
+}
+
+#[test]
+fn empty_mix_base_follows_layer_order_and_survives_reopen() {
+    use texelith_core::*;
+    let mut session = Session::new();
+    let request = serde_json::from_value(serde_json::json!({
+        "id": "document.new_mix", "payload": { "extent": 1024 }
+    }))
+    .unwrap();
+    session.dispatch(request).unwrap();
+    let doc = session.layer_document().unwrap();
+    assert!(doc.has_mix_placeholder());
+    assert!(doc.layers.is_empty());
+    assert!(doc.base_solid().is_none());
+    assert_eq!(session.view_state().mesh, PreviewMesh::Plane);
+
+    let add = |session: &mut Session| {
+        session
+            .dispatch(CommandRequest::AddMaterialSolid {
+                values: SolidValues::default(),
+            })
+            .unwrap();
+        session.view_state().selected_layer.unwrap()
+    };
+    let bottom = add(&mut session);
+    let top = add(&mut session);
+    let assert_base = |session: &Session, base: NodeId, above: Option<NodeId>| {
+        assert_eq!(
+            session.layer_document().unwrap().mix_base_layer(),
+            Some(LayerId(base.0))
+        );
+        let graph = session.snapshot().unwrap().graph;
+        assert!(matches!(
+            graph.material_node(base).unwrap().params,
+            MaterialNodeParams::MaterialLayer {
+                full_coverage: true,
+                ..
+            }
+        ));
+        if let Some(above) = above {
+            assert!(matches!(
+                graph.material_node(above).unwrap().params,
+                MaterialNodeParams::MaterialLayer {
+                    full_coverage: false,
+                    ..
+                }
+            ));
+        }
+    };
+    session
+        .dispatch(CommandRequest::AddMask { node: bottom })
+        .unwrap();
+    session
+        .dispatch(CommandRequest::SetMaskSource {
+            node: bottom,
+            source: MaskSource::Noise,
+        })
+        .unwrap();
+    session
+        .dispatch(CommandRequest::SetParameter {
+            address: ParameterAddress {
+                node: bottom,
+                parameter: ParameterId::LayerOpacity,
+            },
+            value: ParameterValue::Float(0.25),
+            gesture: None,
+        })
+        .unwrap();
+    assert_base(&session, bottom, Some(top));
+    let before = session.history().undo_entries;
+    session
+        .dispatch(CommandRequest::MoveLayer {
+            node: top,
+            index: 0,
+        })
+        .unwrap();
+    assert_eq!(session.history().undo_entries, before + 1);
+    assert_base(&session, top, Some(bottom));
+    let doc = session.layer_document().unwrap();
+    let promoted = doc.layers.layer(LayerId(bottom.0)).unwrap();
+    assert_eq!(promoted.opacity, 0.25);
+    assert!(promoted.mask.is_some());
+    session.dispatch(CommandRequest::Undo).unwrap();
+    assert_base(&session, bottom, Some(top));
+    session
+        .dispatch(CommandRequest::RemoveLayer { node: bottom })
+        .unwrap();
+    assert_eq!(session.history().undo_entries, before + 1);
+    assert_base(&session, top, None);
+    session.dispatch(CommandRequest::Undo).unwrap();
+    assert_base(&session, bottom, Some(top));
+
+    let graph = session.snapshot().unwrap().graph;
+    let doc = session.layer_document().unwrap();
+    let saved = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: PROJECT_SCHEMA_VERSION,
+        kind: DocumentKind::Mix,
+        graph: doc.base.clone(),
+        layers: doc.layers.clone(),
+        model: None,
+        assets: vec![],
+        export: BuiltinExportPresets
+            .find("unreal-v1", 1)
+            .unwrap()
+            .bind(&graph, &[])
+            .unwrap(),
+        view: session.view_state().clone().into(),
+    };
+    let loaded =
+        validate_project(serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap())
+            .unwrap();
+    assert_eq!(loaded.graph(), &graph);
+    assert_eq!(loaded.document(), &saved);
 }
 
 #[test]
@@ -141,7 +269,7 @@ fn first_imported_set_covers_the_solid_base_and_later_sets_keep_their_height_ble
     let mut session = Session::new();
     session
         .dispatch(CommandRequest::NewMix {
-            base: Default::default(),
+            base: Some(SolidValues::default()),
             extent: 1024,
         })
         .unwrap();

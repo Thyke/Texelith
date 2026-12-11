@@ -272,6 +272,7 @@ impl Controls {
             return;
         };
         let valid = self.session.view_state().selected_layer == Some(layer)
+            && !self.is_mix_base(layer)
             && self.layer_properties_available()
             && self.session.snapshot().is_some_and(|snapshot| {
                 snapshot
@@ -358,6 +359,7 @@ impl Controls {
             .session
             .view_state()
             .selected_layer
+            .filter(|&layer| !self.is_mix_base(layer))
             .and_then(|layer| graph.layer_mask_output(layer));
         if selected_mask == Some(output) && graph.selected_output_ref() == output {
             return;
@@ -576,6 +578,9 @@ impl Controls {
                 request,
                 CommandRequest::RemoveMask { .. }
                     | CommandRequest::RemoveLayer { .. }
+                    | CommandRequest::MoveLayer { .. }
+                    | CommandRequest::MoveLayerTo(_)
+                    | CommandRequest::GroupLayers { .. }
                     | CommandRequest::UngroupLayer { .. }
                     | CommandRequest::ConfigureMaterial { .. }
                     | CommandRequest::Undo
@@ -796,7 +801,7 @@ impl Controls {
         replace: Option<texelith_core::NodeId>,
     ) {
         if self.empty_mix() && matches!(kind, LayerPhotoKind::Material) && replace.is_none() {
-            self.start_mix(crate::library::SOLIDS[0].1, 2048);
+            self.start_mix(None, 2048);
         }
         self.next_import = self
             .next_import
@@ -835,7 +840,7 @@ impl Controls {
         paths: texelith_core::SurfaceMaps<std::path::PathBuf>,
     ) {
         if self.empty_mix() {
-            self.start_mix(crate::library::SOLIDS[0].1, 2048);
+            self.start_mix(None, 2048);
         }
         let token = self.next_import_token();
         let files = paths

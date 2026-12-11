@@ -209,6 +209,8 @@ pub enum MaterialNodeParams {
     SolidSource {
         values: crate::SolidValues,
         extent: Extent,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        placeholder: bool,
     },
     /// A compiled scalar mask operation. The output stage also records the
     /// authored items so graph snapshots retain disabled items and their IDs.
@@ -301,6 +303,9 @@ pub enum MaterialNodeParams {
         children: Vec<NodeId>,
     },
     MaterialLayer {
+        /// The first material of a mix backed by a preview placeholder.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        full_coverage: bool,
         #[serde(default, skip_serializing_if = "crate::Placement::is_identity")]
         placement: crate::Placement,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -662,7 +667,7 @@ impl MaterialNodeParams {
     }
     pub fn validate(&self) -> Result<(), CoreError> {
         match self {
-            Self::SolidSource { values, extent } => {
+            Self::SolidSource { values, extent, .. } => {
                 extent.validate()?;
                 values.validate()
             }
@@ -1043,7 +1048,11 @@ impl MaterialNode {
                     MaterialNodeParams::GroupLayer { visible: false, .. }
                         | MaterialNodeParams::GroupLayer { opacity: 0.0, .. }
                         | MaterialNodeParams::MaterialLayer { visible: false, .. }
-                        | MaterialNodeParams::MaterialLayer { opacity: 0.0, .. }
+                        | MaterialNodeParams::MaterialLayer {
+                            opacity: 0.0,
+                            full_coverage: false,
+                            ..
+                        }
                 ))
     }
 
@@ -2023,9 +2032,26 @@ pub(crate) fn material_from_solid(
     values: crate::SolidValues,
     extent: Extent,
 ) -> Result<Graph, CoreError> {
+    mix_material(Some(values), extent)
+}
+
+pub(crate) fn mix_material(
+    base: Option<crate::SolidValues>,
+    extent: Extent,
+) -> Result<Graph, CoreError> {
     let mut builder = MaterialBuilder::new(NodeId(1));
+    let values = base.unwrap_or(crate::SolidValues {
+        albedo: [0.24; 3],
+        roughness: 0.7,
+        metallic: 0.0,
+        height: 0.5,
+    });
     builder.add(
-        MaterialNodeParams::SolidSource { values, extent },
+        MaterialNodeParams::SolidSource {
+            values,
+            extent,
+            placeholder: base.is_none(),
+        },
         vec![],
         &crate::layers::CHANNELS,
     );

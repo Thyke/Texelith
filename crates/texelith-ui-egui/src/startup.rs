@@ -131,6 +131,7 @@ pub struct Config {
     pub smart_thumbnail_dir: Option<PathBuf>,
     pub panel_cleanup_snapshots: bool,
     pub mix_snapshots: bool,
+    pub mix_base_snapshots: bool,
     pub send_snapshots: bool,
     pub snapshot_mask: bool,
     pub snapshot_mask_image: Option<PathBuf>,
@@ -194,6 +195,7 @@ impl Default for Config {
             smart_thumbnail_dir: None,
             panel_cleanup_snapshots: false,
             mix_snapshots: false,
+            mix_base_snapshots: false,
             send_snapshots: false,
             snapshot_mask: false,
             snapshot_mask_image: None,
@@ -411,6 +413,11 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1600, 900]);
                 }
+                "--mix-base-snapshots" => {
+                    config.mix_base_snapshots = true;
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1600, 900]);
+                }
                 option @ ("--snapshot-liquid" | "--snapshot-noise") => {
                     config.snapshot_surface = Some(if option == "--snapshot-liquid" {
                         SnapshotSurface::Liquid
@@ -577,6 +584,9 @@ impl Config {
         }
         if config.snapshot_displacement.is_some() && config.input.is_none() {
             return Err("--snapshot-displacement requires a base --input".into());
+        }
+        if config.mix_base_snapshots && config.input.is_none() {
+            return Err("--mix-base-snapshots requires a base --input".into());
         }
         if config.snapshot_surface.is_some() && config.input.is_none() {
             return Err("surface snapshots require a base --input".into());

@@ -3,7 +3,7 @@
 | Term | Meaning |
 | --- | --- |
 | Layer | An editable contribution to the material. Layer order determines which layers are below it and which are above. |
-| Base | The starting surface under the layer stack. The row is named **Base · Solid** or **Base · &lt;photo name&gt;** for those sources. |
+| Base | The bottom material in a new Mix. An empty Mix previews a neutral grey plane until you add a material. The Base covers the surface wherever its channels contribute, so its blend controls, opacity and mask are hidden. Any saved mask and blend settings take effect again if the material moves above the Base. Older projects can have a separate **Base · Solid** or **Base · &lt;photo name&gt;** row. |
 | Mask | The coverage of a layer. White reveals the layer, black hides it, and grey gives partial coverage. Use **+ Mask** to add one. |
 | Component | An entry that supplies coverage to a mask, such as Edges, AO, a paint mask, or an image. Names ending in **(mesh)** use the imported model. |
 | Modifier | An entry that transforms the mask assembled above it, such as Levels, Invert, or Blur. |

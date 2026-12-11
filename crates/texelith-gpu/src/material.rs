@@ -153,6 +153,18 @@ pub(crate) fn reads_input(
     output: OutputPort,
     edge: &texelith_core::InputEdge,
 ) -> bool {
+    if matches!(
+        node.params,
+        MaterialNodeParams::MaterialLayer {
+            full_coverage: true,
+            ..
+        }
+    ) && matches!(
+        edge.port,
+        InputPort::Mask | InputPort::Clip | InputPort::LayerChannel(OutputPort::BlendMask)
+    ) {
+        return false;
+    }
     if edge.port == InputPort::LayerChannel(OutputPort::BlendMask) {
         return output == OutputPort::BlendMask;
     }

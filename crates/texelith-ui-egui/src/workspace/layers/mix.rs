@@ -105,13 +105,26 @@ impl Controls {
             && !self.session.has_document()
     }
 
-    pub(crate) fn start_mix(&mut self, base: SolidValues, extent: u32) {
+    pub(crate) fn start_mix(&mut self, base: Option<SolidValues>, extent: u32) {
         self.action(UiAction::Request(CommandRequest::NewMix { base, extent }));
         if self.session.has_document() && self.messages.command.is_empty() {
             self.action(UiAction::Request(CommandRequest::SetMesh {
                 mesh: texelith_core::PreviewMesh::Plane,
             }));
         }
+    }
+
+    pub(crate) fn mix_needs_material(&self) -> bool {
+        self.session
+            .layer_document()
+            .is_some_and(|doc| doc.has_mix_placeholder() && doc.layers.is_empty())
+    }
+
+    pub(crate) fn is_mix_base(&self, node: NodeId) -> bool {
+        self.session
+            .layer_document()
+            .and_then(|doc| doc.mix_base_layer())
+            == Some(LayerId(node.0))
     }
 
     pub(crate) fn mix_start_card(&mut self, ui: &mut egui::Ui) {
@@ -424,7 +437,9 @@ impl Controls {
     fn sync_mask_view(&mut self) {
         let selected = self.session.view_state().selected_layer;
         if let Some(open) = self.workspace.mix.mask_view
-            && (selected != Some(open) || !has_layer_mask(&self.session, open))
+            && (selected != Some(open)
+                || self.is_mix_base(open)
+                || !has_layer_mask(&self.session, open))
         {
             self.workspace.mix.mask_view = None;
         }
@@ -435,6 +450,9 @@ impl Controls {
 
     /// Select the layer and show its mask in the Properties area.
     pub(in crate::workspace) fn open_mask_view(&mut self, node: NodeId) {
+        if self.is_mix_base(node) {
+            return;
+        }
         if self.session.view_state().selected_layer != Some(node) {
             self.action(UiAction::Request(CommandRequest::SelectLayer {
                 node: Some(node),
@@ -471,16 +489,21 @@ impl Controls {
             return;
         };
         let (_, _, opacity, _, _) = data.metadata();
-        self.layer_slider(
-            ui,
-            ParameterAddress {
-                node,
-                parameter: ParameterId::LayerOpacity,
-            },
-            "opacity",
-            opacity,
-            0.0..=1.0,
-        );
+        let base = self.is_mix_base(node);
+        if base {
+            ui.weak(label("mix-base-covers"));
+        } else {
+            self.layer_slider(
+                ui,
+                ParameterAddress {
+                    node,
+                    parameter: ParameterId::LayerOpacity,
+                },
+                "opacity",
+                opacity,
+                0.0..=1.0,
+            );
+        }
         let blend = match &data {
             LayerRow::Paint(paint) => Some(paint.blend),
             LayerRow::Decal(decal) => Some(decal.blend),
@@ -491,7 +514,7 @@ impl Controls {
         {
             self.action(UiAction::Request(request));
         }
-        let supports_mask = !matches!(data, LayerRow::Paint(_));
+        let supports_mask = !base && !matches!(data, LayerRow::Paint(_));
         match data {
             LayerRow::Paint(_) => {
                 if self.active_paint_tool() == Some(PaintTool::Clone) {
@@ -501,7 +524,9 @@ impl Controls {
             LayerRow::Decal(decal) => {
                 self.layer_photo_properties(ui, node, LayerPhotoKind::Decal, &decal.image);
             }
-            LayerRow::Material(material) => self.material_layer_properties(ui, node, material),
+            LayerRow::Material(material) => {
+                self.material_layer_properties(ui, node, material, base)
+            }
             LayerRow::Group { .. } => {}
         }
         if supports_mask {

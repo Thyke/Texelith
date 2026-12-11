@@ -1666,10 +1666,13 @@ impl Session {
             let writes_detail = |params: &MaterialNodeParams| match params {
                 MaterialNodeParams::GroupLayer {
                     visible, opacity, ..
-                }
-                | MaterialNodeParams::MaterialLayer {
-                    visible, opacity, ..
                 } => *visible && *opacity > 0.0,
+                MaterialNodeParams::MaterialLayer {
+                    visible,
+                    opacity,
+                    full_coverage,
+                    ..
+                } => *visible && (*full_coverage || *opacity > 0.0),
                 _ => false,
             };
             let imported_detail = |params: &MaterialNodeParams| match params {

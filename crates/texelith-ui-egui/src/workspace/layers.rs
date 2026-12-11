@@ -1338,6 +1338,13 @@ impl Controls {
                 self.layer_drop(ui, &drop_area, DropPlacement::Above, request);
             }
         }
+        if self
+            .session
+            .layer_document()
+            .is_some_and(|doc| doc.has_mix_placeholder())
+        {
+            return;
+        }
         let map = self.map_under_mask(snapshot.graph.selected_output_ref());
         let state = self
             .session
@@ -1368,7 +1375,7 @@ impl Controls {
             let node = entry.node;
             let position = LayerPosition { level, index };
             if let Some(data) = LayerRow::read(&self.session, node) {
-                let mask = (mix && !matches!(data, LayerRow::Paint(_)))
+                let mask = (mix && !self.is_mix_base(node) && !matches!(data, LayerRow::Paint(_)))
                     .then(|| has_layer_mask(&self.session, node));
                 let row = self.layer_row(ui, Some((position, &data)), false, mix, mask);
                 if let Some(drag) = self.layer_drag(&row)
@@ -1576,10 +1583,10 @@ impl Controls {
         ui: &mut egui::Ui,
         node: NodeId,
         material: MaterialLayer,
+        base: bool,
     ) {
-        let liquid = matches!(material.source, MaterialPropertiesSource::Liquid(_));
-        if !liquid {
-            self.height_blend_controls(ui, node, &material);
+        if !base {
+            self.blend_properties(ui, node, &material);
         }
         self.material_source_properties(ui, node, &material.source);
         self.channel_properties(ui, node, material.channels);
@@ -1601,18 +1608,6 @@ impl Controls {
                 section.body_returned.is_some(),
             ));
         }
-        let section = egui::CollapsingHeader::new(label("more-blend-options"))
-            .id_salt((node, "more-blend-options"))
-            .show(ui, |ui| {
-                if !liquid {
-                    self.height_blend_details(ui, node, &material);
-                }
-                self.blend_eye(ui, node);
-            });
-        self.workspace.layout.property_sections[3] = Some((
-            section.header_response.rect,
-            section.body_returned.is_some(),
-        ));
     }
 
     fn material_source_properties(
@@ -1679,17 +1674,63 @@ impl Controls {
         }
     }
 
+    fn blend_properties(&mut self, ui: &mut egui::Ui, node: NodeId, material: &MaterialLayer) {
+        theme::separator(ui);
+        ui.strong(label("blend"));
+        let liquid = matches!(material.source, MaterialPropertiesSource::Liquid(_));
+        if !liquid {
+            self.height_blend_controls(ui, node, material);
+            self.height_blend_direction(ui, node, material.cover_from_above);
+        }
+        let section = egui::CollapsingHeader::new(egui::RichText::new(label("blend-more")).small())
+            .id_salt((node, "blend-more"))
+            .show(ui, |ui| {
+                if !liquid {
+                    self.layer_slider(
+                        ui,
+                        ParameterAddress {
+                            node,
+                            parameter: ParameterId::HeightScale,
+                        },
+                        "material-height-scale",
+                        material.height_scale,
+                        0.0..=4.0,
+                    );
+                    if material.height_blend {
+                        let address = ParameterAddress {
+                            node,
+                            parameter: ParameterId::PreserveDetails,
+                        };
+                        let mut value = material.preserve_details;
+                        let response = ui
+                            .horizontal(|ui| {
+                                ui.label(label("mix-preserve-details"));
+                                rows::numeric(
+                                    ui,
+                                    egui::DragValue::new(&mut value)
+                                        .range(0.0..=1.0)
+                                        .speed(0.01),
+                                )
+                            })
+                            .inner;
+                        self.apply_parameter_responses(
+                            ui,
+                            address,
+                            ParameterValue::Float(value),
+                            &[response],
+                        );
+                    }
+                }
+                self.blend_eye(ui, node);
+            });
+        self.workspace.layout.property_sections[3] = Some((
+            section.header_response.rect,
+            section.body_returned.is_some(),
+        ));
+    }
+
     fn height_blend_controls(&mut self, ui: &mut egui::Ui, node: NodeId, material: &MaterialLayer) {
-        let height_blend = ui
-            .horizontal(|ui| {
-                let text = label("material-height-blend");
-                ui.label(&text);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    layer_switch(ui, &text, material.height_blend)
-                })
-                .inner
-            })
-            .inner;
+        let height_blend = layer_toggle_row(ui, "material-height-blend", material.height_blend);
         #[cfg(test)]
         {
             self.workspace.layout.height_blend = Some(height_blend.rect);
@@ -1717,39 +1758,45 @@ impl Controls {
                     material.softness,
                     0.0..=1.0,
                 ),
+                (
+                    ParameterId::HeightWrap,
+                    "mix-wrap",
+                    material.wrap,
+                    0.0..=1.0,
+                ),
             ] {
                 self.layer_slider(ui, ParameterAddress { node, parameter }, key, value, range);
+            }
+            let preserve = material.preserve_details > 0.0;
+            let response = layer_toggle_row(ui, "mix-preserve-details", preserve);
+            #[cfg(test)]
+            {
+                self.workspace.layout.preserve_details = Some(response.rect);
+            }
+            if response.clicked() {
+                self.action(UiAction::Change {
+                    address: ParameterAddress {
+                        node,
+                        parameter: ParameterId::PreserveDetails,
+                    },
+                    value: ParameterValue::Float(if preserve { 0.0 } else { 1.0 }),
+                });
             }
         }
     }
 
-    fn height_blend_details(&mut self, ui: &mut egui::Ui, node: NodeId, material: &MaterialLayer) {
-        self.layer_slider(
-            ui,
-            ParameterAddress {
-                node,
-                parameter: ParameterId::HeightScale,
-            },
-            "material-height-scale",
-            material.height_scale,
-            0.0..=4.0,
-        );
+    fn height_blend_direction(&mut self, ui: &mut egui::Ui, node: NodeId, cover_from_above: bool) {
         let bounds = ui.available_rect_before_wrap();
         let total_width = (bounds.right().min(ui.clip_rect().right()) - bounds.left()).max(1.);
         let wide = total_width >= 235.;
-        let layout = if wide {
-            egui::Layout::left_to_right(egui::Align::Center)
-        } else {
-            egui::Layout::top_down(egui::Align::Min)
-        };
-        ui.with_layout(layout, |ui| {
+        let buttons = |ui: &mut egui::Ui| {
             ui.spacing_mut().item_spacing.x = 0.;
             let width = total_width / if wide { 2. } else { 1. };
             for (cover, key) in [
                 (false, "material-fill-from-below"),
                 (true, "material-cover-from-above"),
             ] {
-                let selected = cover == material.cover_from_above;
+                let selected = cover == cover_from_above;
                 let text = egui::RichText::new(label(key)).color(if selected {
                     theme::ON_ACCENT
                 } else {
@@ -1779,25 +1826,11 @@ impl Controls {
                     });
                 }
             }
-        });
-        // Wrap and Preserve details only act in height-blend mode.
-        if material.height_blend {
-            for (parameter, key, value) in [
-                (ParameterId::HeightWrap, "mix-wrap", material.wrap),
-                (
-                    ParameterId::PreserveDetails,
-                    "mix-preserve-details",
-                    material.preserve_details,
-                ),
-            ] {
-                self.layer_slider(
-                    ui,
-                    ParameterAddress { node, parameter },
-                    key,
-                    value,
-                    0.0..=1.0,
-                );
-            }
+        };
+        if wide {
+            ui.horizontal(buttons);
+        } else {
+            ui.vertical(buttons);
         }
     }
 
@@ -2906,6 +2939,18 @@ fn source_dot(ui: &mut egui::Ui, state: crate::library::SourceState) {
     ui.painter()
         .circle_filled(rect.center(), theme::XS - 1., color);
     response.on_hover_text(label(tip));
+}
+
+fn layer_toggle_row(ui: &mut egui::Ui, key: &str, active: bool) -> egui::Response {
+    ui.horizontal(|ui| {
+        let text = label(key);
+        ui.label(&text);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            layer_switch(ui, &text, active)
+        })
+        .inner
+    })
+    .inner
 }
 
 fn layer_switch(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {

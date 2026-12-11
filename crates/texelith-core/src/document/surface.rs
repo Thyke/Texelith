@@ -290,7 +290,11 @@ impl LiquidSurface {
 impl super::MaterialDocument {
     pub fn base_solid(&self) -> Option<(crate::NodeId, SolidValues)> {
         self.base.graph.iter().find_map(|node| match node.params {
-            crate::MaterialNodeParams::SolidSource { values, .. } => Some((node.id, values)),
+            crate::MaterialNodeParams::SolidSource {
+                values,
+                placeholder: false,
+                ..
+            } => Some((node.id, values)),
             _ => None,
         })
     }

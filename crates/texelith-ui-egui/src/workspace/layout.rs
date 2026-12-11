@@ -89,6 +89,8 @@ pub struct Layout {
     #[cfg(test)]
     pub(crate) height_blend: Option<egui::Rect>,
     #[cfg(test)]
+    pub(crate) preserve_details: Option<egui::Rect>,
+    #[cfg(test)]
     pub(crate) channel_enable: [Option<egui::Rect>; 6],
     #[cfg(test)]
     pub(crate) tag_swatches: Vec<(texelith_core::TagColour, egui::Rect)>,

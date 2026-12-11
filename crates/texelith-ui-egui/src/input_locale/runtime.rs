@@ -308,7 +308,7 @@ impl Controls {
                     .mix
                     .extent
                     .unwrap_or(2048);
-                self.start_mix(crate::library::SOLIDS[0].1, extent);
+                self.start_mix(None, extent);
             }
             DropIntent::Image(path) if self.material_mode && self.active == DocumentFamily::Mix => {
                 self.request_layer_photo(LayerPhotoKind::Material, path, None);
@@ -719,7 +719,7 @@ mod drop_routing_tests {
         fs::write(root.join("brick_normal.jpg"), []).unwrap();
 
         let mut c = Controls::new_material();
-        c.start_mix(crate::library::SOLIDS[0].1, 1024);
+        c.start_mix(Some(crate::library::SOLIDS[0].1), 1024);
         c.action(UiAction::Request(CommandRequest::AddPaintLayer {}));
         c.drop_paths(vec!["photo.jpg".into()]);
         let effects = c.take_effects();

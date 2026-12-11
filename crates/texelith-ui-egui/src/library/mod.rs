@@ -929,7 +929,7 @@ impl Controls {
                 mode: texelith_core::WorkspaceMode::Mix,
             }));
         } else {
-            self.start_mix(SOLIDS[0].1, 2048);
+            self.start_mix(None, 2048);
         }
         let linked = self.session.layer_document().and_then(|doc| {
             doc.layers.walk().find_map(|layer| {

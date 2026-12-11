@@ -101,15 +101,18 @@ impl Session {
 
     pub(super) fn new_mix(
         &mut self,
-        base: crate::SolidValues,
+        base: Option<crate::SolidValues>,
         extent: u32,
     ) -> Result<CommandOutcome, CommandError> {
         if !matches!(extent, 1024 | 2048 | 4096) {
             return Err(CoreError::InvalidMaterial("unsupported mix resolution").into());
         }
-        let graph =
-            crate::material::material_from_solid(base, crate::Extent::new(extent, extent)?)?;
-        self.install_import(graph, crate::WorkspaceMode::Mix)
+        let graph = crate::material::mix_material(base, crate::Extent::new(extent, extent)?)?;
+        let outcome = self.install_import(graph, crate::WorkspaceMode::Mix)?;
+        if base.is_none() {
+            self.view.mesh = crate::PreviewMesh::Plane;
+        }
+        Ok(outcome)
     }
 
     pub(super) fn set_base_solid(

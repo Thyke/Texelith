@@ -39,7 +39,7 @@ fn solid_mix_evaluates_all_six_maps_without_uploads() {
         let mut session = Session::new();
         session
             .dispatch(CommandRequest::NewMix {
-                base: values,
+                base: Some(values),
                 extent: 1024,
             })
             .unwrap();
@@ -63,6 +63,63 @@ fn solid_mix_evaluates_all_six_maps_without_uploads() {
             for pixel in read(gpu, &material, kind) {
                 near(pixel, value);
             }
+        }
+    });
+}
+
+#[test]
+fn empty_mix_base_ignores_height_blend_opacity_and_masks() {
+    with_gpu(|gpu| {
+        let mut session = Session::new();
+        session
+            .dispatch(CommandRequest::NewMix {
+                base: None,
+                extent: 1024,
+            })
+            .unwrap();
+        let values = SolidValues {
+            albedo: [0.125, 0.25, 0.75],
+            height: 0.125,
+            ..Default::default()
+        };
+        session
+            .dispatch(CommandRequest::AddMaterialSolid { values })
+            .unwrap();
+        let base = session.view_state().selected_layer.unwrap();
+        session
+            .dispatch(CommandRequest::AddMask { node: base })
+            .unwrap();
+        session
+            .dispatch(CommandRequest::SetMaskSource {
+                node: base,
+                source: MaskSource::Noise,
+            })
+            .unwrap();
+        set(
+            &mut session,
+            base,
+            ParameterId::LayerOpacity,
+            ParameterValue::Float(0.0),
+        );
+        set(
+            &mut session,
+            base,
+            ParameterId::HeightScale,
+            ParameterValue::Float(0.0),
+        );
+        let graph = session.snapshot().unwrap().graph;
+        let fixture = Fixture {
+            base: graph.clone(),
+            extent: Extent::new(1024, 1024).unwrap(),
+            worker: GpuWorker::spawn(gpu.device.clone(), gpu.queue.clone(), GpuConfig::default())
+                .unwrap(),
+        };
+        let material = full(&fixture, &graph, &[MapKind::Albedo, MapKind::Height], 1);
+        for pixel in read(gpu, &material, MapKind::Albedo) {
+            near(pixel, [0.125, 0.25, 0.75, 1.]);
+        }
+        for pixel in read(gpu, &material, MapKind::Height) {
+            near(pixel, [0.125, 0., 0., 1.]);
         }
     });
 }

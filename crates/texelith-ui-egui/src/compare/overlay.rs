@@ -265,6 +265,17 @@ impl Controls {
             );
             self.workspace.layout.viewport_toolbar = Some(view);
             self.mix_tool_strip(ui, view.left_bottom() + egui::vec2(0., theme::MD));
+            if self.mix_needs_material() {
+                pill(
+                    ui,
+                    "mix-add-material",
+                    bounds.center_bottom(),
+                    Align2::CENTER_BOTTOM,
+                    |ui| {
+                        ui.weak(label("mix-add-material"));
+                    },
+                );
+            }
             let three_d = self.session.view_state().mode == ViewMode::ThreeD;
             let settings = pill(
                 ui,
@@ -297,6 +308,7 @@ impl Controls {
             if self.workspace.maps_open.unwrap_or(true)
                 && let Some(snapshot) = self.session.snapshot()
                 && let Some(node) = self.session.view_state().selected_layer
+                && !self.is_mix_base(node)
                 && let Some(output) = snapshot.graph.layer_mask_output(node)
             {
                 pill(

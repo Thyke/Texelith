@@ -494,7 +494,7 @@ mod tests {
     #[test]
     fn f24_shared_preset_preserves_versioned_recipe_and_normal_convention() {
         let mut controls = Controls::new_material();
-        controls.start_mix(crate::library::SOLIDS[0].1, 1024);
+        controls.start_mix(Some(crate::library::SOLIDS[0].1), 1024);
         assert!(controls.session().has_document());
         controls.open_packing_editor().unwrap();
         let recipe = controls.packing_preset_mut().unwrap();

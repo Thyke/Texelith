@@ -304,6 +304,14 @@ impl Runtime {
         if quality.is_some() {
             material[1][2] = displacement.strength;
             material[1][3] = displacement.midlevel;
+            if request.view.mesh == PreviewMesh::Plane
+                && !matches!(request.content, PreviewContent::Mesh { .. })
+                && request.view.tiles.count == 1
+                && !request.view.tiles.random_rotation
+            {
+                // A single plane ends here. Tiling previews keep periodic heights.
+                material[2][3] = 0.02;
+            }
         }
         self.queue
             .write_buffer(leases[4].buffer(), 0, bytemuck::cast_slice(&material));

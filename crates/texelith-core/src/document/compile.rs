@@ -45,6 +45,28 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
     compile_with_model(base, doc, None)
 }
 
+pub(super) fn has_mix_placeholder(base: &MaterialGraphDto) -> bool {
+    base.graph.iter().any(|node| {
+        matches!(
+            node.params,
+            P::SolidSource {
+                placeholder: true,
+                ..
+            }
+        )
+    })
+}
+
+pub(super) fn mix_base_layer(base: &MaterialGraphDto, doc: &LayerDoc) -> Option<super::LayerId> {
+    has_mix_placeholder(base)
+        .then(|| {
+            doc.walk()
+                .find(|layer| matches!(layer.kind, LayerKind::Material { .. }))
+        })
+        .flatten()
+        .map(|layer| layer.id)
+}
+
 pub(crate) fn model_map_key(
     dto: &MaterialGraphDto,
 ) -> Result<Option<crate::MeshMapKey>, CoreError> {
@@ -146,6 +168,7 @@ fn compile_document(
     let context = CompileContext {
         doc,
         material: base,
+        mix_base: mix_base_layer(base, doc),
         finals,
         maps,
         filter_projected,
@@ -233,6 +256,7 @@ struct DetailStack {
 struct CompileContext<'a> {
     doc: &'a LayerDoc,
     material: &'a MaterialGraphDto,
+    mix_base: Option<super::LayerId>,
     finals: [Option<usize>; 2],
     maps: Option<crate::MeshMapKey>,
     filter_projected: bool,
@@ -248,12 +272,14 @@ fn compile_level(
     let CompileContext {
         doc,
         material,
+        mix_base,
         finals,
         maps,
         filter_projected,
     } = *context;
     let mut base = None;
     for layer in layers {
+        let is_mix_base = mix_base == Some(layer.id);
         let mut inputs = Vec::with_capacity(10);
         for port in CHANNELS {
             if let Some(&source) = dto.outputs.get(&port.map_kind()) {
@@ -373,7 +399,7 @@ fn compile_level(
                                 // contributes no detail to the final normal or AO.
                                 if !layer.channels.contributes(port) {
                                     detail.hidden[i] |= detail.heads[i].is_none();
-                                } else if layer.visible && layer.opacity > 0.0 {
+                                } else if layer.visible && (is_mix_base || layer.opacity > 0.0) {
                                     detail.hidden[i] = false;
                                 }
                                 detail.heads[i] = Some(OutputRef {
@@ -437,11 +463,14 @@ fn compile_level(
         if let P::MaterialLayer {
             placement,
             box_maps,
+            full_coverage,
             ..
         } = &mut params
-            && !placement.projection.is_uv()
         {
-            *box_maps = maps;
+            *full_coverage = is_mix_base;
+            if !placement.projection.is_uv() {
+                *box_maps = maps;
+            }
         }
         if filter_projected {
             restrict_projected_strokes(&mut params, maps)?;

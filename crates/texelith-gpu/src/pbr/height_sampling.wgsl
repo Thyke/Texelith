@@ -1,7 +1,7 @@
 struct Material {
     color_roughness: vec4<f32>,
     metal_normal: vec4<f32>, // z: displacement strength, w: displacement midlevel
-    reserved0: vec4<f32>, // POM and boundary
+    reserved0: vec4<f32>, // POM, boundary and single-plane rim width
     reserved1: vec4<f32>, // preview tiling
 }
 

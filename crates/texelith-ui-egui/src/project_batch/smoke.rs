@@ -524,7 +524,7 @@ mod layer_photo_tests {
         reopened.preview.split_view = false;
         let gpu = fresh_gpu();
         let mut runtime = MaterialIntegration::new(gpu.clone(), device, queue).unwrap();
-        reopened.start_mix(crate::library::SOLIDS[0].1, 1024);
+        reopened.start_mix(Some(crate::library::SOLIDS[0].1), 1024);
         let parked_mix = reopened.session().snapshot().unwrap();
         reopened.open_project_path(path);
         until(&mut runtime, &mut reopened, |r, c| {

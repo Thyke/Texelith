@@ -40,6 +40,7 @@ pub(super) fn scratch(
         channels,
         visible,
         opacity,
+        full_coverage,
         extent: tile,
         placement,
         box_maps,
@@ -49,7 +50,7 @@ pub(super) fn scratch(
     else {
         unreachable!("registered material layer")
     };
-    if !visible || opacity == 0.0 {
+    if !visible || (!full_coverage && opacity == 0.0) {
         // The first detail writer has no incoming texture to alias when hidden.
         let neutral = [OutputPort::Normal, OutputPort::Ao]
             .into_iter()
@@ -355,11 +356,15 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         box_maps,
         channels,
         visible,
+        full_coverage,
         ..
     } = context.node.params
     else {
         unreachable!("registered material layer")
     };
+    let opacity = if full_coverage { 1.0 } else { opacity };
+    let height_blend = height_blend && !full_coverage;
+    let height_scale = if full_coverage { 1.0 } else { height_scale };
     paint_layer::current(runtime, context.work)?;
     let port = context.output.port;
     // The blend weight diagnostic has no stack channel of its own: it reads the
@@ -389,17 +394,29 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     {
         base = runtime.compare_color_proxy(context.work, base, extent)?;
     }
-    let layer = context.input_at(InputPort::LayerChannel(port));
+    let layer = if full_coverage && diagnostic {
+        None
+    } else {
+        context.input_at(InputPort::LayerChannel(port))
+    };
     let layer_height = context.input_at(InputPort::LayerChannel(OutputPort::Height));
-    let mask = context.input_at(InputPort::Mask);
-    let clip = context.input_at(InputPort::Clip);
+    let mask = (!full_coverage)
+        .then(|| context.input_at(InputPort::Mask))
+        .flatten();
+    let clip = (!full_coverage)
+        .then(|| context.input_at(InputPort::Clip))
+        .flatten();
     let color = matches!(port, OutputPort::Albedo | OutputPort::Normal);
     let format = if color {
         wgpu::TextureFormat::Rgba16Float
     } else {
         wgpu::TextureFormat::R32Float
     };
-    let active = visible && opacity > 0. && channels.contributes(port);
+    let missing_base_map = full_coverage
+        && matches!(surface, texelith_core::SurfaceBinding::Imported { .. })
+        && !diagnostic
+        && layer.is_none();
+    let active = visible && opacity > 0. && channels.contributes(port) && !missing_base_map;
     let adjust = adjustment(channels, port, extent);
     let box_maps = box_maps.filter(|_| {
         active
@@ -473,7 +490,8 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     } else {
         source_uniform(surface, port, extent)
     };
-    let prepare = active && (place || adjust.is_some() || source.is_some());
+    let prepare =
+        active && !(full_coverage && diagnostic) && (place || adjust.is_some() || source.is_some());
     let mut allocations = vec![
         texture_desc(extent, format),
         AllocationDesc::Buffer { bytes: 64 },
@@ -518,7 +536,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         OutputPort::Metallic => [values.metallic; 3],
         // The height pass has no channel color; its lanes carry the height
         // shaping controls (see blend.wgsl).
-        OutputPort::Height if !matches!(surface, texelith_core::SurfaceBinding::Liquid(_)) => {
+        OutputPort::Height
+            if !full_coverage && !matches!(surface, texelith_core::SurfaceBinding::Liquid(_)) =>
+        {
             [wrap, preserve_details, 0.0]
         }
         _ => [0.0; 3],
@@ -542,7 +562,8 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         | (u32::from(layer.is_some()) << 1)
         | (u32::from(layer_height.is_some()) << 2)
         | (u32::from(has_below) << 3)
-        | (u32::from(clip.is_some()) << 6);
+        | (u32::from(clip.is_some()) << 6)
+        | (u32::from(full_coverage) << 9);
     if port == OutputPort::Normal {
         flags |= (u32::from(directx(input)?) << 4)
             | (u32::from(directx(InputPort::LayerChannel(port))?) << 5);

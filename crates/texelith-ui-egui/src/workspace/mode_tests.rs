@@ -37,7 +37,7 @@ fn document_switch_preserves_each_slot_and_close_reviews_both() {
 
     let mut studio = Studio::new([1280., 800.], 1.);
     let c = &mut studio.controls;
-    c.start_mix(crate::library::SOLIDS[0].1, 2048);
+    c.start_mix(Some(crate::library::SOLIDS[0].1), 2048);
     c.action(UiAction::Request(CommandRequest::AddPaintLayer {}));
     for (index, doc) in c.docs.iter_mut().enumerate() {
         let name = format!("document-{index}");

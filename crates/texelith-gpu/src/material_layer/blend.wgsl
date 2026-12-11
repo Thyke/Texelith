@@ -133,7 +133,8 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
     let repeat = u.flags.y == 0u;
     let placed = u.flags.x != 0u;
     let coords = projection_coords(id.xy, uv);
-    if !coords.valid || (placed && !BOX_PROJECTION && !repeat && (any(uv < vec2<f32>(0)) || any(uv >= vec2<f32>(1)))) {
+    let full_coverage = (blend.flags.z & 512u) != 0u;
+    if !coords.valid || (!full_coverage && placed && !BOX_PROJECTION && !repeat && (any(uv < vec2<f32>(0)) || any(uv >= vec2<f32>(1)))) {
         textureStore(output, id.xy, vec4<f32>(0));
         return;
     }
@@ -148,14 +149,14 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
         if blend.flags.w == 1u { rgb = vec3<f32>(hw.x); }
     } else if u.flags.w == 2u {
         let level = channel_height(source.parameters.x, blend);
-        let depth = level - textureLoad(base_height, id.xy, 0).r;
+        let depth = select(level - textureLoad(base_height, id.xy, 0).r, 0.0, full_coverage);
         coverage = select(0.0, 1.0, depth > 0.0);
         if source.parameters.y > 0.0 { coverage = smoothstep(0.0, source.parameters.y, depth); }
         rgb = vec3<f32>(0.0);
         if source.flags.y != 0u {
             let tint = bitcast<vec3<f32>>(source.reserved.xyz);
             let attenuation = clamp(1.0 - depth * source.parameters.z, 0.0, 1.0);
-            rgb = textureLoad(base, id.xy, 0).rgb * tint * attenuation;
+            rgb = select(textureLoad(base, id.xy, 0).rgb * tint * attenuation, tint, full_coverage);
         } else if source.flags.z != 0u {
             rgb = vec3<f32>(source.parameters.w);
         } else if blend.flags.w == 1u {
@@ -237,6 +238,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         weight *= textureLoad(mask, p, 0).r;
     }
     if flag(64u) { weight *= textureLoad(clipping_base, p, 0).r; }
+    if flag(512u) { weight = u.parameters.x; }
     if u.flags.w == 4u {
         // Mix group channels in a common tangent frame for normal maps.
         var below = bitcast<vec3<f32>>(u.reserved.xyz);

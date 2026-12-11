@@ -139,6 +139,7 @@ fn photo_import_preserves_base_ids_and_generates_the_same_private_pipeline() {
     assert_eq!(
         layer.params,
         P::MaterialLayer {
+            full_coverage: false,
             surface: SurfaceBinding::Generated,
             placement: Placement::default(),
             box_maps: None,
@@ -1273,7 +1274,7 @@ fn placement_wrap_and_preserve_details_survive_a_project_round_trip() {
 fn procedural_surfaces_round_trip_without_assets() {
     let mut s = Session::new();
     s.dispatch(CommandRequest::NewMix {
-        base: Default::default(),
+        base: Some(SolidValues::default()),
         extent: 1024,
     })
     .unwrap();

@@ -26,7 +26,8 @@ impl Studio {
     }
 
     pub(crate) fn start_mix(&mut self) {
-        self.controls.start_mix(crate::library::SOLIDS[0].1, 2048);
+        self.controls
+            .start_mix(Some(crate::library::SOLIDS[0].1), 2048);
         self.settle();
     }
 
@@ -156,9 +157,30 @@ impl Studio {
         self.settle();
         let (section, open) = self.layout().property_sections[index].expect("property section");
         if !open {
+            self.scroll_property_into_view(section);
+            let section = self.layout().property_sections[index].unwrap().0;
             self.click(section.center());
             self.settle();
             assert!(self.layout().property_sections[index].unwrap().1);
+        }
+    }
+
+    pub(crate) fn scroll_property_into_view(&mut self, rect: Rect) {
+        let Some(panel) = self.layout().mix_panel.or(self.layout().layer_list_area) else {
+            return;
+        };
+        if !panel.y_range().contains(rect.center().y) {
+            self.frame(vec![
+                Event::PointerMoved(panel.center()),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    delta: egui::vec2(0., panel.center().y - rect.center().y),
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+            self.settle();
         }
     }
 

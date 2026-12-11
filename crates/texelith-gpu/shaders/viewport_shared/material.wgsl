@@ -28,7 +28,12 @@ fn displaced_position(v: VertexInput, index: u32) -> vec3<f32> {
             return v.position + normal * (height * strength);
         }
     }
-    let height = vertex_height(v.uv) - material.metal_normal.w;
+    var height = vertex_height(v.uv) - material.metal_normal.w;
+    let rim = material.reserved0.w;
+    if rim > 0.0 {
+        let border = min(v.uv, vec2(1.0) - v.uv);
+        height *= smoothstep(0.0, rim, min(border.x, border.y));
+    }
     return v.position + unit(v.normal, vec3(0.0, 0.0, 1.0)) * (height * strength);
 }
 @vertex fn vertex(v: VertexInput, @builtin(vertex_index) index: u32) -> Surface {

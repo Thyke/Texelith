@@ -72,10 +72,11 @@ pub fn material_node_cache_key(
     if let MaterialNodeParams::MaterialLayer {
         visible,
         opacity,
+        full_coverage,
         channels,
         ..
     } = &node.params
-        && (!visible || *opacity == 0.0 || !channels.contributes(output))
+        && (!visible || (!full_coverage && *opacity == 0.0) || !channels.contributes(output))
         && node
             .inputs
             .iter()
@@ -337,16 +338,21 @@ fn encode(
         channels,
         opacity,
         visible,
+        full_coverage,
         ..
     } = &node.params
     {
-        bytes.extend([u8::from(*visible), u8::from(*height_blend)]);
+        let height_blend = *height_blend && !full_coverage;
+        if *full_coverage {
+            bytes.extend_from_slice(b"mix-base-v1");
+        }
+        bytes.extend([u8::from(*visible), u8::from(height_blend)]);
         if !channels.contributes(output) {
             // A first detail writer may have no lower texture to alias.
             bytes.extend_from_slice(b"neutral-channel");
         }
         let liquid = matches!(surface, crate::SurfaceBinding::Liquid(_));
-        if (*height_blend || liquid || output == OutputPort::Height)
+        if (height_blend || liquid || output == OutputPort::Height)
             && channels.height_contrast != 1.
         {
             bytes.extend_from_slice(b"height-contrast");
@@ -399,19 +405,22 @@ fn encode(
             floats(&mut bytes, &[scale, seam_softness]);
             floats(&mut bytes, &rotation);
         }
-        float_bytes(&mut bytes, *opacity);
-        if *height_blend {
+        float_bytes(&mut bytes, if *full_coverage { 1.0 } else { *opacity });
+        if height_blend {
             float_bytes(&mut bytes, *offset);
             float_bytes(&mut bytes, *softness);
             bytes.push(u8::from(*cover_from_above));
         }
-        if *height_blend || output == OutputPort::Height {
-            float_bytes(&mut bytes, *height_scale);
+        if height_blend || output == OutputPort::Height {
+            float_bytes(&mut bytes, if *full_coverage { 1.0 } else { *height_scale });
         }
         // Wrap and Preserve details only reshape the height output; the blend
         // weight and every other channel are independent of them. At their
         // zero defaults nothing is added, so existing keys are unchanged.
-        if output == OutputPort::Height && (*wrap != 0.0 || *preserve_details != 0.0) {
+        if !full_coverage
+            && output == OutputPort::Height
+            && (*wrap != 0.0 || *preserve_details != 0.0)
+        {
             bytes.extend_from_slice(b"height-relief-v1");
             float_bytes(&mut bytes, *wrap);
             float_bytes(&mut bytes, *preserve_details);
@@ -470,7 +479,7 @@ fn encode(
         {
             bytes.extend_from_slice(&inputs[i].0);
         }
-        if (*height_blend || liquid) && output != OutputPort::Height {
+        if (height_blend || liquid) && output != OutputPort::Height {
             bytes.extend_from_slice(&inputs[channel_index(node, OutputPort::Height)].0);
         }
         let reads_channel = |port: OutputPort| {
@@ -479,13 +488,15 @@ fn encode(
             }
             if output == OutputPort::BlendMask {
                 // A baked group contributes original coverage in addition to its blend weight.
-                port == OutputPort::BlendMask || (*height_blend && port == OutputPort::Height)
+                !full_coverage
+                    && (port == OutputPort::BlendMask
+                        || (height_blend && port == OutputPort::Height))
             } else {
-                port != OutputPort::BlendMask && (*height_blend || port == output)
+                port != OutputPort::BlendMask && (height_blend || port == output)
             }
         };
         for (edge, key) in node.inputs.iter().zip(inputs) {
-            if edge.port == InputPort::Mask
+            if (!full_coverage && edge.port == InputPort::Mask)
                 || matches!(edge.port, InputPort::LayerChannel(port) if reads_channel(port))
             {
                 if !surface.is_generated() {

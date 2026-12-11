@@ -510,13 +510,10 @@ impl Controls {
     /// Add a tile's material above `above`, or above the selected layer.
     pub(crate) fn add_library_entry(&mut self, entry: LibraryDrag, above: Option<NodeId>) {
         if !self.session.has_document() {
-            if let LibraryDrag::Solid(index) = entry {
-                if let Some((_, values)) = SOLIDS.get(index) {
-                    self.start_mix(*values, 2048);
-                }
+            if matches!(entry, LibraryDrag::Solid(index) if SOLIDS.get(index).is_none()) {
                 return;
             }
-            self.start_mix(SOLIDS[0].1, 2048);
+            self.start_mix(None, 2048);
         }
         if !self.material_layer_available() {
             return;

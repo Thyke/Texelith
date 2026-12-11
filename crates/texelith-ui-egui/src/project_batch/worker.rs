@@ -553,7 +553,7 @@ mod tests {
         let root = root_fixture.path().to_path_buf();
         let path = root.join("mix.texelith");
         let mut c = Controls::new_material();
-        c.start_mix(crate::library::SOLIDS[0].1, 1024);
+        c.start_mix(Some(crate::library::SOLIDS[0].1), 1024);
         c.save_project_to(path.clone(), true).unwrap();
         let wait = |c: &mut Controls, done: fn(&Controls) -> bool| {
             let start = Instant::now();
@@ -612,7 +612,7 @@ mod tests {
         )
         .unwrap();
         let mut controls = Controls::new_material();
-        controls.start_mix(crate::library::SOLIDS[0].1, 1024);
+        controls.start_mix(Some(crate::library::SOLIDS[0].1), 1024);
         controls.action(UiAction::Request(CommandRequest::AddPaintLayer {}));
         let layers = controls
             .session

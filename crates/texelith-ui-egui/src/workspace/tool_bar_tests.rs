@@ -410,10 +410,13 @@ fn material_solid_submenu_adds_defaults_and_drag_is_one_undo_step() {
     assert_eq!(values(&studio), texelith_core::SolidValues::default());
     studio.open_property_section(4);
     let history = studio.controls.session.history().undo_entries;
-    let slider = studio.controls.inspector_parameter_rects(ParameterAddress {
+    let address = ParameterAddress {
         node,
         parameter: ParameterId::SolidRoughness,
-    })[0];
+    };
+    let slider = studio.controls.inspector_parameter_rects(address)[0];
+    studio.scroll_property_into_view(slider);
+    let slider = studio.controls.inspector_parameter_rects(address)[0];
     let from = slider.center();
     let to = egui::pos2(slider.right() - 4.0, from.y);
     studio.press(from, true);
@@ -497,9 +500,9 @@ fn material_layer_height_properties_use_one_undo_step_per_edit() {
     };
     let history = studio.controls.session.history().undo_entries;
     assert_eq!(values(&studio), (0., 0.25, true, false));
-    assert_eq!(studio.layout().height_slider_enabled, [true; 2]);
+    assert_eq!(studio.layout().height_slider_enabled, [true; 3]);
     studio.open_property_section(3);
-    assert_eq!(studio.layout().height_slider_enabled, [true; 4]);
+    assert_eq!(studio.layout().height_slider_enabled, [true; 3]);
     let offset = studio.controls.inspector_parameter_rects(ParameterAddress {
         node,
         parameter: ParameterId::HeightOffset,
@@ -528,6 +531,32 @@ fn material_layer_height_properties_use_one_undo_step_per_edit() {
     assert!(!values(&studio).3);
     studio.controls.action(UiAction::UndoShortcut);
     assert!(values(&studio).2);
+}
+
+#[test]
+fn fill_and_cover_sit_directly_below_the_last_blend_control() {
+    for size in [[960., 600.], [1920., 1080.]] {
+        let mut studio = Studio::new(size, 1.);
+        select_test_material(&mut studio);
+        let assert_row = |studio: &Studio, previous: egui::Rect| {
+            let [fill, cover] = studio.layout().height_directions.map(Option::unwrap);
+            let next = studio.layout().property_sections[3].unwrap().0;
+            let gap = fill.top() - previous.bottom();
+            assert!(
+                (0. ..=12.).contains(&gap),
+                "{size:?}: gap before Fill/Cover is {gap}"
+            );
+            let gap = next.top() - cover.bottom();
+            assert!(
+                (0. ..=12.).contains(&gap),
+                "{size:?}: gap before More is {gap}"
+            );
+        };
+        assert_row(&studio, studio.layout().preserve_details.unwrap());
+        studio.click(studio.layout().height_blend.unwrap().center());
+        studio.settle();
+        assert_row(&studio, studio.layout().height_blend.unwrap());
+    }
 }
 
 #[test]
@@ -580,12 +609,12 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
                 ParameterId::HeightSoftness,
                 ParameterId::HeightScale,
                 ParameterId::HeightWrap,
-                ParameterId::PreserveDetails,
             ];
             for rect in [
                 layout.height_blend,
                 layout.height_directions[0],
                 layout.height_directions[1],
+                layout.preserve_details,
                 layout.replace_layer_photo,
             ]
             .map(Option::unwrap)

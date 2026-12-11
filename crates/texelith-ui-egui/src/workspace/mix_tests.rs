@@ -11,7 +11,7 @@ fn mix_studio(size: [f32; 2], scale: f32) -> Studio {
 }
 
 #[test]
-fn from_photo_creates_a_generated_layer_on_a_neutral_base() {
+fn from_photo_creates_the_base_material() {
     let mut studio = Studio::new([1280., 800.], 1.);
     studio.click(
         studio
@@ -25,7 +25,7 @@ fn from_photo_creates_a_generated_layer_on_a_neutral_base() {
     studio.click(workspace_item(&frame, "mix-from-photo"));
     let layer = complete_test_material(&mut studio, 31);
     let doc = studio.controls.session.layer_document().unwrap();
-    assert_eq!(doc.base_solid().unwrap().1, crate::library::SOLIDS[0].1);
+    assert_eq!(doc.mix_base_layer(), Some(LayerId(layer.0)));
     assert_eq!(stack(&studio), [layer]);
     assert!(matches!(
         layers::material_layer(&studio.controls.session, layer)
@@ -33,6 +33,11 @@ fn from_photo_creates_a_generated_layer_on_a_neutral_base() {
             .source,
         layers::MaterialPropertiesSource::Photo(_)
     ));
+    let frame = studio.settle();
+    workspace_item(&frame, "mix-base-covers");
+    assert!(studio.layout().height_blend.is_none());
+    assert!(studio.layout().property_sections[2].is_none());
+    assert!(!studio.layout().layer_rows.contains_key(&None));
     studio.controls.action(UiAction::UndoShortcut);
     assert!(stack(&studio).is_empty());
 }
@@ -62,15 +67,16 @@ fn empty_mix_starts_from_card_or_builtin_smart_material() {
             studio.click(workspace_item(&frame, "mix-start"));
         }
         let frame = studio.settle();
-        workspace_item(&frame, "mix-base-solid");
         let doc = studio.controls.session.layer_document().unwrap();
-        assert_eq!(doc.base_solid().unwrap().1, crate::library::SOLIDS[0].1);
+        assert!(doc.has_mix_placeholder());
+        assert!(!studio.layout().layer_rows.contains_key(&None));
         if from_library {
             assert!(
                 matches!(doc.layers.layers.as_slice(), [layer] if matches!(layer.kind, texelith_core::LayerKind::Group { .. }))
             );
         } else {
             assert!(doc.layers.is_empty());
+            workspace_item(&frame, "mix-add-material");
         }
         studio.click(studio.layout().workspace_tabs[0].unwrap().center());
         studio.settle();
@@ -101,7 +107,13 @@ fn replacing_material_preserves_the_mix_and_its_history() {
     studio.controls.resolve_dirty(DirtyChoice::Cancel);
     assert_eq!(studio.controls.session.snapshot(), mix);
     let c = &mut studio.controls;
-    assert!(c.session.layer_document().unwrap().base_solid().is_some());
+    assert!(
+        c.session
+            .layer_document()
+            .unwrap()
+            .mix_base_layer()
+            .is_some()
+    );
 
     let photo = std::path::PathBuf::from("replacement.png");
     c.request_image(photo.clone());
@@ -153,8 +165,10 @@ fn drop_swatch_on_empty_canvas_then_save_and_reopen_without_uploads() {
     studio.settle();
     let c = &mut studio.controls;
     let doc = c.session.layer_document().unwrap();
-    assert_eq!(doc.base_solid().unwrap().1, crate::library::SOLIDS[2].1);
-    assert!(doc.layers.is_empty());
+    let base = doc.layers.layer(doc.mix_base_layer().unwrap()).unwrap();
+    assert!(matches!(base.kind,
+        texelith_core::LayerKind::Material { source: texelith_core::SurfaceSource::Solid(values), .. }
+            if values == crate::library::SOLIDS[2].1));
     let graph = c.session.snapshot().unwrap().graph;
     let dir_fixture = crate::test_support::unique_temp_dir("mix-save");
     let dir = dir_fixture.path().to_path_buf();
@@ -1210,38 +1224,56 @@ fn wrap_and_preserve_details_are_one_undo_step_and_follow_height_blend() {
         studio.settle();
     }
     assert_eq!(values(&studio), (0., 0., true));
-    assert_eq!(studio.layout().height_slider_enabled, [true; 2]);
-    studio.open_property_section(3);
-    assert_eq!(studio.layout().height_slider_enabled, [true; 4]);
-    for parameter in [ParameterId::HeightWrap, ParameterId::PreserveDetails] {
-        let history = undo_entries(&studio);
-        let slider = studio
+    assert_eq!(studio.layout().height_slider_enabled, [true; 3]);
+    let history = undo_entries(&studio);
+    let slider = studio.controls.inspector_parameter_rects(ParameterAddress {
+        node,
+        parameter: ParameterId::HeightWrap,
+    })[0];
+    let from = slider.center();
+    let to = egui::pos2(slider.right() - 4., from.y);
+    drag_in_one_gesture(&mut studio, from, to);
+    assert!(values(&studio).0 > 0.5);
+    assert_eq!(undo_entries(&studio), history + 1);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(values(&studio).0, 0.);
+
+    studio.click(studio.layout().preserve_details.unwrap().center());
+    studio.settle();
+    assert_eq!(values(&studio).1, 1.);
+    assert_eq!(undo_entries(&studio), history + 1);
+    studio.click(studio.layout().preserve_details.unwrap().center());
+    studio.settle();
+    assert_eq!(values(&studio).1, 0.);
+    assert_eq!(undo_entries(&studio), history + 2);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(values(&studio).1, 1.);
+    let address = ParameterAddress {
+        node,
+        parameter: ParameterId::PreserveDetails,
+    };
+    assert!(
+        studio
             .controls
-            .inspector_parameter_rects(ParameterAddress { node, parameter })[0];
-        let from = slider.center();
-        let to = egui::pos2(slider.right() - 4., from.y);
-        drag_in_one_gesture(&mut studio, from, to);
-        let (wrap, preserve, _) = values(&studio);
-        let value = if parameter == ParameterId::HeightWrap {
-            wrap
-        } else {
-            preserve
-        };
-        assert!(
-            value > 0.5,
-            "{parameter:?} {value} at {slider:?} in {:?}",
-            studio.layout().mix_panel
-        );
-        assert_eq!(undo_entries(&studio), history + 1);
-        studio.controls.action(UiAction::UndoShortcut);
-        assert_eq!((values(&studio).0, values(&studio).1), (0., 0.));
-    }
+            .inspector_parameter_rects(address)
+            .is_empty()
+    );
+    studio.open_property_section(3);
+    assert_eq!(studio.controls.inspector_parameter_rects(address).len(), 1);
 
     // Both only act in height-blend mode, so they are off with it.
     studio.click(studio.layout().height_blend.unwrap().center());
     studio.settle();
     assert!(!values(&studio).2);
     assert!(studio.layout().height_slider_enabled.is_empty());
+    assert!(studio.layout().preserve_details.is_none());
+    assert!(
+        studio
+            .layout()
+            .height_directions
+            .iter()
+            .all(Option::is_some)
+    );
     let wrap = studio.controls.inspector_parameter_rects(ParameterAddress {
         node,
         parameter: ParameterId::HeightWrap,

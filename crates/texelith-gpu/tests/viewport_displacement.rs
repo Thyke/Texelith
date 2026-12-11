@@ -150,26 +150,38 @@ fn displacement_matches_midlevel_identity_and_scene_unit_step() {
     let displaced = read(request(step.clone(), 2, extent, displacement));
     assert_ne!(displaced, flat);
 
-    // The two texel centers lie at U=.25 and .75. Sampled height is
-    // linear between them and clamped outside. Build that geometry directly.
-    let columns = [(0., -0.12), (0.25, -0.12), (0.75, 0.28), (1., 0.28)];
+    // Construct the expected geometry on the Low preview grid. The two texel
+    // centers lie at U=.25 and .75. The height is linear between them, clamps
+    // beyond them, and returns to midlevel at the single plane's rim.
+    const STEPS: u32 = 64;
     let mut mesh = MeshData {
         vertices: Vec::new(),
         indices: Vec::new(),
     };
     let radius = 1.0 / 2.0f32.sqrt();
-    for (u, z) in columns {
-        for y in [-radius, radius] {
+    for y in 0..=STEPS {
+        for x in 0..=STEPS {
+            let u = x as f32 / STEPS as f32;
+            let v = y as f32 / STEPS as f32;
+            let border = u.min(1.0 - u).min(v).min(1.0 - v);
+            let t = (border / 0.02).min(1.0);
+            let height = (2.0 * u - 0.5).clamp(0.0, 1.0);
+            let z =
+                (height - displacement.midlevel) * displacement.strength * t * t * (3.0 - 2.0 * t);
             mesh.vertices.push(Vertex {
-                position: [radius * (2. * u - 1.), y, z],
+                position: [radius * (2. * u - 1.), radius * (2. * v - 1.), z],
                 normal: [0., 0., 1.],
-                uv: [u, if y > 0. { 0. } else { 1. }],
+                uv: [u, 1. - v],
                 tangent: [1., 0., 0., 1.],
             });
         }
     }
-    for a in [0, 2, 4] {
-        mesh.indices.extend([a, a + 2, a + 3, a, a + 3, a + 1]);
+    for y in 0..STEPS {
+        for x in 0..STEPS {
+            let a = y * (STEPS + 1) + x;
+            let d = a + STEPS + 1;
+            mesh.indices.extend([a, a + 1, d + 1, a, d + 1, d]);
+        }
     }
     let mut reference = request(step, 3, extent, Displacement::default());
     reference.content = PreviewContent::Mesh {
@@ -180,16 +192,50 @@ fn displacement_matches_midlevel_identity_and_scene_unit_step() {
     };
     let reference = read(reference);
     let background: &[u8; 4] = flat[..4].try_into().unwrap();
-    let coverage_mismatch = displaced
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(reference.as_chunks::<4>().0)
-        .filter(|(a, b)| (*a == background) != (*b == background))
-        .count();
+    let mismatch = |frame: &[u8], reference: &[u8]| {
+        frame
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(reference.as_chunks::<4>().0)
+            .filter(|(a, b)| (*a == background) != (*b == background))
+            .count()
+    };
+    let coverage_mismatch = mismatch(&displaced, &reference);
     assert!(
         coverage_mismatch <= 4,
         "silhouette disagreed with expected offsets at {coverage_mismatch} pixels"
+    );
+
+    // Tiling extends across the plane boundaries, so a constant height
+    // offsets every vertex, including the border, by the same amount.
+    let high = material(&worker, 3, Extent::new(2, 1).unwrap(), vec![1.; 2]);
+    let mut tiled = request(high.clone(), 2, extent, displacement);
+    tiled.view.tiles.count = 2;
+    let settings = PbrSettings {
+        surface: pom::SurfaceSettings {
+            boundary: Boundary::Repeat,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    tiled.content = PreviewContent::Pbr(settings);
+    let tiled = read(tiled);
+    let mut raised_plane = texelith_gpu::pbr::primitive(&PreviewMesh::Plane).unwrap();
+    for vertex in &mut raised_plane.vertices {
+        vertex.position[2] = (1.0 - displacement.midlevel) * displacement.strength;
+    }
+    let mut raised = request(high, 3, extent, Displacement::default());
+    raised.content = PreviewContent::Mesh {
+        settings,
+        mesh: Arc::new(raised_plane),
+        environment: None,
+        exposure: 0.0,
+    };
+    let coverage_mismatch = mismatch(&tiled, &read(raised));
+    assert!(
+        coverage_mismatch <= 4,
+        "tiled plane silhouette disagreed with the uniform offset at {coverage_mismatch} pixels"
     );
 
     // Exercise the real GPU seam pass with different U samples on the two
@@ -214,7 +260,7 @@ fn displacement_matches_midlevel_identity_and_scene_unit_step() {
     })
     .collect();
     seam.indices = vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
-    let step = material(&worker, 3, Extent::new(2, 1).unwrap(), vec![1., 0.]);
+    let step = material(&worker, 4, Extent::new(2, 1).unwrap(), vec![1., 0.]);
     let mut welded = request(step, 2, extent, displacement);
     welded.view.camera.yaw = 0.38;
     welded.view.camera.pitch = 0.;

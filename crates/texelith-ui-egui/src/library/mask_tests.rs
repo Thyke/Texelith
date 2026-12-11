@@ -4,7 +4,7 @@ use super::*;
 fn f20_builtin_masks_replace_or_add_with_one_undo() {
     let mut s = Session::new();
     s.dispatch(CommandRequest::NewMix {
-        base: Default::default(),
+        base: Some(SolidValues::default()),
         extent: 1024,
     })
     .unwrap();
@@ -122,7 +122,7 @@ fn f20_mask_package_verifies_copied_image_and_detaches_layer_references() {
     let mut session = Session::new();
     session
         .dispatch(CommandRequest::NewMix {
-            base: Default::default(),
+            base: Some(SolidValues::default()),
             extent: 1024,
         })
         .unwrap();

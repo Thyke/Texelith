@@ -1387,6 +1387,7 @@ impl Layer {
                 source,
                 height_blend,
             } => P::MaterialLayer {
+                full_coverage: false,
                 surface: source.binding(),
                 placement: self.placement,
                 box_maps: None,
@@ -1778,6 +1779,16 @@ pub struct MaterialDocument {
 }
 
 impl MaterialDocument {
+    /// Whether the stored base source is only the empty-mix preview and channel fallback.
+    pub fn has_mix_placeholder(&self) -> bool {
+        compile::has_mix_placeholder(&self.base)
+    }
+
+    /// The bottom material, including materials inside groups, for a new-style mix.
+    pub fn mix_base_layer(&self) -> Option<LayerId> {
+        compile::mix_base_layer(&self.base, &self.layers)
+    }
+
     pub fn compile(&self) -> Result<MaterialGraphDto, CoreError> {
         self.compile_layers(&self.layers)
     }
