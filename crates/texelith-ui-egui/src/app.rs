@@ -655,6 +655,9 @@ impl eframe::App for Shell {
             }
             if self.controls.material_mode {
                 self.controls.viewport_controls(ui);
+                if self.controls.in_model_workspace() && !self.controls.session().has_document() {
+                    return;
+                }
             }
             if let Some(integration) = &mut self.integration {
                 integration.show(ui, &mut self.controls);
@@ -940,6 +943,10 @@ fn run_inner(
             }
             controls.workspace.debug_layers = app_config.debug_layers;
             controls.enable_native_dialogs();
+            if app_config.snapshot_model.is_some() {
+                controls.library.settings_path = None;
+                controls.library.settings.model_tour_dismissed = false;
+            }
             if app_config.send_snapshots || app_config.snapshot_flatten {
                 controls.library.settings_path = None;
                 controls.library.settings = Default::default();
@@ -952,7 +959,9 @@ fn run_inner(
             if app_config.ui_snapshot.is_some() && !app_config.studio_snapshots {
                 controls.set_inspector_advanced(true);
             }
-            if let Some(path) = &app_config.input {
+            if let Some(path) = &app_config.input
+                && app_config.snapshot_model.is_none()
+            {
                 if app_config.snapshot_mask_image.is_some()
                     || app_config.snapshot_weathering
                     || app_config.snapshot_surface.is_some()

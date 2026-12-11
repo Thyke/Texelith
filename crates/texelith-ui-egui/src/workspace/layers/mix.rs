@@ -168,9 +168,8 @@ impl Controls {
     pub(crate) fn layer_properties_available(&self) -> bool {
         use texelith_core::WorkspaceMode;
         let mode = self.session.view_state().workspace;
-        mode == WorkspaceMode::Mix
-            || (mode == WorkspaceMode::Paint
-                && self.family == crate::controls::DocumentFamily::Material)
+        matches!(mode, WorkspaceMode::Mix | WorkspaceMode::Model)
+            || (mode == WorkspaceMode::Paint && self.family != crate::controls::DocumentFamily::Mix)
     }
 
     pub(in crate::workspace) fn mix_panel(&mut self, ui: &mut egui::Ui) {
@@ -415,6 +414,15 @@ impl Controls {
             return;
         }
         theme::section_label(ui, label("paint-properties"));
+        if self.in_model_workspace()
+            && self.workspace.model.projection_tool
+            && let Some((node, placement)) = self.selected_model_placement()
+        {
+            ui.push_id("properties-projection", |ui| {
+                ui.horizontal_wrapped(|ui| self.model_projection_controls(ui, node, placement));
+            });
+            theme::separator(ui);
+        }
         if !self.message.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.message);
         }
@@ -1854,12 +1862,10 @@ fn component_entries(first: bool, model: bool) -> Vec<(String, MaskItemKind, boo
         entries.push((item_name(&paint), paint, false));
     }
     if model {
+        let plane_entries = std::mem::take(&mut entries);
         for source in [
             MaskComponent::MeshCurvature {
                 mode: CurvatureMode::Edges,
-            },
-            MaskComponent::MeshCurvature {
-                mode: CurvatureMode::Cavities,
             },
             MaskComponent::MeshAo,
             MaskComponent::MeshNormalDirection {
@@ -1876,12 +1882,28 @@ fn component_entries(first: bool, model: bool) -> Vec<(String, MaskItemKind, boo
                 colour: [121. / 255., 55. / 255., 158. / 255.],
                 tolerance: 0.01,
             },
+            MaskComponent::MeshCurvature {
+                mode: CurvatureMode::Cavities,
+            },
         ] {
             let item = component(source);
             entries.push((item_name(&item), item, false));
         }
+        entries.extend(plane_entries);
     }
     entries
+}
+
+#[cfg(test)]
+#[test]
+fn model_mask_entries_are_first_and_only_offered_to_model_documents() {
+    let model = component_entries(true, true);
+    let plane = component_entries(true, false);
+    let is_mesh = |entry: &(String, MaskItemKind, bool)| matches!(&entry.1, MaskItemKind::Component { source, .. } if source.is_mesh_component());
+    let split = model.iter().take_while(|entry| is_mesh(entry)).count();
+    assert_eq!(split, 6);
+    assert_eq!(model[split..], plane);
+    assert!(!plane.iter().any(is_mesh));
 }
 
 /// White starts revealed and black hidden. Later in the stack white multiplies

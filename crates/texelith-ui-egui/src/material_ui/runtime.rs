@@ -484,7 +484,11 @@ impl MaterialIntegration {
             (c.session.model_binding(), c.projects.model.as_ref())
         {
             let key = binding.map_key();
-            if self.requested_mesh_maps != Some(key) {
+            if std::mem::take(&mut c.workspace.model.cancel_bake) {
+                self.gpu.cancel_model_bake();
+            }
+            let retry = std::mem::take(&mut c.workspace.model.retry_bake);
+            if self.requested_mesh_maps != Some(key) || retry {
                 match self
                     .gpu
                     .bake_model_maps(key, loaded.geometry.clone(), loaded.imports.clone())
@@ -493,6 +497,7 @@ impl MaterialIntegration {
                     Err(error) => c.projects.feedback = error.to_string(),
                 }
             }
+            c.workspace.model.bake_status = self.gpu.model_bake_status();
         }
         self.inspectors.poll(c);
         self.generation.store(
@@ -892,6 +897,9 @@ impl MaterialIntegration {
             || self.latest_import.is_some()
             || self.inspectors.busy()
         {
+            return;
+        }
+        if c.model_preview_waits_for_bake() {
             return;
         }
         if crate::compare::active(c) && self.save.is_none() {

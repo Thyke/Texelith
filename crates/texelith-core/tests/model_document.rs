@@ -109,6 +109,56 @@ fn model_command_installs_a_rectangular_uv_document_and_round_trips() {
 }
 
 #[test]
+fn replacing_geometry_keeps_authored_layers_and_undo_history() {
+    let mut session = start_model();
+    session
+        .dispatch(CommandRequest::AddMaterialSolid {
+            values: SolidValues {
+                albedo: [0.4; 3],
+                roughness: 0.5,
+                metallic: 0.,
+                height: 0.5,
+            },
+        })
+        .unwrap();
+    let mut recipe = session.model_binding().unwrap().clone();
+    recipe.mesh_maps.settings.ao_samples = 32;
+    recipe.mesh_maps.curvature = MeshMapOrigin::Imported(MeshAssetRef {
+        relative_path: "curvature.png".into(),
+        content_hash: [2; 32],
+    });
+    session.update_model_binding(recipe.clone()).unwrap();
+    let layers = session.layer_document().unwrap().layers.clone();
+    let undo = session.history().undo_entries;
+    let locator = OpaqueLocator("replacement".into());
+    session
+        .dispatch(CommandRequest::NewModel {
+            mesh: locator.clone(),
+            extent: recipe.extent,
+        })
+        .unwrap();
+    session
+        .complete_model_import(
+            locator,
+            recipe.extent,
+            MeshAssetRef {
+                relative_path: "replacement.obj".into(),
+                content_hash: [3; 32],
+            },
+        )
+        .unwrap();
+    let replacement = session.model_binding().unwrap();
+    assert_eq!(replacement.mesh.content_hash, [3; 32]);
+    assert_eq!(replacement.mesh_maps.curvature, MeshMapOrigin::Baked);
+    assert_eq!(replacement.mesh_maps.settings.ao_samples, 32);
+    assert_eq!(session.layer_document().unwrap().layers, layers);
+    assert_eq!(session.history().undo_entries, undo);
+    session.dispatch(CommandRequest::Undo).unwrap();
+    assert!(session.layer_document().unwrap().layers.layers.is_empty());
+    assert_eq!(session.model_binding().unwrap().mesh.content_hash, [3; 32]);
+}
+
+#[test]
 fn mesh_masks_and_box_keys_survive_graph_validation_and_projects() {
     let mut session = start_model();
     session

@@ -154,6 +154,7 @@ pub(crate) struct Thumbnail {
 #[derive(Default)]
 pub(crate) struct Workspace {
     pub layout: Layout,
+    pub(crate) model: super::model::State,
     pub(super) atlas: Option<super::atlas::Picker>,
     pub(super) layer_tree: super::layers::LayerTreeState,
     #[cfg(test)]

@@ -64,6 +64,9 @@ impl Controls {
                             )
                         })
                     {
+                        if e.id == CommandId::SendToMix && self.in_model_workspace() {
+                            continue;
+                        }
                         if format!("{} {}", e.id.as_str(), e.label)
                             .to_lowercase()
                             .contains(&self.search.to_lowercase())

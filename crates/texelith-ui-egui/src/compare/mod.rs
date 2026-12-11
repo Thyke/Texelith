@@ -177,7 +177,8 @@ impl Default for UiState {
 
 pub(crate) fn active(c: &crate::controls::Controls) -> bool {
     let v = c.session().view_state();
-    c.mask_view_active()
+    (c.in_model_workspace() && c.session().has_document())
+        || c.mask_view_active()
         || v.mode == texelith_core::ViewMode::ThreeD
         || (c.preview.compare_enabled && v.capture_a.is_some())
         || v.tiles.random_rotation

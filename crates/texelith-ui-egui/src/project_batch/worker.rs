@@ -25,6 +25,11 @@ pub(super) enum Task {
         extent: Extent,
         path: PathBuf,
     },
+    ImportMeshMap {
+        slot: usize,
+        extent: Extent,
+        path: PathBuf,
+    },
     Open {
         token: ProjectOpenToken,
         path: PathBuf,
@@ -38,7 +43,7 @@ pub(super) enum Task {
         document: Box<ProjectFile>,
         metadata: Vec<LayerMetadata>,
         source_paths: SourcePaths,
-        model_path: Option<PathBuf>,
+        model_links: Option<Box<ModelLinks>>,
         revision: u64,
         view_revision: u64,
     },
@@ -52,15 +57,29 @@ pub(super) struct Saved {
 }
 pub(super) enum Reply {
     NewModel(OpaqueLocator, Extent, Result<LoadedModel, String>),
+    MeshMap(usize, Result<(PathBuf, MeshMapImage), String>),
     Opened(ProjectOpenToken, Result<Box<Opened>, String>),
     Saved(Result<Saved, String>),
 }
 
+#[derive(Clone)]
+pub(super) struct ModelLinks {
+    pub(super) mesh: PathBuf,
+    pub(super) maps: [Option<PathBuf>; 4],
+}
+
 pub(crate) struct LoadedModel {
-    pub(crate) path: PathBuf,
+    pub(super) links: ModelLinks,
     pub(crate) hash: [u8; 32],
     pub(crate) geometry: std::sync::Arc<ModelGeometry>,
     pub(crate) imports: std::sync::Arc<texelith_gpu::mesh_maps::ImportedMeshMaps>,
+    pub(crate) uv_wire: egui::ColorImage,
+}
+
+impl LoadedModel {
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.links.mesh
+    }
 }
 
 fn load_model(path: PathBuf) -> Result<LoadedModel, String> {
@@ -71,7 +90,11 @@ fn load_model(path: PathBuf) -> Result<LoadedModel, String> {
     texelith_gpu::compare::validate_mesh(&geometry.mesh).map_err(err)?;
     Ok(LoadedModel {
         hash: geometry.content_hash(),
-        path,
+        links: ModelLinks {
+            mesh: path,
+            maps: Default::default(),
+        },
+        uv_wire: crate::workspace::model::uv_wire(&geometry.mesh),
         geometry: std::sync::Arc::new(geometry),
         imports: Default::default(),
     })
@@ -91,8 +114,13 @@ impl Worker {
             let _reservation = crate::batch_jobs::memory::reserve();
             let result = match task {
                 Task::NewModel { mesh, extent, path } => Reply::NewModel(mesh, extent, load_model(path)),
+                Task::ImportMeshMap { slot, extent, path } => Reply::MeshMap(slot, (|| {
+                    let path = path.canonicalize().map_err(err)?;
+                    let image = texelith_io::mesh::decode_mesh_map_path(&path, extent).map_err(err)?;
+                    Ok((path, image))
+                })()),
                 Task::Open { token, path, overrides, accepted, source_quota } => Reply::Opened(token, open(token,path,overrides,accepted,source_quota).map(Box::new)),
-                Task::Save { path, old, document, metadata, source_paths, model_path, revision, view_revision } => Reply::Saved(save(path,old,*document,&metadata,(source_paths, model_path),revision,view_revision)),
+                Task::Save { path, old, document, metadata, source_paths, model_links, revision, view_revision } => Reply::Saved(save(path,old,*document,&metadata,(source_paths, model_links),revision,view_revision)),
             };
             select! { recv(stopped) -> _ => break, send(reply,result) -> r => if r.is_err() { break } }
         }).map_err(|e| e.to_string())?;
@@ -218,12 +246,15 @@ fn open(
                     binding.mesh.relative_path = relative(path.parent().unwrap(), &canonical)?;
                     let imports =
                         std::sync::Arc::get_mut(&mut loaded.imports).expect("new model maps");
-                    for (origin, map) in [
+                    for (index, (origin, map)) in [
                         (&mut binding.mesh_maps.normal, &mut imports.normal),
                         (&mut binding.mesh_maps.curvature, &mut imports.curvature),
                         (&mut binding.mesh_maps.ao, &mut imports.ao),
                         (&mut binding.mesh_maps.id, &mut imports.id),
-                    ] {
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
                         let id = model_ids.next().unwrap();
                         let MeshMapOrigin::Imported(asset) = origin else {
                             continue;
@@ -258,6 +289,7 @@ fn open(
                                     asset.relative_path =
                                         relative(path.parent().unwrap(), &canonical)?;
                                     *map = Some(image);
+                                    loaded.links.maps[index] = Some(canonical);
                                 }
                             }
                             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -442,7 +474,7 @@ fn save(
     old: Option<PathBuf>,
     mut document: ProjectFile,
     metadata: &[LayerMetadata],
-    paths: (SourcePaths, Option<PathBuf>),
+    paths: (SourcePaths, Option<Box<ModelLinks>>),
     revision: u64,
     view_revision: u64,
 ) -> Result<Saved, String> {
@@ -461,11 +493,25 @@ fn save(
     } else {
         path.clone()
     };
-    let (source_paths, model_path) = paths;
+    let (source_paths, model_links) = paths;
     if let Some(model) = &mut document.model
-        && let Some(model_path) = model_path
+        && let Some(links) = model_links
     {
-        model.mesh.relative_path = relative(base.parent().unwrap(), &model_path)?;
+        let parent = base.parent().unwrap();
+        model.mesh.relative_path = relative(parent, &links.mesh)?;
+        for (origin, target) in [
+            &mut model.mesh_maps.normal,
+            &mut model.mesh_maps.curvature,
+            &mut model.mesh_maps.ao,
+            &mut model.mesh_maps.id,
+        ]
+        .into_iter()
+        .zip(links.maps)
+        {
+            if let (MeshMapOrigin::Imported(asset), Some(target)) = (origin, target) {
+                asset.relative_path = relative(parent, &target)?;
+            }
+        }
     }
     let sources: Vec<_> = document
         .graph
@@ -560,6 +606,33 @@ mod tests {
         }));
         poll(&mut controls, |c| c.session.model_binding().is_some());
         let expected = controls.session.model_binding().unwrap().mesh.content_hash;
+        let maps = root.join("maps");
+        fs::create_dir_all(&maps).unwrap();
+        let curvature = maps.join("curvature.png");
+        use texelith_io::encoders::{PngChannels, PngColorIntent, encode_png8};
+        fs::write(
+            &curvature,
+            encode_png8(
+                128,
+                64,
+                PngChannels::Rgb,
+                PngColorIntent::Linear,
+                &[240, 0, 0].repeat(128 * 64),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        controls.import_mesh_map(1, curvature);
+        poll(&mut controls, |c| !c.project_busy());
+        assert!(matches!(
+            controls
+                .session
+                .model_binding()
+                .unwrap()
+                .mesh_maps
+                .curvature,
+            MeshMapOrigin::Imported(_)
+        ));
         let path = root.join("model.texelith.json");
         controls.save_project_to(path.clone(), false).unwrap();
         poll(&mut controls, |c| !c.project_busy());
@@ -582,6 +655,23 @@ mod tests {
         let binding = controls.session.model_binding().unwrap();
         assert_eq!(binding.mesh.content_hash, expected);
         assert_eq!(binding.mesh.relative_path, "relocated.obj");
+        let MeshMapOrigin::Imported(asset) = &binding.mesh_maps.curvature else {
+            panic!("expected the imported curvature map after reopen");
+        };
+        assert_eq!(asset.relative_path, "maps/curvature.png");
+        assert_eq!(
+            controls
+                .projects
+                .model
+                .as_ref()
+                .unwrap()
+                .imports
+                .curvature
+                .as_ref()
+                .unwrap()
+                .content_hash,
+            asset.content_hash
+        );
         controls.activate_document(DocumentFamily::Mix);
         assert_eq!(controls.session.snapshot(), mix);
     }

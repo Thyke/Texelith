@@ -72,6 +72,7 @@ pub(crate) struct Settings {
     pub folders: Vec<PathBuf>,
     pub recursive: bool,
     pub recent: Vec<PathBuf>,
+    pub model_tour_dismissed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -233,7 +234,7 @@ impl State {
                 .any(|job| job.purpose != BakePurpose::Thumbnail)
     }
 
-    fn save_settings(&mut self) {
+    pub(crate) fn save_settings(&mut self) {
         let Some(path) = &self.settings_path else {
             return;
         };

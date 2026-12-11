@@ -168,6 +168,9 @@ impl Driver {
         if config.send_snapshots {
             return self.send_to_mix(ctx, c, settled, captures);
         }
+        if let (Some(mesh), Some(photo)) = (&config.snapshot_model, &config.input) {
+            return self.model(ctx, c, settled, mesh, photo, captures);
+        }
         if let Some(mesh) = &config.snapshot_uv_mesh {
             return self.uv_texture(ctx, c, settled, mesh, captures);
         }
@@ -608,6 +611,101 @@ impl Driver {
                 captures.lock().unwrap().insert(name.into(), image);
             });
             self.requested = true;
+        }
+        false
+    }
+
+    fn model(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        mesh: &std::path::Path,
+        photo: &std::path::Path,
+        captures: &Captures,
+    ) -> bool {
+        let capture = |name: &'static str| {
+            let captures = captures.clone();
+            ctx.request_screenshot(move |image| {
+                captures.lock().unwrap().insert(name.into(), image);
+            });
+        };
+        let has = |name: &str| captures.lock().unwrap().contains_key(name);
+        match self.stage {
+            0 => {
+                c.action(UiAction::Request(CommandRequest::SetWorkspace {
+                    mode: WorkspaceMode::Model,
+                }));
+                self.stage = 1;
+            }
+            1 => {
+                capture("model-empty");
+                self.stage = 2;
+            }
+            2 if has("model-empty") => {
+                c.drop_paths(vec![mesh.into()]);
+                self.stage = 3;
+            }
+            3 if matches!(
+                c.workspace.model.bake_status,
+                Some(texelith_gpu::mesh_maps::ModelBakeStatus::Ready { .. })
+            ) =>
+            {
+                c.request_layer_photo(LayerPhotoKind::Material, photo.into(), None);
+                self.stage = 4;
+            }
+            4 if settled && let Some((node, mut placement)) = c.selected_model_placement() => {
+                placement.projection = Projection::Box {
+                    scale: 1.8,
+                    rotation: [0.; 3],
+                    seam_softness: 0.45,
+                };
+                c.action(UiAction::Change {
+                    address: ParameterAddress {
+                        node,
+                        parameter: ParameterId::LayerPlacement,
+                    },
+                    value: ParameterValue::Placement(placement),
+                });
+                let edge_wear =
+                    crate::library::smart::builtin_index("edge-wear").expect("built-in");
+                c.insert_builtin_smart(edge_wear, Some(node))
+                    .expect("apply Edge wear");
+                let child = c
+                    .session
+                    .view_state()
+                    .selected_layer
+                    .and_then(|group| {
+                        let layer = c.session.layer_document()?.layers.layer(LayerId(group.0))?;
+                        match &layer.kind {
+                            LayerKind::Group { children } => {
+                                children.first().map(|child| child.id.node())
+                            }
+                            _ => None,
+                        }
+                    })
+                    .expect("Edge wear child layer");
+                c.open_mask_view(child);
+                c.workspace.library_filter = crate::workspace::library::LibraryFilter::Smart;
+                self.stage = 5;
+            }
+            5 if settled
+                && c.thumbnail_generation(MapKind::Albedo)
+                    == c.session.snapshot().map(|s| s.generation) =>
+            {
+                capture("model-textured");
+                self.stage = 6;
+            }
+            6 if has("model-textured") => {
+                c.toggle_model_uv();
+                self.stage = 7;
+            }
+            7 if settled => {
+                capture("model-uv");
+                self.stage = 8;
+            }
+            8 => return has("model-uv"),
+            _ => {}
         }
         false
     }

@@ -364,7 +364,11 @@ impl Controls {
                     document: Box::new(document),
                     metadata,
                     source_paths: self.projects.source_paths.clone(),
-                    model_path: self.projects.model.as_ref().map(|model| model.path.clone()),
+                    model_links: self
+                        .projects
+                        .model
+                        .as_ref()
+                        .map(|model| Box::new(model.links.clone())),
                     revision: self.session.document_revision(),
                     view_revision: self.session.view_revision(),
                 })?;
@@ -407,13 +411,22 @@ impl Controls {
             match reply {
                 worker::Reply::NewModel(mesh, extent, result) => {
                     self.projects.feedback = result
-                        .and_then(|model| {
+                        .and_then(|mut model| {
                             let relative_path = model
-                                .path
+                                .path()
                                 .file_name()
                                 .and_then(std::ffi::OsStr::to_str)
                                 .ok_or_else(|| text("project-invalid-path"))?
                                 .to_owned();
+                            self.action(UiAction::FocusLost);
+                            let old = self.projects.model.as_ref();
+                            let replacing = old.is_some();
+                            let path_changed = old.is_some_and(|old| old.path() != model.path());
+                            let revision = self.session.document_revision();
+                            if let Some(old) = old.filter(|old| old.hash == model.hash) {
+                                model.imports = old.imports.clone();
+                                model.links.maps.clone_from(&old.links.maps);
+                            }
                             self.session
                                 .complete_model_import(
                                     mesh,
@@ -424,17 +437,33 @@ impl Controls {
                                     },
                                 )
                                 .map_err(|error| error.to_string())?;
-                            self.new_project_document();
-                            self.projects.source_paths.clear();
+                            if !replacing {
+                                self.new_project_document();
+                                self.projects.source_paths.clear();
+                                self.workspace.library_filter =
+                                    crate::workspace::LibraryFilter::Smart;
+                            } else if path_changed && revision == self.session.document_revision() {
+                                self.session.mark_project_modified();
+                            }
                             self.projects.model = Some(model);
+                            self.workspace.model.refresh_geometry();
                             self.reset_mask_view();
                             self.workspace.clear_thumbnails();
                             self.workspace.inspector_open = Some(true);
+                            self.preview.split_view = false;
+                            self.preview.fit_pending = true;
+                            self.preview.revision += 1;
                             self.packing.draft = None;
                             self.adapter.sync(&self.session);
                             self.render_revision += 1;
                             Ok(())
                         })
+                        .err()
+                        .unwrap_or_default();
+                }
+                worker::Reply::MeshMap(slot, result) => {
+                    self.projects.feedback = result
+                        .and_then(|(path, image)| self.finish_mesh_map_import(slot, path, image))
                         .err()
                         .unwrap_or_default();
                 }
@@ -491,6 +520,72 @@ impl Controls {
                 }
             }
         }
+    }
+
+    pub(crate) fn import_mesh_map(&mut self, slot: usize, path: PathBuf) {
+        if !self.document_busy()
+            && let Some(binding) = self.session.model_binding()
+            && let Err(error) = self.project_enqueue(worker::Task::ImportMeshMap {
+                slot,
+                extent: binding.extent,
+                path,
+            })
+        {
+            self.projects.feedback = error;
+        }
+    }
+
+    fn finish_mesh_map_import(
+        &mut self,
+        slot: usize,
+        path: PathBuf,
+        image: MeshMapImage,
+    ) -> Result<(), String> {
+        self.action(UiAction::FocusLost);
+        let mut binding = self
+            .session
+            .model_binding()
+            .ok_or_else(|| CommandError::NoDocument.to_string())?
+            .clone();
+        let relative_path = path
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .ok_or_else(|| text("project-invalid-path"))?
+            .to_owned();
+        let maps = &mut binding.mesh_maps;
+        *[
+            &mut maps.normal,
+            &mut maps.curvature,
+            &mut maps.ao,
+            &mut maps.id,
+        ]
+        .into_iter()
+        .nth(slot)
+        .expect("mesh map slot") = MeshMapOrigin::Imported(MeshAssetRef {
+            relative_path,
+            content_hash: image.content_hash,
+        });
+        let revision = self.session.document_revision();
+        self.session
+            .update_model_binding(binding)
+            .map_err(|error| error.to_string())?;
+        let loaded = self.projects.model.as_mut().expect("active model");
+        let link_changed = loaded.links.maps[slot].as_ref() != Some(&path);
+        let imports = std::sync::Arc::make_mut(&mut loaded.imports);
+        let plane = [
+            &mut imports.normal,
+            &mut imports.curvature,
+            &mut imports.ao,
+            &mut imports.id,
+        ];
+        *plane.into_iter().nth(slot).expect("mesh map slot") = Some(image);
+        loaded.links.maps[slot] = Some(path);
+        if link_changed && revision == self.session.document_revision() {
+            self.session.mark_project_modified();
+        }
+        self.workspace.model.retry_bake = true;
+        self.render_revision += 1;
+        Ok(())
     }
     fn route_opened_project(&mut self, mut opened: Box<Opened>) {
         use crate::controls::DocumentFamily;
@@ -664,6 +759,7 @@ impl Controls {
                 self.preview.mesh_hint = Default::default();
                 self.projects.path = Some(opened.path);
                 self.projects.model = opened.model;
+                self.workspace.model.refresh_geometry();
                 self.projects.source_paths = source_paths.into_iter().collect();
                 self.projects.latest = None;
                 self.projects.send_copy = None;

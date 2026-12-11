@@ -278,7 +278,7 @@ impl Controls {
 
     fn title_document_path(&self) -> Option<&Path> {
         if let Some(model) = &self.projects.model {
-            return Some(&model.path);
+            return Some(model.path());
         }
         self.projects
             .path

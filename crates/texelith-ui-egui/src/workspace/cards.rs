@@ -74,7 +74,9 @@ impl Controls {
         use crate::workspace::studio::{self, Icon};
         // Follow selection, row and workspace changes made since the last frame.
         self.sync_mask_paint();
-        self.tool_options_bar(root);
+        if !self.in_model_workspace() {
+            self.tool_options_bar(root);
+        }
         self.workspace.layout.update_from_project = None;
         let bake = self.library_status();
         if self.library.running.is_some() || !self.library.queue.is_empty() {
@@ -171,6 +173,9 @@ impl Controls {
             self.show_library(root);
             return;
         }
+        if self.in_model_workspace() && !self.session.has_document() {
+            return;
+        }
         let width = root.ctx().content_rect().width();
         // egui resolves clicks against the last presented widgets before this pass.
         // Apply the toggle before reserving the panel and laying out the viewport.
@@ -231,7 +236,10 @@ impl Controls {
         // The library is declared first so it sits outermost; the tool rail
         // then lands between it and the viewport.
         let mode = self.session.view_state().workspace;
-        if mode == texelith_core::WorkspaceMode::Mix {
+        if matches!(
+            mode,
+            texelith_core::WorkspaceMode::Mix | texelith_core::WorkspaceMode::Model
+        ) {
             self.show_library(root);
         }
         if mode == texelith_core::WorkspaceMode::Paint

@@ -10,7 +10,8 @@ use std::{
 };
 use texelith_core::{
     AssetId, AssetRef, CommandRequest, ImportToken, InputInterpretation, Layer, LayerId, LayerKind,
-    MapKind, NodeId, NormalConvention, SmartMaterial, SourceDescriptor, SurfaceSource,
+    MapKind, MaskComponent, MaskItemKind, NodeId, NormalConvention, SmartMaterial,
+    SourceDescriptor, SurfaceSource,
 };
 
 pub(super) const SUFFIX: &str = ".texelith-smart";
@@ -366,7 +367,24 @@ impl Controls {
         if self.library.smart.busy() {
             return Err(text("smart-busy"));
         }
-        let manifest = builtin_manifest(index)?.clone();
+        let mut manifest = builtin_manifest(index)?.clone();
+        if self.session.model_binding().is_some()
+            && BUILTINS[index].id == "edge-wear"
+            && let LayerKind::Group { children } = &mut manifest.group.kind
+        {
+            for item in children
+                .iter_mut()
+                .filter_map(|layer| layer.mask.as_mut())
+                .flat_map(|mask| &mut mask.items)
+            {
+                if let MaskItemKind::Component { source, .. } = &mut item.kind
+                    && let MaskComponent::Curvature { mode, .. } = *source
+                {
+                    *source = MaskComponent::MeshCurvature { mode };
+                    item.derived.clear();
+                }
+            }
+        }
         let token = self.next_library_token();
         let above = above.or(self.session.view_state().selected_layer);
         self.insert_smart(manifest, BTreeMap::new(), token, above);

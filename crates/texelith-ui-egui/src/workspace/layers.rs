@@ -1017,6 +1017,9 @@ impl Controls {
     }
 
     pub(crate) fn expand_inserted_group(&mut self) {
+        if self.session.model_binding().is_some() {
+            self.workspace.model.smart_applied = true;
+        }
         if let Some(group) = self.session.view_state().selected_layer {
             self.workspace.layer_tree.collapsed.remove(&group);
             self.workspace.layer_tree.select_single(Some(group));
@@ -1434,7 +1437,10 @@ impl Controls {
             MaterialPropertiesSource::Noise(v) => self.noise_properties(ui, node, *v),
             MaterialPropertiesSource::Liquid(v) => self.liquid_properties(ui, node, *v),
         }
-        let mix = self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix;
+        let mix = matches!(
+            self.session.view_state().workspace,
+            texelith_core::WorkspaceMode::Mix | texelith_core::WorkspaceMode::Model
+        );
         let compact = ui.clip_rect().height() < 640.0;
         if mix && !compact {
             self.channel_properties(ui, node, material.channels);

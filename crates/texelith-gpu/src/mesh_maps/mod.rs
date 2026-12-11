@@ -109,7 +109,7 @@ impl MeshBakeCache {
 
 /// Imported planes are linear RGBA8 at the authored extent. Object-space
 /// normals use RGB map encoding. Curvature uses red for edges, green for cavities.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct ImportedMeshMaps {
     pub normal: Option<texelith_core::MeshMapImage>,
     pub curvature: Option<texelith_core::MeshMapImage>,

@@ -44,6 +44,10 @@ impl Controls {
             self.show_interface_pill(ui);
             return;
         }
+        if self.in_model_workspace() {
+            self.model_viewport_controls(ui);
+            return;
+        }
         if self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix {
             self.library_canvas_drop(ui);
             if self.empty_mix() {

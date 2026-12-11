@@ -54,7 +54,11 @@ impl Controls {
                 }),
                 true,
             ),
-            ("command-toggle-library", InputAction::ToggleLibrary, in_mix),
+            (
+                "command-toggle-library",
+                InputAction::ToggleLibrary,
+                in_mix || self.in_model_workspace(),
+            ),
             (
                 "command-mask-add-paint-white",
                 InputAction::AddPaintMask { white: true },
@@ -173,7 +177,6 @@ impl Controls {
             return;
         }
         if matches!(captured.intent, DropIntent::NewMix)
-            || model_mesh
             || (!self.material_mode && matches!(captured.intent, DropIntent::Project(_)))
             || (self.material_mode && matches!(captured.intent, DropIntent::Image(_)))
         {
@@ -254,14 +257,17 @@ impl Controls {
                 self.input.feedback = Some("environment-loading");
             }
             DropIntent::Mesh(path) if self.family == DocumentFamily::Model => {
-                let mesh = self.locator(path);
-                self.action(UiAction::Request(CommandRequest::NewModel {
-                    mesh,
-                    extent: texelith_core::Extent {
-                        width: 2048,
-                        height: 2048,
+                self.action(UiAction::FocusLost);
+                let side = self.workspace.model.resolution;
+                let extent = self.session.model_binding().map_or(
+                    texelith_core::Extent {
+                        width: side,
+                        height: side,
                     },
-                }));
+                    |binding| binding.extent,
+                );
+                let mesh = self.locator(path);
+                self.action(UiAction::Request(CommandRequest::NewModel { mesh, extent }));
             }
             DropIntent::Mesh(path) => {
                 self.preview.mesh_path = path.to_string_lossy().into_owned();

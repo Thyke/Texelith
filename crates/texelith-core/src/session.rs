@@ -2162,6 +2162,25 @@ impl Session {
         if self.pending_model.as_ref() != Some(&(locator, extent)) {
             return Err(CoreError::InvalidMaterial("stale model import").into());
         }
+        if let Some(current) = self.model_binding() {
+            let mut replacement = current.clone();
+            if replacement.mesh.content_hash != mesh.content_hash {
+                // The previous images were authored for a different UV layout.
+                replacement.mesh_maps.normal = Default::default();
+                replacement.mesh_maps.curvature = Default::default();
+                replacement.mesh_maps.ao = Default::default();
+                replacement.mesh_maps.id = Default::default();
+            }
+            let preview =
+                crate::PreviewMesh::Custom(crate::OpaqueLocator(mesh.relative_path.clone()));
+            replacement.mesh = mesh;
+            self.update_model_binding(replacement)?;
+            self.pending_model = None;
+            self.view.mesh = preview;
+            self.view.mode = crate::ViewMode::ThreeD;
+            self.view.workspace = crate::WorkspaceMode::Model;
+            return Ok(self.outcome(Vec::new(), true));
+        }
         let model = crate::ModelBinding {
             mesh,
             texture_set: 0,
@@ -2191,6 +2210,32 @@ impl Session {
         self.view.mesh = mesh;
         self.view.mode = crate::ViewMode::ThreeD;
         Ok(outcome)
+    }
+
+    /// Change the linked mesh or mesh-map recipe while preserving authored layers.
+    pub fn update_model_binding(
+        &mut self,
+        binding: crate::ModelBinding,
+    ) -> Result<(), CommandError> {
+        binding.validate()?;
+        let material = self.material.as_ref().ok_or(CommandError::NoDocument)?;
+        let current = material.model.as_ref().ok_or(CommandError::NoDocument)?;
+        if binding.extent != current.extent {
+            return Err(
+                CoreError::InvalidMaterial("model replacement cannot change resolution").into(),
+            );
+        }
+        if self.gesture.is_some() || self.stroke.is_some() {
+            return Err(CommandError::GestureAlreadyActive);
+        }
+        if &binding != current {
+            let mut material = material.clone();
+            material.model = Some(binding);
+            self.install_material(material)?;
+            self.document_revision = self.document_revision.saturating_add(1);
+            self.request_id = self.request_id.saturating_add(1);
+        }
+        Ok(())
     }
 
     pub fn complete_material_import_with_intent(

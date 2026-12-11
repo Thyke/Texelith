@@ -1,5 +1,29 @@
 # Model document and mesh maps
 
+## Texturing a model in the Model tab
+
+1. Open **Model**, choose **1K**, **2K**, or **4K**, then select **Load a model…**
+   or drop an OBJ, glTF, or FBX file with UV0 into the window. The mesh maps
+   bake automatically, and checkmarks in the model card indicate when they are ready.
+2. Click or drag a material from the library to lay down a base, or use
+   **Add layer** to start from a photo or a solid. Select a material layer to
+   choose **UV** for the existing UV layout or **Box** for object-space
+   projection. Use **Seam softness** to blend the Box projection axes.
+3. Add a smart material such as **Edge wear**, or add a mask and choose a
+   mesh component from **+ Component**. Click **UV view** or the UV inset to
+   inspect the texture and wireframe. Open **Paint** in **2D** to edit the
+   texture, or open **Export** to write the Model document’s maps.
+
+**Replace model…** keeps the layers and bakes against the new geometry at
+the same resolution. Imported mesh maps are cleared when the geometry
+changes. Use **Bake…** to adjust AO samples and padding, or **Import…** to
+assign a file to a mesh-map slot.
+
+The cold 2K bake for a generated 49,392-triangle stepped mesh took **0.410 s**
+on an NVIDIA GeForce RTX 5070 Ti (DX12), using the defaults of 64 AO samples
+and 12 px padding. The timing includes geometry preparation, GPU work and
+completion, and excludes mesh file decoding.
+
 Model projects link a UV0 mesh and use one texture set. The decoded geometry
 hash includes positions, normals, tangents, UVs, triangle indices, and part
 boundaries. A Save As rebases the links. Missing or changed linked files use the

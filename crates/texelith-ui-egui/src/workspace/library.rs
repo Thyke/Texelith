@@ -79,16 +79,21 @@ impl Controls {
         self.workspace.library_open.unwrap_or(true)
     }
 
-    /// The L shortcut and palette entry; only Mix has a library.
+    /// The L shortcut and palette entry.
     pub(crate) fn toggle_library(&mut self) {
-        if self.session.view_state().workspace == WorkspaceMode::Mix {
+        if matches!(
+            self.session.view_state().workspace,
+            WorkspaceMode::Mix | WorkspaceMode::Model
+        ) {
             self.workspace.library_open = Some(!self.library_is_open());
         }
     }
 
     pub(crate) fn show_library(&mut self, root: &mut egui::Ui) {
         self.keep_library_current(root.ctx());
-        if !self.library_is_open() {
+        let is_model = self.in_model_workspace();
+        let is_open = self.library_is_open();
+        if !is_open && !is_model {
             let strip = egui::Panel::left("mix-library-collapsed")
                 .exact_size(LIBRARY_COLLAPSED_WIDTH)
                 .resizable(false)
@@ -113,7 +118,20 @@ impl Controls {
                 super::bounded_panel_contents(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("mix-library-scroll")
-                        .show(ui, |ui| self.library_contents(ui));
+                        .show(ui, |ui| {
+                            if is_model {
+                                self.model_card(ui);
+                            }
+                            if is_open {
+                                self.library_contents(ui);
+                            } else {
+                                let show = ui.button(label("library-show"));
+                                self.workspace.layout.library_toggle = Some(show.rect);
+                                if show.clicked() {
+                                    self.workspace.library_open = Some(true);
+                                }
+                            }
+                        });
                 })
             });
         self.workspace.layout.library = Some(panel.response.rect);
@@ -164,6 +182,9 @@ impl Controls {
                 }
             }
         });
+        if self.in_model_workspace() {
+            self.library_actions(ui);
+        }
         self.library_items(ui);
         if let Some(saved) = &self.library.smart.saved {
             ui.label(saved);
@@ -171,7 +192,9 @@ impl Controls {
         if !self.library.feedback.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.library.feedback);
         }
-        self.library_actions(ui);
+        if !self.in_model_workspace() {
+            self.library_actions(ui);
+        }
     }
 
     /// "Add folder…", the subfolder toggle, refresh and the added folders.

@@ -55,6 +55,9 @@ pub(crate) enum Icon {
     Brush,
     Clone,
     Eraser,
+    Select,
+    Fill,
+    Cube,
     Transform,
     Seamless,
     FixSeams,
@@ -339,6 +342,48 @@ pub(crate) fn paint_icon(ui: &Ui, icon: Icon, center: egui::Pos2, size: f32, col
                 ([5., 6.], [11., 12.]),
             ] {
                 line(a, b);
+            }
+        }
+        Icon::Select => {
+            let cursor = [
+                [2., 1.],
+                [2., 13.],
+                [6., 10.],
+                [9., 15.],
+                [11., 14.],
+                [8., 9.],
+                [13., 9.],
+                [2., 1.],
+            ];
+            for edge in cursor.windows(2) {
+                line(edge[0], edge[1]);
+            }
+        }
+        Icon::Fill => {
+            let bucket = [[2., 8.], [7., 3.], [13., 9.], [8., 14.], [2., 8.]];
+            for edge in bucket.windows(2) {
+                line(edge[0], edge[1]);
+            }
+            line([4., 1.], [9., 6.]);
+            line([3., 8.], [12., 8.]);
+            ui.painter()
+                .circle_filled(point([14., 13.]), 1.3 * scale, color);
+        }
+        Icon::Cube => {
+            let corners = [
+                [8., 1.],
+                [15., 5.],
+                [15., 11.],
+                [8., 15.],
+                [1., 11.],
+                [1., 5.],
+                [8., 1.],
+            ];
+            for edge in corners.windows(2) {
+                line(edge[0], edge[1]);
+            }
+            for outer in [[1., 5.], [15., 5.], [8., 15.]] {
+                line([8., 9.], outer);
             }
         }
         Icon::Light => {

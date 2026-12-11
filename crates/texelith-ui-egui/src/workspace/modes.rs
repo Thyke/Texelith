@@ -38,8 +38,6 @@ impl Controls {
                 WorkspaceMode::Model => {
                     if self.session.has_document() {
                         self.mix_panel(ui);
-                    } else if ui.button(text("workspace-model-open")).clicked() {
-                        self.browse_preview_asset(true);
                     }
                 }
                 WorkspaceMode::Export => unreachable!(),

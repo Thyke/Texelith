@@ -109,7 +109,7 @@ pub(crate) struct Viewport {
     pending: Option<Pending>,
     candidates: PairCache<CompletedPreview>,
     ready: Option<(CompletedPreview, Option<CompletedPreview>)>,
-    shown: Option<(NativePreview, Option<NativePreview>)>,
+    shown: Option<(Arc<NativePreview>, Option<NativePreview>)>,
     recipes: Vec<(Side, EvaluationSnapshot)>,
     view: ViewState,
     map: MapKind,
@@ -297,12 +297,16 @@ impl Viewport {
             self.blend_layer = c.blend_view.filter(|_| c.mask_view_active());
             self.map = if self.blend_layer.is_some() {
                 MapKind::Mask
+            } else if c.in_model_workspace() && !c.mask_view_active() {
+                MapKind::Albedo
             } else {
                 snapshot.graph.selected_output_ref().port.map_kind()
             };
             self.mask_view = c.mask_view_active();
             self.view = view;
-            self.split_view = c.preview.split_view && self.view.mode == ViewMode::ThreeD;
+            self.split_view = !c.in_model_workspace()
+                && c.preview.split_view
+                && self.view.mode == ViewMode::ThreeD;
             // Stored A/B comparisons retain ADR 0008's bounded proxy recipes.
             // Live 3D and the studio map/lit split settle after a gesture.
             self.quality = if self.view.capture_a.is_some() && !self.split_view {
@@ -316,7 +320,11 @@ impl Viewport {
             self.environment_exposure = c.preview.environment_intensity.max(0.000001).log2();
             self.environment_rotation = c.preview.environment_rotation.to_radians();
             self.background_visible = c.preview.background_visible;
-            self.background_blur = c.preview.background_blur;
+            self.background_blur = if c.in_model_workspace() {
+                0.85
+            } else {
+                c.preview.background_blur
+            };
             if self.split_view {
                 self.recipes.push((Side::B, snapshot.clone()));
                 self.recipes.push((Side::A, snapshot));
@@ -563,10 +571,15 @@ impl Viewport {
     pub fn show(&mut self, ui: &mut egui::Ui, c: &mut Controls, state: &egui_wgpu::RenderState) {
         self.repaint = Some(ui.ctx().clone());
         if let Some((a, b)) = self.ready.take() {
-            self.shown = Some((
-                NativePreview::new(state.clone(), a),
-                b.map(|b| NativePreview::new(state.clone(), b)),
-            ));
+            let a = Arc::new(NativePreview::new(state.clone(), a));
+            if c.in_model_workspace()
+                && self.view.mode == ViewMode::ThreeD
+                && !self.mask_view
+                && c.workspace.model.mesh_thumbnail.is_none()
+            {
+                c.workspace.model.mesh_thumbnail = Some(a.clone());
+            }
+            self.shown = Some((a, b.map(|b| NativePreview::new(state.clone(), b))));
             ui.ctx().request_repaint();
         }
         c.workspace.status.clone_from(&self.status);
@@ -579,8 +592,11 @@ impl Viewport {
                 .status
                 .push_str(&format!(" | p95 {:.2} ms", self.p95_ms()));
         }
+        let canvas = ui.available_rect_before_wrap();
         let mut available = ui.available_size().max(egui::vec2(1., 1.));
-        let split = c.preview.split_view && c.session().view_state().mode == ViewMode::ThreeD;
+        let model = c.in_model_workspace();
+        let split =
+            !model && c.preview.split_view && c.session().view_state().mode == ViewMode::ThreeD;
         let flat = c.mask_view_active() || c.session().view_state().mode == ViewMode::TwoD;
         if flat
             && !split
@@ -592,16 +608,18 @@ impl Viewport {
             let size = egui::vec2(source.width as f32, source.height as f32);
             available = size * (available.x / size.x).min(available.y / size.y);
         }
-        if c.preview.split_view && c.session().view_state().mode == ViewMode::ThreeD {
+        if split {
             available.x = ((available.x - crate::theme::SM) * 0.5).max(1.);
         }
         let pixels = available * ui.ctx().pixels_per_point();
         c.preview.aspect = pixels.x / pixels.y.max(1.);
         if c.preview.fit_pending && c.session().view_state().mode == ViewMode::ThreeD {
             c.preview.fit_pending = false;
-            c.action(UiAction::Request(CommandRequest::SetCamera {
-                camera: super::frame_camera(&c.session().view_state().mesh, c.preview.aspect),
-            }));
+            let mut camera = super::frame_camera(&c.session().view_state().mesh, c.preview.aspect);
+            if model {
+                camera.distance *= 1.22;
+            }
+            c.action(UiAction::Request(CommandRequest::SetCamera { camera }));
         }
         let extent = Extent {
             width: pixels.x.max(1.) as u32,
@@ -615,14 +633,19 @@ impl Viewport {
         } else {
             available
         };
-        let (rect, response) = ui.allocate_exact_size(
-            total,
+        let (allocated, response) = ui.allocate_exact_size(
+            if model { canvas.size() } else { total },
             if split {
                 egui::Sense::hover()
             } else {
                 egui::Sense::click_and_drag()
             },
         );
+        let rect = if model && flat {
+            egui::Rect::from_center_size(allocated.center(), total)
+        } else {
+            allocated
+        };
         ui.painter().rect_filled(rect, 0., crate::theme::BACKGROUND);
         if let Some((a, b)) = &self.shown {
             let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
@@ -709,7 +732,11 @@ impl Viewport {
             }
         }
         if flat && !split {
-            c.viewport_gestures(ui, c.map_canvas_rect(rect));
+            let map = c.map_canvas_rect(rect);
+            if model && c.model_uv_visible() {
+                c.paint_model_uv_wire(ui, map, rect);
+            }
+            c.viewport_gestures(ui, map);
         } else if split && !flat {
             let right = egui::Rect::from_min_size(
                 rect.min + egui::vec2(available.x + crate::theme::SM, 0.),
@@ -724,7 +751,16 @@ impl Viewport {
         } else if !split {
             c.orbit_viewport(ui, &response);
         }
-        if self.needs_frame(c) {
+        if model {
+            c.model_overlays(ui, allocated);
+        }
+        if matches!(
+            c.workspace.model.bake_status,
+            Some(texelith_gpu::mesh_maps::ModelBakeStatus::Baking(_))
+        ) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(35));
+        } else if !c.model_preview_waits_for_bake() && self.needs_frame(c) {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(1));
         }
@@ -739,7 +775,18 @@ impl Viewport {
 
 fn requested_view(c: &Controls) -> ViewState {
     let mut view = c.session().view_state().clone();
-    if !c.preview.compare_enabled || c.preview.split_view || c.mask_view_active() {
+    if c.in_model_workspace()
+        && let Some(binding) = c.session.model_binding()
+    {
+        view.mesh = PreviewMesh::Custom(texelith_core::OpaqueLocator(
+            binding.mesh.relative_path.clone(),
+        ));
+    }
+    if c.in_model_workspace()
+        || !c.preview.compare_enabled
+        || c.preview.split_view
+        || c.mask_view_active()
+    {
         view.capture_a = None;
         view.capture_b = None;
     }

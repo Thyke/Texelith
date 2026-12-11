@@ -7,6 +7,7 @@ mod layer_tests;
 pub(crate) mod layers;
 mod layout;
 mod library;
+pub(crate) mod model;
 mod modes;
 pub(crate) mod snapshots;
 pub(crate) mod studio;
@@ -20,6 +21,7 @@ pub use layout::{
     Card, Layout, center_slot, export_slot, inspector_slot, source_badge, thumbnail,
     thumbnail_sized,
 };
+pub(crate) use library::LibraryFilter;
 
 use crate::{command_adapter::UiAction, controls::Controls, material_ui::MAPS, startup::Config};
 use texelith_core::{CommandRequest, Effect, Extent, InputInterpretation, SourceDescriptor};
