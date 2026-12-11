@@ -2,7 +2,6 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 use texelith_io::export_transactions::{
     CollisionPolicy, ExportFile, FailurePoint, NameContext, PublishOptions, expand_name, preflight,
@@ -12,28 +11,9 @@ use texelith_io::export_transactions::{
 // Proposed T-077 public API: preflight takes fully expanded output filenames;
 // publish_set invokes the bounded encoder once per file and the checkpoint after
 // the named operation. An error at a checkpoint simulates an I/O failure/cancel.
-static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Sandbox(PathBuf);
-impl Sandbox {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "texelith-t077-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-impl Drop for Sandbox {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+#[path = "../../test_support.rs"]
+mod test_support;
+
 fn context<'a>(name: &'a str, map: &'a str, preset: &'a str, index: u32) -> NameContext<'a> {
     NameContext {
         name,
@@ -133,7 +113,7 @@ fn rejects_nonportable_names_after_expansion_and_invalid_templates() {
 
 #[test]
 fn preflight_rejects_portable_collisions_and_duplicate_batch_names() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-transaction");
     assert!(preflight(root.path(), &["Rock.png", "rock.PNG"]).is_err());
     assert!(preflight(root.path(), &["same.png", "same.png"]).is_err());
     fs::write(root.path().join("Existing.PNG"), b"keep").unwrap();
@@ -147,7 +127,7 @@ fn preflight_rejects_portable_collisions_and_duplicate_batch_names() {
 
 #[test]
 fn new_set_is_published_as_a_complete_set_and_default_never_overwrites() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-transaction");
     let dest = root.path().join("Rock");
     publish_set(&dest, &entries(), PublishOptions::default(), encode, |_| {
         Ok(())
@@ -181,7 +161,7 @@ fn new_set_is_published_as_a_complete_set_and_default_never_overwrites() {
 
 #[test]
 fn explicit_replacement_publishes_all_new_files() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-transaction");
     let dest = original_set(root.path());
     let options = PublishOptions {
         collision: CollisionPolicy::Replace,
@@ -209,7 +189,7 @@ fn injected_failures_and_cancel_restore_old_set_and_only_remove_owned_staging() 
         FailurePoint::AfterBackupRename,
         FailurePoint::AfterPublishRename,
     ] {
-        let root = Sandbox::new();
+        let root = test_support::unique_temp_dir("export-transaction");
         let dest = original_set(root.path());
         fs::create_dir(root.path().join("unrelated-staging")).unwrap();
         fs::write(root.path().join("unrelated-staging/keep"), b"untouched").unwrap();
@@ -242,7 +222,7 @@ fn injected_failures_and_cancel_restore_old_set_and_only_remove_owned_staging() 
 
 #[test]
 fn encoder_error_never_publishes_a_partial_new_set() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-transaction");
     let dest = root.path().join("Rock");
     let result = publish_set(
         &dest,

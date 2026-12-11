@@ -1,3 +1,6 @@
+#[path = "../../test_support.rs"]
+mod test_support;
+
 use texelith_core::*;
 use texelith_ui_egui::{
     command_adapter::UiAction,
@@ -185,9 +188,8 @@ fn maps_diagnostic_rejects_unknown_scenarios_and_incomplete_arguments() {
 
 #[test]
 fn cancelled_png_publication_preserves_an_existing_destination() {
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("evidence/T-061/tests");
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(format!("publication-{}.png", std::process::id()));
+    let dir = test_support::unique_temp_dir("cancelled-png-publication");
+    let path = dir.join("publication.png");
     let before = texelith_io::encode_height_png(1, 1, &[1234]).unwrap();
     let after = texelith_io::encode_height_png(1, 1, &[5678]).unwrap();
     texelith_io::publish_png(&path, &before).unwrap();

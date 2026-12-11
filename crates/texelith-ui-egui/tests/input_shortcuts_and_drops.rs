@@ -1,3 +1,5 @@
+#![cfg(feature = "harness")]
+
 use egui::{Key, Modifiers};
 use std::path::PathBuf;
 use texelith_core::{

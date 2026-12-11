@@ -1,3 +1,5 @@
+#![cfg(feature = "harness")]
+
 #[path = "../../texelith-gpu/tests/common/gpu_availability.rs"]
 mod gpu_availability;
 

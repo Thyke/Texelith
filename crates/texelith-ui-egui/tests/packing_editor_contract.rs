@@ -1,3 +1,6 @@
+#[path = "../../test_support.rs"]
+mod test_support;
+
 use texelith_core::*;
 use texelith_ui_egui::{controls::Controls, packing_editor::*, startup::Config};
 
@@ -158,11 +161,8 @@ fn settle(c: &mut Controls) {
 
 #[test]
 fn versioned_custom_presets_survive_a_new_session_and_rebind_node_ids() {
-    let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("evidence/T-083")
-        .join(format!("presets-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let root_fixture = test_support::unique_temp_dir("presets");
+    let root = root_fixture.path().to_path_buf();
     let path = root.join("presets.json");
     let mut c = material();
     c.start_preset_io(Some(path.clone())).unwrap();
@@ -338,11 +338,8 @@ fn pointer_opens_editor_and_changes_inversion_without_mutating_graph() {
 
 #[test]
 fn malformed_storage_keeps_loaded_presets_and_can_be_reloaded_after_repair() {
-    let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("evidence/T-083")
-        .join(format!("reload-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let root_fixture = test_support::unique_temp_dir("preset-reload");
+    let root = root_fixture.path().to_path_buf();
     let path = root.join("presets.json");
     let original = serde_json::json!({"version":PRESET_LIBRARY_VERSION, "presets":[]});
     std::fs::write(&path, serde_json::to_vec(&original).unwrap()).unwrap();
