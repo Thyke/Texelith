@@ -7,8 +7,10 @@ mod fbx;
 mod gltf;
 mod math;
 mod obj;
+mod path;
 
 use math::{cross, dot, normalize, scale, sub};
+pub use path::{decode_mesh_map_path, decode_mesh_path};
 
 const MAX_INPUT: usize = 64 * 1024 * 1024;
 const MAX_VERTICES: usize = 250_000;
@@ -49,6 +51,29 @@ pub struct ImportedMesh {
     pub indices: Vec<u32>,
     pub bounds: MeshBounds,
     pub warnings: Vec<MeshWarning>,
+    pub triangle_parts: Vec<u32>,
+}
+
+impl ImportedMesh {
+    pub fn into_model_geometry(self) -> texelith_core::ModelGeometry {
+        use texelith_core::{MeshData, ModelGeometry, Vertex};
+        ModelGeometry {
+            mesh: MeshData {
+                vertices: self
+                    .vertices
+                    .into_iter()
+                    .map(|v| Vertex {
+                        position: v.position,
+                        normal: v.normal,
+                        uv: v.uv,
+                        tangent: v.tangent,
+                    })
+                    .collect(),
+                indices: self.indices,
+            },
+            triangle_parts: self.triangle_parts,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +140,7 @@ struct RawVertex {
 struct RawMesh {
     vertices: Vec<RawVertex>,
     indices: Vec<u32>,
+    triangle_parts: Vec<u32>,
 }
 
 fn uv_derivatives(raw: &RawMesh, tri: &[u32; 3]) -> ([f64; 2], [f64; 2], f64) {
@@ -292,5 +318,6 @@ fn finish(raw: RawMesh) -> Result<ImportedMesh, MeshError> {
         indices,
         bounds,
         warnings,
+        triangle_parts: raw.triangle_parts,
     })
 }

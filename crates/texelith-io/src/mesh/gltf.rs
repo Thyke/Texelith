@@ -498,7 +498,9 @@ pub(super) fn decode(
     let mut raw = RawMesh {
         vertices: Vec::with_capacity(total_v),
         indices: Vec::with_capacity(total_i),
+        triangle_parts: Vec::with_capacity(total_i / 3),
     };
+    let mut part = 0u32;
     for (index, world) in instances {
         let (cof, det) = math::cofactors(world);
         for p in meshes[index].primitives() {
@@ -545,7 +547,9 @@ pub(super) fn decode(
                     tri.swap(1, 2);
                 }
                 raw.indices.extend(tri);
+                raw.triangle_parts.push(part);
             }
+            part += 1;
         }
     }
     Ok(raw)

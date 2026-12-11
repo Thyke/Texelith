@@ -209,7 +209,7 @@ pub fn decompile(dto: &MaterialGraphDto) -> Result<(MaterialGraphDto, LayerDoc),
         layers,
         ..Default::default()
     };
-    let compiled = super::compile(&base, &doc)?;
+    let compiled = super::compile_with_model(&base, &doc, super::model_map_key(dto)?)?;
     if !same_graph(&compiled, dto) {
         return Err(stack_error());
     }

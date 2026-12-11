@@ -518,6 +518,11 @@ macro_rules! material_parameters {
                 if let Self::DecalLayer { rotation, .. } = &mut replacement {
                     *rotation = crate::material::normalized_rotation(*rotation);
                 }
+                if let Self::MaterialLayer { placement, box_maps, .. } = &mut replacement
+                    && placement.projection.is_uv()
+                {
+                    *box_maps = None;
+                }
                 replacement.validate()?;
                 Ok(replacement)
             }

@@ -50,6 +50,7 @@ fn fixture() -> ProjectFile {
         schema_version: 1,
         graph: MaterialGraphDto::from(graph),
         layers: LayerDoc::default(),
+        model: None,
         assets: vec![AssetRef {
             id: 1,
             relative_path: "../textures/source.png".into(),
@@ -80,6 +81,94 @@ fn canonical_project_roundtrip_is_stable_and_validated() {
     };
     assert_eq!(loaded.document(), &expected);
     assert_eq!(canonical_json(loaded.document()).unwrap(), bytes);
+}
+
+#[test]
+fn model_mesh_and_imported_map_links_round_trip_and_rebase() {
+    use texelith_io::{
+        encoders::{PngChannels, PngColorIntent, encode_png8},
+        mesh::{decode_mesh_map_path, decode_mesh_path},
+    };
+    let dir = Dir::new();
+    let mesh_path = dir.0.join("quad.obj");
+    fs::write(&mesh_path, b"v -1 0 -1\nv -1 0 1\nv 1 0 1\nv 1 0 -1\nvt 0 0\nvt 0 1\nvt 1 1\nvt 1 0\nf 1/1 2/2 3/3\nf 1/1 3/3 4/4\n").unwrap();
+    let mesh = decode_mesh_path(&mesh_path).unwrap().into_model_geometry();
+    let extent = Extent::new(16, 12).unwrap();
+    let ao_path = dir.0.join("mesh-ao.png");
+    let rgb = vec![128; (extent.width * extent.height * 3) as usize];
+    fs::write(
+        &ao_path,
+        encode_png8(
+            extent.width,
+            extent.height,
+            PngChannels::Rgb,
+            PngColorIntent::Linear,
+            &rgb,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let ao = decode_mesh_map_path(&ao_path, extent).unwrap();
+    assert!(decode_mesh_map_path(&ao_path, Extent::new(16, 16).unwrap()).is_err());
+
+    let mut session = Session::new();
+    let locator = OpaqueLocator("mesh path".into());
+    session
+        .dispatch(CommandRequest::NewModel {
+            mesh: locator.clone(),
+            extent,
+        })
+        .unwrap();
+    session
+        .complete_model_import(
+            locator,
+            extent,
+            MeshAssetRef {
+                relative_path: "quad.obj".into(),
+                content_hash: mesh.content_hash(),
+            },
+        )
+        .unwrap();
+    let authored = session.layer_document().unwrap();
+    let mut model = authored.model.clone().unwrap();
+    model.mesh_maps.ao = MeshMapOrigin::Imported(MeshAssetRef {
+        relative_path: "mesh-ao.png".into(),
+        content_hash: ao.content_hash,
+    });
+    let project = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: PROJECT_SCHEMA_VERSION,
+        graph: authored.base.clone(),
+        layers: authored.layers.clone(),
+        model: Some(model.clone()),
+        assets: vec![],
+        export: BuiltinExportPresets
+            .find("unreal-v1", 1)
+            .unwrap()
+            .bind(&session.snapshot().unwrap().graph, &[])
+            .unwrap(),
+        view: session.view_state().clone().into(),
+    };
+    let path = dir.0.join("cube.texelith.json");
+    texelith_io::project_io::save_project(&path, &project).unwrap();
+    let loaded = read_project(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(loaded.document().model, Some(model.clone()));
+
+    let destination = dir.0.join("other");
+    fs::create_dir(&destination).unwrap();
+    let rebased = rebase_project(
+        loaded.document(),
+        &path,
+        &destination.join("copy.texelith.json"),
+    )
+    .unwrap();
+    let rebased = rebased.model.unwrap();
+    assert_eq!(rebased.mesh.relative_path, "../quad.obj");
+    assert!(
+        matches!(rebased.mesh_maps.ao, MeshMapOrigin::Imported(ref asset)
+        if asset.relative_path == "../mesh-ao.png" && asset.content_hash == ao.content_hash)
+    );
+    assert_eq!(model.map_key(), rebased.map_key());
 }
 
 #[test]

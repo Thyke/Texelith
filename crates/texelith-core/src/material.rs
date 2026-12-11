@@ -303,6 +303,8 @@ pub enum MaterialNodeParams {
     MaterialLayer {
         #[serde(default, skip_serializing_if = "crate::Placement::is_identity")]
         placement: crate::Placement,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        box_maps: Option<crate::MeshMapKey>,
         #[serde(default, skip_serializing_if = "crate::LayerChannels::is_identity")]
         channels: crate::LayerChannels,
         #[serde(default, skip_serializing_if = "crate::SurfaceBinding::is_generated")]
@@ -386,7 +388,14 @@ pub enum MaterialNodeParams {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MaskKernel {
     Generate(crate::MaskComponent),
-    Combine { op: crate::MaskOp, opacity: f32 },
+    Mesh {
+        source: crate::MaskComponent,
+        maps: crate::MeshMapKey,
+    },
+    Combine {
+        op: crate::MaskOp,
+        opacity: f32,
+    },
     Modify(crate::MaskModifier),
 }
 
@@ -394,6 +403,39 @@ impl MaskKernel {
     pub(crate) fn validate(&self) -> Result<(), CoreError> {
         use crate::{MaskComponent as C, MaskModifier as M};
         match *self {
+            Self::Mesh { ref source, maps } => {
+                if !source.is_mesh_component() {
+                    return Err(invalid("a mesh mask needs a mesh component"));
+                }
+                maps.validate()?;
+                Self::Generate(source.clone()).validate()
+            }
+            Self::Generate(C::MeshNormalDirection {
+                direction,
+                threshold,
+                softness,
+            }) => {
+                for value in direction {
+                    range(value, -1.0, 1.0)?;
+                }
+                if direction.iter().map(|v| v * v).sum::<f32>() < 1e-8 {
+                    return Err(invalid("mesh mask direction must be nonzero"));
+                }
+                range(threshold, -1.0, 1.0)?;
+                range(softness, 0.0, 1.0)
+            }
+            Self::Generate(C::MeshPositionGradient {
+                offset, softness, ..
+            }) => {
+                range(offset, 0.0, 1.0)?;
+                range(softness, 0.0, 1.0)
+            }
+            Self::Generate(C::MeshId { colour, tolerance }) => {
+                for value in colour {
+                    range(value, 0.0, 1.0)?;
+                }
+                range(tolerance, 0.0, 1.0)
+            }
             Self::Generate(C::Curvature { detail, .. } | C::AmbientOcclusion { detail }) => {
                 range(detail, 0.0, 1.0)
             }
@@ -601,9 +643,7 @@ impl MaterialNodeParams {
     pub fn validate(&self) -> Result<(), CoreError> {
         match self {
             Self::SolidSource { values, extent } => {
-                if extent.width != extent.height || !matches!(extent.width, 1024 | 2048 | 4096) {
-                    return Err(invalid("unsupported mix resolution"));
-                }
+                extent.validate()?;
                 values.validate()
             }
             Self::LegacySource(source) => NodeParams::Source(source.clone()).validate(),
@@ -644,6 +684,9 @@ impl MaterialNodeParams {
             Self::NormalizeHeight {} => Ok(()),
             Self::MaskStage { kernel, extent, .. } => {
                 extent.validate()?;
+                if matches!(kernel, MaskKernel::Generate(source) if source.is_mesh_component()) {
+                    return Err(invalid("mesh component requires a bound mesh mask stage"));
+                }
                 kernel.validate()
             }
             Self::SmartMask {
@@ -761,10 +804,17 @@ impl MaterialNodeParams {
                 preserve_details,
                 surface,
                 placement,
+                box_maps,
                 channels,
                 ..
             } => {
                 placement.validate()?;
+                if let Some(maps) = box_maps {
+                    maps.validate()?;
+                    if placement.projection.is_uv() {
+                        return Err(invalid("Box maps require Box projection"));
+                    }
+                }
                 channels.validate()?;
                 match surface {
                     crate::SurfaceBinding::Imported {
@@ -1134,6 +1184,7 @@ impl MaterialNode {
                         self.inputs.len() == 1
                             && matches_input(0, InputPort::Mask, OutputPort::Mask)
                     }
+                    MaskKernel::Mesh { .. } => self.inputs.is_empty(),
                     MaskKernel::Combine { .. } => {
                         self.inputs.len() == 2
                             && matches_input(0, InputPort::Mask, OutputPort::Mask)
@@ -1513,7 +1564,10 @@ impl TryFrom<MaterialGraphDto> for Graph {
         let (base, mut layers) = dto.checked()?;
         if layers.walk().any(|l| l.mask.is_some()) {
             layers.layers.iter_mut().for_each(crate::Layer::normalize);
-            return Ok(Self::from_material(crate::compile(&base, &layers)?));
+            let maps = crate::document::model_map_key(&dto)?;
+            return Ok(Self::from_material(crate::document::compile_with_model(
+                &base, &layers, maps,
+            )?));
         }
         for node in &mut dto.graph {
             if let MaterialNodeParams::DecalLayer { rotation, .. } = &mut node.params {
@@ -1908,12 +1962,8 @@ pub(crate) fn curvature() -> MaterialNodeParams {
 
 pub(crate) fn material_from_solid(
     values: crate::SolidValues,
-    size: u32,
+    extent: Extent,
 ) -> Result<Graph, CoreError> {
-    let extent = Extent {
-        width: size,
-        height: size,
-    };
     let mut builder = MaterialBuilder::new(NodeId(1));
     builder.add(
         MaterialNodeParams::SolidSource { values, extent },

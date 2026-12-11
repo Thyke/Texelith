@@ -27,6 +27,14 @@ pub(crate) fn pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
 ) -> wgpu::ComputePipeline {
+    pipeline_with_projection(device, format, false)
+}
+
+pub(crate) fn pipeline_with_projection(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    box_projection: bool,
+) -> wgpu::ComputePipeline {
     let label = Some("material layer blend");
     let storage = match format {
         wgpu::TextureFormat::Rgba16Float => "rgba16float",
@@ -59,6 +67,16 @@ pub(crate) fn pipeline(
             count: None,
         }));
     }
+    if box_projection {
+        entries.extend(
+            (8..11)
+                .map(|binding| wgpu::BindGroupLayoutEntry {
+                    binding,
+                    ..entries[0]
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
     let extra = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label,
         entries: &entries,
@@ -71,12 +89,22 @@ pub(crate) fn pipeline(
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label,
         source: wgpu::ShaderSource::Wgsl(
-            concat!(
+            (concat!(
                 include_str!("placement.wgsl"),
                 include_str!("../smart_mask/noise.wgsl"),
                 include_str!("blend.wgsl")
             )
+            .to_owned()
+                + if box_projection {
+                    include_str!("box.wgsl")
+                } else {
+                    include_str!("uv.wgsl")
+                })
             .replace("OUTPUT_FORMAT", storage)
+            .replace(
+                "BOX_PROJECTION",
+                if box_projection { "true" } else { "false" },
+            )
             .into(),
         ),
     });

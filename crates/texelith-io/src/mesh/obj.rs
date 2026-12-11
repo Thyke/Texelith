@@ -121,7 +121,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<RawMesh, MeshError> {
                 geometry.push_str(&canonical);
                 geometry.push('\n');
             }
-            Some("o" | "g") => {
+            Some("o" | "g" | "usemtl") => {
                 corners.clear();
                 geometry.push_str("g mesh\n");
             }
@@ -143,8 +143,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<RawMesh, MeshError> {
     let mut raw = RawMesh {
         vertices: Vec::with_capacity(emitted),
         indices: Vec::with_capacity(indices),
+        triangle_parts: Vec::with_capacity(indices / 3),
     };
-    for model in models {
+    for (part, model) in models.into_iter().enumerate() {
         let mesh = model.mesh;
         let nv = mesh.positions.len() / 3;
         counts(
@@ -167,6 +168,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<RawMesh, MeshError> {
                 uv,
             });
         }
+        raw.triangle_parts
+            .extend(std::iter::repeat_n(part as u32, mesh.indices.len() / 3));
         for index in mesh.indices {
             if index as usize >= nv {
                 return Err(error("OBJ index outside positions"));

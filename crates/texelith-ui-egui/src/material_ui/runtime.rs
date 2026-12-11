@@ -332,7 +332,8 @@ impl Drop for Worker {
 pub(crate) struct MaterialIntegration {
     slot_revision: u64,
     family: crate::controls::DocumentFamily,
-    parked_viewport: Option<Box<crate::compare::Viewport>>,
+    parked_viewports: [Option<Box<crate::compare::Viewport>>; 3],
+    requested_mesh_maps: Option<texelith_core::MeshMapKey>,
     pub(crate) viewport: crate::compare::Viewport,
     inspectors: inspector_runtime::Auxiliary,
     gpu: Arc<GpuWorker>,
@@ -394,7 +395,8 @@ impl MaterialIntegration {
             viewport: crate::compare::Viewport::new(gpu.clone()),
             slot_revision: 0,
             family: crate::controls::DocumentFamily::Material,
-            parked_viewport: None,
+            parked_viewports: Default::default(),
+            requested_mesh_maps: None,
             inspectors,
             gpu,
             worker,
@@ -439,11 +441,13 @@ impl MaterialIntegration {
         if self.slot_revision != c.slot_revision {
             self.slot_revision = c.slot_revision;
             if self.family != c.family {
+                for family in [self.family, c.family] {
+                    let parked = self.parked_viewports[family as usize].get_or_insert_with(|| {
+                        Box::new(crate::compare::Viewport::new(self.gpu.clone()))
+                    });
+                    self.viewport.swap_document(parked);
+                }
                 self.family = c.family;
-                let parked = self.parked_viewport.get_or_insert_with(|| {
-                    Box::new(crate::compare::Viewport::new(self.gpu.clone()))
-                });
-                self.viewport.swap_document(parked);
             }
             self.gpu
                 .pin_sources(ImportToken(u64::MAX), c.parked_sources());
@@ -476,6 +480,20 @@ impl MaterialIntegration {
             self.image = None;
         }
         self.viewport.tick_assets(c);
+        if let (Some(binding), Some(loaded)) =
+            (c.session.model_binding(), c.projects.model.as_ref())
+        {
+            let key = binding.map_key();
+            if self.requested_mesh_maps != Some(key) {
+                match self
+                    .gpu
+                    .bake_model_maps(key, loaded.geometry.clone(), loaded.imports.clone())
+                {
+                    Ok(()) => self.requested_mesh_maps = Some(key),
+                    Err(error) => c.projects.feedback = error.to_string(),
+                }
+            }
+        }
         self.inspectors.poll(c);
         self.generation.store(
             c.session().snapshot().map_or(0, |s| s.generation),
@@ -588,6 +606,7 @@ impl MaterialIntegration {
                     self.clear_import();
                 }
                 Effect::SendToMix
+                | Effect::LoadModel { .. }
                 | Effect::CancelExport { .. }
                 | Effect::SaveExportPreset { .. }
                 | Effect::SaveProject { .. } => {}

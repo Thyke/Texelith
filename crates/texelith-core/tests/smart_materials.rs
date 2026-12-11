@@ -253,6 +253,7 @@ fn smart_material_preserves_surface_placement_and_mask_items() {
         scale: [2., 3.],
         offset: [0.25, -1.],
         rotation: 30.,
+        ..Default::default()
     };
     s.dispatch(CommandRequest::SetParameter {
         address: ParameterAddress {

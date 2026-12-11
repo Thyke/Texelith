@@ -5,6 +5,7 @@ use texelith_core::{InputPort, MaterialNode, MaterialNodeParams, OutputPort};
 #[derive(Default)]
 pub(super) struct State {
     placement: Option<wgpu::ComputePipeline>,
+    box_placement: Option<wgpu::ComputePipeline>,
     color: Option<wgpu::ComputePipeline>,
     scalar: Option<wgpu::ComputePipeline>,
 }
@@ -41,6 +42,7 @@ pub(super) fn scratch(
         opacity,
         extent: tile,
         placement,
+        box_maps,
         surface,
         ..
     } = node.params
@@ -77,15 +79,18 @@ pub(super) fn scratch(
             surface,
             texelith_core::SurfaceBinding::Noise(_) | texelith_core::SurfaceBinding::Liquid(_)
         );
-    let placement_scratch =
-        if placement.resamples(surface) || needs_adjustment || needs_source_uniform {
-            u64::from(extent.width) * u64::from(extent.height) * 16
-                + 128
-                + u64::from(needs_adjustment) * 128
-                + u64::from(needs_source_uniform) * 128
-        } else {
-            0
-        };
+    let placement_scratch = if placement.resamples(surface)
+        || box_maps.is_some()
+        || needs_adjustment
+        || needs_source_uniform
+    {
+        u64::from(extent.width) * u64::from(extent.height) * 16
+            + 128
+            + u64::from(needs_adjustment) * 128
+            + u64::from(needs_source_uniform) * 128
+    } else {
+        0
+    };
     base_proxy
         .checked_add(128 + placement_scratch)
         .ok_or(MaterialError::Overflow)
@@ -347,6 +352,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         preserve_details,
         surface,
         placement,
+        box_maps,
         channels,
         visible,
         ..
@@ -395,7 +401,31 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     };
     let active = visible && opacity > 0. && channels.contributes(port);
     let adjust = adjustment(channels, port, extent);
-    let place = placement.resamples(surface);
+    let box_maps = box_maps.filter(|_| {
+        active
+            && !matches!(
+                surface,
+                texelith_core::SurfaceBinding::Solid(_) | texelith_core::SurfaceBinding::Liquid(_)
+            )
+    });
+    let box_views = box_maps
+        .map(|key| {
+            use crate::mesh_maps::MeshMap;
+            let maps = runtime
+                .model_maps
+                .get(key)
+                .ok_or_else(|| GpuError("Mesh maps are not ready".into()))?;
+            Ok::<_, GpuError>(
+                [
+                    MeshMap::Position,
+                    MeshMap::GeometricNormal,
+                    MeshMap::Tangent,
+                ]
+                .map(|map| maps.view(map)),
+            )
+        })
+        .transpose()?;
+    let place = box_views.is_some() || placement.resamples(surface);
     let opacity_edge = edge(InputPort::LayerChannel(OutputPort::Mask));
     let mut atlas_views = [None, None, None];
     let source = if let texelith_core::SurfaceBinding::Imported { region, .. } = surface
@@ -538,10 +568,30 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     let mut encoder = runtime.device.create_command_encoder(&Default::default());
     let state = &mut runtime.nodes.material_layer;
     if prepare {
-        let pipeline = state.placement.get_or_insert_with(|| {
-            crate::material_layer::pipeline(&runtime.device, wgpu::TextureFormat::Rgba32Float)
+        let pipeline = (if box_views.is_some() {
+            &mut state.box_placement
+        } else {
+            &mut state.placement
+        })
+        .get_or_insert_with(|| {
+            crate::material_layer::pipeline_with_projection(
+                &runtime.device,
+                wgpu::TextureFormat::Rgba32Float,
+                box_views.is_some(),
+            )
         });
         let mut transform = crate::material_layer::placement_uniform(extent, placement);
+        if box_views.is_some()
+            && let texelith_core::Projection::Box {
+                scale,
+                rotation,
+                seam_softness,
+            } = placement.projection
+        {
+            let [x, y, z] = rotation.map(f32::to_radians);
+            transform.parameters = [scale, seam_softness, x, y];
+            transform.reserved[0] = z.to_bits();
+        }
         transform.flags[0] = u32::from(place);
         transform.flags[2] = u32::from(adjust.is_some());
         // Placement alone reuses its transform buffer for the unused adjustment binding.
@@ -583,6 +633,17 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             binding: 7,
             resource: source_buffer.as_entire_binding(),
         });
+        if let Some(geometry) = &box_views {
+            extra.extend(
+                geometry
+                    .iter()
+                    .enumerate()
+                    .map(|(i, view)| wgpu::BindGroupEntry {
+                        binding: 8 + i as u32,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    }),
+            );
+        }
         Blend {
             pipeline,
             input: base.view(),
@@ -593,6 +654,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         .encode(&runtime.device, &runtime.queue, &mut encoder, transform);
         views[0] = leases[3].view();
         params.flags[2] |= 256;
+        if box_views.is_some() {
+            params.flags[2] &= !32;
+        }
     }
     let pipeline = (if color {
         &mut state.color

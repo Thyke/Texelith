@@ -44,6 +44,7 @@ fn uv_texture_removes_seam_stages_and_preserves_the_authored_project() {
         schema_version: PROJECT_SCHEMA_VERSION,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
+        model: None,
         view: session.view_state().clone().into(),
         assets: vec![AssetRef {
             id: 1,
@@ -117,6 +118,7 @@ fn uv_photo_without_layers_saves_intent_and_restores_tileable_export_on_undo() {
         schema_version: PROJECT_SCHEMA_VERSION,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
+        model: None,
         assets: vec![AssetRef {
             id: 1,
             relative_path: "atlas.png".into(),

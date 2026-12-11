@@ -492,6 +492,7 @@ fn camera_change_stays_clean_and_is_saved_and_restored_on_reopen() {
         schema_version: 1,
         graph: MaterialGraphDto::from(snapshot.graph),
         layers: LayerDoc::default(),
+        model: None,
         assets: session.project_assets().to_vec(),
         export: session.export_settings().unwrap().clone(),
         view: SavedView::from(session.view_state().clone()),

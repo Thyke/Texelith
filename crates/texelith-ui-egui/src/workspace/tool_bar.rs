@@ -47,7 +47,7 @@ impl Controls {
                                 }
                                 // Mix has no map to name here: the bar stays empty
                                 // until a paint or decal tool brings its options.
-                                WorkspaceMode::Mix => {}
+                                WorkspaceMode::Mix | WorkspaceMode::Model => {}
                                 WorkspaceMode::Generate => {
                                     if let Some(s) = self.session.snapshot() {
                                         let map = s.graph.selected_output_ref().port.map_kind();

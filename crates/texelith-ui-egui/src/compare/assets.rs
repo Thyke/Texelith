@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use texelith_core::{Extent, MeshData, Vertex};
+use texelith_core::{Extent, MeshData};
 use texelith_gpu::ibl::Environment;
 use texelith_io::mesh::MeshError;
 #[derive(Clone)]
@@ -88,71 +88,13 @@ pub(crate) fn decode(load: Load) -> Result<Loaded, LoadError> {
             ))
         }
         Load::Mesh(path) => {
-            use texelith_io::mesh::{MeshFormat, decode_mesh_bytes};
-            let bytes = read(&path, 64 * 1024 * 1024)?;
-            let format = match path
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase()
-                .as_str()
-            {
-                "obj" => MeshFormat::Obj,
-                "fbx" => MeshFormat::Fbx,
-                "gltf" => MeshFormat::Gltf,
-                "glb" => MeshFormat::Glb,
-                _ => return Err(super::labels::text("mesh-path").into()),
-            };
-            let mut local = Vec::<(String, Vec<u8>)>::new();
-            if format == MeshFormat::Gltf {
-                let json: serde_json::Value =
-                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                let root = path
-                    .parent()
-                    .unwrap_or(Path::new("."))
-                    .canonicalize()
-                    .map_err(|e| e.to_string())?;
-                let mut remaining = 64 * 1024 * 1024 - bytes.len() as u64;
-                for buffer in json["buffers"].as_array().into_iter().flatten() {
-                    if let Some(uri) = buffer["uri"].as_str() {
-                        if uri.contains(':') || uri.contains('%') || uri.contains('\\') {
-                            return Err(LoadError::Detail(
-                                "Only bounded local geometry buffers are supported".into(),
-                            ));
-                        }
-                        let target = root.join(uri).canonicalize().map_err(|e| e.to_string())?;
-                        if !target.starts_with(&root) {
-                            return Err(LoadError::Detail(
-                                "Mesh buffer escapes its local folder".into(),
-                            ));
-                        }
-                        let data = read(&target, remaining)?;
-                        remaining -= data.len() as u64;
-                        local.push((uri.into(), data));
-                    }
-                }
-            }
-            let refs: Vec<_> = local
-                .iter()
-                .map(|(name, data)| (name.as_str(), data.as_slice()))
-                .collect();
-            let mesh = decode_mesh_bytes(&bytes, format, &refs).map_err(|e| match e {
-                MeshError::MissingUvSetZero => LoadError::MissingUvSetZero,
-                MeshError::Invalid(detail) => LoadError::Detail(detail),
-            })?;
-            let mesh = MeshData {
-                vertices: mesh
-                    .vertices
-                    .into_iter()
-                    .map(|v| Vertex {
-                        position: v.position,
-                        normal: v.normal,
-                        uv: v.uv,
-                        tangent: v.tangent,
-                    })
-                    .collect(),
-                indices: mesh.indices,
-            };
+            let mesh = texelith_io::mesh::decode_mesh_path(&path)
+                .map_err(|error| match error {
+                    MeshError::MissingUvSetZero => LoadError::MissingUvSetZero,
+                    MeshError::Invalid(detail) => LoadError::Detail(detail),
+                })?
+                .into_model_geometry()
+                .mesh;
             texelith_gpu::compare::validate_mesh(&mesh).map_err(|e| e.to_string())?;
             Ok(Loaded::Mesh(Arc::new(mesh)))
         }

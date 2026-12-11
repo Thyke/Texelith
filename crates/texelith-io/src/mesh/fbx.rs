@@ -26,10 +26,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<RawMesh, MeshError> {
     )
     .map_err(|e| error(format!("Invalid FBX: {}", e.description)))?;
     let mut raw = RawMesh::default();
-    for (mesh, node) in scene
+    for (part, (mesh, node)) in scene
         .meshes
         .iter()
         .flat_map(|mesh| mesh.element.instances.iter().map(move |node| (mesh, node)))
+        .enumerate()
     {
         if !mesh.vertex_uv.exists {
             return Err(MeshError::MissingUvSetZero);
@@ -87,6 +88,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<RawMesh, MeshError> {
                     indices.swap(1, 2);
                 }
                 raw.indices.extend(indices);
+                raw.triangle_parts.push(part as u32);
             }
         }
     }

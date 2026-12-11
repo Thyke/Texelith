@@ -45,6 +45,7 @@ pub use surface::{
 
 pub use compile::compile;
 pub(crate) use compile::node_limit;
+pub(crate) use compile::{compile_with_model, model_map_key};
 pub use decompile::decompile;
 pub(crate) use edit::*;
 
@@ -440,6 +441,8 @@ pub struct Placement {
     pub scale: [f32; 2],
     pub offset: [f32; 2],
     pub rotation: f32,
+    #[serde(default, skip_serializing_if = "Projection::is_uv")]
+    pub projection: Projection,
 }
 
 impl Default for Placement {
@@ -449,6 +452,7 @@ impl Default for Placement {
             scale: [1.0; 2],
             offset: [0.0; 2],
             rotation: 0.0,
+            projection: Projection::Uv,
         }
     }
 }
@@ -459,7 +463,12 @@ impl Placement {
     }
 
     pub fn resamples(self, surface: SurfaceBinding) -> bool {
-        !self.is_identity() && !matches!(surface, SurfaceBinding::Solid(_))
+        !Self {
+            projection: Projection::Uv,
+            ..self
+        }
+        .is_identity()
+            && !matches!(surface, SurfaceBinding::Solid(_))
     }
 
     pub fn warns_about_seams(self) -> bool {
@@ -468,6 +477,7 @@ impl Placement {
     }
 
     pub(crate) fn validate(self) -> Result<(), CoreError> {
+        self.projection.validate()?;
         if self.scale.into_iter().all(|s| (0.1..=32.0).contains(&s))
             && self.offset.into_iter().all(f32::is_finite)
             && (-180.0..=180.0).contains(&self.rotation)
@@ -656,6 +666,24 @@ impl LayerMaskChannel {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum MaskComponent {
+    MeshCurvature {
+        mode: CurvatureMode,
+    },
+    MeshAo,
+    MeshNormalDirection {
+        direction: [f32; 3],
+        threshold: f32,
+        softness: f32,
+    },
+    MeshPositionGradient {
+        axis: PositionAxis,
+        offset: f32,
+        softness: f32,
+    },
+    MeshId {
+        colour: [f32; 3],
+        tolerance: f32,
+    },
     Curvature {
         mode: CurvatureMode,
         detail: f32,
@@ -705,6 +733,19 @@ pub enum MaskComponent {
         #[serde(default)]
         channel: LayerMaskChannel,
     },
+}
+
+impl MaskComponent {
+    pub fn is_mesh_component(&self) -> bool {
+        matches!(
+            self,
+            Self::MeshCurvature { .. }
+                | Self::MeshAo
+                | Self::MeshNormalDirection { .. }
+                | Self::MeshPositionGradient { .. }
+                | Self::MeshId { .. }
+        )
+    }
 }
 
 /// A position and output value on a scalar mask remap curve.
@@ -1338,6 +1379,7 @@ impl Layer {
             } => P::MaterialLayer {
                 surface: source.binding(),
                 placement: self.placement,
+                box_maps: None,
                 channels: self.channels,
                 ordinal,
                 opacity,
@@ -1442,6 +1484,7 @@ impl Layer {
                     surface,
                     placement,
                     channels,
+                    ..
                 },
             ) => {
                 self.placement = placement;
@@ -1705,25 +1748,73 @@ pub(crate) fn derive_detail(detail: f32, params: &mut crate::MaterialNodeParams)
     }
 }
 
+mod model;
+pub use model::{
+    MeshAssetRef, MeshBakeSettings, MeshMapImage, MeshMapKey, MeshMapOrigin, MeshMapSet,
+    ModelBinding, ModelGeometry, PositionAxis, Projection,
+};
+
 /// A material graph as its base material and layer document.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MaterialDocument {
     /// The layer-free material. Its `selected_output` is the document's
     /// selection and may name a layer or layer-owned node.
     pub base: MaterialGraphDto,
     pub layers: LayerDoc,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelBinding>,
 }
 
 impl MaterialDocument {
     pub fn compile(&self) -> Result<MaterialGraphDto, CoreError> {
-        compile(&self.base, &self.layers)
+        self.compile_layers(&self.layers)
+    }
+
+    pub(crate) fn compile_layers(&self, layers: &LayerDoc) -> Result<MaterialGraphDto, CoreError> {
+        if let Some(model) = &self.model {
+            model.validate()?;
+            if layers.intent != MaterialIntent::UvTexture {
+                return Err(CoreError::InvalidMaterial(
+                    "model requires UV texture intent",
+                ));
+            }
+        }
+        compile::compile_with_model(
+            &self.base,
+            layers,
+            self.model.as_ref().map(ModelBinding::map_key),
+        )
+    }
+
+    /// Active mesh mask items that will be skipped by a Material or Mix graph.
+    pub fn inactive_mesh_masks(&self) -> impl Iterator<Item = (LayerId, u64)> + '_ {
+        self.layers
+            .walk()
+            .filter(move |_| self.model.is_none())
+            .flat_map(|layer| {
+                layer
+                    .mask
+                    .iter()
+                    .flat_map(MaskStack::evaluated)
+                    .filter_map(move |item| match &item.kind {
+                        MaskItemKind::Component { source, .. } if source.is_mesh_component() => {
+                            Some((layer.id, item.id))
+                        }
+                        _ => None,
+                    })
+            })
     }
 
     /// The document of a live material graph; `None` for a legacy graph.
     pub fn from_graph(graph: &Graph) -> Option<Self> {
         let dto = graph.material.as_ref()?;
         let (base, layers) = decompile(dto).expect("live graphs are compiled documents");
-        Some(Self { base, layers })
+        Some(Self {
+            base,
+            layers,
+            model: None,
+        })
     }
 
     /// The layer or base node that compiles to `id`.

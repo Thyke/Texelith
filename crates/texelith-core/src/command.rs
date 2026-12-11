@@ -71,6 +71,8 @@ pub enum CommandId {
     InspectSeams,
     #[serde(rename = "document.new_mix")]
     NewMix,
+    #[serde(rename = "document.new_model")]
+    NewModel,
     #[serde(rename = "document.send_to_mix")]
     SendToMix,
     #[serde(rename = "material.set_base_solid")]
@@ -182,6 +184,7 @@ impl CommandId {
             Self::SetMaterialIntent => "material.set_intent",
             Self::InspectSeams => "view.inspect_seams",
             Self::NewMix => "document.new_mix",
+            Self::NewModel => "document.new_model",
             Self::SendToMix => "document.send_to_mix",
             Self::SetBaseSolid => "material.set_base_solid",
             Self::NewFromImage => "document.new_from_image",
@@ -460,6 +463,11 @@ pub enum CommandRequest {
         #[serde(default = "default_mix_extent")]
         extent: u32,
     },
+    #[serde(rename = "document.new_model")]
+    NewModel {
+        mesh: OpaqueLocator,
+        extent: crate::Extent,
+    },
     #[serde(rename = "material.set_base_solid")]
     SetBaseSolid {
         values: crate::SolidValues,
@@ -624,6 +632,7 @@ impl CommandRequest {
             Self::SetMaterialIntent { .. } => CommandId::SetMaterialIntent,
             Self::InspectSeams { .. } => CommandId::InspectSeams,
             Self::NewMix { .. } => CommandId::NewMix,
+            Self::NewModel { .. } => CommandId::NewModel,
             Self::SendToMix { .. } => CommandId::SendToMix,
             Self::SetBaseSolid { .. } => CommandId::SetBaseSolid,
             Self::NewFromImage { .. } => CommandId::NewFromImage,
@@ -669,6 +678,7 @@ impl CommandRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum PayloadSchema {
     NewMix,
+    NewModel,
     BaseSolid,
     InsertGroup,
     MaskItemEdit,
@@ -973,6 +983,13 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             undo_policy: U::NewDocument,
         },
         CommandDescriptor {
+            id: C::NewModel,
+            label: "document.new_model",
+            payload: P::NewModel,
+            availability: A::Always,
+            undo_policy: U::NewDocument,
+        },
+        CommandDescriptor {
             id: C::SetBaseSolid,
             label: "material.set_base_solid",
             payload: P::BaseSolid,
@@ -1249,6 +1266,10 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Effect {
     SendToMix,
+    LoadModel {
+        mesh: OpaqueLocator,
+        extent: crate::Extent,
+    },
     LoadGroupAssets {
         token: ImportToken,
         files: std::collections::BTreeMap<crate::AssetId, GroupAssetFile>,

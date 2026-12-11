@@ -227,10 +227,12 @@ impl Controls {
     fn close_studio_document(&mut self) {
         self.action(UiAction::FocusLost);
         self.session = Session::new();
-        if self.family == crate::controls::DocumentFamily::Mix {
-            let _ = self.session.dispatch(CommandRequest::SetWorkspace {
-                mode: WorkspaceMode::Mix,
-            });
+        if let Some(mode) = match self.family {
+            crate::controls::DocumentFamily::Material => None,
+            crate::controls::DocumentFamily::Mix => Some(WorkspaceMode::Mix),
+            crate::controls::DocumentFamily::Model => Some(WorkspaceMode::Model),
+        } {
+            let _ = self.session.dispatch(CommandRequest::SetWorkspace { mode });
         }
         self.adapter.sync(&self.session);
         self.workspace.clear_thumbnails();

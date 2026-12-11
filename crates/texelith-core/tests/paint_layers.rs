@@ -348,6 +348,7 @@ fn blend_is_one_history_edit_and_round_trips_through_the_project() {
             schema_version: 1,
             graph: MaterialGraphDto::from(graph.clone()),
             layers: LayerDoc::default(),
+            model: None,
             assets: vec![AssetRef {
                 id: 1,
                 relative_path: "color.png".into(),

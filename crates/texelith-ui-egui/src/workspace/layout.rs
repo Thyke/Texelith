@@ -13,7 +13,7 @@ pub struct Layout {
     pub document_name: Option<egui::Rect>,
     /// Indexed by `Layout::tab_slot`, not by position: Export keeps slot 3 so
     /// older callers still find it; Mix, shown before Export, takes slot 4.
-    pub workspace_tabs: [Option<egui::Rect>; 5],
+    pub workspace_tabs: [Option<egui::Rect>; 6],
     pub command_field: Option<egui::Rect>,
     pub title_bar_export: Option<egui::Rect>,
     /// Minimize, maximize/restore, and close, in visual order.
@@ -209,6 +209,7 @@ impl Layout {
             Paint => 2,
             Export => 3,
             Mix => 4,
+            Model => 5,
         }
     }
 

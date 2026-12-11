@@ -77,6 +77,11 @@ impl Controls {
             ),
             (WorkspaceMode::Mix, "workspace-mix", "workspace-mix-tip"),
             (
+                WorkspaceMode::Model,
+                "workspace-model",
+                "workspace-model-tip",
+            ),
+            (
                 WorkspaceMode::Export,
                 "workspace-export",
                 "workspace-export-tip",
@@ -90,17 +95,20 @@ impl Controls {
                 .size()
                 .x
         });
+        let available = (end - ui.cursor().left() - theme::XS).max(0.);
         let mut pad = theme::SM;
         let mut widths = text_widths.map(|w| (w + pad * 2.).ceil().max(theme::XL * 3.));
-        if icon_export && widths.iter().sum::<f32>() > end - ui.cursor().left() - theme::XS {
+        if icon_export && widths.iter().sum::<f32>() > available {
             pad = theme::XS;
             widths = text_widths.map(|w| (w + pad * 2.).ceil().max(theme::XL));
         }
-        // Five tabs in the narrowest windows (960 px at 200%): trim the padding
-        // once more before the row would run into the search button.
-        if widths.iter().sum::<f32>() > end - ui.cursor().left() - theme::XS {
+        if widths.iter().sum::<f32>() > available {
             pad = theme::XS / 2.;
             widths = text_widths.map(|w| (w + pad * 2.).ceil().max(theme::XL));
+        }
+        let ideal_width = widths.iter().sum::<f32>();
+        if ideal_width > available {
+            widths = widths.map(|width| (width * available / ideal_width).floor());
         }
         let width: f32 = widths.iter().sum();
         let left = (bounds.center().x - width / 2.)
@@ -147,19 +155,23 @@ impl Controls {
             let mut button = Button::new(title)
                 .selected(selected)
                 .frame_when_inactive(selected)
-                .min_size(vec2(widths[index], theme::CHROME_CONTROL_HEIGHT));
+                .truncate();
             if selected {
                 button = button.fill(theme::RAISED);
             }
             let response = tabs
-                .add_enabled(
+                .add_enabled_ui(
                     enabled
                         || matches!(
                             mode,
-                            WorkspaceMode::Mix | WorkspaceMode::Generate | WorkspaceMode::Tile
+                            WorkspaceMode::Mix
+                                | WorkspaceMode::Model
+                                | WorkspaceMode::Generate
+                                | WorkspaceMode::Tile
                         ),
-                    button,
+                    |ui| ui.add_sized(vec2(widths[index], theme::CHROME_CONTROL_HEIGHT), button),
                 )
+                .inner
                 .on_hover_text(text(tooltip));
             self.workspace.layout.workspace_tabs[Layout::tab_slot(mode)] = Some(response.rect);
             if response.clicked() {
@@ -265,6 +277,9 @@ impl Controls {
     }
 
     fn title_document_path(&self) -> Option<&Path> {
+        if let Some(model) = &self.projects.model {
+            return Some(&model.path);
+        }
         self.projects
             .path
             .as_deref()

@@ -19,6 +19,7 @@ pub mod scheduler;
 mod worker;
 pub use worker::*;
 mod material;
+pub mod mesh_maps;
 mod pyramid;
 mod resources;
 pub use resources::{

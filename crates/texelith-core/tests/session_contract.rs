@@ -177,6 +177,7 @@ fn registry_runtime_availability_covers_every_id_and_tracks_document_and_history
                 descriptor.id,
                 CommandId::NewFromImage
                     | CommandId::NewMix
+                    | CommandId::NewModel
                     | CommandId::SetWorkspace
                     | CommandId::OpenProject
             )

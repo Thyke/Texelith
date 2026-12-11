@@ -1,0 +1,16 @@
+struct ProjectionCoords {
+    uv: vec2<f32>,
+    valid: bool,
+}
+
+fn projection_coords(id: vec2<u32>, uv: vec2<f32>) -> ProjectionCoords {
+    return ProjectionCoords(uv, true);
+}
+
+fn sample_projected(tex: texture_2d<f32>, p: ProjectionCoords, repeat: bool, kind: u32, normal: bool) -> vec4<f32> {
+    return sample_sheet(tex, p.uv, repeat, kind);
+}
+
+fn projected_noise(p: ProjectionCoords) -> f32 {
+    return stack_noise(fract(p.uv), source.flags.y, source.flags.z, source.dimensions.z, source.flags.w);
+}

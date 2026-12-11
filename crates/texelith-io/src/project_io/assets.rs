@@ -209,6 +209,19 @@ pub fn rebase_project(
     for asset in &mut dto.assets {
         asset.relative_path = rebase(&asset.relative_path)?;
     }
+    if let Some(model) = &mut dto.model {
+        model.mesh.relative_path = rebase(&model.mesh.relative_path)?;
+        for map in [
+            &mut model.mesh_maps.normal,
+            &mut model.mesh_maps.curvature,
+            &mut model.mesh_maps.ao,
+            &mut model.mesh_maps.id,
+        ] {
+            if let texelith_core::MeshMapOrigin::Imported(asset) = map {
+                asset.relative_path = rebase(&asset.relative_path)?;
+            }
+        }
+    }
     if let PreviewMesh::Custom(locator) = &mut dto.view.mesh {
         locator.0 = rebase(&locator.0)?;
     }

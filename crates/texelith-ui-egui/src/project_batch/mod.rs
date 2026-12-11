@@ -58,6 +58,7 @@ pub(crate) struct Opened {
     issues: Vec<AssetIssue>,
     changed: bool,
     accepted: BTreeMap<AssetId, [u8; 32]>,
+    model: Option<worker::LoadedModel>,
 }
 #[derive(Default)]
 pub(crate) struct State {
@@ -76,6 +77,7 @@ pub(crate) struct State {
     upload_pins: Option<ProjectOpenToken>,
     pub(crate) source_quota: Option<texelith_gpu::SourceQuota>,
     pub path: Option<PathBuf>,
+    pub(crate) model: Option<worker::LoadedModel>,
     source_paths: SourcePaths,
     pub feedback: String,
     pub save_picker: bool,
@@ -165,6 +167,7 @@ impl Controls {
         self.projects.send_copy = None;
         self.projects.sending_copy = false;
         self.projects.path = None;
+        self.projects.model = None;
         self.projects.pending_source = None;
         self.projects.document_id += 1;
     }
@@ -289,6 +292,12 @@ impl Controls {
     pub(crate) fn route_project_effect(&mut self, effect: Effect) -> Option<Effect> {
         let retained = matches!(effect, Effect::OpenProject { .. }).then(|| effect.clone());
         let result = match effect {
+            Effect::LoadModel { mesh, extent } => (|| {
+                let path = self
+                    .take_path(mesh.clone())
+                    .ok_or_else(|| text("project-invalid-path"))?;
+                self.project_enqueue(worker::Task::NewModel { mesh, extent, path })
+            })(),
             Effect::OpenProject { token, source } => {
                 self.projects.latest = Some(token);
                 self.projects.opened = None;
@@ -332,6 +341,7 @@ impl Controls {
                     schema_version: texelith_core::PROJECT_SCHEMA_VERSION,
                     graph: base,
                     layers: authored.layers.clone(),
+                    model: authored.model.clone(),
                     assets: self.session.project_assets().to_vec(),
                     export: self
                         .session
@@ -354,6 +364,7 @@ impl Controls {
                     document: Box::new(document),
                     metadata,
                     source_paths: self.projects.source_paths.clone(),
+                    model_path: self.projects.model.as_ref().map(|model| model.path.clone()),
                     revision: self.session.document_revision(),
                     view_revision: self.session.view_revision(),
                 })?;
@@ -394,6 +405,39 @@ impl Controls {
             };
             self.projects.inflight = self.projects.inflight.saturating_sub(1);
             match reply {
+                worker::Reply::NewModel(mesh, extent, result) => {
+                    self.projects.feedback = result
+                        .and_then(|model| {
+                            let relative_path = model
+                                .path
+                                .file_name()
+                                .and_then(std::ffi::OsStr::to_str)
+                                .ok_or_else(|| text("project-invalid-path"))?
+                                .to_owned();
+                            self.session
+                                .complete_model_import(
+                                    mesh,
+                                    extent,
+                                    MeshAssetRef {
+                                        relative_path,
+                                        content_hash: model.hash,
+                                    },
+                                )
+                                .map_err(|error| error.to_string())?;
+                            self.new_project_document();
+                            self.projects.source_paths.clear();
+                            self.projects.model = Some(model);
+                            self.reset_mask_view();
+                            self.workspace.clear_thumbnails();
+                            self.workspace.inspector_open = Some(true);
+                            self.packing.draft = None;
+                            self.adapter.sync(&self.session);
+                            self.render_revision += 1;
+                            Ok(())
+                        })
+                        .err()
+                        .unwrap_or_default();
+                }
                 worker::Reply::Opened(token, result) if self.projects.latest == Some(token) => {
                     match result {
                         Ok(opened) => self.route_opened_project(opened),
@@ -450,7 +494,9 @@ impl Controls {
     }
     fn route_opened_project(&mut self, mut opened: Box<Opened>) {
         use crate::controls::DocumentFamily;
-        let target = if opened.document.is_mix_document() {
+        let target = if opened.document.is_model_document() {
+            DocumentFamily::Model
+        } else if opened.document.is_mix_document() {
             DocumentFamily::Mix
         } else {
             DocumentFamily::Material
@@ -470,6 +516,14 @@ impl Controls {
             )
         {
             opened.document.view.workspace = WorkspaceMode::Mix;
+        }
+        if target == DocumentFamily::Model
+            && !matches!(
+                opened.document.view.workspace,
+                WorkspaceMode::Model | WorkspaceMode::Paint | WorkspaceMode::Export
+            )
+        {
+            opened.document.view.workspace = WorkspaceMode::Model;
         }
         self.projects.feedback.clear();
         if self.material_mode
@@ -609,6 +663,7 @@ impl Controls {
                 self.remember_recent_project(&opened.path);
                 self.preview.mesh_hint = Default::default();
                 self.projects.path = Some(opened.path);
+                self.projects.model = opened.model;
                 self.projects.source_paths = source_paths.into_iter().collect();
                 self.projects.latest = None;
                 self.projects.send_copy = None;

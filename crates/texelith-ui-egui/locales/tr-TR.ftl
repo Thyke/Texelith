@@ -64,6 +64,7 @@ command-layer-begin-paint-stroke = Fırça darbesini başlat
 command-view-inspect-seams = Dikişleri incele
 command-document-new-from-image = Görselden yeni materyal
 command-document-new-mix = Yeni karışım
+command-document-new-model = Yeni model
 command-material-set-base-solid = Düz renkli tabanı düzenle
 command-node-set-parameter = Parametreyi ayarla
 command-edit-begin-gesture = Parametre düzenlemesini başlat

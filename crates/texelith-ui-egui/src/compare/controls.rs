@@ -326,8 +326,9 @@ impl Controls {
                         self.browse_preview_asset(true);
                     }
                     if ui.button(text("load-mesh")).clicked() {
-                        self.preview.pending =
-                            Some(Load::Mesh(self.preview.mesh_path.clone().into()));
+                        self.request_intent(crate::input_locale::DropIntent::Mesh(
+                            self.preview.mesh_path.clone().into(),
+                        ));
                     }
                 });
                 if let Some(error) = &self.preview.mesh_error {

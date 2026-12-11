@@ -166,7 +166,14 @@ impl Controls {
         }
         // The legacy four-node diagnostic has no project workflow; preserve its
         // immediate import contract. The shipped Simple workspace guards images.
+        let model_mesh =
+            self.family == DocumentFamily::Model && matches!(captured.intent, DropIntent::Mesh(_));
+        if model_mesh && self.document_busy() {
+            self.input.feedback = Some("project-busy");
+            return;
+        }
         if matches!(captured.intent, DropIntent::NewMix)
+            || model_mesh
             || (!self.material_mode && matches!(captured.intent, DropIntent::Project(_)))
             || (self.material_mode && matches!(captured.intent, DropIntent::Image(_)))
         {
@@ -245,6 +252,16 @@ impl Controls {
                 self.preview.hdr_path = path.to_string_lossy().into_owned();
                 self.preview.pending = Some(crate::compare::assets::Load::Hdr(path));
                 self.input.feedback = Some("environment-loading");
+            }
+            DropIntent::Mesh(path) if self.family == DocumentFamily::Model => {
+                let mesh = self.locator(path);
+                self.action(UiAction::Request(CommandRequest::NewModel {
+                    mesh,
+                    extent: texelith_core::Extent {
+                        width: 2048,
+                        height: 2048,
+                    },
+                }));
             }
             DropIntent::Mesh(path) => {
                 self.preview.mesh_path = path.to_string_lossy().into_owned();

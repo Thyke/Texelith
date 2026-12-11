@@ -194,6 +194,32 @@ fn stack_main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         case 14u: { result = position_gradient(uv); }
         case 15u: { result = normal_direction(uv); }
+        case 16u, 17u, 18u, 19u, 20u: {
+            let size = vec2<f32>(textureDimensions(input));
+            let value = textureLoad(input, vec2<i32>(uv * size), 0);
+            if value.w > 0. {
+                switch u.flags.x {
+                    case 16u: { result = value[u.flags.y]; }
+                    case 17u: { result = 1. - value.r; }
+                    case 18u: {
+                        let alignment = dot(normalize(value.xyz), normalize(u.parameters.xyz));
+                        let softness = bitcast<f32>(u.reserved.x);
+                        result = select(step(u.parameters.w, alignment),
+                            smoothstep(u.parameters.w - softness, u.parameters.w + softness, alignment), softness > 0.);
+                    }
+                    case 19u: {
+                        let edge = u.parameters.x;
+                        let softness = u.parameters.y;
+                        result = select(step(edge, value[u.flags.y]),
+                            smoothstep(edge - softness, edge + softness, value[u.flags.y]), softness > 0.);
+                    }
+                    default: {
+                        // One 8-bit quantization step remains selectable after a half-float bake.
+                        result = select(0., 1., distance(value.rgb, u.parameters.rgb) <= max(0.002, u.parameters.w));
+                    }
+                }
+            }
+        }
         case 10u: {
             let tiled = fract(uv * f32(u.flags.z) + u.parameters.xy);
             let size = textureDimensions(input);

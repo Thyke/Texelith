@@ -20,6 +20,11 @@ impl LayerMetadata {
 }
 
 pub(super) enum Task {
+    NewModel {
+        mesh: OpaqueLocator,
+        extent: Extent,
+        path: PathBuf,
+    },
     Open {
         token: ProjectOpenToken,
         path: PathBuf,
@@ -33,6 +38,7 @@ pub(super) enum Task {
         document: Box<ProjectFile>,
         metadata: Vec<LayerMetadata>,
         source_paths: SourcePaths,
+        model_path: Option<PathBuf>,
         revision: u64,
         view_revision: u64,
     },
@@ -45,8 +51,30 @@ pub(super) struct Saved {
     pub warning: Option<String>,
 }
 pub(super) enum Reply {
+    NewModel(OpaqueLocator, Extent, Result<LoadedModel, String>),
     Opened(ProjectOpenToken, Result<Box<Opened>, String>),
     Saved(Result<Saved, String>),
+}
+
+pub(crate) struct LoadedModel {
+    pub(crate) path: PathBuf,
+    pub(crate) hash: [u8; 32],
+    pub(crate) geometry: std::sync::Arc<ModelGeometry>,
+    pub(crate) imports: std::sync::Arc<texelith_gpu::mesh_maps::ImportedMeshMaps>,
+}
+
+fn load_model(path: PathBuf) -> Result<LoadedModel, String> {
+    let path = path.canonicalize().map_err(err)?;
+    let geometry = texelith_io::mesh::decode_mesh_path(&path)
+        .map_err(err)?
+        .into_model_geometry();
+    texelith_gpu::compare::validate_mesh(&geometry.mesh).map_err(err)?;
+    Ok(LoadedModel {
+        hash: geometry.content_hash(),
+        path,
+        geometry: std::sync::Arc::new(geometry),
+        imports: Default::default(),
+    })
 }
 pub(super) struct Worker {
     pub send: Sender<Task>,
@@ -62,8 +90,9 @@ impl Worker {
             let task = select! { recv(stopped) -> _ => break, recv(receive) -> r => match r { Ok(t) => t, Err(_) => break } };
             let _reservation = crate::batch_jobs::memory::reserve();
             let result = match task {
+                Task::NewModel { mesh, extent, path } => Reply::NewModel(mesh, extent, load_model(path)),
                 Task::Open { token, path, overrides, accepted, source_quota } => Reply::Opened(token, open(token,path,overrides,accepted,source_quota).map(Box::new)),
-                Task::Save { path, old, document, metadata, source_paths, revision, view_revision } => Reply::Saved(save(path,old,*document,&metadata,source_paths,revision,view_revision)),
+                Task::Save { path, old, document, metadata, source_paths, model_path, revision, view_revision } => Reply::Saved(save(path,old,*document,&metadata,(source_paths, model_path),revision,view_revision)),
             };
             select! { recv(stopped) -> _ => break, send(reply,result) -> r => if r.is_err() { break } }
         }).map_err(|e| e.to_string())?;
@@ -163,6 +192,99 @@ fn open(
     let mut issues = vec![];
     let mut changed = false;
     let mut retained = 0usize;
+    let mut model = None;
+    let mut model_ids = (0..).filter(|id| dto.assets.iter().all(|asset| asset.id != *id));
+    let mesh_id = model_ids.next().unwrap();
+    if let Some(binding) = &mut dto.model {
+        let requested = overrides
+            .get(&mesh_id)
+            .cloned()
+            .unwrap_or_else(|| path.parent().unwrap().join(&binding.mesh.relative_path));
+        match requested.canonicalize() {
+            Ok(canonical) => {
+                let mut loaded = load_model(canonical.clone())?;
+                assets.insert(mesh_id, canonical.clone());
+                let differs = loaded.hash != binding.mesh.content_hash;
+                if differs && accepted.get(&mesh_id) != Some(&loaded.hash) {
+                    issues.push(AssetIssue {
+                        id: mesh_id,
+                        path: canonical,
+                        changed: true,
+                        decoded_hash: Some(loaded.hash),
+                    });
+                } else {
+                    changed |= differs || overrides.contains_key(&mesh_id);
+                    binding.mesh.content_hash = loaded.hash;
+                    binding.mesh.relative_path = relative(path.parent().unwrap(), &canonical)?;
+                    let imports =
+                        std::sync::Arc::get_mut(&mut loaded.imports).expect("new model maps");
+                    for (origin, map) in [
+                        (&mut binding.mesh_maps.normal, &mut imports.normal),
+                        (&mut binding.mesh_maps.curvature, &mut imports.curvature),
+                        (&mut binding.mesh_maps.ao, &mut imports.ao),
+                        (&mut binding.mesh_maps.id, &mut imports.id),
+                    ] {
+                        let id = model_ids.next().unwrap();
+                        let MeshMapOrigin::Imported(asset) = origin else {
+                            continue;
+                        };
+                        let requested = overrides
+                            .get(&id)
+                            .cloned()
+                            .unwrap_or_else(|| path.parent().unwrap().join(&asset.relative_path));
+                        match requested.canonicalize() {
+                            Ok(canonical) => {
+                                let image = texelith_io::mesh::decode_mesh_map_path(
+                                    &canonical,
+                                    binding.extent,
+                                )
+                                .map_err(err)?;
+                                let differs = image.content_hash != asset.content_hash;
+                                assets.insert(id, canonical.clone());
+                                if differs && accepted.get(&id) != Some(&image.content_hash) {
+                                    issues.push(AssetIssue {
+                                        id,
+                                        path: canonical,
+                                        changed: true,
+                                        decoded_hash: Some(image.content_hash),
+                                    });
+                                } else {
+                                    retained += image.rgba8.len();
+                                    if retained as u64 > memory_limit {
+                                        return Err(text("project-memory-limit"));
+                                    }
+                                    changed |= differs || overrides.contains_key(&id);
+                                    asset.content_hash = image.content_hash;
+                                    asset.relative_path =
+                                        relative(path.parent().unwrap(), &canonical)?;
+                                    *map = Some(image);
+                                }
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                                issues.push(AssetIssue {
+                                    id,
+                                    path: requested,
+                                    changed: false,
+                                    decoded_hash: None,
+                                });
+                            }
+                            Err(e) => return Err(err(e)),
+                        }
+                    }
+                    model = Some(loaded);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                issues.push(AssetIssue {
+                    id: mesh_id,
+                    path: requested,
+                    changed: false,
+                    decoded_hash: None,
+                });
+            }
+            Err(e) => return Err(err(e)),
+        }
+    }
     for asset in &mut dto.assets {
         let requested = overrides
             .get(&asset.id)
@@ -268,6 +390,7 @@ fn open(
         issues,
         changed,
         accepted,
+        model,
     })
 }
 fn relative(base: &std::path::Path, target: &std::path::Path) -> Result<String, String> {
@@ -319,7 +442,7 @@ fn save(
     old: Option<PathBuf>,
     mut document: ProjectFile,
     metadata: &[LayerMetadata],
-    source_paths: SourcePaths,
+    paths: (SourcePaths, Option<PathBuf>),
     revision: u64,
     view_revision: u64,
 ) -> Result<Saved, String> {
@@ -338,6 +461,12 @@ fn save(
     } else {
         path.clone()
     };
+    let (source_paths, model_path) = paths;
+    if let Some(model) = &mut document.model
+        && let Some(model_path) = model_path
+    {
+        model.mesh.relative_path = relative(base.parent().unwrap(), &model_path)?;
+    }
     let sources: Vec<_> = document
         .graph
         .graph
@@ -393,6 +522,69 @@ fn save(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn model_project_switches_slots_and_relinks_a_missing_mesh() {
+        use crate::controls::DocumentFamily;
+        use std::time::{Duration, Instant};
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/evidence/M-1a")
+            .join(std::process::id().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let mesh = root.join("mesh.obj");
+        fs::write(
+            &mesh,
+            b"v -1 0 -1\nv -1 0 1\nv 1 0 1\nvt 0 0\nvt 0 1\nvt 1 1\nf 1/1 2/2 3/3\n",
+        )
+        .unwrap();
+        let mut controls = Controls::new_material();
+        controls.start_mix(crate::library::SOLIDS[0].1, 1024);
+        let mix = controls.session.snapshot();
+        let poll = |controls: &mut Controls, done: fn(&Controls) -> bool| {
+            let start = Instant::now();
+            while !done(controls) {
+                controls.poll_project_io();
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "{}",
+                    controls.project_feedback()
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let locator = controls.locator(mesh.clone());
+        controls.action(UiAction::Request(CommandRequest::NewModel {
+            mesh: locator,
+            extent: Extent::new(128, 64).unwrap(),
+        }));
+        poll(&mut controls, |c| c.session.model_binding().is_some());
+        let expected = controls.session.model_binding().unwrap().mesh.content_hash;
+        let path = root.join("model.texelith.json");
+        controls.save_project_to(path.clone(), false).unwrap();
+        poll(&mut controls, |c| !c.project_busy());
+        assert_eq!(controls.project_path(), Some(path.as_path()));
+        controls.activate_document(DocumentFamily::Mix);
+        assert_eq!(controls.session.snapshot(), mix);
+
+        let relocated = root.join("relocated.obj");
+        fs::rename(&mesh, &relocated).unwrap();
+        controls.open_project_path(path);
+        poll(&mut controls, |c| !c.project_asset_issues().is_empty());
+        assert_eq!(controls.family, DocumentFamily::Model);
+        assert!(!controls.project_asset_issues()[0].changed);
+        controls
+            .resolve_project_asset(AssetChoice::Relink(relocated))
+            .unwrap();
+        poll(&mut controls, |c| {
+            !c.project_busy() && c.project_asset_issues().is_empty()
+        });
+        let binding = controls.session.model_binding().unwrap();
+        assert_eq!(binding.mesh.content_hash, expected);
+        assert_eq!(binding.mesh.relative_path, "relocated.obj");
+        controls.activate_document(DocumentFamily::Mix);
+        assert_eq!(controls.session.snapshot(), mix);
+    }
 
     #[test]
     fn first_save_and_open_link_each_surface_asset_with_its_own_normal_convention() {
@@ -515,6 +707,7 @@ mod tests {
             schema_version: 1,
             graph: graph.clone().into(),
             layers: Default::default(),
+            model: None,
             assets: vec![],
             export: BuiltinExportPresets
                 .find("unreal-v1", 1)
@@ -542,7 +735,7 @@ mod tests {
             None,
             doc,
             &metadata,
-            paths.clone(),
+            (paths.clone(), None),
             1,
             1,
         )
@@ -620,6 +813,7 @@ mod tests {
             schema_version: 1,
             graph: graph.into(),
             layers: Default::default(),
+            model: None,
             assets: vec![asset.clone()],
             export,
             view: ViewState::default().into(),
@@ -630,7 +824,7 @@ mod tests {
             "existing-assets-{}.texelith.json",
             std::process::id()
         ));
-        let saved = save(path, None, document, &[], SourcePaths::new(), 1, 1).unwrap();
+        let saved = save(path, None, document, &[], (SourcePaths::new(), None), 1, 1).unwrap();
         let reopened = io::read_project(&fs::read(&saved.path).unwrap()).unwrap();
         assert_eq!(reopened.document().assets, [asset]);
         fs::remove_file(saved.path).unwrap();

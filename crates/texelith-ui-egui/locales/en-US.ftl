@@ -64,6 +64,7 @@ command-layer-begin-paint-stroke = Begin paint stroke
 command-view-inspect-seams = Inspect seams
 command-document-new-from-image = New material from image
 command-document-new-mix = New mix
+command-document-new-model = New model
 command-material-set-base-solid = Edit solid base
 command-node-set-parameter = Set parameter
 command-edit-begin-gesture = Begin parameter edit

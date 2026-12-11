@@ -329,6 +329,7 @@ pub struct Session {
     view_revision: u64,
     saved_view_revision: u64,
     pending_import: Option<(ImportToken, ImportPurpose)>,
+    pending_model: Option<(crate::OpaqueLocator, crate::Extent)>,
     pending_project_open: Option<crate::ProjectOpenToken>,
     project_assets: Vec<crate::AssetRef>,
     undo: Vec<HistoryDiff>,
@@ -533,7 +534,7 @@ impl Session {
             CommandId::BatchStart => self.batch.as_ref().is_some_and(crate::BatchJob::can_start),
             CommandId::BatchCancel => self.batch.as_ref().is_some_and(crate::BatchJob::can_cancel),
             CommandId::BatchRetryFailed => self.batch.as_ref().is_some_and(crate::BatchJob::can_retry_failed) && self.last_batch_id != Some(u64::MAX),
-            CommandId::NewFromImage | CommandId::NewMix | CommandId::OpenProject | CommandId::SetWorkspace => true,
+            CommandId::NewFromImage | CommandId::NewMix | CommandId::NewModel | CommandId::OpenProject | CommandId::SetWorkspace => true,
             CommandId::SetBaseSolid => self.stroke.is_none() && self.material.as_ref().and_then(MaterialDocument::base_solid).is_some(),
             CommandId::CancelExport => self.export_active,
             CommandId::SetExportSettings | CommandId::SaveExportPreset | CommandId::SaveProject | CommandId::SaveProjectAs => self.document.is_some(),
@@ -621,8 +622,22 @@ impl Session {
                 false
             }
             CommandRequest::NewMix { base, extent } => {
-                let graph = crate::material::material_from_solid(base, extent)?;
+                if !matches!(extent, 1024 | 2048 | 4096) {
+                    return Err(CoreError::InvalidMaterial("unsupported mix resolution").into());
+                }
+                let graph = crate::material::material_from_solid(
+                    base,
+                    crate::Extent::new(extent, extent)?,
+                )?;
                 return self.install_import(graph, crate::WorkspaceMode::Mix);
+            }
+            CommandRequest::NewModel { mesh, extent } => {
+                extent.validate()?;
+                self.pending_import = None;
+                self.pending_project_open = None;
+                self.pending_model = Some((mesh.clone(), extent));
+                effects.push(Effect::LoadModel { mesh, extent });
+                false
             }
             CommandRequest::SetBaseSolid { values, gesture } => {
                 let (node, _) = self
@@ -640,6 +655,7 @@ impl Session {
                 });
             }
             CommandRequest::NewFromImage { token, source } => {
+                self.pending_model = None;
                 self.pending_import = Some((token, ImportPurpose::Document));
                 self.pending_project_open = None;
                 effects.push(Effect::LoadImage { token, source });
@@ -662,6 +678,15 @@ impl Session {
                 value,
                 gesture,
             } => {
+                if let ParameterValue::Placement(placement) = &value
+                    && !placement.projection.is_uv()
+                    && self.model_binding().is_none()
+                {
+                    return Err(CoreError::InvalidMaterial(
+                        "Box projection requires a Model document",
+                    )
+                    .into());
+                }
                 if self.stroke.is_some() || self.gesture.as_ref().is_some_and(|g| g.item.is_some())
                 {
                     return Err(CommandError::GestureAlreadyActive);
@@ -1225,6 +1250,13 @@ impl Session {
                     .layers
                     .intent;
                 if intent != before {
+                    if self
+                        .material
+                        .as_ref()
+                        .is_some_and(|doc| doc.model.is_some())
+                    {
+                        return Err(CommandError::Disabled(CommandId::SetMaterialIntent));
+                    }
                     let diff = HistoryDiff::Intent {
                         before,
                         after: intent,
@@ -1296,6 +1328,7 @@ impl Session {
                     crate::WorkspaceMode::Generate
                         | crate::WorkspaceMode::Tile
                         | crate::WorkspaceMode::Mix
+                        | crate::WorkspaceMode::Model
                 ) {
                     self.require_document()?;
                 }
@@ -1315,6 +1348,9 @@ impl Session {
             }
             CommandRequest::SetMesh { mesh } => {
                 self.require_document()?;
+                if self.model_binding().is_some() && self.view.mesh != mesh {
+                    return Err(CommandError::Disabled(CommandId::SetMesh));
+                }
                 preview_changed = self.view.mesh != mesh;
                 self.view.mesh = mesh;
                 false
@@ -1532,6 +1568,7 @@ impl Session {
     ) -> Result<(), CommandError> {
         self.pending_project_open = Some(token);
         self.pending_import = None;
+        self.pending_model = None;
         Ok(())
     }
 
@@ -2112,6 +2149,50 @@ impl Session {
             .unwrap_or_default()
     }
 
+    pub fn model_binding(&self) -> Option<&crate::ModelBinding> {
+        self.material.as_ref()?.model.as_ref()
+    }
+
+    pub fn complete_model_import(
+        &mut self,
+        locator: crate::OpaqueLocator,
+        extent: crate::Extent,
+        mesh: crate::MeshAssetRef,
+    ) -> Result<CommandOutcome, CommandError> {
+        if self.pending_model.as_ref() != Some(&(locator, extent)) {
+            return Err(CoreError::InvalidMaterial("stale model import").into());
+        }
+        let model = crate::ModelBinding {
+            mesh,
+            texture_set: 0,
+            extent,
+            mesh_maps: Default::default(),
+        };
+        model.validate()?;
+        let base = crate::material::material_from_solid(
+            crate::SolidValues {
+                albedo: [0.80, 0.80, 0.78],
+                roughness: 0.60,
+                metallic: 0.0,
+                height: 0.5,
+            },
+            extent,
+        )?;
+        let mut doc = MaterialDocument::from_graph(&base).expect("solid material document");
+        doc.layers.intent = crate::MaterialIntent::UvTexture;
+        let mesh =
+            crate::PreviewMesh::Custom(crate::OpaqueLocator(model.mesh.relative_path.clone()));
+        doc.model = Some(model);
+        let outcome = self.install_import(
+            Graph::try_from(doc.compile()?)?,
+            crate::WorkspaceMode::Model,
+        )?;
+        self.material = Some(doc);
+        self.view.mesh = mesh;
+        self.view.mode = crate::ViewMode::ThreeD;
+        Ok(outcome)
+    }
+
     pub fn complete_material_import_with_intent(
         &mut self,
         token: ImportToken,
@@ -2137,6 +2218,7 @@ impl Session {
         let mut doc = MaterialDocument {
             base: dto,
             layers: Default::default(),
+            model: None,
         };
         doc.layers.intent = intent;
         let outcome = self.install_import(Graph::try_from(doc.compile()?)?, workspace)?;
@@ -2163,6 +2245,7 @@ impl Session {
         self.document_revision = self.document_revision.saturating_add(1);
         self.request_id = self.request_id.saturating_add(1);
         self.pending_import = None;
+        self.pending_model = None;
         self.project_assets.clear();
         self.undo.clear();
         self.redo.clear();
@@ -2300,7 +2383,16 @@ impl Session {
             value,
         )?;
         let mut previous = Vec::with_capacity(updates.len());
-        for (node, params) in updates {
+        for (node, mut params) in updates {
+            if let MaterialNodeParams::MaterialLayer {
+                placement,
+                box_maps,
+                ..
+            } = &mut params
+                && !placement.projection.is_uv()
+            {
+                *box_maps = material.model.as_ref().map(crate::ModelBinding::map_key);
+            }
             let old = graph
                 .material_node(node)
                 .expect("updated node")
@@ -2491,7 +2583,7 @@ impl Session {
             .material
             .as_ref()
             .expect("material graph");
-        let compiled = crate::compile(&doc.base, &layers)?;
+        let compiled = doc.compile_layers(&layers)?;
         let output = crate::document::reselect(graph, &doc.base, &doc.layers.ids(), &compiled);
         let mut export = self.export_settings.clone();
         if let Some(plan) = &mut export {

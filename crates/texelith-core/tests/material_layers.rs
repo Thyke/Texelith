@@ -138,6 +138,7 @@ fn photo_import_preserves_base_ids_and_generates_the_same_private_pipeline() {
         P::MaterialLayer {
             surface: SurfaceBinding::Generated,
             placement: Placement::default(),
+            box_maps: None,
             channels: Default::default(),
             ordinal: 1,
             extent: photo(1).extent,
@@ -716,6 +717,7 @@ fn linked_maps_and_solid_survive_history_gestures_and_reopen() {
         schema_version: 2,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
+        model: None,
         assets,
         export: plan(&edited),
         view: s.view_state().clone().into(),
@@ -1035,6 +1037,7 @@ fn linked_project_reopens_with_both_assets_and_exports_the_stack() {
             .to_vec(),
         graph: g.clone().into(),
         layers: LayerDoc::default(),
+        model: None,
         view: s.view_state().clone().into(),
     };
     let mut json = serde_json::to_value(&file).unwrap();
@@ -1205,6 +1208,7 @@ fn placement_wrap_and_preserve_details_survive_a_project_round_trip() {
             scale: [2., 0.5],
             offset: [-0.3, 0.25],
             rotation: 45.,
+            ..Default::default()
         }),
         None,
     ))
@@ -1234,6 +1238,7 @@ fn placement_wrap_and_preserve_details_survive_a_project_round_trip() {
         schema_version: 2,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
+        model: None,
         assets: [1u8, 2]
             .map(|id| AssetRef {
                 id: u64::from(id),
@@ -1295,6 +1300,7 @@ fn procedural_surfaces_round_trip_without_assets() {
         schema_version: 2,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
+        model: None,
         assets: vec![],
         export: plan(&edited),
         view: s.view_state().clone().into(),
@@ -1429,6 +1435,7 @@ fn baked_set_provenance_is_compiled_out_and_survives_validation() {
         view: linked.view_state().clone().into(),
         graph: g.clone().into(),
         layers: LayerDoc::default(),
+        model: None,
         assets: [
             (1, photo(1)),
             (2, photo(2)),

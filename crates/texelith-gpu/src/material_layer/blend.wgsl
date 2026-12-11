@@ -132,14 +132,15 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
     let uv = placed_uv(id.xy);
     let repeat = u.flags.y == 0u;
     let placed = u.flags.x != 0u;
-    if placed && !repeat && (any(uv < vec2<f32>(0)) || any(uv >= vec2<f32>(1))) {
+    let coords = projection_coords(id.xy, uv);
+    if !coords.valid || (placed && !BOX_PROJECTION && !repeat && (any(uv < vec2<f32>(0)) || any(uv >= vec2<f32>(1)))) {
         textureStore(output, id.xy, vec4<f32>(0));
         return;
     }
     var rgb = bitcast<vec3<f32>>(blend.reserved.xyz);
     var coverage = 1.0;
     if u.flags.w == 1u {
-        let n = stack_noise(fract(uv), source.flags.y, source.flags.z, source.dimensions.z, source.flags.w);
+        let n = projected_noise(coords);
         let shaped = clamp((n - 0.5) * bitcast<f32>(source.dimensions.w) + 0.5, 0.0, 1.0);
         let hw = height_weight(vec2<i32>(id.xy), 0.5 + (shaped - 0.5) * source.parameters.w, blend);
         coverage = hw.y;
@@ -164,7 +165,7 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
         if blend.flags.x != 0u || blend.flags.w == 1u {
             var h = bitcast<f32>(blend.reserved.w);
             if (blend.flags.z & 4u) != 0u {
-                if placed || u.flags.w == 3u { h = sample_sheet(layer_height, uv, repeat, 0u).r; }
+                if placed || u.flags.w == 3u { h = sample_projected(layer_height, coords, repeat, 0u, false).r; }
                 else { h = textureLoad(layer_height, id.xy, 0).r; }
             }
             let hw = height_weight(vec2<i32>(id.xy), h, blend);
@@ -172,15 +173,15 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
             if blend.flags.w == 1u { rgb.r = hw.x; }
         }
         if blend.flags.w != 1u && (blend.flags.z & 2u) != 0u {
-            if placed || u.flags.w == 3u { rgb = sample_sheet(layer, uv, repeat, source.flags.z).rgb; }
+            if placed || u.flags.w == 3u { rgb = sample_projected(layer, coords, repeat, source.flags.z, blend.flags.w == 2u).rgb; }
             else { rgb = textureLoad(layer, id.xy, 0).rgb; }
         }
     }
     if u.flags.w == 3u && source.flags.w != 0u {
-        let opacity = sample_sheet(mask, uv, repeat, 0u);
+        let opacity = sample_projected(mask, coords, repeat, 0u, false);
         coverage *= clamp(select(opacity.r, opacity.a, source.flags.y != 0u), 0.0, 1.0);
     }
-    if placed && blend.flags.w == 2u {
+    if placed && !BOX_PROJECTION && blend.flags.w == 2u {
         var cs = bitcast<vec2<f32>>(u.reserved.xy);
         if (blend.flags.z & 32u) != 0u { cs.y = -cs.y; }
         rgb = vec3<f32>(rotate_xy(rgb.xy, cs), rgb.z);

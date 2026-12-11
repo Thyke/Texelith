@@ -230,6 +230,7 @@ impl Integration {
                 | Effect::LoadMaterialSet { .. }
                 | Effect::LoadGroupAssets { .. }
                 | Effect::LoadMaterialMap { .. }
+                | Effect::LoadModel { .. }
                 | Effect::SaveProject { .. }
                 | Effect::CancelExport { .. }
                 | Effect::SaveExportPreset { .. } => {}

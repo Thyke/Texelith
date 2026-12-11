@@ -89,6 +89,7 @@ pub(crate) struct Viewport {
     waiting_asset: bool,
     loading_mesh_name: Option<String>,
     custom: Option<Arc<MeshData>>,
+    bound_model: Option<[u8; 32]>,
     environment: Arc<ibl::Environment>,
     environment_name: String,
     repaint: Option<egui::Context>,
@@ -133,6 +134,7 @@ impl Viewport {
             waiting_asset: false,
             loading_mesh_name: None,
             custom: None,
+            bound_model: None,
             environment: Arc::new(ibl::Environment::procedural()),
             environment_name: super::labels::text("sky"),
             repaint: None,
@@ -195,6 +197,17 @@ impl Viewport {
         std::mem::swap(self, parked);
     }
     pub fn tick_assets(&mut self, c: &mut Controls) {
+        if let Some(model) = &c.projects.model {
+            if self.bound_model != Some(model.hash) {
+                self.bound_model = Some(model.hash);
+                self.custom = Some(Arc::new(model.geometry.mesh.clone()));
+                c.preview.fit_pending = true;
+                c.preview.revision += 1;
+                self.error = None;
+            }
+        } else if self.bound_model.take().is_some() {
+            self.custom = None;
+        }
         if let Some(load) = c.preview.pending.take() {
             let id = self.asset_id + 1;
             let mesh_name = match &load {

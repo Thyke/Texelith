@@ -123,6 +123,7 @@ fn solid_mix_from_creation_through_edits_and_project_reopen() {
         schema_version: PROJECT_SCHEMA_VERSION,
         graph: document.base.clone(),
         layers: document.layers.clone(),
+        model: None,
         assets: vec![],
         export,
         view: session.view_state().clone().into(),
@@ -211,6 +212,7 @@ fn workspace_is_view_only_and_round_trips_in_project_files() {
         schema_version: 1,
         graph: graph.into(),
         layers: LayerDoc::default(),
+        model: None,
         assets: vec![AssetRef {
             id: 1,
             relative_path: "source.png".into(),
@@ -251,6 +253,14 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             },
             "document.new_mix",
             PayloadSchema::NewMix,
+        ),
+        (
+            CommandRequest::NewModel {
+                mesh: OpaqueLocator("mesh".into()),
+                extent: texelith_core::Extent::new(2048, 1024).unwrap(),
+            },
+            "document.new_model",
+            PayloadSchema::NewModel,
         ),
         (
             CommandRequest::SetBaseSolid {

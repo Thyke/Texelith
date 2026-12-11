@@ -42,6 +42,34 @@ fn edge(port: InputPort, node: crate::NodeId, output: OutputPort) -> InputEdge {
 ///
 /// [`LayerId`]: crate::LayerId
 pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphDto, CoreError> {
+    compile_with_model(base, doc, None)
+}
+
+pub(crate) fn model_map_key(
+    dto: &MaterialGraphDto,
+) -> Result<Option<crate::MeshMapKey>, CoreError> {
+    let mut keys = dto.graph.iter().filter_map(|node| match node.params {
+        P::MaterialLayer { box_maps, .. } => box_maps,
+        P::MaskStage {
+            kernel: crate::MaskKernel::Mesh { maps, .. },
+            ..
+        } => Some(maps),
+        _ => None,
+    });
+    let first = keys.next();
+    if keys.any(|key| Some(key) != first) {
+        return Err(CoreError::InvalidMaterial(
+            "multiple model bindings in one material graph",
+        ));
+    }
+    Ok(first)
+}
+
+pub(crate) fn compile_with_model(
+    base: &MaterialGraphDto,
+    doc: &LayerDoc,
+    maps: Option<crate::MeshMapKey>,
+) -> Result<MaterialGraphDto, CoreError> {
     doc.validate_stack()?;
     let count = base.graph.len() + doc.node_count();
     if count == 0 || base.graph.len() > MAX_MATERIAL_NODES {
@@ -97,15 +125,13 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
         heads: base_detail,
         hidden: [false; 2],
     };
-    compile_level(
+    let context = CompileContext {
         doc,
-        base,
-        &doc.layers,
-        &mut dto,
-        &mut detail,
+        material: base,
         finals,
-        &mut temporary,
-    )?;
+        maps,
+    };
+    compile_level(&context, &doc.layers, &mut dto, &mut detail, &mut temporary)?;
     let top_height = dto.outputs.get(&MapKind::Height).copied();
     if let (Some(before), Some(after)) = (base_height, top_height)
         && before != after
@@ -185,15 +211,26 @@ struct DetailStack {
     hidden: [bool; 2],
 }
 
+struct CompileContext<'a> {
+    doc: &'a LayerDoc,
+    material: &'a MaterialGraphDto,
+    finals: [Option<usize>; 2],
+    maps: Option<crate::MeshMapKey>,
+}
+
 fn compile_level(
-    doc: &LayerDoc,
-    material: &MaterialGraphDto,
+    context: &CompileContext<'_>,
     layers: &[Layer],
     dto: &mut MaterialGraphDto,
     detail: &mut DetailStack,
-    finals: [Option<usize>; 2],
     temporary: &mut impl FnMut() -> crate::NodeId,
 ) -> Result<(), CoreError> {
+    let CompileContext {
+        doc,
+        material,
+        finals,
+        maps,
+    } = *context;
     let mut base = None;
     for layer in layers {
         let mut inputs = Vec::with_capacity(10);
@@ -222,7 +259,7 @@ fn compile_level(
             LayerKind::Group { children } => {
                 // The group reads the saved entering edges and the final child heads.
                 let entering = *detail;
-                compile_level(doc, material, children, dto, detail, finals, temporary)?;
+                compile_level(context, children, dto, detail, temporary)?;
                 for port in CHANNELS {
                     if let Some(&source) = dto.outputs.get(&port.map_kind()) {
                         inputs.push(InputEdge {
@@ -368,15 +405,26 @@ fn compile_level(
                     base: material,
                     height: incoming_height,
                     normal_detail: incoming_normal,
+                    maps,
                 },
                 temporary,
             )?;
             inputs.push(edge(InputPort::Mask, id, OutputPort::Mask));
         }
+        let mut params = layer.node_params();
+        if let P::MaterialLayer {
+            placement,
+            box_maps,
+            ..
+        } = &mut params
+            && !placement.projection.is_uv()
+        {
+            *box_maps = maps;
+        }
         dto.graph.push(MaterialNode {
             id: layer.id.node(),
             inputs,
-            params: layer.node_params(),
+            params,
         });
         if dto.graph.len() > MAX_MATERIAL_NODES {
             return Err(node_limit());
@@ -448,6 +496,7 @@ struct MaskInputs<'a> {
     base: &'a MaterialGraphDto,
     height: Option<OutputRef>,
     normal_detail: Option<OutputRef>,
+    maps: Option<crate::MeshMapKey>,
 }
 
 /// Fuse representable stacks or emit their scalar stages. Each height-derived
@@ -499,6 +548,17 @@ fn compile_mask(
                 op,
                 opacity,
             } => {
+                let kernel = if source.is_mesh_component() {
+                    let Some(maps) = entering.maps else {
+                        continue;
+                    };
+                    K::Mesh {
+                        source: source.clone(),
+                        maps,
+                    }
+                } else {
+                    K::Generate(source.clone())
+                };
                 let inputs = match *source {
                     C::Height => branch_inputs(graph, start, MaskSource::Height, &[], height)?,
                     C::NormalDirection { .. } => {
@@ -557,13 +617,7 @@ fn compile_mask(
                     }
                     _ => Vec::new(),
                 };
-                let field = push_stage(
-                    graph,
-                    temporary(),
-                    layer.extent,
-                    K::Generate(source.clone()),
-                    inputs,
-                );
+                let field = push_stage(graph, temporary(), layer.extent, kernel, inputs);
                 if op == MaskOp::Normal && opacity == 1.0 {
                     value = Some(field);
                 } else {

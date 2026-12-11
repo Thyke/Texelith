@@ -23,6 +23,36 @@ pub(crate) fn uniform(
         use texelith_core::{MaskComponent as C, MaskKernel as K, MaskModifier as M};
         let mut u = NodeUniform::new(extent, source_extent);
         u.flags[0] = match *kernel {
+            K::Mesh { ref source, .. } => match *source {
+                C::MeshCurvature { mode } => {
+                    u.flags[1] = u32::from(mode == texelith_core::CurvatureMode::Cavities);
+                    16
+                }
+                C::MeshAo => 17,
+                C::MeshNormalDirection {
+                    direction,
+                    threshold,
+                    softness,
+                } => {
+                    u.parameters = [direction[0], direction[1], direction[2], threshold];
+                    u.reserved[0] = softness.to_bits();
+                    18
+                }
+                C::MeshPositionGradient {
+                    axis,
+                    offset,
+                    softness,
+                } => {
+                    u.flags[1] = axis as u32;
+                    u.parameters = [offset, softness, 0., 0.];
+                    19
+                }
+                C::MeshId { colour, tolerance } => {
+                    u.parameters = [colour[0], colour[1], colour[2], tolerance];
+                    20
+                }
+                _ => unreachable!("validated mesh mask"),
+            },
             K::Generate(C::Height | C::Curvature { .. } | C::Paint { white: false }) => 0,
             // A white Paint component's raster holds what its strokes hid.
             K::Generate(C::Paint { white: true }) => 6,
@@ -90,6 +120,7 @@ pub(crate) fn uniform(
                 u.parameters[..2].copy_from_slice(&offset.map(|v| v.rem_euclid(1.0)));
                 10
             }
+            K::Generate(_) => unreachable!("mesh components use a bound mesh stage"),
             K::Combine { op, opacity } => {
                 u.flags[1] = op as u32;
                 u.parameters[0] = opacity;

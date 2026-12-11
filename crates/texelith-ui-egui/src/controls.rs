@@ -47,14 +47,18 @@ pub(crate) enum DocumentFamily {
     #[default]
     Material,
     Mix,
+    Model,
 }
 
 impl DocumentFamily {
+    const ALL: [Self; 3] = [Self::Material, Self::Mix, Self::Model];
+
     pub(crate) fn for_workspace(mode: texelith_core::WorkspaceMode) -> Option<Self> {
         use texelith_core::WorkspaceMode::*;
         match mode {
             Generate | Tile => Some(Self::Material),
             Mix => Some(Self::Mix),
+            Model => Some(Self::Model),
             Paint | Export => None,
         }
     }
@@ -87,12 +91,12 @@ struct DocumentSlot {
 
 pub struct Controls {
     pub(crate) family: DocumentFamily,
-    parked: Box<DocumentSlot>,
+    parked: [Box<DocumentSlot>; 3],
     pub(crate) slot_revision: u64,
     pending_tab: Option<texelith_core::WorkspaceMode>,
     pub(crate) closing_window: bool,
     pub(crate) close_approved: bool,
-    close_reviewed: Option<DocumentFamily>,
+    close_reviewed: [bool; 3],
     pub(crate) native_files: native_files::State,
     pub(crate) projects: crate::project_batch::State,
     pub(crate) library: crate::library::State,
@@ -148,12 +152,12 @@ impl Controls {
     pub fn new(diagnostic: bool) -> Self {
         let mut s = Self {
             family: DocumentFamily::Material,
-            parked: Box::default(),
+            parked: Default::default(),
             slot_revision: 0,
             pending_tab: None,
             closing_window: false,
             close_approved: false,
-            close_reviewed: None,
+            close_reviewed: [false; 3],
             native_files: Default::default(),
             projects: Default::default(),
             library: crate::library::State::new(),
@@ -228,10 +232,10 @@ impl Controls {
     }
     pub fn new_material() -> Self {
         let mut controls = Self::new(false);
-        controls.parked.preview.split_view = true;
-        controls.parked.workspace.inspector_open = Some(true);
-        let _ = controls
-            .parked
+        let mix = &mut controls.parked[DocumentFamily::Mix as usize];
+        mix.preview.split_view = true;
+        mix.workspace.inspector_open = Some(true);
+        let _ = controls.parked[DocumentFamily::Mix as usize]
             .session
             .dispatch(CommandRequest::SetWorkspace {
                 mode: texelith_core::WorkspaceMode::Mix,
@@ -380,7 +384,18 @@ impl Controls {
         }
         self.action(UiAction::FocusLost);
         self.inspectors.cancel_transients();
-        let parked = &mut self.parked;
+        self.swap_document(self.family);
+        self.swap_document(family);
+        self.adapter.sync(&self.session);
+        self.family = family;
+        self.slot_revision += 1;
+        self.render_revision += 1;
+        self.render_quality = texelith_gpu::Quality::Full;
+        self.focus = None;
+    }
+
+    fn swap_document(&mut self, family: DocumentFamily) {
+        let parked = &mut self.parked[family as usize];
         use std::mem::swap;
         swap(&mut self.session, &mut parked.session);
         swap(&mut self.projects, &mut parked.projects);
@@ -414,12 +429,6 @@ impl Controls {
         swap(&mut self.message, &mut parked.message);
         swap(&mut self.export_feedback, &mut parked.export_feedback);
         swap(&mut self.adapter, &mut parked.adapter);
-        self.adapter.sync(&self.session);
-        self.family = family;
-        self.slot_revision += 1;
-        self.render_revision += 1;
-        self.render_quality = texelith_gpu::Quality::Full;
-        self.focus = None;
     }
 
     pub(crate) fn document_busy(&self) -> bool {
@@ -433,7 +442,10 @@ impl Controls {
     }
 
     pub(crate) fn parked_sources(&self) -> Vec<[u8; 32]> {
-        self.parked.projects.source_hashes()
+        self.parked
+            .iter()
+            .flat_map(|slot| slot.projects.source_hashes())
+            .collect()
     }
 
     pub(crate) fn resume_document_switch(&mut self) {
@@ -448,56 +460,59 @@ impl Controls {
     pub(crate) fn request_window_close(&mut self) {
         self.action(UiAction::FocusLost);
         self.closing_window = true;
-        self.close_reviewed = None;
+        self.close_reviewed = [false; 3];
     }
 
     pub(crate) fn review_window_close(&mut self) {
         if self.document_busy() || self.input.pending.is_some() {
             return;
         }
-        if self.document_dirty(false) && self.close_reviewed != Some(self.family) {
+        if self.document_dirty(false) && !self.close_reviewed[self.family as usize] {
             self.workspace.close_document = true;
-        } else if self.document_dirty(true) && self.close_reviewed != Some(self.other_family()) {
+        } else if let Some(family) = DocumentFamily::ALL.into_iter().find(|&family| {
+            family != self.family
+                && !self.close_reviewed[family as usize]
+                && self.family_dirty(family)
+        }) {
             self.workspace.close_document = false;
-            self.activate_document(self.other_family());
+            self.activate_document(family);
             self.workspace.close_document = true;
         } else {
             self.close_approved = true;
             self.closing_window = false;
-        }
-    }
-
-    fn other_family(&self) -> DocumentFamily {
-        match self.family {
-            DocumentFamily::Material => DocumentFamily::Mix,
-            DocumentFamily::Mix => DocumentFamily::Material,
         }
     }
 
     pub(crate) fn discard_for_window_close(&mut self) {
         self.workspace.close_document = false;
-        if self.close_reviewed.is_some() || !self.document_dirty(true) {
-            self.close_approved = true;
-            self.closing_window = false;
+        self.close_reviewed[self.family as usize] = true;
+        self.review_window_close();
+    }
+
+    fn family_dirty(&self, family: DocumentFamily) -> bool {
+        let session = if family == self.family {
+            &self.session
         } else {
-            self.close_reviewed = Some(self.family);
-            self.review_window_close();
-        }
+            &self.parked[family as usize].session
+        };
+        session.has_document() && session.has_unsaved_project()
     }
 
     pub(crate) fn document_dirty(&self, parked: bool) -> bool {
-        let session = if parked {
-            &self.parked.session
+        if parked {
+            DocumentFamily::ALL
+                .into_iter()
+                .any(|family| family != self.family && self.family_dirty(family))
         } else {
-            &self.session
-        };
-        session.has_document() && session.has_unsaved_project()
+            self.family_dirty(self.family)
+        }
     }
 
     pub(crate) fn family_label(&self) -> String {
         crate::workspace::labels::text(match self.family {
             DocumentFamily::Material => "document-material",
             DocumentFamily::Mix => "workspace-mix",
+            DocumentFamily::Model => "workspace-model",
         })
     }
 
@@ -510,6 +525,9 @@ impl Controls {
         }
         if matches!(action, UiAction::Request(CommandRequest::NewMix { .. })) {
             self.activate_document(DocumentFamily::Mix);
+        }
+        if matches!(action, UiAction::Request(CommandRequest::NewModel { .. })) {
+            self.activate_document(DocumentFamily::Model);
         }
         if let UiAction::Request(CommandRequest::SetWorkspace { mode }) = &action
             && let Some(family) = DocumentFamily::for_workspace(*mode)
@@ -1159,6 +1177,14 @@ impl Controls {
             CommandId::SaveProject => self.project_save_intent(false),
             CommandId::SaveProjectAs => self.project_save_intent(true),
             CommandId::NewMix => self.input_action(crate::input_locale::InputAction::NewMix),
+            CommandId::NewModel => {
+                self.action(UiAction::Request(CommandRequest::SetWorkspace {
+                    mode: texelith_core::WorkspaceMode::Model,
+                }));
+                if self.family == DocumentFamily::Model {
+                    self.browse_preview_asset(true);
+                }
+            }
             CommandId::NewFromImage if self.native_files.enabled => self.browse_image(),
             CommandId::SavePng if self.material_mode => {
                 self.action(UiAction::Request(CommandRequest::SetWorkspace {

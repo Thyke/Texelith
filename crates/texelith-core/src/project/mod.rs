@@ -92,6 +92,8 @@ pub struct ProjectFile {
     pub graph: MaterialGraphDto,
     #[serde(default, skip_serializing_if = "default_layers")]
     pub layers: crate::LayerDoc,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<crate::ModelBinding>,
     pub assets: Vec<AssetRef>,
     #[serde(deserialize_with = "wire::ExportPlan::deserialize")]
     pub export: ExportPlan,
@@ -107,14 +109,17 @@ fn default_layers(layers: &crate::LayerDoc) -> bool {
     layers.is_empty() && layers.intent == crate::MaterialIntent::Tileable
 }
 impl ProjectFile {
+    pub fn is_model_document(&self) -> bool {
+        self.model.is_some()
+    }
+
     pub fn is_mix_document(&self) -> bool {
-        self.view.mix_document
-            || self.view.workspace == WorkspaceMode::Mix
-            || self
-                .graph
-                .graph
-                .iter()
-                .any(|node| matches!(node.params, crate::MaterialNodeParams::SolidSource { .. }))
+        self.model.is_none()
+            && (self.view.mix_document
+                || self.view.workspace == WorkspaceMode::Mix
+                || self.graph.graph.iter().any(|node| {
+                    matches!(node.params, crate::MaterialNodeParams::SolidSource { .. })
+                }))
     }
 }
 impl ValidatedProject {
@@ -133,6 +138,7 @@ impl ValidatedProject {
         crate::MaterialDocument {
             base: self.dto.graph.clone(),
             layers: self.dto.layers.clone(),
+            model: self.dto.model.clone(),
         }
     }
 }
@@ -141,7 +147,7 @@ impl ValidatedProject {
 pub fn migrate_project(mut dto: ProjectFile) -> Result<ProjectFile, CoreError> {
     match dto.schema_version {
         1 => {
-            if !default_layers(&dto.layers) {
+            if !default_layers(&dto.layers) || dto.model.is_some() {
                 return Err(CoreError::InvalidMaterial(
                     "schema-1 projects have no layer document",
                 ));
@@ -225,6 +231,14 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
             return Err(CoreError::InvalidMaterial("invalid project asset"));
         }
     }
+    if let Some(model) = &dto.model {
+        model.validate()?;
+        dto.layers.intent = crate::MaterialIntent::UvTexture;
+        dto.view.mix_document = false;
+        dto.view.mesh = PreviewMesh::Custom(crate::OpaqueLocator(model.mesh.relative_path.clone()));
+        dto.view.tiles = crate::Tiles::default();
+        dto.view.pom = crate::Pom::default();
+    }
     let intent = std::mem::take(&mut dto.layers.intent);
     let authored = Graph::try_from(crate::compile(&dto.graph, &dto.layers)?)?;
     // The stored document must be what the compiled graph decompiles to, up to
@@ -258,10 +272,23 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
                 "UV textures export at source size",
             ));
         }
-        Graph::try_from(crate::compile(&dto.graph, &dto.layers)?)?
+        Graph::try_from(crate::document::compile_with_model(
+            &dto.graph,
+            &dto.layers,
+            dto.model.as_ref().map(crate::ModelBinding::map_key),
+        )?)?
     } else {
         authored
     };
+    if let Some(model) = &dto.model {
+        for &output in graph.material_outputs().expect("material").values() {
+            if graph.material_output_extent(output)? != model.extent {
+                return Err(CoreError::InvalidMaterial(
+                    "model extent differs from the material graph",
+                ));
+            }
+        }
+    }
     for node in graph.material_nodes() {
         let source = match &node.params {
             crate::MaterialNodeParams::LegacySource(source)

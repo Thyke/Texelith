@@ -613,7 +613,7 @@ impl Controls {
             .iter()
             .any(|item| matches!(item.kind, MaskItemKind::Component { .. }));
         let entries = if component {
-            component_entries(first)
+            component_entries(first, self.session.model_binding().is_some())
         } else {
             modifier_entries()
         };
@@ -992,6 +992,15 @@ impl Controls {
                 ..
             } => {
                 match *source {
+                    MaskComponent::MeshCurvature { .. }
+                    | MaskComponent::MeshAo
+                    | MaskComponent::MeshNormalDirection { .. }
+                    | MaskComponent::MeshPositionGradient { .. }
+                    | MaskComponent::MeshId { .. } => {
+                        if self.session.model_binding().is_none() {
+                            ui.weak(label("mask-mesh-inactive"));
+                        }
+                    }
                     MaskComponent::PositionGradient {
                         angle,
                         offset,
@@ -1784,7 +1793,7 @@ fn paint_remap(ui: &egui::Ui, strip: egui::Rect, stops: &[GradientStop], selecte
 
 /// What the stack's menus offer, with whether each entry reads the layer's height.
 /// The first component starts the mask; later ones multiply into it.
-fn component_entries(first: bool) -> Vec<(String, MaskItemKind, bool)> {
+fn component_entries(first: bool, model: bool) -> Vec<(String, MaskItemKind, bool)> {
     let op = if first {
         MaskOp::Normal
     } else {
@@ -1843,6 +1852,34 @@ fn component_entries(first: bool) -> Vec<(String, MaskItemKind, bool)> {
     for white in [true, false] {
         let paint = paint_component(white, first);
         entries.push((item_name(&paint), paint, false));
+    }
+    if model {
+        for source in [
+            MaskComponent::MeshCurvature {
+                mode: CurvatureMode::Edges,
+            },
+            MaskComponent::MeshCurvature {
+                mode: CurvatureMode::Cavities,
+            },
+            MaskComponent::MeshAo,
+            MaskComponent::MeshNormalDirection {
+                direction: [0., 1., 0.],
+                threshold: 0.5,
+                softness: 0.1,
+            },
+            MaskComponent::MeshPositionGradient {
+                axis: texelith_core::PositionAxis::Y,
+                offset: 0.5,
+                softness: 0.15,
+            },
+            MaskComponent::MeshId {
+                colour: [121. / 255., 55. / 255., 158. / 255.],
+                tolerance: 0.01,
+            },
+        ] {
+            let item = component(source);
+            entries.push((item_name(&item), item, false));
+        }
     }
     entries
 }
@@ -1960,6 +1997,16 @@ fn target_label(layer: &texelith_core::Layer) -> (String, Icon) {
 fn item_name(kind: &MaskItemKind) -> String {
     match *kind {
         MaskItemKind::Component { ref source, .. } => match *source {
+            MaskComponent::MeshCurvature {
+                mode: CurvatureMode::Edges,
+            } => label("mask-mesh-edges"),
+            MaskComponent::MeshCurvature {
+                mode: CurvatureMode::Cavities,
+            } => label("mask-mesh-cavities"),
+            MaskComponent::MeshAo => label("mask-mesh-ao"),
+            MaskComponent::MeshNormalDirection { .. } => label("mask-mesh-normal"),
+            MaskComponent::MeshPositionGradient { .. } => label("mask-mesh-position"),
+            MaskComponent::MeshId { .. } => label("mask-mesh-id"),
             MaskComponent::Curvature {
                 mode: CurvatureMode::Edges,
                 ..
@@ -2086,7 +2133,13 @@ fn preview_value(kind: &MaskItemKind, u: f32, v: f32) -> f32 {
                     0.12
                 }
             }
-            MaskComponent::TextureMap { .. } | MaskComponent::Layer { .. } => {
+            MaskComponent::TextureMap { .. }
+            | MaskComponent::Layer { .. }
+            | MaskComponent::MeshCurvature { .. }
+            | MaskComponent::MeshAo
+            | MaskComponent::MeshNormalDirection { .. }
+            | MaskComponent::MeshPositionGradient { .. }
+            | MaskComponent::MeshId { .. } => {
                 if (((u * 3.) as u32 + (v * 3.) as u32) & 1) == 0 {
                     0.35
                 } else {

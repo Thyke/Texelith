@@ -1,0 +1,206 @@
+use texelith_core::*;
+
+fn start_model() -> Session {
+    let mut session = Session::new();
+    let mesh = OpaqueLocator("locator".into());
+    let extent = Extent::new(128, 64).unwrap();
+    let request: CommandRequest = serde_json::from_value(serde_json::json!({
+        "id": "document.new_model",
+        "payload": { "mesh": mesh.0, "extent": { "width": 128, "height": 64 } }
+    }))
+    .unwrap();
+    let pending = session.dispatch(request).unwrap();
+    assert_eq!(
+        pending.effects,
+        [Effect::LoadModel {
+            mesh: mesh.clone(),
+            extent
+        }]
+    );
+    assert!(!session.has_document());
+    session
+        .complete_model_import(
+            mesh,
+            extent,
+            MeshAssetRef {
+                relative_path: "mesh/cube.obj".into(),
+                content_hash: [19; 32],
+            },
+        )
+        .unwrap();
+    session
+}
+
+fn project(session: &Session) -> ProjectFile {
+    let doc = session.layer_document().unwrap();
+    let snapshot = session.snapshot().unwrap();
+    ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: PROJECT_SCHEMA_VERSION,
+        graph: doc.base.clone(),
+        layers: doc.layers.clone(),
+        model: doc.model.clone(),
+        assets: vec![],
+        export: BuiltinExportPresets
+            .find("unreal-v1", 1)
+            .unwrap()
+            .bind(&snapshot.graph, &[])
+            .unwrap(),
+        view: session.view_state().clone().into(),
+    }
+}
+
+#[test]
+fn model_command_installs_a_rectangular_uv_document_and_round_trips() {
+    let mut session = start_model();
+    let binding = session.model_binding().unwrap().clone();
+    assert_eq!(binding.texture_set, 0);
+    assert_eq!(session.view_state().workspace, WorkspaceMode::Model);
+    assert_eq!(session.view_state().mode, ViewMode::ThreeD);
+    assert_eq!(session.material_intent(), MaterialIntent::UvTexture);
+    assert_eq!(
+        session
+            .layer_document()
+            .unwrap()
+            .base_solid()
+            .unwrap()
+            .1
+            .roughness,
+        0.6
+    );
+
+    session
+        .dispatch(CommandRequest::SetTiles {
+            tiles: Tiles {
+                count: 3,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    assert_eq!(session.view_state().tiles, Tiles::default());
+    assert!(
+        session
+            .dispatch(CommandRequest::SetMaterialIntent {
+                intent: MaterialIntent::Tileable
+            })
+            .is_err()
+    );
+    let snapshot = session.snapshot().unwrap();
+    for output in snapshot.graph.material_outputs().unwrap().values() {
+        assert_eq!(
+            snapshot.graph.material_output_extent(*output).unwrap(),
+            binding.extent
+        );
+    }
+    let file = project(&session);
+    let json = serde_json::to_vec(&file).unwrap();
+    let reopened = validate_project(serde_json::from_slice(&json).unwrap()).unwrap();
+    assert!(reopened.document().is_model_document());
+    assert!(!reopened.document().is_mix_document());
+    assert_eq!(reopened.document().model, Some(binding.clone()));
+    assert_eq!(reopened.graph(), &snapshot.graph);
+
+    let token = ProjectOpenToken(10);
+    let mut loaded = Session::new();
+    loaded.begin_project_open(token).unwrap();
+    loaded.complete_project_open(token, reopened).unwrap();
+    assert_eq!(loaded.model_binding(), Some(&binding));
+    assert_eq!(loaded.view_state().workspace, WorkspaceMode::Model);
+}
+
+#[test]
+fn mesh_masks_and_box_keys_survive_graph_validation_and_projects() {
+    let mut session = start_model();
+    session
+        .dispatch(CommandRequest::AddMaterialSolid {
+            values: SolidValues::default(),
+        })
+        .unwrap();
+    let node = session.view_state().selected_layer.unwrap();
+    let projection = Projection::Box {
+        scale: 2.,
+        rotation: [0., 15., 0.],
+        seam_softness: 0.35,
+    };
+    let address = ParameterAddress {
+        node,
+        parameter: ParameterId::LayerPlacement,
+    };
+    session
+        .dispatch(CommandRequest::SetParameter {
+            address,
+            value: ParameterValue::Placement(Placement {
+                projection,
+                ..Default::default()
+            }),
+            gesture: None,
+        })
+        .unwrap();
+    let kind = MaskItemKind::Component {
+        source: MaskComponent::MeshCurvature {
+            mode: CurvatureMode::Edges,
+        },
+        op: MaskOp::Normal,
+        opacity: 1.,
+    };
+    session
+        .dispatch(CommandRequest::EditMaskItem {
+            node,
+            edit: MaskItemEdit::Add {
+                id: 1,
+                index: 0,
+                kind: kind.clone(),
+            },
+        })
+        .unwrap();
+    let file = project(&session);
+    let mut json = serde_json::to_value(&file).unwrap();
+    let model = validate_project(file).unwrap();
+    let key = model.document().model.as_ref().unwrap().map_key();
+    let nodes = model.graph().material_nodes();
+    assert!(nodes.iter().any(|node| matches!(
+        node.params, MaterialNodeParams::MaskStage { kernel: MaskKernel::Mesh { maps, .. }, .. } if maps == key
+    )));
+    assert!(nodes.iter().any(|node| matches!(
+        node.params, MaterialNodeParams::MaterialLayer { box_maps: Some(maps), .. } if maps == key
+    )));
+
+    json.as_object_mut().unwrap().remove("model");
+    json["view"]["workspace"] = serde_json::json!("Mix");
+    let mix = validate_project(serde_json::from_value(json).unwrap()).unwrap();
+    assert!(mix.document().is_mix_document());
+    assert!(!mix.graph().material_nodes().iter().any(|node| matches!(
+        node.params,
+        MaterialNodeParams::MaskStage {
+            kernel: MaskKernel::Mesh { .. },
+            ..
+        } | MaterialNodeParams::MaterialLayer {
+            box_maps: Some(_),
+            ..
+        }
+    )));
+    let token = ProjectOpenToken(11);
+    let mut loaded = Session::new();
+    loaded.begin_project_open(token).unwrap();
+    loaded.complete_project_open(token, mix).unwrap();
+    assert_eq!(
+        loaded
+            .layer_document()
+            .unwrap()
+            .inactive_mesh_masks()
+            .collect::<Vec<_>>(),
+        [(LayerId(node.0), 1)]
+    );
+    assert!(
+        loaded
+            .dispatch(CommandRequest::EditMaskItem {
+                node,
+                edit: MaskItemEdit::Add {
+                    id: 2,
+                    index: 1,
+                    kind
+                },
+            })
+            .is_err()
+    );
+}

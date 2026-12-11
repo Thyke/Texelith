@@ -2587,6 +2587,7 @@ dependencies = [
  "serde",
  "serde_json",
  "texelith-core",
+ "texelith-io",
  "wgpu",
 ]
 

@@ -40,6 +40,30 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         },
     ];
     let noise = context.node.inputs.is_empty();
+    let mesh_input = if let MaterialNodeParams::MaskStage {
+        kernel: MaskKernel::Mesh { ref source, maps },
+        ..
+    } = context.node.params
+    {
+        use crate::mesh_maps::MeshMap;
+        let map = match source {
+            MaskComponent::MeshCurvature { .. } => MeshMap::Curvature,
+            MaskComponent::MeshAo => MeshMap::Ao,
+            MaskComponent::MeshNormalDirection { .. } => MeshMap::Normal,
+            MaskComponent::MeshPositionGradient { .. } => MeshMap::Position,
+            MaskComponent::MeshId { .. } => MeshMap::Id,
+            _ => unreachable!("validated mesh mask"),
+        };
+        Some(
+            runtime
+                .model_maps
+                .get(maps)
+                .ok_or_else(|| crate::GpuError("Mesh maps are not ready".into()))?
+                .view(map),
+        )
+    } else {
+        None
+    };
     if noise {
         allocations.push(texture_desc(Extent::new(1, 1)?, format));
     }
@@ -109,7 +133,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(leases[3].view()),
+                    resource: wgpu::BindingResource::TextureView(
+                        mesh_input.as_ref().unwrap_or(leases[3].view()),
+                    ),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,

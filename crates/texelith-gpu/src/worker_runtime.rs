@@ -321,6 +321,8 @@ struct Runtime {
     pool: Arc<Mutex<ResourcePool>>,
     wake: Receiver<()>,
     cache: EvaluationCache<Lease>,
+    model_maps: crate::mesh_maps::MeshBakeCache,
+    model_reservation: Option<Lease>,
     sources: Vec<(
         SourceDescriptor,
         Lease,
@@ -350,6 +352,8 @@ impl Drop for Runtime {
         self.export = None;
         self.nodes = NodeStates::default();
         self.cache.clear();
+        self.model_maps.clear();
+        self.model_reservation = None;
         self.sources.clear();
         self.viewport_reservation = None;
         self.readback_reservation = None;
@@ -431,6 +435,8 @@ pub(super) fn run(
         pool,
         wake,
         cache: EvaluationCache::default(),
+        model_maps: Default::default(),
+        model_reservation: None,
         sources: Vec::new(),
         viewport_reservation: None,
         viewport_bytes: 0,
@@ -484,6 +490,11 @@ pub(super) fn run(
             if let Err(error) = outcome {
                 report_failure(&runtime.shared, error);
             }
+            continue;
+        }
+        let bake = runtime.shared.lock().unwrap().model_bake.take();
+        if let Some(bake) = bake {
+            runtime.bake_model(bake);
             continue;
         }
         let work = runtime.shared.lock().unwrap().scheduler.start_next();
@@ -672,6 +683,74 @@ fn drive_future<T>(device: &wgpu::Device, future: impl Future<Output = T>) -> T 
 }
 
 impl Runtime {
+    fn bake_model(&mut self, request: crate::mesh_maps::BakeRequest) {
+        use crate::mesh_maps::{ModelBakeStatus as Status, bake_bytes, retained_bytes};
+        let start = Instant::now();
+        let hit = self.model_maps.get(request.key).is_some();
+        let result = (|| {
+            let staging = if hit {
+                None
+            } else {
+                self.model_maps.clear();
+                self.model_reservation = None;
+                Some(self.allocate(&[AllocationDesc::Staging {
+                    bytes: bake_bytes(request.key, request.geometry.triangle_parts.len()),
+                }])?)
+            };
+            let scopes = error_scopes(&self.device);
+            let outcome = self
+                .model_maps
+                .bake(
+                    &self.device,
+                    &self.queue,
+                    request.key,
+                    &request.geometry,
+                    &request.imports,
+                    |progress| {
+                        let mut state = self.shared.lock().unwrap();
+                        if state.model_serial != request.serial || state.scheduler.closed() {
+                            return false;
+                        }
+                        state.model_status = Some(Status::Baking(progress));
+                        true
+                    },
+                )
+                .map_err(Failure::Gpu);
+            let outcome = finish_scopes(&self.device, &self.shared, scopes, outcome);
+            drop(staging);
+            if let Err(error) = outcome {
+                if !hit {
+                    self.model_maps.clear();
+                }
+                return Err(error);
+            }
+            if !hit {
+                match self.allocate(&[AllocationDesc::Staging {
+                    bytes: retained_bytes(request.key.extent),
+                }]) {
+                    Ok(mut lease) => self.model_reservation = lease.pop(),
+                    Err(error) => {
+                        self.model_maps.clear();
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(())
+        })();
+        let mut state = self.shared.lock().unwrap();
+        if state.model_serial == request.serial {
+            state.model_status = Some(match result {
+                Ok(()) => Status::Ready {
+                    elapsed: start.elapsed(),
+                    cache_hit: hit,
+                },
+                Err(Failure::Gpu(error)) => Status::Failed(error.to_string()),
+                Err(Failure::Pool(error)) => Status::Failed(error.to_string()),
+                Err(Failure::Cancelled) => Status::Cancelled,
+            });
+        }
+    }
+
     fn current(&self, work: &Work) -> bool {
         self.shared.lock().unwrap().scheduler.is_current(work)
     }

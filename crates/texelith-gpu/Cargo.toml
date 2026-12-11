@@ -20,3 +20,4 @@ serde_json.workspace = true
 
 [dev-dependencies]
 pollster.workspace = true
+texelith-io = { path = "../texelith-io" }

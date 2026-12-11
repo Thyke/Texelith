@@ -440,6 +440,10 @@ impl Controls {
     }
 
     fn set_preview_asset_path(&mut self, mesh: bool, path: std::path::PathBuf) {
+        if mesh && self.family == crate::controls::DocumentFamily::Model {
+            self.request_intent(crate::input_locale::DropIntent::Mesh(path));
+            return;
+        }
         let label = path.to_string_lossy().into_owned();
         self.preview.pending = Some(if mesh {
             self.preview.mesh_path = label;

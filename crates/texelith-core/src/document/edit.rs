@@ -682,6 +682,17 @@ pub(crate) fn edit_item(
         }
         _ => None,
     };
+    if doc.model.is_none()
+        && let E::Add {
+            kind: I::Component { source, .. },
+            ..
+        } = &edit
+        && source.is_mesh_component()
+    {
+        return Err(CoreError::InvalidMaterial(
+            "mesh mask requires a Model document",
+        ));
+    }
     if new_target.is_some_and(|target| !doc.layers.valid_mask_target(owner.id, target)) {
         return Err(CoreError::InvalidMaterial(
             "mask target must be an earlier layer outside the consumer's ancestry",

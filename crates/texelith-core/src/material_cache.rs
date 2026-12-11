@@ -333,6 +333,7 @@ fn encode(
         preserve_details,
         surface,
         placement,
+        box_maps,
         channels,
         opacity,
         visible,
@@ -385,6 +386,18 @@ fn encode(
             floats(&mut bytes, &placement.scale);
             floats(&mut bytes, &placement.offset);
             float_bytes(&mut bytes, placement.rotation);
+        }
+        if let Some(key) = box_maps
+            && let crate::Projection::Box {
+                scale,
+                rotation,
+                seam_softness,
+            } = placement.projection
+        {
+            bytes.extend_from_slice(b"box-projection-v1");
+            key.encode(&mut bytes);
+            floats(&mut bytes, &[scale, seam_softness]);
+            floats(&mut bytes, &rotation);
         }
         float_bytes(&mut bytes, *opacity);
         if *height_blend {
@@ -649,6 +662,14 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams, output: OutputPo
         MaterialNodeParams::MaskStage { kernel, .. } => {
             use crate::{MaskComponent as C, MaskKernel as K, MaskModifier as M};
             match *kernel {
+                K::Mesh { ref source, maps } => {
+                    bytes.push(18);
+                    maps.encode(bytes);
+                    mesh_component_bytes(bytes, source);
+                }
+                K::Generate(ref source) if source.is_mesh_component() => {
+                    mesh_component_bytes(bytes, source)
+                }
                 K::Generate(C::Height) => bytes.push(0),
                 K::Generate(C::Solid { value }) => {
                     bytes.push(1);
@@ -748,6 +769,7 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams, output: OutputPo
                     u32_bytes(bytes, scale);
                     u32_bytes(bytes, seed);
                 }
+                K::Generate(_) => unreachable!("all mask components are encoded"),
             }
         }
         MaterialNodeParams::SmartMask {
@@ -938,5 +960,36 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams, output: OutputPo
             seamless(bytes, method);
             boundary(bytes, *mode);
         }
+    }
+}
+
+fn mesh_component_bytes(bytes: &mut Vec<u8>, source: &crate::MaskComponent) {
+    use crate::MaskComponent as C;
+    match *source {
+        C::MeshCurvature { mode } => bytes.extend([19, mode as u8]),
+        C::MeshAo => bytes.push(20),
+        C::MeshNormalDirection {
+            direction,
+            threshold,
+            softness,
+        } => {
+            bytes.push(21);
+            floats(bytes, &direction);
+            floats(bytes, &[threshold, softness]);
+        }
+        C::MeshPositionGradient {
+            axis,
+            offset,
+            softness,
+        } => {
+            bytes.extend([22, axis as u8]);
+            floats(bytes, &[offset, softness]);
+        }
+        C::MeshId { colour, tolerance } => {
+            bytes.push(23);
+            floats(bytes, &colour);
+            float_bytes(bytes, tolerance);
+        }
+        _ => unreachable!("mesh mask component"),
     }
 }

@@ -584,6 +584,7 @@ fn atlas_region_opacity_footprint_and_height_weight() {
                 scale: [2.; 2],
                 offset: [-0.5; 2],
                 rotation: 0.,
+                ..Default::default()
             }),
         );
         for (id, blend) in [(1, false), (3, true)] {

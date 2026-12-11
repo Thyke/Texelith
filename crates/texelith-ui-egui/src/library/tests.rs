@@ -307,6 +307,7 @@ fn source_project(folder: &Path, name: &str, rgb: [u8; 3]) -> PathBuf {
         schema_version: 1,
         graph: graph.clone().into(),
         layers: Default::default(),
+        model: None,
         assets: vec![AssetRef {
             id: 1,
             relative_path: format!("{name}.png"),

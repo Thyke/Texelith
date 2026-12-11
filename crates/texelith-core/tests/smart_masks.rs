@@ -56,6 +56,7 @@ fn linked_mask_sources_round_trip_and_follow_structural_edits() {
         schema_version: PROJECT_SCHEMA_VERSION,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
+        model: None,
         view: s.view_state().clone().into(),
         export: plan(&valid),
         assets: (1..=3)
@@ -373,6 +374,7 @@ fn weathering_mask_items_roundtrip_and_identity_remap_skips_a_pass() {
             .to_vec(),
         graph: authored.base.clone(),
         layers: authored.layers.clone(),
+        model: None,
         view: s.view_state().clone().into(),
     };
     let decoded = serde_json::from_slice(&serde_json::to_vec(&file).unwrap()).unwrap();
@@ -1148,6 +1150,7 @@ fn project_roundtrip_exports_the_layer_and_rejects_private_outputs() {
                 .to_vec(),
             graph: g.clone().into(),
             layers: LayerDoc::default(),
+            model: None,
             view: s.view_state().clone().into(),
         };
         let json = serde_json::to_string(&file).unwrap();
@@ -1549,6 +1552,7 @@ fn paint_component_project_roundtrip_stores_strokes_not_pixels() {
             .to_vec(),
         graph: document.base.clone(),
         layers: document.layers.clone(),
+        model: None,
         view: s.view_state().clone().into(),
     };
     let json = serde_json::to_string(&file).unwrap();

@@ -758,6 +758,7 @@ impl Driver {
                             scale: [2.8, 4.],
                             offset: [-0.007, -1.888],
                             rotation: 23.,
+                            ..Default::default()
                         }),
                     ),
                 ] {
@@ -854,6 +855,7 @@ impl Driver {
                 scale: [3.; 2],
                 rotation: 30.,
                 offset: [-0.049038, -1.549038],
+                ..Default::default()
             };
             let edit = if channels {
                 let mut settings = LayerChannels::default();

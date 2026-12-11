@@ -174,6 +174,9 @@ pub struct WorkerDiagnostics {
 
 #[derive(Default)]
 struct Mailboxes {
+    model_bake: Option<crate::mesh_maps::BakeRequest>,
+    model_serial: u64,
+    model_status: Option<crate::mesh_maps::ModelBakeStatus>,
     clear_results: Option<Sender<()>>,
     export: crate::export_readback::Mailbox,
     scheduler: Scheduler,
@@ -212,6 +215,50 @@ pub struct GpuWorker {
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 impl GpuWorker {
+    pub fn bake_model_maps(
+        &self,
+        key: texelith_core::MeshMapKey,
+        geometry: Arc<texelith_core::ModelGeometry>,
+        imports: Arc<crate::mesh_maps::ImportedMeshMaps>,
+    ) -> Result<(), GpuError> {
+        key.validate()?;
+        let mut state = self.shared.lock().unwrap();
+        if state.scheduler.closed() {
+            return Err(GpuError("worker closed".into()));
+        }
+        state.model_serial = state
+            .model_serial
+            .checked_add(1)
+            .ok_or_else(|| GpuError("model bake serial exhausted".into()))?;
+        state.model_status = Some(crate::mesh_maps::ModelBakeStatus::Baking(
+            crate::mesh_maps::BakeProgress {
+                completed: 0,
+                total: key.settings.ao_samples + 2,
+                cache_hit: false,
+            },
+        ));
+        state.model_bake = Some(crate::mesh_maps::BakeRequest {
+            key,
+            geometry,
+            imports,
+            serial: state.model_serial,
+        });
+        drop(state);
+        let _ = self.wake.try_send(());
+        Ok(())
+    }
+
+    pub fn cancel_model_bake(&self) {
+        let mut state = self.shared.lock().unwrap();
+        state.model_serial = state.model_serial.saturating_add(1);
+        state.model_bake = None;
+        state.model_status = Some(crate::mesh_maps::ModelBakeStatus::Cancelled);
+    }
+
+    pub fn model_bake_status(&self) -> Option<crate::mesh_maps::ModelBakeStatus> {
+        self.shared.lock().unwrap().model_status.clone()
+    }
+
     /// Accept one immutable material set. IDs must increase for this worker,
     /// so delayed IO acknowledgement cannot target a later job with the same ID.
     pub fn request_export(&self, request: crate::ExportRequest) -> Result<(), SaveError> {
