@@ -126,6 +126,7 @@ impl Controls {
     }
 
     pub(crate) fn show_mix_panel(&mut self, ui: &mut egui::Ui) {
+        self.inspectors.parameter_rects.clear();
         let scroll = egui::ScrollArea::vertical()
             .id_salt("mix-panel")
             .show(ui, |ui| self.mix_panel(ui));
@@ -488,10 +489,7 @@ impl Controls {
             LayerRow::Material(material) => self.material_layer_properties(ui, node, material),
             LayerRow::Group { .. } => {}
         }
-        if supports_mask && self.session.view_state().workspace != texelith_core::WorkspaceMode::Mix
-        {
-            self.mix_mask_row(ui, graph, node);
-        } else if supports_mask {
+        if supports_mask {
             let mut args = fluent_bundle::FluentArgs::new();
             args.set("count", self.mask_items(node).len() as i64);
             let title = crate::workspace::labels::format("mix-mask-section-count", Some(&args));
@@ -570,7 +568,11 @@ impl Controls {
             if back.clicked() {
                 self.workspace.mix_mask_view = None;
             }
-            theme::section_label(ui, label("mask-section"));
+            let mut args = FluentArgs::new();
+            args.set("layer", self.flatten_layer_name(node));
+            let heading = labels::format("mask-of-layer", Some(&args));
+            ui.add(egui::Label::new(egui::RichText::new(&heading).strong()).truncate())
+                .on_hover_text(heading);
             self.mask_preset_menu(ui, node, true);
         });
         if self.workspace.mix_mask_view.is_none() {
@@ -664,6 +666,18 @@ impl Controls {
         }))
         .ui(ui, |ui| {
             if component {
+                for (white, key, shortcut) in [
+                    (true, "mask-add-paint-white", "N"),
+                    (false, "mask-add-paint-black", "Alt+N"),
+                ] {
+                    if ui
+                        .add(egui::Button::new(label(key)).shortcut_text(shortcut))
+                        .clicked()
+                    {
+                        self.add_paint_mask(white);
+                        ui.close();
+                    }
+                }
                 if ui.button(label("mask-image")).clicked() {
                     self.browse_mask_image(node, None);
                     ui.close();
@@ -673,9 +687,13 @@ impl Controls {
                     .layer_document()
                     .into_iter()
                     .flat_map(|doc| {
-                        doc.layers
-                            .mask_targets(LayerId(node.0))
-                            .map(|l| (l.id, target_label(l).0))
+                        doc.layers.mask_targets(LayerId(node.0)).map(|layer| {
+                            let (key, _) = target_label(layer);
+                            (
+                                layer.id,
+                                self.display_layer_name(layer.id.node(), layer.ordinal, key),
+                            )
+                        })
                     })
                     .collect();
                 ui.add_enabled_ui(!targets.is_empty(), |ui| {
@@ -766,7 +784,13 @@ impl Controls {
         let target = item.kind.layer_target();
         let target_info = target
             .and_then(|id| self.session.layer_document()?.layers.layer(id))
-            .map(target_label);
+            .map(|layer| {
+                let (key, icon) = target_label(layer);
+                (
+                    self.display_layer_name(layer.id.node(), layer.ordinal, key),
+                    icon,
+                )
+            });
         let name = match &item.kind {
             MaskItemKind::Component {
                 source: MaskComponent::TextureMap { image, .. },
@@ -913,6 +937,7 @@ impl Controls {
                     if ui.available_width() >= 272. {
                         ui.add_space(indent);
                     }
+                    ui.label(label("mask-blend-label"));
                     let width = (ui.available_width() - 55.).clamp(52., theme::XL * 4.);
                     let (response, picked) =
                         choice_combo(ui, (node, item.id, "op"), op, &OPS, width);
@@ -1893,10 +1918,6 @@ fn component_entries(first: bool, model: bool) -> Vec<(String, MaskItemKind, boo
         let item = component(source);
         entries.push((item_name(&item), item, false));
     }
-    for white in [true, false] {
-        let paint = paint_component(white, first);
-        entries.push((item_name(&paint), paint, false));
-    }
     if model {
         let plane_entries = std::mem::take(&mut entries);
         for source in [
@@ -2029,9 +2050,8 @@ fn choice_combo<T: Copy + PartialEq>(
     (response, picked)
 }
 
-/// "Cavities", "Noise (Perlin)", "Levels"…
-fn target_label(layer: &texelith_core::Layer) -> (String, Icon) {
-    let (key, icon) = match layer.kind {
+fn target_label(layer: &texelith_core::Layer) -> (&'static str, Icon) {
+    match layer.kind {
         LayerKind::Group { .. } => ("group-layer-name", Icon::Folder),
         LayerKind::Paint { .. } => ("paint-layer-name", Icon::Brush),
         LayerKind::Decal { .. } => ("decal-layer-name", Icon::Image),
@@ -2048,8 +2068,7 @@ fn target_label(layer: &texelith_core::Layer) -> (String, Icon) {
             ..
         } if maps.opacity.is_some() => ("atlas-layer-name", Icon::Layers),
         LayerKind::Material { .. } => ("material-layer-name", Icon::Layers),
-    };
-    (layer_name(layer.ordinal, key), icon)
+    }
 }
 
 fn item_name(kind: &MaskItemKind) -> String {

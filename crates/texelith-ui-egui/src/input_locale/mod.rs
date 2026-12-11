@@ -31,6 +31,7 @@ pub enum InputAction {
     GroupLayers {
         ungroup: bool,
     },
+    DuplicateLayer,
     /// Add a paint component to the selected layer's mask in Mix: white (N)
     /// starts revealed, black (Alt+N) starts hidden.
     AddPaintMask {
@@ -84,6 +85,7 @@ pub(crate) fn shortcut_with_physical_key(
             Key::G if !editing && !palette => Some(InputAction::GroupLayers {
                 ungroup: modifiers.shift,
             }),
+            Key::D if !editing && !palette && !modifiers.shift => Some(InputAction::DuplicateLayer),
             _ => None,
         };
     }

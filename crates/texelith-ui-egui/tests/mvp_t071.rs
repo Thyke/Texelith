@@ -185,51 +185,7 @@ fn card_buttons_route_selection_visibility_lock_and_preserve_export() {
     }
 }
 
-fn reach_export_control(
-    controls: &mut Controls,
-    ctx: &egui::Context,
-    size: [f32; 2],
-    field: impl Fn(&texelith_ui_egui::workspace::Layout) -> Option<egui::Rect>,
-) -> egui::Rect {
-    for _ in 0..12 {
-        let layout = controls.workspace_layout();
-        let rect = field(layout).expect("export control exists");
-        let clip = layout
-            .export_options_area
-            .or(layout.inspector)
-            .unwrap_or_else(|| layout.export.unwrap())
-            .expand(0.5);
-        if clip.contains_rect(rect) {
-            return rect;
-        }
-        let delta = clip.center().y - rect.center().y;
-        let pos = clip.center();
-        frame(
-            controls,
-            ctx,
-            size,
-            vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    phase: egui::TouchPhase::Move,
-                    source: egui::MouseWheelSource::Unknown,
-                    delta: egui::vec2(0., delta),
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-        );
-        for _ in 0..12 {
-            frame(controls, ctx, size, vec![]);
-        }
-    }
-    panic!(
-        "export control must be reachable by scrolling at {size:?}: {:?}",
-        field(controls.workspace_layout())
-    );
-}
-
-fn open_advanced(controls: &mut Controls, ctx: &egui::Context, size: [f32; 2]) {
+fn open_packing(controls: &mut Controls, ctx: &egui::Context, size: [f32; 2]) {
     let advanced = controls.workspace_layout().export_advanced.unwrap();
     click(controls, ctx, size, advanced);
     for _ in 0..3 {
@@ -237,7 +193,7 @@ fn open_advanced(controls: &mut Controls, ctx: &egui::Context, size: [f32; 2]) {
     }
     assert!(
         controls.workspace_layout().naming_template.is_some(),
-        "Advanced opens at {size:?}: {advanced:?}"
+        "Customise packing opens at {size:?}: {advanced:?}"
     );
 }
 
@@ -259,7 +215,7 @@ fn export_and_center_stay_inside_the_window_at_all_required_scales() {
             for _ in 0..3 {
                 frame(&mut controls, &ctx, size, vec![]);
             }
-            assert!(controls.workspace_layout().save_png.is_none());
+            assert!(controls.workspace_layout().export_material.is_none());
             let layout = controls.workspace_layout();
             visible(layout.title_bar_export.unwrap());
             assert_eq!(layout.inspector.is_none(), size[0] < 1000.);
@@ -270,9 +226,11 @@ fn export_and_center_stay_inside_the_window_at_all_required_scales() {
                 frame(&mut controls, &ctx, size, vec![]);
             }
             visible(controls.workspace_layout().export_material.unwrap());
-            open_advanced(&mut controls, &ctx, size);
-            let save = reach_export_control(&mut controls, &ctx, size, |l| l.save_png);
+            visible(controls.workspace_layout().export_advanced.unwrap());
+            assert!(controls.workspace_layout().naming_template.is_none());
+            open_packing(&mut controls, &ctx, size);
             let layout = controls.workspace_layout();
+            visible(layout.naming_template.unwrap());
             let export = layout.export.unwrap();
             let center = layout.center.unwrap();
             // egui quantizes layout positions to 1/32 point; allow at most half a physical pixel.
@@ -281,10 +239,6 @@ fn export_and_center_stay_inside_the_window_at_all_required_scales() {
                 "export: {physical:?}@{scale}: {export:?}, scalar {:?}, bounds {:?}",
                 [export.min.x, export.min.y, export.max.x, export.max.y],
                 [bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y]
-            );
-            assert!(
-                bounds.contains_rect(save),
-                "PNG save reachable at {physical:?}@{scale}"
             );
             assert!(
                 center.width() > 0.0 && center.height() > 0.0,
@@ -310,7 +264,7 @@ fn export_overlay_keeps_the_workspace_visible_at_1600_by_1000() {
     for _ in 0..30 {
         frame(&mut controls, &ctx, [1600.0, 1000.0], vec![]);
     }
-    open_advanced(&mut controls, &ctx, [1600.0, 1000.0]);
+    open_packing(&mut controls, &ctx, [1600.0, 1000.0]);
     let layout = controls.workspace_layout();
     assert!(layout.inspector.is_some());
     assert!(layout.center.unwrap().intersects(layout.export.unwrap()));
@@ -321,7 +275,7 @@ fn export_overlay_keeps_the_workspace_visible_at_1600_by_1000() {
     assert!(layout.export_material.is_some());
     assert!(layout.naming_template.is_some());
     assert!(layout.destination.is_some());
-    assert!(layout.save_png.is_some());
+    assert!(!controls.packing_layout().channel_sources.is_empty());
 }
 
 #[test]
@@ -423,7 +377,7 @@ fn source_badges_follow_imported_channel_and_do_not_advertise_ai() {
 }
 
 #[test]
-fn hidden_preview_neutrals_are_semantic_and_set_export_is_explicitly_pending() {
+fn hidden_preview_neutrals_are_semantic_and_do_not_block_single_map_save() {
     use texelith_ui_egui::workspace::neutral_preview;
     assert_eq!(
         neutral_preview(MapKind::Normal),
@@ -447,7 +401,7 @@ fn hidden_preview_neutrals_are_semantic_and_set_export_is_explicitly_pending() {
 }
 
 #[test]
-fn export_bar_routes_png_button_and_pending_set_export_has_no_effect() {
+fn default_export_button_dispatches_the_set_without_opening_packing() {
     let mut controls = material(InputInterpretation::SrgbPhoto);
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -472,21 +426,7 @@ fn export_bar_routes_png_button_and_pending_set_export_has_no_effect() {
         "Export dispatches the material-set effect"
     );
     assert!(controls.workspace_layout().destination.is_some());
-    open_advanced(&mut controls, &ctx, size);
-    let destination = controls.workspace_layout().png_destination.unwrap();
-    click(&mut controls, &ctx, size, destination);
-    frame(
-        &mut controls,
-        &ctx,
-        size,
-        vec![egui::Event::Text("selected.png".into())],
-    );
-    let save = controls.workspace_layout().save_png.unwrap();
-    click(&mut controls, &ctx, size, save);
-    assert!(
-        matches!(controls.take_effects().as_slice(), [Effect::SavePng { .. }]),
-        "PNG button must dispatch the existing effect"
-    );
+    assert!(controls.workspace_layout().naming_template.is_none());
 }
 
 fn visible_text(shapes: &[egui::epaint::ClippedShape]) -> String {
@@ -535,7 +475,7 @@ fn inspector_exposes_key_controls_without_opening_advanced() {
     click(&mut controls, &ctx, [1280.0, 800.0], options);
     let output = frame(&mut controls, &ctx, [1280.0, 800.0], vec![]);
     assert!(!visible_text(&output.shapes).contains("Preset formats"));
-    open_advanced(&mut controls, &ctx, [1280.0, 800.0]);
+    open_packing(&mut controls, &ctx, [1280.0, 800.0]);
     let output = frame(&mut controls, &ctx, [1280.0, 800.0], vec![]);
     assert!(visible_text(&output.shapes).contains("Preset formats"));
 }
@@ -643,7 +583,7 @@ fn compact_map_menu_and_export_checkboxes_change_captured_channels() {
     for _ in 0..5 {
         frame(&mut c, &ctx, [1600., 1000.], vec![]);
     }
-    open_advanced(&mut c, &ctx, [1600., 1000.]);
+    assert!(c.workspace_layout().naming_template.is_none());
     for map in [MapKind::Albedo, MapKind::Edge] {
         let checkbox = c.workspace_layout().export_channels[&map];
         click(&mut c, &ctx, [1600., 1000.], checkbox);

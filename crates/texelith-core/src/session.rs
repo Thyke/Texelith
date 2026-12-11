@@ -30,6 +30,11 @@ enum HistoryDiff {
         before: Option<crate::TagColour>,
         after: Option<crate::TagColour>,
     },
+    Name {
+        node: LayerId,
+        before: Option<String>,
+        after: Option<String>,
+    },
     Arrangement {
         start: usize,
         before: Box<Arrangement>,
@@ -85,6 +90,9 @@ impl HistoryDiff {
         size_of::<Self>()
             + match self {
                 Self::MaterialOptions { .. } | Self::Intent { .. } | Self::Tag { .. } => 0,
+                Self::Name { before, after, .. } => {
+                    before.iter().chain(after).map(String::capacity).sum()
+                }
                 Self::Layer(diff) => diff.byte_count(),
                 Self::Arrangement { before, after, .. } => {
                     2 * size_of::<Arrangement>()
@@ -582,7 +590,7 @@ impl Session {
             CommandId::SelectLayer => self.document.as_ref().is_some_and(|d| d.graph.is_material()),
             CommandId::UngroupLayer => self.gesture.is_none() && self.stroke.is_none()
                 && self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l| matches!(l.kind, LayerKind::Group { .. }))),
-            CommandId::RemoveLayer | CommandId::MoveLayer | CommandId::GroupLayers | CommandId::SetClip | CommandId::SetLayerTag => self.gesture.is_none() && self.stroke.is_none()
+            CommandId::RemoveLayer | CommandId::RenameLayer | CommandId::DuplicateLayer | CommandId::MoveLayer | CommandId::GroupLayers | CommandId::SetClip | CommandId::SetLayerTag => self.gesture.is_none() && self.stroke.is_none()
                 && self.material.as_ref().is_some_and(|m| !m.layers.is_empty()),
             CommandId::BeginPaintStroke =>
                 self.gesture.is_none() && self.stroke.is_none() && self.document.as_ref()
@@ -1102,6 +1110,37 @@ impl Session {
                     });
                 }
                 false
+            }
+            CommandRequest::RenameLayer { node, ref name } => {
+                if self.gesture.is_some() || self.stroke.is_some() {
+                    return Err(CommandError::GestureAlreadyActive);
+                }
+                let id = LayerId(node.0);
+                let layer = self
+                    .material
+                    .as_mut()
+                    .and_then(|m| m.layers.layer_mut(id))
+                    .ok_or(CoreError::MissingNode(node))?;
+                let name = name.trim();
+                let after = (!name.is_empty()).then(|| name.to_owned());
+                document_changed = layer.name != after;
+                if document_changed {
+                    let before = std::mem::replace(&mut layer.name, after.clone());
+                    self.commit_diff(HistoryDiff::Name {
+                        node: id,
+                        before,
+                        after,
+                    });
+                }
+                false
+            }
+            CommandRequest::DuplicateLayer { node } => {
+                if self.gesture.is_some() || self.stroke.is_some() {
+                    return Err(CommandError::GestureAlreadyActive);
+                }
+                let doc = self.material.as_ref().ok_or(CommandError::NoDocument)?;
+                let (layers, selected) = crate::document::duplicate_layer(doc, node)?;
+                self.record_arrangement(layers, Some(selected))?
             }
             CommandRequest::GroupLayers { .. }
             | CommandRequest::UngroupLayer { .. }
@@ -2612,7 +2651,7 @@ impl Session {
         let is_map = matches!(diff, HistoryDiff::Map { .. });
         let metadata_only = matches!(
             diff,
-            HistoryDiff::ExportSettings { .. } | HistoryDiff::Tag { .. }
+            HistoryDiff::ExportSettings { .. } | HistoryDiff::Tag { .. } | HistoryDiff::Name { .. }
         );
         let changed = self.change_diff(&diff, redo)?;
         self.commit_gesture();
@@ -3230,6 +3269,18 @@ impl Session {
 
     fn change_diff(&mut self, diff: &HistoryDiff, redo: bool) -> Result<bool, CommandError> {
         match diff {
+            HistoryDiff::Name {
+                node,
+                before,
+                after,
+            } => {
+                self.material
+                    .as_mut()
+                    .and_then(|doc| doc.layers.layer_mut(*node))
+                    .ok_or(CoreError::MissingNode(node.node()))?
+                    .name = if redo { after } else { before }.clone();
+                Ok(true)
+            }
             HistoryDiff::Tag {
                 node,
                 before,

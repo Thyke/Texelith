@@ -23,7 +23,7 @@ m1-height-integration-is-not-merged-normal-edge-previews-remain-available-no-con
 m1-normal-preview-and-legacy-png-opengl-y = Normal onizleme ve PNG: OpenGL +Y
 m1-height-bands = Yukseklik bantlari
 m1-normal-filter = Normal filtresi
-m1-ambient-occlusion = Ortam golgelemesi
+m1-ambient-occlusion = AO
 m1-edge-cavity = Kenar / oyuk
 m1-roughness-curve = Puruzluluk egrisi
 m1-metallic-selection = Metalik secimi

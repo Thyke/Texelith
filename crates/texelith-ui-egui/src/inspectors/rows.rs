@@ -22,7 +22,8 @@ pub(crate) fn numeric(ui: &mut egui::Ui, value: egui::DragValue<'_>) -> egui::Re
 fn row(ui: &mut egui::Ui, label: &str, content: impl FnOnce(&mut egui::Ui, f32)) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::XS;
-        let width = ui.available_width();
+        let bounds = ui.available_rect_before_wrap();
+        let width = (bounds.right().min(ui.clip_rect().right()) - bounds.left()).max(0.);
         let label_width = (width * 0.32).min(96.);
         ui.add_sized([label_width, theme::XL], egui::Label::new(label).truncate())
             .on_hover_text(label);

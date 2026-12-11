@@ -165,6 +165,9 @@ impl Driver {
         config: &crate::startup::Config,
         captures: &Captures,
     ) -> bool {
+        if config.panel_cleanup_snapshots {
+            return self.panel_cleanup(ctx, c, settled, config, captures);
+        }
         if config.send_snapshots {
             return self.send_to_mix(ctx, c, settled, captures);
         }
@@ -448,9 +451,25 @@ impl Driver {
                     }));
                 }
                 if let Some(index) = smart {
+                    if config.smart_thumbnail_dir.is_some()
+                        && let Some(node) = c.session.view_state().selected_layer
+                    {
+                        let mut channels = LayerChannels::default();
+                        channels.albedo.saturation = 0.0;
+                        channels.albedo.brightness = 0.30;
+                        c.action(UiAction::Change {
+                            address: ParameterAddress {
+                                node,
+                                parameter: ParameterId::LayerChannels,
+                            },
+                            value: ParameterValue::LayerChannels(channels),
+                        });
+                    }
                     let plane_sample = config.studio_snapshot_only.is_some()
                         && BUILTINS[index].id == "moss-in-crevices";
-                    if plane_sample && let Some(node) = c.session.view_state().selected_layer {
+                    if (plane_sample || config.smart_thumbnail_dir.is_some())
+                        && let Some(node) = c.session.view_state().selected_layer
+                    {
                         // Use the brick photo as the opaque ground under the moss.
                         c.action(UiAction::Change {
                             address: ParameterAddress {
@@ -612,9 +631,115 @@ impl Driver {
                 || (settled && c.map_thumbnails_current()))
             && self.started.unwrap().elapsed() > Duration::from_millis(800)
         {
+            if let (Some(index), Some(dir)) = (smart, &config.smart_thumbnail_dir) {
+                use crate::library::{shaded_tile, write_thumbnail};
+                let previews = &c.workspace.library_previews;
+                let albedo = previews
+                    .get(&MapKind::Albedo)
+                    .expect("current albedo swatch");
+                let height = previews
+                    .get(&MapKind::Height)
+                    .expect("current height swatch");
+                let path = dir.join(format!("{}.png", BUILTINS[index].id));
+                write_thumbnail(&path, &shaded_tile(albedo, Some(height)))
+                    .expect("write rendered smart-material thumbnail");
+            }
             let captures = captures.clone();
             ctx.request_screenshot(move |image| {
                 captures.lock().unwrap().insert(name, image);
+            });
+            self.requested = true;
+        }
+        false
+    }
+
+    fn panel_cleanup(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        config: &crate::startup::Config,
+        captures: &Captures,
+    ) -> bool {
+        let names = [
+            "mix-properties-height-off",
+            "mix-properties-height-on",
+            "export-default",
+            "export-customise-packing",
+            "library-smart-materials",
+            "layers-rename-duplicate",
+        ];
+        let Some(&name) = names.get(self.stage) else {
+            return true;
+        };
+        let desired = egui::vec2(1920., 1080.) / ctx.pixels_per_point();
+        if (ctx.content_rect().size() - desired).abs().max_elem() > 1. {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
+            return false;
+        }
+        if c.active == crate::controls::DocumentFamily::Material {
+            c.activate_document(crate::controls::DocumentFamily::Mix);
+            c.request_layer_photo(
+                LayerPhotoKind::Material,
+                config.input.clone().expect("snapshot reference photo"),
+                None,
+            );
+            return false;
+        }
+        let Some(node) = c.session.view_state().selected_layer else {
+            return false;
+        };
+        if self.started.is_none() {
+            c.workspace.inspector_open = Some(true);
+            match self.stage {
+                0 | 1 | 4 => c.action(UiAction::Change {
+                    address: ParameterAddress {
+                        node,
+                        parameter: ParameterId::HeightBlend,
+                    },
+                    value: ParameterValue::Bool(self.stage == 1),
+                }),
+                2 | 3 => {
+                    c.workspace.export_open = true;
+                    c.export_options_mut().material_name = "Stone".into();
+                    c.export_options_mut().destination = "C:/Textures/Stone".into();
+                    c.packing.advanced = self.stage == 3;
+                }
+                5 => {
+                    c.action(UiAction::Request(CommandRequest::RenameLayer {
+                        node,
+                        name: "Weathered stone".into(),
+                    }));
+                    c.duplicate_selected_layer();
+                }
+                _ => unreachable!(),
+            }
+            if self.stage == 1 {
+                c.action(UiAction::Change {
+                    address: ParameterAddress {
+                        node,
+                        parameter: ParameterId::HeightOffset,
+                    },
+                    value: ParameterValue::Float(0.35),
+                });
+            }
+            if self.stage == 4 {
+                c.workspace.export_open = false;
+                c.packing.advanced = false;
+                c.workspace.library_open = Some(true);
+                c.workspace.library_filter = super::library::LibraryFilter::Smart;
+            }
+            self.started = Some(Instant::now());
+        } else if self.requested {
+            if captures.lock().unwrap().contains_key(name) {
+                self.stage += 1;
+                self.started = None;
+                self.requested = false;
+            }
+        } else if settled && self.started.unwrap().elapsed() > Duration::from_millis(450) {
+            let captures = captures.clone();
+            ctx.request_screenshot(move |image| {
+                captures.lock().unwrap().insert(name.into(), image);
             });
             self.requested = true;
         }

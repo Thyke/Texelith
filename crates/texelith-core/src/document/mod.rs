@@ -310,6 +310,9 @@ pub struct Layer {
     pub tag: Option<TagColour>,
     /// One-based display ordinal, counted per layer kind.
     pub ordinal: u32,
+    /// Absent names use the localized label for the layer kind and ordinal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub visible: bool,
     pub opacity: f32,
     /// Multiply this layer's weight by the coverage of its clipping base.
@@ -1672,6 +1675,7 @@ impl Layer {
             _ => 0,
         };
         size_of::<Self>()
+            + self.name.as_ref().map_or(0, String::capacity)
             + self
                 .children()
                 .iter()

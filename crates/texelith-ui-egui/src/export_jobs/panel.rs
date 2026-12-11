@@ -87,7 +87,7 @@ impl Controls {
             self.workspace.interface_hidden = false;
             self.workspace.inspector_open = Some(true);
             self.reveal_export_field = Some(field);
-            if !matches!(field, ExportField::Folder) {
+            if matches!(field, ExportField::Options) {
                 self.packing.advanced = true;
             }
             if self.session.view_state().workspace != texelith_core::WorkspaceMode::Export {
@@ -226,10 +226,16 @@ impl Controls {
     }
     pub(crate) fn show_material_export(&mut self, ui: &mut egui::Ui) {
         ui.style_mut().animation_time = 0.;
+        let reveal = self.reveal_export_field.take();
         egui::Panel::bottom("export-mode-action")
             .frame(egui::Frame::NONE)
             .resizable(false)
             .show(ui, |ui| {
+                let advanced = ui.button(text("export-advanced"));
+                self.workspace.layout.export_advanced = Some(advanced.rect);
+                if advanced.clicked() {
+                    self.packing.advanced = true;
+                }
                 if !self.export_feedback.is_empty() {
                     ui.colored_label(ui.visuals().error_fg_color, &self.export_feedback)
                         .on_hover_text(&self.export_detail);
@@ -249,25 +255,20 @@ impl Controls {
                     }
                 }
             });
-        let disclosure = if self.packing.advanced { "▾" } else { "▸" };
-        let advanced = ui.selectable_label(
-            self.packing.advanced,
-            format!("{disclosure} {}", text("export-advanced")),
-        );
-        self.workspace.layout.export_advanced = Some(advanced.rect);
-        if advanced.clicked() {
-            self.packing.advanced = !self.packing.advanced;
-        }
         let scroll = egui::ScrollArea::vertical()
             .id_salt("export-mode-fields")
-            .show(ui, |ui| self.show_export_fields(ui));
+            .show(ui, |ui| self.show_export_fields(ui, reveal));
         self.workspace.layout.export_options_area = Some(scroll.inner_rect);
+        if self.packing.advanced {
+            self.show_packing_dialog(ui.ctx(), reveal);
+        } else {
+            self.packing.layout = Default::default();
+        }
     }
 
-    fn show_export_fields(&mut self, ui: &mut egui::Ui) {
+    fn show_export_fields(&mut self, ui: &mut egui::Ui, reveal: Option<ExportField>) {
         use crate::workspace::labels::text as label;
         let previous_preset = self.export_options.preset.clone();
-        let reveal = self.reveal_export_field.take();
         egui::Grid::new("export-fields")
             .num_columns(2)
             .spacing([theme::SM, theme::XS])
@@ -330,11 +331,8 @@ impl Controls {
             }
             self.workspace.export_maps = None;
         }
-        if self.packing.advanced {
-            self.show_advanced_export_fields(ui, reveal);
-        } else {
-            self.packing.layout = Default::default();
-        }
+        self.show_export_name_and_maps(ui, reveal);
+        self.show_export_size(ui);
         if let Some(status) = self.export_status.clone() {
             ui.label(text(if status.cancel_requested && !status.terminal() {
                 "export-cancelling"
@@ -352,7 +350,7 @@ impl Controls {
         }
     }
 
-    fn show_advanced_export_fields(&mut self, ui: &mut egui::Ui, reveal: Option<ExportField>) {
+    fn show_export_name_and_maps(&mut self, ui: &mut egui::Ui, reveal: Option<ExportField>) {
         use crate::workspace::labels::text as label;
         ui.horizontal(|ui| {
             ui.label(label("file-name"));
@@ -421,14 +419,40 @@ impl Controls {
             self.workspace.export_maps = Some(maps);
         }
         ui.add_space(theme::XS);
-        self.show_export_options(ui);
-        if matches!(reveal, Some(ExportField::Options))
-            && let Some(rect) = self.workspace.layout.naming_template
-        {
-            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+    }
+
+    fn show_packing_dialog(&mut self, ctx: &egui::Context, reveal: Option<ExportField>) {
+        let available = ctx.content_rect().size();
+        let width = (available.x - 2. * theme::LG).clamp(180., 660.);
+        let height = (available.y - 2. * theme::LG).clamp(180., 740.);
+        let id = egui::Id::unique("customise-export-packing");
+        let area = egui::Modal::default_area(id).default_size(egui::vec2(width, height));
+        let modal = egui::Modal::new(id).area(area).show(ctx, |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                ui.heading(text("export-advanced").trim_end_matches('…'));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(text("packing-done")).clicked() {
+                        ui.close();
+                    }
+                });
+            });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(height - 50.)
+                .show(ui, |ui| {
+                    self.show_packing_options(ui);
+                    if matches!(reveal, Some(ExportField::Options))
+                        && let Some(rect) = self.workspace.layout.naming_template
+                    {
+                        ui.scroll_to_rect(rect, Some(egui::Align::Min));
+                    }
+                    self.show_packing_editor(ui);
+                });
+        });
+        if modal.should_close() {
+            self.packing.advanced = false;
         }
-        self.show_png_export(ui);
-        self.show_packing_editor(ui);
     }
 
     pub(crate) fn primary_export_button(
@@ -475,8 +499,9 @@ impl Controls {
                     .collect()
             })
     }
-    fn show_export_options(&mut self, ui: &mut egui::Ui) {
+    fn show_export_size(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
+            ui.label(text("export-size"));
             let uv = self.session.material_intent() == texelith_core::MaterialIntent::UvTexture;
             if uv {
                 self.show_uv_export_size(ui);
@@ -526,6 +551,11 @@ impl Controls {
                     ui.add(egui::DragValue::new(height).range(1..=texelith_core::MAX_DIMENSION));
                 }
             }
+        });
+    }
+
+    fn show_packing_options(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("export-format")
                 .width(110.0)
                 .selected_text(text(match self.export_options.format {

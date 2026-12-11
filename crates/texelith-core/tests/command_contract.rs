@@ -281,6 +281,7 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
                     channels: Default::default(),
                     tag: None,
                     ordinal: 1,
+                    name: None,
                     visible: true,
                     opacity: 1.,
                     clip_to_below: false,
@@ -444,6 +445,19 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             },
             "layer.set_tag",
             PayloadSchema::LayerTag,
+        ),
+        (
+            CommandRequest::RenameLayer {
+                node: NodeId(2),
+                name: "Stone".into(),
+            },
+            "layer.rename",
+            PayloadSchema::LayerName,
+        ),
+        (
+            CommandRequest::DuplicateLayer { node: NodeId(2) },
+            "layer.duplicate",
+            PayloadSchema::Layer,
         ),
         (
             CommandRequest::SetClip {

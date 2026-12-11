@@ -141,6 +141,13 @@ fn tabs_route_panels_and_keep_export_reachable_at_each_density() {
                 WorkspaceMode::Paint
             );
             assert!(studio.layout().naming_template.is_none());
+            assert!(
+                studio
+                    .layout()
+                    .export_channels
+                    .contains_key(&MapKind::Albedo)
+            );
+            assert!(studio.controls.packing_layout().channel_sources.is_empty());
             studio.click(studio.layout().export_advanced.unwrap().center());
             studio.settle();
             assert!(studio.layout().naming_template.is_some());

@@ -190,7 +190,7 @@ fn real_shared_gpu_export_contract() {
 }
 
 #[test]
-fn export_bar_click_captures_selected_options_and_keeps_legacy_save_available() {
+fn default_export_button_captures_selected_options() {
     let mut c = material();
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -226,7 +226,7 @@ fn export_bar_click_captures_selected_options_and_keeps_legacy_save_available() 
         frame(&mut c, vec![]);
     }
     assert!(c.workspace_layout().export.is_none());
-    assert!(c.workspace_layout().save_png.is_none());
+    assert!(c.workspace_layout().export_material.is_none());
     let click = |c: &mut Controls, rect: egui::Rect| {
         for pressed in [true, false] {
             frame(
@@ -248,25 +248,15 @@ fn export_bar_click_captures_selected_options_and_keeps_legacy_save_available() 
     };
     let options = c.workspace_layout().title_bar_export.unwrap();
     click(&mut c, options);
-    let advanced = c.workspace_layout().export_advanced.unwrap();
-    click(&mut c, advanced);
-    assert!(c.workspace_layout().save_png.is_some());
+    assert!(c.workspace_layout().naming_template.is_none());
+    assert!(
+        c.workspace_layout()
+            .export_channels
+            .contains_key(&MapKind::Albedo)
+    );
     let rect = c.workspace_layout().export_material.unwrap();
     assert!(c.workspace_layout().export.unwrap().contains_rect(rect));
-    for pressed in [true, false] {
-        frame(
-            &mut c,
-            vec![
-                egui::Event::PointerMoved(rect.center()),
-                egui::Event::PointerButton {
-                    pos: rect.center(),
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-        );
-    }
+    click(&mut c, rect);
     let effects = c.take_effects();
     let [Effect::Export { plan, .. }] = effects.as_slice() else {
         panic!("Export button emitted {effects:?}")

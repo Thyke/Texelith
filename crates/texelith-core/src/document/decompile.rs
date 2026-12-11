@@ -370,6 +370,7 @@ fn layer(index: &Index, node: &MaterialNode) -> Result<Layer, CoreError> {
         channels: Default::default(),
         tag: None,
         ordinal: 0,
+        name: None,
         visible: true,
         clip_to_below: node.inputs.iter().any(|edge| edge.port == InputPort::Clip),
         opacity: 1.0,

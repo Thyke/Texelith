@@ -660,13 +660,21 @@ impl Controls {
             }
             args.set(
                 "layer",
-                layer_name(decal(&snapshot.graph, node)?.ordinal, "decal-layer-name"),
+                self.display_layer_name(
+                    node,
+                    decal(&snapshot.graph, node)?.ordinal,
+                    "decal-layer-name",
+                ),
             );
             return Some(labels::format("transform-status", Some(&args)));
         }
         args.set(
             "layer",
-            layer_name(layer(&snapshot.graph, node)?.ordinal, "paint-layer-name"),
+            self.display_layer_name(
+                node,
+                layer(&snapshot.graph, node)?.ordinal,
+                "paint-layer-name",
+            ),
         );
         if tool == PaintTool::Clone {
             let status = match self.inspectors.clone.mode {
@@ -729,79 +737,81 @@ impl Controls {
 
     /// The "+ Layer" menu shared by Paint and Mix: one list of layer kinds.
     pub(super) fn add_layer_menu(&mut self, ui: &mut egui::Ui) {
-        let (menu, _) = egui::containers::menu::MenuButton::new(format!(
-            "+ {}",
-            label("add-layer")
-        ))
-        .ui(ui, |ui| {
-            if ui.button(label("paint-layer-type")).clicked() {
-                self.add_paint_layer();
-                ui.close();
-            }
-            if ui.button(label("decal-layer-type")).clicked() {
-                ui.close();
-                self.browse_layer_photo(LayerPhotoKind::Decal, None);
-            }
-            let in_mix = self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix;
-            if !in_mix
-                && ui
-                    .add_enabled(
-                        self.material_layer_available(),
-                        egui::Button::new(label("atlas-add")),
-                    )
-                    .on_disabled_hover_text(self.material_layer_unavailable_hint())
-                    .clicked()
-            {
-                ui.close();
-                self.browse_atlas();
-            }
-            let material = ui
-                .add_enabled_ui(self.material_layer_available(), |ui| {
-                    ui.menu_button(label("material-layer-type"), |ui| {
-                        if ui.button(label("material-from-photo")).clicked() {
-                            ui.close();
-                            self.browse_layer_photo(LayerPhotoKind::Material, None);
-                        }
-                        if ui.button(label("material-from-set")).clicked() {
-                            ui.close();
-                            self.browse_material_set();
-                        }
-                        if ui.button(label("material-source-solid")).clicked() {
-                            ui.close();
-                            self.add_material_solid();
-                        }
-                    })
-                    .response
-                })
-                .inner;
-            if !in_mix {
-                for (key, entry) in super::library::PROCEDURAL_TILES {
-                    if ui
-                        .add_enabled(
-                            self.material_layer_available(),
-                            egui::Button::new(label(key)),
-                        )
-                        .clicked()
-                    {
-                        self.add_library_entry(entry, None);
-                        ui.close();
-                    }
-                }
-            }
-            let material = material.on_disabled_hover_text(self.material_layer_unavailable_hint());
-            #[cfg(test)]
-            {
-                self.workspace.layout.add_material_enabled = material.enabled();
-            }
-            #[cfg(not(test))]
-            let _ = material;
-        });
+        let (menu, _) =
+            egui::containers::menu::MenuButton::new(format!("+ {}", label("add-layer")))
+                .ui(ui, |ui| self.show_add_layer_entries(ui, true));
         #[cfg(test)]
         {
             self.workspace.layout.add_layer = Some(menu.rect);
         }
         #[cfg(not(test))]
         let _ = menu;
+    }
+
+    pub(crate) fn show_add_layer_entries(&mut self, ui: &mut egui::Ui, layer_panel: bool) {
+        if ui.button(label("paint-layer-type")).clicked() {
+            self.add_paint_layer();
+            ui.close();
+        }
+        if ui.button(label("decal-layer-type")).clicked() {
+            ui.close();
+            self.browse_layer_photo(LayerPhotoKind::Decal, None);
+        }
+        let in_mix = self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix;
+        if !in_mix
+            && ui
+                .add_enabled(
+                    self.material_layer_available(),
+                    egui::Button::new(label("atlas-add")),
+                )
+                .on_disabled_hover_text(self.material_layer_unavailable_hint())
+                .clicked()
+        {
+            ui.close();
+            self.browse_atlas();
+        }
+        let material = ui
+            .add_enabled_ui(self.material_layer_available(), |ui| {
+                ui.menu_button(label("material-layer-type"), |ui| {
+                    if ui.button(label("material-from-photo")).clicked() {
+                        ui.close();
+                        self.browse_layer_photo(LayerPhotoKind::Material, None);
+                    }
+                    if ui.button(label("material-from-set")).clicked() {
+                        ui.close();
+                        self.browse_material_set();
+                    }
+                    if ui.button(label("material-source-solid")).clicked() {
+                        ui.close();
+                        self.add_material_solid();
+                    }
+                })
+                .response
+            })
+            .inner;
+        if !in_mix {
+            for (key, entry) in super::library::PROCEDURAL_TILES {
+                if ui
+                    .add_enabled(
+                        self.material_layer_available(),
+                        egui::Button::new(label(key)),
+                    )
+                    .clicked()
+                {
+                    self.add_library_entry(entry, None);
+                    ui.close();
+                }
+            }
+        }
+        let material = material.on_disabled_hover_text(self.material_layer_unavailable_hint());
+        #[cfg(test)]
+        {
+            if layer_panel {
+                self.workspace.layout.add_material_enabled = material.enabled();
+            }
+        }
+        #[cfg(not(test))]
+        let _ = (material, layer_panel);
     }
 
     fn layer_tree(&self) -> Vec<LayerEntry> {
@@ -974,6 +984,21 @@ impl Controls {
 
     /// Group and delete controls shared by the layer panels.
     pub(super) fn layer_selection_tools(&mut self, ui: &mut egui::Ui, node_count: usize) {
+        let selected = self.session.view_state().selected_layer;
+        if ui
+            .add_enabled_ui(selected.is_some() && !self.layer_edit_busy(), |ui| {
+                studio::small_button(
+                    ui,
+                    Icon::Duplicate,
+                    &label("duplicate-layer-shortcut"),
+                    false,
+                )
+            })
+            .inner
+            .clicked()
+        {
+            self.duplicate_selected_layer();
+        }
         let tree = self.layer_tree();
         let root = LayerLevel::root(&tree);
         let nodes = self.group_nodes(root, node_count);
@@ -993,6 +1018,20 @@ impl Controls {
             }
             _ => {}
         }
+        let (selected, delete_hint) = self.layer_delete_target(root);
+        let delete = ui
+            .add_enabled_ui(selected.is_some() && delete_hint.is_none(), |ui| {
+                studio::small_button(ui, Icon::Delete, &label("delete-layer"), false)
+            })
+            .inner;
+        #[cfg(test)]
+        {
+            self.workspace.layout.delete_layer = Some(delete.rect);
+        }
+        self.handle_layer_delete(delete, selected, delete_hint);
+    }
+
+    fn layer_delete_target(&self, root: LayerLevel<'_>) -> (Option<NodeId>, Option<&'static str>) {
         let selected = self.session.view_state().selected_layer;
         let selected_position = selected.and_then(|id| root.find(id));
         let delete_hint = if self.layer_edit_busy() {
@@ -1002,15 +1041,41 @@ impl Controls {
         } else {
             None
         };
-        let delete = ui
-            .add_enabled_ui(selected_position.is_some() && delete_hint.is_none(), |ui| {
-                studio::small_button(ui, Icon::Delete, &label("delete-layer"), false)
-            })
-            .inner;
-        #[cfg(test)]
+        (
+            selected.filter(|_| selected_position.is_some()),
+            delete_hint,
+        )
+    }
+
+    pub(crate) fn layer_menu_selection_actions(&mut self, ui: &mut egui::Ui) {
+        let tree = self.layer_tree();
+        let (selected, delete_hint) = self.layer_delete_target(LayerLevel::root(&tree));
+        if ui
+            .add_enabled(
+                selected.is_some() && !self.layer_edit_busy(),
+                egui::Button::new(label("duplicate-layer")).shortcut_text("Ctrl+D"),
+            )
+            .clicked()
         {
-            self.workspace.layout.delete_layer = Some(delete.rect);
+            self.duplicate_selected_layer();
+            ui.close();
         }
+        let delete = ui.add_enabled(
+            selected.is_some() && delete_hint.is_none(),
+            egui::Button::new(label("delete-layer")),
+        );
+        if delete.clicked() {
+            ui.close();
+        }
+        self.handle_layer_delete(delete, selected, delete_hint);
+    }
+
+    fn handle_layer_delete(
+        &mut self,
+        delete: egui::Response,
+        selected: Option<NodeId>,
+        delete_hint: Option<&'static str>,
+    ) {
         if let Some(hint) = delete_hint {
             delete.on_disabled_hover_text(label(hint));
         } else if delete.clicked()
@@ -1028,17 +1093,98 @@ impl Controls {
     }
 
     pub(crate) fn flatten_layer_name(&self, node: NodeId) -> String {
-        if let Some(name) = self.layer_source_name(node) {
-            return name;
-        }
         self.session
             .snapshot()
             .and_then(|s| {
                 let row = LayerRow::read(&s.graph, &self.session, node)?;
                 let (key, ordinal, ..) = row.metadata();
-                Some(layer_name(ordinal, key))
+                Some(self.display_layer_name(node, ordinal, key))
             })
             .unwrap_or_default()
+    }
+
+    fn display_layer_name(&self, node: NodeId, ordinal: u32, key: &str) -> String {
+        self.session
+            .layer_document()
+            .and_then(|doc| doc.layers.layer(LayerId(node.0)))
+            .and_then(|layer| layer.name.clone())
+            .or_else(|| {
+                if self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix {
+                    self.layer_source_name(node)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| layer_name(ordinal, key))
+    }
+
+    fn begin_layer_rename(&mut self, node: NodeId) {
+        if !self.layer_edit_busy() {
+            let name = self
+                .flatten_layer_name(node)
+                .replace(['\u{2068}', '\u{2069}'], "");
+            self.workspace.layer_rename = Some((node, name, true));
+        }
+    }
+
+    pub(crate) fn layer_rename_dialog(&mut self, ctx: &egui::Context) {
+        let Some((node, mut name, focus)) = self.workspace.layer_rename.take() else {
+            return;
+        };
+        if !self
+            .session
+            .layer_document()
+            .is_some_and(|doc| doc.layers.layer(LayerId(node.0)).is_some())
+        {
+            return;
+        }
+        let mut submit = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::unique("rename-layer")).show(ctx, |ui| {
+            ui.heading(label("rename-layer"));
+            let mut field = egui::TextEdit::singleline(&mut name).show(ui);
+            if focus {
+                use egui::text::{CCursor, CCursorRange};
+                field.state.cursor.set_char_range(Some(CCursorRange::two(
+                    CCursor::new(0),
+                    CCursor::new(name.chars().count()),
+                )));
+                field.state.store(ui.ctx(), field.response.id);
+                field.response.request_focus();
+            }
+            submit = field.response.lost_focus()
+                && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                submit |= ui.button(label("rename")).clicked();
+                cancel = ui.button(label("library-bake-cancel")).clicked();
+            });
+        });
+        if submit {
+            if name.trim()
+                != self
+                    .flatten_layer_name(node)
+                    .replace(['\u{2068}', '\u{2069}'], "")
+            {
+                self.action(UiAction::Request(CommandRequest::RenameLayer {
+                    node,
+                    name,
+                }));
+            }
+        } else if !cancel && !modal.should_close() {
+            self.workspace.layer_rename = Some((node, name, false));
+        }
+    }
+
+    pub(crate) fn duplicate_selected_layer(&mut self) {
+        if let Some(node) = self.session.view_state().selected_layer {
+            self.duplicate_layer(node);
+        }
+    }
+
+    fn duplicate_layer(&mut self, node: NodeId) {
+        if !self.layer_edit_busy() {
+            self.action(UiAction::Request(CommandRequest::DuplicateLayer { node }));
+        }
     }
 
     fn layer_more_menu(
@@ -1049,6 +1195,21 @@ impl Controls {
         let node = position.entry().node;
         let more = studio::small_button(ui, Icon::More, &label("more-layer"), false);
         egui::Popup::menu(&more).show(|ui| {
+            let disabled = self.layer_edit_busy().then_some("layer-finish-edit");
+            if layer_menu_button(ui, "rename", disabled) {
+                self.begin_layer_rename(node);
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    disabled.is_none(),
+                    egui::Button::new(label("duplicate-layer")).shortcut_text("Ctrl+D"),
+                )
+                .clicked()
+            {
+                self.duplicate_layer(node);
+                ui.close();
+            }
             if position.children().is_some()
                 && self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix
             {
@@ -1065,14 +1226,11 @@ impl Controls {
             if self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix
                 && position.children().is_some()
                 && ui.button(label("smart-save-as")).clicked()
-                && let Some(layer) = self
-                    .session
-                    .layer_document()
-                    .and_then(|d| d.layers.layer(LayerId(node.0)))
             {
                 // Fluent isolates interpolated ordinals for display. Keep the
                 // visible name when using it as editable text and a filename.
-                let name = layer_name(layer.ordinal, "group-layer-name")
+                let name = self
+                    .flatten_layer_name(node)
                     .replace(['\u{2068}', '\u{2069}'], "");
                 self.library.smart.naming = Some((node, self.session.document_revision(), name));
                 ui.close();
@@ -1295,11 +1453,6 @@ impl Controls {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = theme::XS;
             ui.add_enabled_ui(snapshot.is_some(), |ui| self.add_layer_menu(ui));
-            ui.add_enabled_ui(false, |ui| {
-                studio::small_button(ui, Icon::Duplicate, &label("duplicate-layer"), false)
-            })
-            .inner
-            .on_disabled_hover_text(label("faz2-tooltip"));
             self.layer_selection_tools(
                 ui,
                 snapshot
@@ -1426,34 +1579,42 @@ impl Controls {
         node: NodeId,
         material: MaterialLayer,
     ) {
-        if self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix {
-            if !matches!(material.source, MaterialPropertiesSource::Liquid(_)) {
-                self.height_blend_controls(ui, node, &material);
-            }
-            self.channel_properties(ui, node, material.channels);
-            let section = egui::CollapsingHeader::new(label("placement"))
-                .id_salt("mix-placement")
+        let liquid = matches!(material.source, MaterialPropertiesSource::Liquid(_));
+        if !liquid {
+            self.height_blend_controls(ui, node, &material);
+        }
+        self.material_source_properties(ui, node, &material.source);
+        self.channel_properties(ui, node, material.channels);
+        if !matches!(material.source, MaterialPropertiesSource::Solid(_)) {
+            let seam_softness =
+                self.model_preview_active() && !material.placement.projection.is_uv();
+            // Mode, scale link, five transform fields and reset.
+            let count = 8 + usize::from(seam_softness);
+            let section = egui::CollapsingHeader::new(format!("{} ({count})", label("placement")))
+                .id_salt((node, "placement"))
                 .show(ui, |ui| {
-                    self.blend_eye(ui, node);
-                    self.material_source_properties(ui, node, &material.source);
-                    if !matches!(material.source, MaterialPropertiesSource::Solid(_)) {
-                        self.placement_properties(ui, node, material.placement);
-                        if self.model_preview_active() {
-                            self.model_seam_softness(ui, node, material.placement);
-                        }
-                    }
-                    if !matches!(material.source, MaterialPropertiesSource::Liquid(_)) {
-                        self.height_blend_details(ui, node, &material);
+                    self.placement_properties(ui, node, material.placement);
+                    if seam_softness {
+                        self.model_seam_softness(ui, node, material.placement);
                     }
                 });
             self.workspace.layout.property_sections[1] = Some((
                 section.header_response.rect,
                 section.body_returned.is_some(),
             ));
-            return;
         }
-        self.material_source_properties(ui, node, &material.source);
-        self.material_blend_properties(ui, node, &material, ui.clip_rect().height() < 640.0);
+        let section = egui::CollapsingHeader::new(label("more-blend-options"))
+            .id_salt((node, "more-blend-options"))
+            .show(ui, |ui| {
+                if !liquid {
+                    self.height_blend_details(ui, node, &material);
+                }
+                self.blend_eye(ui, node);
+            });
+        self.workspace.layout.property_sections[3] = Some((
+            section.header_response.rect,
+            section.body_returned.is_some(),
+        ));
     }
 
     fn material_source_properties(
@@ -1466,58 +1627,58 @@ impl Controls {
             MaterialPropertiesSource::Photo(photo) => {
                 self.layer_photo_properties(ui, node, LayerPhotoKind::Material, photo)
             }
-            MaterialPropertiesSource::Set(maps) => self.material_map_properties(ui, node, maps),
-            MaterialPropertiesSource::Solid(values) => self.solid_properties(ui, node, *values),
-            MaterialPropertiesSource::Noise(v) => self.noise_properties(ui, node, *v),
-            MaterialPropertiesSource::Liquid(v) => self.liquid_properties(ui, node, *v),
-        }
-    }
-
-    fn material_blend_properties(
-        &mut self,
-        ui: &mut egui::Ui,
-        node: NodeId,
-        material: &MaterialLayer,
-        compact: bool,
-    ) {
-        if matches!(material.source, MaterialPropertiesSource::Liquid(_)) {
-            egui::CollapsingHeader::new(label("placement"))
-                .id_salt((node, "placement"))
-                .show(ui, |ui| {
-                    self.placement_properties(ui, node, material.placement);
+            MaterialPropertiesSource::Set(maps) => {
+                let name = self.layer_source_name(node).unwrap_or_else(|| {
+                    maps.albedo
+                        .as_ref()
+                        .map(|source| self.source_filename(source))
+                        .unwrap_or_else(|| label(source.label()))
                 });
-            self.blend_eye(ui, node);
-            return;
-        }
-        let has_placement = !matches!(material.source, MaterialPropertiesSource::Solid(_));
-        if has_placement && compact {
-            // Share the heading row so both sections are reachable in a short inspector.
-            let tab = ui.make_persistent_id((node, "placement-tab"));
-            let mut show_placement = ui.data(|data| data.get_temp::<bool>(tab)).unwrap_or(false);
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut show_placement, false, label("mix-blend-section"));
-                ui.selectable_value(&mut show_placement, true, label("placement"));
-            });
-            ui.data_mut(|data| data.insert_temp(tab, show_placement));
-            if show_placement {
-                self.placement_properties(ui, node, material.placement);
-                return;
+                let mut args = FluentArgs::new();
+                args.set("filename", name);
+                let title = format!(
+                    "{} · {}",
+                    labels::format("material-source-file", Some(&args)),
+                    label("layer-photo-replace")
+                );
+                let max_width =
+                    (ui.available_width() - ui.spacing().indent - ui.spacing().button_padding.x)
+                        .max(1.);
+                let title_run = egui::WidgetText::from(&title).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Truncate),
+                    max_width,
+                    egui::TextStyle::Button,
+                );
+                let section = egui::CollapsingHeader::new(title_run)
+                    .id_salt((node, "source"))
+                    .show(ui, |ui| self.material_map_properties(ui, node, maps));
+                self.workspace.layout.property_sections[4] = Some((
+                    section.header_response.on_hover_text(title).rect,
+                    section.body_returned.is_some(),
+                ));
             }
-        } else {
-            theme::separator(ui);
-            if has_placement {
-                egui::CollapsingHeader::new(label("placement"))
-                    .id_salt((node, "placement"))
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        self.placement_properties(ui, node, material.placement)
+            _ => {
+                let section = egui::CollapsingHeader::new(label(source.label()))
+                    .id_salt((node, "source"))
+                    .show(ui, |ui| match source {
+                        MaterialPropertiesSource::Solid(values) => {
+                            self.solid_properties(ui, node, *values)
+                        }
+                        MaterialPropertiesSource::Noise(values) => {
+                            self.noise_properties(ui, node, *values)
+                        }
+                        MaterialPropertiesSource::Liquid(values) => {
+                            self.liquid_properties(ui, node, *values)
+                        }
+                        _ => {}
                     });
+                self.workspace.layout.property_sections[4] = Some((
+                    section.header_response.rect,
+                    section.body_returned.is_some(),
+                ));
             }
-            ui.strong(label("mix-blend-section"));
         }
-        self.height_blend_controls(ui, node, material);
-        self.height_blend_details(ui, node, material);
-        self.blend_eye(ui, node);
     }
 
     fn height_blend_controls(&mut self, ui: &mut egui::Ui, node: NodeId, material: &MaterialLayer) {
@@ -1544,7 +1705,7 @@ impl Controls {
                 value: ParameterValue::Bool(!material.height_blend),
             });
         }
-        ui.add_enabled_ui(material.height_blend, |ui| {
+        if material.height_blend {
             for (parameter, key, value, range) in [
                 (
                     ParameterId::HeightOffset,
@@ -1561,7 +1722,7 @@ impl Controls {
             ] {
                 self.layer_slider(ui, ParameterAddress { node, parameter }, key, value, range);
             }
-        });
+        }
     }
 
     fn height_blend_details(&mut self, ui: &mut egui::Ui, node: NodeId, material: &MaterialLayer) {
@@ -1575,9 +1736,17 @@ impl Controls {
             material.height_scale,
             0.0..=4.0,
         );
-        ui.horizontal(|ui| {
+        let bounds = ui.available_rect_before_wrap();
+        let total_width = (bounds.right().min(ui.clip_rect().right()) - bounds.left()).max(1.);
+        let wide = total_width >= 235.;
+        let layout = if wide {
+            egui::Layout::left_to_right(egui::Align::Center)
+        } else {
+            egui::Layout::top_down(egui::Align::Min)
+        };
+        ui.with_layout(layout, |ui| {
             ui.spacing_mut().item_spacing.x = 0.;
-            let width = ui.available_width() / 2.;
+            let width = total_width / if wide { 2. } else { 1. };
             for (cover, key) in [
                 (false, "material-fill-from-below"),
                 (true, "material-cover-from-above"),
@@ -1614,7 +1783,7 @@ impl Controls {
             }
         });
         // Wrap and Preserve details only act in height-blend mode.
-        ui.add_enabled_ui(material.height_blend, |ui| {
+        if material.height_blend {
             for (parameter, key, value) in [
                 (ParameterId::HeightWrap, "mix-wrap", material.wrap),
                 (
@@ -1631,7 +1800,7 @@ impl Controls {
                     0.0..=1.0,
                 );
             }
-        });
+        }
     }
 
     fn blend_eye(&mut self, ui: &mut egui::Ui, node: NodeId) {
@@ -1659,7 +1828,13 @@ impl Controls {
             node,
             parameter: ParameterId::LayerChannels,
         };
-        let section = egui::CollapsingHeader::new(label("layer-channels"))
+        let section =
+            egui::CollapsingHeader::new(format!(
+                "{} ({}/{})",
+                label("layer-channels"),
+                channels.enabled.iter().filter(|&&enabled| enabled).count(),
+                channels.enabled.len()
+            ))
             .id_salt("mix-channels")
             .open(ui.data_mut(|d| {
                 d.remove_temp::<bool>(egui::Id::unique((node, "open-channel-section")))
@@ -1879,8 +2054,6 @@ impl Controls {
             {
                 self.open_atlas(ui.ctx(), node, maps);
             }
-        } else {
-            ui.weak(label("material-source-set"));
         }
         for (channel, source) in maps.iter() {
             if channel == OutputPort::BlendMask {
@@ -2175,7 +2348,7 @@ impl Controls {
         let image_label = labels::format(
             match kind {
                 LayerPhotoKind::Decal => "decal-image",
-                LayerPhotoKind::Material => "material-photo",
+                LayerPhotoKind::Material => "material-source-file",
             },
             Some(&args),
         );
@@ -2214,42 +2387,34 @@ impl Controls {
         let clipped = position.is_some_and(|position| position.entry().clipped);
         let (name, visible, opacity, icon) = layer.map_or_else(
             || {
-                // Mix names the base after the project file when there is one.
-                let name = if mix
-                    && self
-                        .session
-                        .layer_document()
-                        .and_then(|doc| doc.base_solid())
-                        .is_some()
+                let name = if self
+                    .session
+                    .layer_document()
+                    .and_then(|doc| doc.base_solid())
+                    .is_some()
                 {
                     label("mix-base-solid")
-                } else if mix {
-                    self.projects
-                        .path
-                        .as_deref()
-                        .or_else(|| {
-                            self.session
-                                .layer_document()?
-                                .base
-                                .graph
-                                .iter()
-                                .find_map(|node| photo_source(&node.params))
-                                .and_then(|source| self.project_source_path(source))
-                        })
-                        .map(crate::library::project_name)
-                        .unwrap_or_else(|| label("mix-base-name"))
                 } else {
-                    label("base-layer")
+                    let photo = self.session.layer_document().and_then(|doc| {
+                        doc.base
+                            .graph
+                            .iter()
+                            .find_map(|node| photo_source(&node.params))
+                    });
+                    photo.map_or_else(
+                        || label("mix-base-name"),
+                        |source| {
+                            let mut args = FluentArgs::new();
+                            args.set("filename", self.source_filename(source));
+                            labels::format("base-photo", Some(&args))
+                        },
+                    )
                 };
                 (name, base_visible, 1., None)
             },
             |(position, data)| {
                 let (key, ordinal, opacity, visible, icon) = data.metadata();
-                // A layer baked from a library project carries its name.
-                let name = mix
-                    .then(|| self.layer_source_name(position.entry().node))
-                    .flatten()
-                    .unwrap_or_else(|| layer_name(ordinal, key));
+                let name = self.display_layer_name(position.entry().node, ordinal, key);
                 (name, visible, opacity, icon)
             },
         );
@@ -2340,7 +2505,7 @@ impl Controls {
                     studio::paint_icon(ui, icon, rect.center(), theme::ICON, theme::TEXT);
                 }
                 let mask_open = node.is_some() && self.workspace.mix_mask_view == node;
-                let (grip, more_left, mask_rect) = ui
+                let (grip, more_left, mask_rect, name_rect) = ui
                     .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let grip = node.map(|_| {
                             ui.allocate_exact_size(
@@ -2356,32 +2521,36 @@ impl Controls {
                         if !mix {
                             ui.weak(format!("{:.0}%", opacity * 100.));
                         }
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            if clipped {
-                                let (rect, _) = ui.allocate_exact_size(
-                                    egui::Vec2::splat(theme::MD),
-                                    egui::Sense::hover(),
-                                );
-                                paint_clip_arrow(ui, rect, theme::ACCENT);
-                                #[cfg(test)]
-                                if let Some(node) = node {
-                                    self.workspace.layout.layer_clip_marks.insert(node);
+                        let name_rect = ui
+                            .with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                if clipped {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::Vec2::splat(theme::MD),
+                                        egui::Sense::hover(),
+                                    );
+                                    paint_clip_arrow(ui, rect, theme::ACCENT);
+                                    #[cfg(test)]
+                                    if let Some(node) = node {
+                                        self.workspace.layout.layer_clip_marks.insert(node);
+                                    }
                                 }
-                            }
-                            if let Some(state) = source_state {
-                                source_dot(ui, state);
-                            }
-                            if let Some(channels) = channels.filter(|_| !mix) {
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 0.;
-                                    ui.add(egui::Label::new(&name).truncate());
-                                    channel_dots(ui, channels);
-                                });
-                            } else {
-                                ui.add(egui::Label::new(&name).truncate());
-                            }
-                        });
-                        (grip, more_left, mask_rect)
+                                if let Some(state) = source_state {
+                                    source_dot(ui, state);
+                                }
+                                if let Some(channels) = channels.filter(|_| !mix) {
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 0.;
+                                        let name = ui.add(egui::Label::new(&name).truncate()).rect;
+                                        channel_dots(ui, channels);
+                                        name
+                                    })
+                                    .inner
+                                } else {
+                                    ui.add(egui::Label::new(&name).truncate()).rect
+                                }
+                            })
+                            .inner;
+                        (grip, more_left, mask_rect, name_rect)
                     })
                     .inner;
                 RowParts {
@@ -2389,6 +2558,7 @@ impl Controls {
                     grip,
                     more_left,
                     mask: mask_rect,
+                    name: name_rect,
                     clip,
                 }
             })
@@ -2459,7 +2629,14 @@ impl Controls {
                 egui::StrokeKind::Inside,
             );
         }
-        if response.clicked() {
+        if response.double_clicked()
+            && let Some(node) = node
+            && response
+                .interact_pointer_pos()
+                .is_some_and(|pos| row.inner.name.contains(pos))
+        {
+            self.begin_layer_rename(node);
+        } else if response.clicked() {
             if let Some(position) = position {
                 self.select_layer_row(position, ui.input(|input| input.modifiers));
             } else {
@@ -2765,6 +2942,7 @@ struct RowParts {
     grip: Option<egui::Rect>,
     more_left: Option<f32>,
     mask: Option<egui::Rect>,
+    name: egui::Rect,
     clip: Option<(egui::Response, Option<&'static str>)>,
 }
 

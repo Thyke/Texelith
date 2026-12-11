@@ -111,7 +111,9 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
                 | "noise-layer-name"
                 | "liquid-layer-name"
                 | "group-layer-name" => args.set("ordinal", 1),
-                "decal-image" | "material-photo" => args.set("filename", "layer.png"),
+                "base-photo" | "decal-image" | "material-source-file" => {
+                    args.set("filename", "layer.png")
+                }
                 "material-map-file" => {
                     args.set("channel", "Roughness");
                     args.set("filename", "rock_rough.png");
@@ -130,7 +132,7 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
                     args.set("name", "Brick");
                     args.set("error", "Invalid image");
                 }
-                "transform-status" => args.set("layer", "Decal 1"),
+                "transform-status" | "mask-of-layer" => args.set("layer", "Decal 1"),
                 "mask-item-noise" => args.set("kind", "Perlin"),
                 "model-summary" => args.set("triangles", "12.4"),
                 "mix-mask-section-count" => args.set("count", 3),

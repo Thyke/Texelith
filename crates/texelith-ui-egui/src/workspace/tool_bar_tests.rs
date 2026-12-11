@@ -142,7 +142,6 @@ fn material_layer_menu_adds_above_paint_and_replace_keeps_the_layer_selected() {
     assert_eq!(studio.controls.inspectors.paint_tool, None);
     studio.settle();
 
-    studio.open_property_section(1);
     studio.controls.workspace.layer_photo_picker_path = Some("moss.png".into());
     studio.click(studio.layout().replace_layer_photo.unwrap().center());
     let history = studio.controls.session.history().undo_entries;
@@ -294,7 +293,7 @@ fn atlas_menu_defaults_and_region_drag_is_one_undo_step() {
     );
     assert!(!material.height_blend);
     let before = studio.controls.session.snapshot().unwrap().graph;
-    studio.open_property_section(1);
+    studio.open_property_section(4);
     let frame = studio.settle();
     studio.click(workspace_item(&frame, "atlas-pick"));
     studio.settle();
@@ -371,7 +370,7 @@ fn material_set_submenu_confirms_corrected_mapping_and_replaces_a_channel() {
             crate::material_ui::SurfaceImport::Set(Box::new(decoded)),
         )
         .unwrap();
-    studio.open_property_section(1);
+    studio.open_property_section(4);
     studio.controls.native_files.map_picker_path = Some("new-normal.jpg".into());
     studio.click(studio.layout().replace_material_maps[&MapKind::Normal].center());
     let [
@@ -409,7 +408,7 @@ fn material_solid_submenu_adds_defaults_and_drag_is_one_undo_step() {
         values
     };
     assert_eq!(values(&studio), texelith_core::SolidValues::default());
-    studio.open_property_section(1);
+    studio.open_property_section(4);
     let history = studio.controls.session.history().undo_entries;
     let slider = studio.controls.inspector_parameter_rects(ParameterAddress {
         node,
@@ -439,7 +438,7 @@ fn procedural_library_and_properties_edit_each_source_in_one_step() {
         studio.settle();
         let index = if key == "material-source-noise" { 0 } else { 1 };
         studio.click(studio.layout().library_items[index].center());
-        studio.open_property_section(1);
+        studio.open_property_section(4);
         let frame = studio.settle();
         let node = studio.controls.session.view_state().selected_layer.unwrap();
         let address = ParameterAddress { node, parameter };
@@ -499,7 +498,7 @@ fn material_layer_height_properties_use_one_undo_step_per_edit() {
     let history = studio.controls.session.history().undo_entries;
     assert_eq!(values(&studio), (0., 0.25, true, false));
     assert_eq!(studio.layout().height_slider_enabled, [true; 2]);
-    studio.open_property_section(1);
+    studio.open_property_section(3);
     assert_eq!(studio.layout().height_slider_enabled, [true; 4]);
     let offset = studio.controls.inspector_parameter_rects(ParameterAddress {
         node,
@@ -519,10 +518,7 @@ fn material_layer_height_properties_use_one_undo_step_per_edit() {
     studio.click(studio.layout().height_blend.unwrap().center());
     studio.settle();
     assert!(!values(&studio).2);
-    assert_eq!(studio.layout().height_slider_enabled, [false; 4]);
-    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
-    studio.click(to);
-    assert_eq!(values(&studio).0, 0.);
+    assert!(studio.layout().height_slider_enabled.is_empty());
     assert_eq!(studio.controls.session.history().undo_entries, history + 1);
 
     studio.click(studio.layout().height_directions[1].unwrap().center());
@@ -544,7 +540,7 @@ fn material_layer_height_scale_drag_uses_one_undo_step_and_stays_enabled() {
             .height_scale
     };
     assert_eq!(height_scale(&studio), 1.0);
-    studio.open_property_section(1);
+    studio.open_property_section(3);
 
     // Turning height blend off leaves Height scale interactive because it still scales layer height.
     studio.click(studio.layout().height_blend.unwrap().center());
@@ -575,7 +571,7 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
         for size in [[960., 600.], [1920., 1080.]] {
             let mut studio = Studio::new(size, 1.);
             let node = select_test_material(&mut studio);
-            studio.open_property_section(1);
+            studio.open_property_section(3);
             let layout = studio.layout();
             let area = layout.mix_panel.unwrap();
             let parameters = [
@@ -614,9 +610,7 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
 
 /// Open the selected layer's mask stack in its owning document.
 fn add_smart_mask(studio: &mut Studio, layer: NodeId) -> OutputRef {
-    if studio.controls.session.view_state().workspace == WorkspaceMode::Mix {
-        studio.open_property_section(2);
-    }
+    studio.open_property_section(2);
     let history = studio.controls.session.history().undo_entries;
     let mut frame = studio.settle();
     // At compact sizes the Properties list is taller than its area: bring "+ Mask" into view.

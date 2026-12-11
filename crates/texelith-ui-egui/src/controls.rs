@@ -630,6 +630,7 @@ impl Controls {
                         | CommandRequest::SetMaskSource { .. }
                         | CommandRequest::EditMaskItem { .. }
                         | CommandRequest::RemoveLayer { .. }
+                        | CommandRequest::DuplicateLayer { .. }
                         | CommandRequest::MoveLayer { .. }
                         | CommandRequest::MoveLayerTo(_)
                         | CommandRequest::GroupLayers { .. }
@@ -1203,12 +1204,11 @@ impl Controls {
             }
             CommandId::NewFromImage if self.native_files.enabled => self.browse_image(),
             CommandId::SavePng if self.material_mode => {
-                self.action(UiAction::Request(CommandRequest::SetWorkspace {
-                    mode: texelith_core::WorkspaceMode::Export,
-                }));
-                self.workspace.inspector_open = Some(true);
-                self.packing.advanced = true;
-                self.focus = Some(id);
+                if let Some(snapshot) = self.session.snapshot()
+                    && let Some(path) = self.browse_png()
+                {
+                    self.save_png(path, snapshot.graph.selected_output_ref().port.map_kind());
+                }
             }
             CommandId::NewFromImage
             | CommandId::SetParameter

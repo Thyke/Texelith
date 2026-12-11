@@ -23,7 +23,7 @@ m1-height-integration-is-not-merged-normal-edge-previews-remain-available-no-con
 m1-normal-preview-and-legacy-png-opengl-y = Normal preview and legacy PNG: OpenGL +Y
 m1-height-bands = Height bands
 m1-normal-filter = Normal filter
-m1-ambient-occlusion = Ambient occlusion
+m1-ambient-occlusion = AO
 m1-edge-cavity = Edge / cavity
 m1-roughness-curve = Roughness curve
 m1-metallic-selection = Metallic selection

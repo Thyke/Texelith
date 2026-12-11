@@ -277,7 +277,7 @@ fn file_menu_retains_open_save_export_and_batch_routes_and_closes_documents() {
 }
 
 #[test]
-fn edit_and_layer_menus_retain_commands_and_disabled_entries() {
+fn edit_and_layer_menus_dispatch_their_commands() {
     let available = |studio: &Studio, id| {
         studio
             .controls
@@ -301,13 +301,20 @@ fn edit_and_layer_menus_retain_commands_and_disabled_entries() {
     let snapshot = studio.controls.session().snapshot().unwrap();
     let layer_count = texelith_core::layer_stack(&snapshot.graph).len();
     let layer = studio.section("menu-layer");
-    for key in ["add-layer", "duplicate-layer", "delete-layer"] {
-        studio.click(workspace_item(&layer, key));
-    }
+    studio.click(workspace_item(&layer, "add-layer"));
+    let add = studio.settle();
+    studio.click(workspace_item(&add, "paint-layer-type"));
+    let original = studio.controls.session.view_state().selected_layer.unwrap();
+    let layer = studio.section("menu-layer");
+    studio.click(workspace_item(&layer, "duplicate-layer"));
+    let duplicate = studio.controls.session.view_state().selected_layer.unwrap();
+    assert_ne!(original, duplicate);
+    let layer = studio.section("menu-layer");
+    studio.click(workspace_item(&layer, "delete-layer"));
     let snapshot = studio.controls.session().snapshot().unwrap();
     assert_eq!(
         texelith_core::layer_stack(&snapshot.graph).len(),
-        layer_count
+        layer_count + 1
     );
 
     studio.key(Key::Escape, Modifiers::NONE);
@@ -323,7 +330,9 @@ fn edit_and_layer_menus_retain_commands_and_disabled_entries() {
         ("redo", CommandId::Redo, CommandId::Undo, !seamless),
     ] {
         assert!(available(&studio, command));
-        assert!(!available(&studio, available_next));
+        if available_next == CommandId::Redo {
+            assert!(!available(&studio, available_next));
+        }
         let edit = studio.section("menu-edit");
         studio.click(workspace_item(&edit, key));
         let snapshot = studio.controls.session().snapshot().unwrap();
@@ -333,7 +342,9 @@ fn edit_and_layer_menus_retain_commands_and_disabled_entries() {
             "{key} must replay the material edit"
         );
         assert!(available(&studio, available_next));
-        assert!(!available(&studio, command));
+        if command == CommandId::Redo {
+            assert!(!available(&studio, command));
+        }
     }
 }
 

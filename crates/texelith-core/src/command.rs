@@ -49,6 +49,10 @@ pub enum CommandId {
     ReplaceDecalImage,
     #[serde(rename = "layer.remove")]
     RemoveLayer,
+    #[serde(rename = "layer.rename")]
+    RenameLayer,
+    #[serde(rename = "layer.duplicate")]
+    DuplicateLayer,
     #[serde(rename = "layer.move")]
     MoveLayer,
     #[serde(rename = "layer.group")]
@@ -173,6 +177,8 @@ impl CommandId {
             Self::AddDecalLayer => "layer.add_decal",
             Self::ReplaceDecalImage => "layer.replace_decal_image",
             Self::RemoveLayer => "layer.remove",
+            Self::RenameLayer => "layer.rename",
+            Self::DuplicateLayer => "layer.duplicate",
             Self::MoveLayer => "layer.move",
             Self::GroupLayers => "layer.group",
             Self::UngroupLayer => "layer.ungroup",
@@ -413,6 +419,10 @@ pub enum CommandRequest {
     },
     #[serde(rename = "layer.remove")]
     RemoveLayer { node: NodeId },
+    #[serde(rename = "layer.rename")]
+    RenameLayer { node: NodeId, name: String },
+    #[serde(rename = "layer.duplicate")]
+    DuplicateLayer { node: NodeId },
     #[serde(rename = "layer.move")]
     MoveLayer { node: NodeId, index: usize },
     #[serde(rename = "layer.group")]
@@ -631,6 +641,8 @@ impl CommandRequest {
             Self::AddDecalLayer { .. } => CommandId::AddDecalLayer,
             Self::ReplaceDecalImage { .. } => CommandId::ReplaceDecalImage,
             Self::RemoveLayer { .. } => CommandId::RemoveLayer,
+            Self::RenameLayer { .. } => CommandId::RenameLayer,
+            Self::DuplicateLayer { .. } => CommandId::DuplicateLayer,
             Self::MoveLayer { .. } | Self::MoveLayerTo(_) => CommandId::MoveLayer,
             Self::GroupLayers { .. } => CommandId::GroupLayers,
             Self::UngroupLayer { .. } => CommandId::UngroupLayer,
@@ -706,6 +718,7 @@ pub enum PayloadSchema {
     MaterialMap,
     MaskSource,
     Layer,
+    LayerName,
     LayerMove,
     LayerList,
     LayerClip,
@@ -947,6 +960,20 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             id: C::MoveLayer,
             label: "layer.move",
             payload: P::LayerMove,
+            availability: A::Layer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::RenameLayer,
+            label: "layer.rename",
+            payload: P::LayerName,
+            availability: A::Layer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::DuplicateLayer,
+            label: "layer.duplicate",
+            payload: P::Layer,
             availability: A::Layer,
             undo_policy: U::LayerDiff,
         },

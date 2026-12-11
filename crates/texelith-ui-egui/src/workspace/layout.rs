@@ -20,7 +20,7 @@ pub struct Layout {
     pub recent_items: Vec<egui::Rect>,
     pub preview_shape: Option<egui::Rect>,
     pub mix_tools: [Option<egui::Rect>; 4],
-    pub property_sections: [Option<(egui::Rect, bool)>; 3],
+    pub property_sections: [Option<(egui::Rect, bool)>; 5],
     pub command_field: Option<egui::Rect>,
     pub title_bar_export: Option<egui::Rect>,
     /// Minimize, maximize/restore, and close, in visual order.
@@ -130,9 +130,7 @@ pub struct Layout {
     pub cards: BTreeMap<MapKind, Card>,
     pub maps_toggle: Option<egui::Rect>,
     pub inspector_toggle: Option<egui::Rect>,
-    pub save_png: Option<egui::Rect>,
     pub destination: Option<egui::Rect>,
-    pub png_destination: Option<egui::Rect>,
     pub naming_template: Option<egui::Rect>,
     pub export_material: Option<egui::Rect>,
     pub export_options_area: Option<egui::Rect>,
@@ -161,6 +159,7 @@ pub(crate) struct Workspace {
     pub(crate) model: super::model::State,
     pub(super) atlas: Option<super::atlas::Picker>,
     pub(super) layer_tree: super::layers::LayerTreeState,
+    pub(super) layer_rename: Option<(texelith_core::NodeId, String, bool)>,
     #[cfg(test)]
     pub layer_photo_picker_path: Option<std::path::PathBuf>,
     #[cfg(test)]

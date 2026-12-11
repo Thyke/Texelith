@@ -119,6 +119,7 @@ impl Controls {
             }
             InputAction::ToggleLibrary => self.toggle_library(),
             InputAction::GroupLayers { ungroup } => self.layer_group_shortcut(ungroup),
+            InputAction::DuplicateLayer => self.duplicate_selected_layer(),
             InputAction::AddPaintMask { white } => self.add_paint_mask(white),
             InputAction::ToggleInterface => {
                 self.workspace.interface_hidden = !self.workspace.interface_hidden;
@@ -430,7 +431,7 @@ impl Controls {
                 && self.project_asset_issues().is_empty()
             {
                 // Grouping is available when a layer row has keyboard focus.
-                let editing = if key == egui::Key::G {
+                let editing = if matches!(key, egui::Key::G | egui::Key::D) {
                     ctx.text_edit_focused()
                 } else {
                     editing
@@ -449,6 +450,7 @@ impl Controls {
                             | InputAction::ToggleInterface
                             | InputAction::ToggleLibrary
                             | InputAction::GroupLayers { .. }
+                            | InputAction::DuplicateLayer
                             | InputAction::AddPaintMask { .. }
                     )
                 {

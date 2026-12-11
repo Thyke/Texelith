@@ -35,6 +35,7 @@ impl Controls {
             self.show_export_overlay(root, export);
         }
         self.studio_menu_dialogs(root);
+        self.layer_rename_dialog(&ctx);
         if self.palette {
             egui::Window::new(crate::input_locale::labels::text("commands"))
                 .collapsible(false)
@@ -78,6 +79,8 @@ impl Controls {
                             && ui
                                 .add_enabled(
                                     e.enabled
+                                        && (e.id != CommandId::SavePng
+                                            || self.native_files.enabled)
                                         && (e.id != CommandId::ConfigureMaterial
                                             || self.session.material_intent()
                                                 == texelith_core::MaterialIntent::Tileable)

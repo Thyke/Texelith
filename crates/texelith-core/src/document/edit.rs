@@ -71,8 +71,17 @@ pub(crate) fn prepare_group(
     doc: &MaterialDocument,
     graph: &Graph,
 ) -> Result<Layer, CoreError> {
+    let (_, _, extent) = defaults(doc, graph, Kind::Group)?;
+    copy_layer(group, doc, Some(extent))
+}
+
+fn copy_layer(
+    layer: Layer,
+    doc: &MaterialDocument,
+    import_extent: Option<Extent>,
+) -> Result<Layer, CoreError> {
     let mut layers = LayerDoc {
-        layers: vec![group],
+        layers: vec![layer],
         ..Default::default()
     };
     let clipped = layers.layers[0].clip_to_below;
@@ -82,7 +91,6 @@ pub(crate) fn prepare_group(
     if layers.node_count() > crate::MAX_MATERIAL_NODES {
         return Err(super::node_limit());
     }
-    let (_, _, extent) = defaults(doc, graph, Kind::Group)?;
     let saved: std::collections::BTreeSet<_> = layers
         .walk()
         .flat_map(|layer| std::iter::once(layer.id.node()).chain(layer.owned_ids()))
@@ -103,12 +111,14 @@ pub(crate) fn prepare_group(
     }
     fn prepare(
         layer: &mut Layer,
-        extent: Extent,
+        import_extent: Option<Extent>,
         ordinals: &mut [u32; 4],
         allocate: &mut impl FnMut() -> Result<NodeId, CoreError>,
     ) -> Result<(), CoreError> {
         layer.extent.validate()?;
-        layer.extent = extent;
+        if let Some(extent) = import_extent {
+            layer.extent = extent;
+        }
         layer.id = LayerId(allocate()?.0);
         let n = &mut ordinals[kind(layer) as usize];
         *n = n
@@ -121,7 +131,7 @@ pub(crate) fn prepare_group(
         match &mut layer.kind {
             LayerKind::Group { children } => {
                 for child in children {
-                    prepare(child, extent, ordinals, allocate)?;
+                    prepare(child, import_extent, ordinals, allocate)?;
                 }
             }
             LayerKind::Material {
@@ -135,7 +145,7 @@ pub(crate) fn prepare_group(
             LayerKind::Material {
                 source: super::SurfaceSource::Imported(maps),
                 ..
-            } => {
+            } if import_extent.is_some() => {
                 maps.provenance = None;
             }
             _ => {}
@@ -144,7 +154,9 @@ pub(crate) fn prepare_group(
             mask.validate()?;
             for node in mask.nodes_mut() {
                 node.id = allocate()?;
-                if let P::PaintMask { extent: e, .. } = &mut node.params {
+                if let (Some(extent), P::PaintMask { extent: e, .. }) =
+                    (import_extent, &mut node.params)
+                {
                     *e = extent;
                 }
             }
@@ -152,7 +164,12 @@ pub(crate) fn prepare_group(
         Ok(())
     }
     let original = layers.ids();
-    prepare(&mut layers.layers[0], extent, &mut ordinals, &mut allocate)?;
+    prepare(
+        &mut layers.layers[0],
+        import_extent,
+        &mut ordinals,
+        &mut allocate,
+    )?;
     let remap: std::collections::BTreeMap<_, _> = original.into_iter().zip(layers.ids()).collect();
     let external = layers
         .walk()
@@ -160,26 +177,47 @@ pub(crate) fn prepare_group(
         .flat_map(|s| &s.items)
         .filter_map(|i| i.kind.layer_target())
         .any(|target| !remap.contains_key(&target.node()));
-    let dangling = external.then(&mut allocate).transpose()?;
+    let dangling = (import_extent.is_some() && external)
+        .then(&mut allocate)
+        .transpose()?;
     layers.visit_mut(|layer| {
         for item in layer.mask.iter_mut().flat_map(|stack| &mut stack.items) {
             if let crate::MaskItemKind::Component {
                 source: crate::MaskComponent::Layer { layer, .. },
                 ..
             } = &mut item.kind
+                && let Some(target) = remap.get(&layer.node()).copied().or(dangling)
             {
-                *layer = LayerId(
-                    remap
-                        .get(&layer.node())
-                        .copied()
-                        .or(dangling)
-                        .expect("mapped reference")
-                        .0,
-                );
+                *layer = LayerId(target.0);
             }
         }
     });
     Ok(layers.layers.pop().expect("one group"))
+}
+
+pub(crate) fn duplicate_layer(
+    doc: &MaterialDocument,
+    node: NodeId,
+) -> Result<(LayerDoc, NodeId), CoreError> {
+    let (parent, index) = doc.layers.location(node)?;
+    let layer = doc
+        .layers
+        .layer(LayerId(node.0))
+        .ok_or(CoreError::MissingNode(node))?;
+    let copy = copy_layer(layer.clone(), doc, None)?;
+    let id = copy.id.node();
+    let mut next = doc.layers.clone();
+    let siblings = next.level_mut(parent)?;
+    // Insert after the original clipping run so its base stays the same.
+    let mut insert = index + 1;
+    if !layer.clip_to_below {
+        insert += siblings[insert..]
+            .iter()
+            .take_while(|layer| layer.clip_to_below)
+            .count();
+    }
+    siblings.insert(insert, copy);
+    Ok((next, id))
 }
 
 fn common(id: u64, ordinal: u32, extent: Extent, kind: LayerKind) -> Layer {
@@ -189,6 +227,7 @@ fn common(id: u64, ordinal: u32, extent: Extent, kind: LayerKind) -> Layer {
         channels: Default::default(),
         tag: None,
         ordinal,
+        name: None,
         visible: true,
         clip_to_below: false,
         opacity: 1.0,

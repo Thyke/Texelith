@@ -153,14 +153,12 @@ impl Controls {
                     ui.add(egui::Label::new(status).truncate())
                         .on_hover_text(hover);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label("sRGB / Linear (Auto)")
-                            .on_hover_text(&self.gpu_label);
-                        theme::separator(ui);
-                        ui.label("PBR (8 / 16-bit)").on_hover_text(&self.gpu_label);
                         if let Some(snapshot) = self.session.snapshot()
-                            && let Ok(extent) = snapshot
+                            && let Some(output) = snapshot
                                 .graph
-                                .material_output_extent(snapshot.graph.selected_output_ref())
+                                .material_outputs()
+                                .and_then(|outputs| outputs.get(&MapKind::Albedo))
+                            && let Ok(extent) = snapshot.graph.material_output_extent(*output)
                         {
                             theme::separator(ui);
                             ui.label(format!("{} \u{d7} {}", extent.width, extent.height))
@@ -260,39 +258,6 @@ impl Controls {
     /// Default export content; the application can replace this leaf via `show_workspace_with`.
     pub fn show_simple_export(&mut self, ui: &mut egui::Ui) {
         self.show_material_export(ui);
-    }
-
-    pub(crate) fn show_png_export(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(label("destination"));
-            let response =
-                ui.add(egui::TextEdit::singleline(&mut self.destination).desired_width(200.0));
-            self.workspace.layout.png_destination = Some(response.rect);
-            if ui
-                .button(crate::input_locale::labels::text("native-browse"))
-                .clicked()
-            {
-                self.browse_png();
-            }
-            if self.focus == Some(CommandId::SavePng) {
-                response.request_focus();
-                response.scroll_to_me(None);
-                self.focus = None;
-            }
-            let selected = self
-                .session
-                .snapshot()
-                .map(|s| s.graph.selected_output_ref().port.map_kind());
-            let save = ui.add_enabled(
-                selected.is_some() && !self.destination.is_empty(),
-                egui::Button::new(label("save-png")),
-            );
-            self.workspace.layout.save_png = Some(save.rect);
-            if save.clicked() {
-                self.save_png(self.destination.clone().into(), selected.unwrap());
-            }
-            ui.small(label("png-depth"));
-        });
     }
 
     pub(crate) fn map_choices(

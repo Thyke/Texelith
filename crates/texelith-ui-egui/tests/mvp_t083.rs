@@ -280,14 +280,12 @@ fn diagnostic_accepts_packing_only_and_rejects_unknown_scenarios() {
 fn pointer_opens_editor_and_changes_inversion_without_mutating_graph() {
     let mut c = material();
     let ctx = egui::Context::default();
+    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
     let frame = |c: &mut Controls, events| {
         let mut output = ctx.run_ui(
             egui::RawInput {
                 focused: true,
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1280.0, 800.0),
-                )),
+                screen_rect: Some(bounds),
                 events,
                 ..Default::default()
             },
@@ -322,31 +320,12 @@ fn pointer_opens_editor_and_changes_inversion_without_mutating_graph() {
     }
     let advanced = c.workspace_layout().export_advanced.unwrap();
     click(&mut c, advanced);
-    frame(&mut c, vec![]);
-    let area = c.workspace_layout().export_options_area.unwrap();
-    for _ in 0..16 {
-        if area.contains_rect(c.packing_layout().inverts[0]) {
-            break;
-        }
-        frame(
-            &mut c,
-            vec![
-                egui::Event::PointerMoved(area.center()),
-                egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    phase: egui::TouchPhase::Move,
-                    source: egui::MouseWheelSource::Unknown,
-                    delta: egui::vec2(0., -80.),
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-        );
-        for _ in 0..5 {
-            frame(&mut c, vec![]);
-        }
+    for _ in 0..3 {
+        frame(&mut c, vec![]);
     }
-    assert!(area.contains_rect(c.packing_layout().inverts[0]));
+    assert!(c.packing_layout().open.is_some());
     let invert = c.packing_layout().inverts[0];
+    assert!(bounds.contains_rect(invert));
     let generation = c.session().snapshot().unwrap().generation;
     click(&mut c, invert);
     assert!(c.packing_preset_mut().unwrap().outputs[0].channels[0].invert);

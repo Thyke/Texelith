@@ -128,6 +128,8 @@ pub struct Config {
     pub snapshot_decal: Option<PathBuf>,
     pub snapshot_material: Option<PathBuf>,
     pub snapshot_smart: Option<usize>,
+    pub smart_thumbnail_dir: Option<PathBuf>,
+    pub panel_cleanup_snapshots: bool,
     pub mix_snapshots: bool,
     pub send_snapshots: bool,
     pub snapshot_mask: bool,
@@ -188,6 +190,8 @@ impl Default for Config {
             snapshot_decal: None,
             snapshot_material: None,
             snapshot_smart: None,
+            smart_thumbnail_dir: None,
+            panel_cleanup_snapshots: false,
             mix_snapshots: false,
             send_snapshots: false,
             snapshot_mask: false,
@@ -373,6 +377,13 @@ impl Config {
                             .ok_or_else(|| format!("Unknown built-in smart material: {id}"))?,
                     );
                 }
+                "--smart-thumbnail-dir" => {
+                    config.smart_thumbnail_dir = Some(PathBuf::from(next_text(
+                        &mut args,
+                        "--smart-thumbnail-dir",
+                    )?));
+                }
+                "--panel-cleanup-snapshots" => config.panel_cleanup_snapshots = true,
                 "--snapshot-mask" => config.snapshot_mask = true,
                 "--snapshot-mask-image" => {
                     config.snapshot_mask_image =
@@ -521,6 +532,12 @@ impl Config {
         }
         if config.snapshot_smart.is_some() && !config.readme_snapshots {
             return Err("--snapshot-smart requires --readme-snapshots".into());
+        }
+        if config.smart_thumbnail_dir.is_some() && config.snapshot_smart.is_none() {
+            return Err("--smart-thumbnail-dir requires --snapshot-smart".into());
+        }
+        if config.panel_cleanup_snapshots && !config.readme_snapshots {
+            return Err("--panel-cleanup-snapshots requires --readme-snapshots".into());
         }
         if config.snapshot_mask && config.snapshot_material.is_none() {
             return Err("--snapshot-mask requires --snapshot-material".into());

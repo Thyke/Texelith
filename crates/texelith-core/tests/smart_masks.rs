@@ -9,6 +9,80 @@ fn photo(hash: u8) -> SourceDescriptor {
 }
 
 #[test]
+fn duplicate_group_remaps_internal_mask_targets_and_keeps_external_targets() {
+    let mut s = session();
+    let external = add_layer(&mut s, true);
+    let lower = add_layer(&mut s, true);
+    let upper = add_layer(&mut s, true);
+    for (index, target) in [lower, external].into_iter().enumerate() {
+        edit(
+            &mut s,
+            CommandRequest::EditMaskItem {
+                node: upper,
+                edit: MaskItemEdit::Add {
+                    id: index as u64 + 1,
+                    index,
+                    kind: MaskItemKind::Component {
+                        source: MaskComponent::Layer {
+                            layer: LayerId(target.0),
+                            channel: LayerMaskChannel::Coverage,
+                        },
+                        op: MaskOp::Normal,
+                        opacity: 1.0,
+                    },
+                },
+            },
+        );
+    }
+    edit(
+        &mut s,
+        CommandRequest::GroupLayers {
+            nodes: vec![lower, upper],
+        },
+    );
+    let group = s.layer_document().unwrap().layers.layers[1].id;
+    let undo = s.history().undo_entries;
+    s.dispatch(CommandRequest::RenameLayer {
+        node: group.node(),
+        name: "Stone".into(),
+    })
+    .unwrap();
+    let before = s.layer_document().unwrap().layers.clone();
+    assert_eq!(s.history().undo_entries, undo + 1);
+
+    edit(
+        &mut s,
+        CommandRequest::DuplicateLayer { node: group.node() },
+    );
+    let doc = &s.layer_document().unwrap().layers;
+    let copy = &doc.layers[2];
+    assert_ne!(copy.id, group);
+    assert_eq!(copy.name.as_deref(), Some("Stone"));
+    let LayerKind::Group { children } = &copy.kind else {
+        panic!("duplicated group expected")
+    };
+    assert_ne!(children[0].id.node(), lower);
+    assert_ne!(children[1].id.node(), upper);
+    let copied_mask = children[1].mask.as_ref().unwrap();
+    assert_eq!(
+        copied_mask.items[0].kind.layer_target(),
+        Some(children[0].id)
+    );
+    assert_eq!(
+        copied_mask.items[1].kind.layer_target(),
+        Some(LayerId(external.0))
+    );
+    let round_trip: LayerDoc = serde_json::from_slice(&serde_json::to_vec(doc).unwrap()).unwrap();
+    assert_eq!(&round_trip, doc);
+    assert_eq!(s.history().undo_entries, undo + 2);
+
+    edit(&mut s, CommandRequest::Undo);
+    assert_eq!(s.layer_document().unwrap().layers, before);
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(s.layer_document().unwrap().layers.layers[1].name, None);
+}
+
+#[test]
 fn linked_mask_sources_round_trip_and_follow_structural_edits() {
     let mut s = session();
     let lower = add_layer(&mut s, true);

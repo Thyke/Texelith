@@ -410,16 +410,15 @@ impl Controls {
         self.export_detail.clear();
     }
 
-    pub(crate) fn browse_png(&mut self) {
-        if self.native_files.enabled
-            && let Some(path) = rfd::FileDialog::new()
-                .set_title(text("native-png"))
-                .add_filter("PNG", &["png"])
-                .set_file_name("texture.png")
-                .save_file()
-        {
-            self.destination = path.to_string_lossy().into_owned();
+    pub(crate) fn browse_png(&self) -> Option<PathBuf> {
+        if !self.native_files.enabled {
+            return None;
         }
+        rfd::FileDialog::new()
+            .set_title(text("native-png"))
+            .add_filter("PNG", &["png"])
+            .set_file_name("texture.png")
+            .save_file()
     }
 
     pub(crate) fn browse_preview_asset(&mut self, mesh: bool) {
@@ -687,7 +686,7 @@ mod tests {
             c.take_effects();
             match field {
                 0 => c.path = initial.into(),
-                1 => c.destination = initial.into(),
+                1 => c.naming = Some(initial.into()),
                 2 => c.export_options.destination = initial.into(),
                 3 => c.preview.mesh_path = initial.into(),
                 4 => c.preview.hdr_path = initial.into(),
@@ -713,7 +712,7 @@ mod tests {
                 Some(
                     c.workspace_layout()
                         .export_advanced
-                        .expect("Advanced disclosure rendered")
+                        .expect("Customise packing button rendered")
                         .center(),
                 )
             } else {
@@ -778,7 +777,7 @@ mod tests {
             path_frame(&mut c, &ctx, field, vec![egui::Event::Paste(pasted.into())]);
             let actual = match field {
                 0 => c.path.clone(),
-                1 => c.destination.clone(),
+                1 => c.naming.clone().unwrap(),
                 2 => c.export_options.destination.to_string_lossy().into_owned(),
                 3 => c.preview.mesh_path.clone(),
                 4 => c.preview.hdr_path.clone(),

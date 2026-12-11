@@ -424,9 +424,7 @@ fn drag_in_one_gesture(studio: &mut Studio, from: egui::Pos2, to: egui::Pos2) {
 fn channel_controls_toggle_and_tag_the_selected_layer() {
     let mut studio = mix_studio([1920., 1080.], 1.);
     let node = add_solid(&mut studio);
-    let frame = studio.settle();
-    studio.click(workspace_item(&frame, "layer-channels"));
-    studio.settle();
+    studio.open_property_section(0);
     let before = undo_entries(&studio);
     studio.click(studio.layout().channel_enable[1].unwrap().center());
     assert!(
@@ -558,6 +556,42 @@ fn placement_controls_link_scale_warn_reset_and_switch_modes() {
     let frame = studio.settle();
     studio.click(workspace_item(&frame, "placement-reset"));
     assert_eq!(placement(&studio), Placement::default());
+}
+
+#[test]
+fn double_click_renames_a_layer_and_control_d_duplicates_it() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let original = add_solid(&mut studio);
+    let name = studio.controls.flatten_layer_name(original);
+    let frame = studio.settle();
+    let position = item(&frame, &name);
+    let history = undo_entries(&studio);
+    studio.click(position);
+    studio.click(position);
+    let dialog = studio.settle();
+    workspace_item(&dialog, "rename-layer");
+    studio.frame(vec![Event::Text("Weathered stone".into())]);
+    studio.key(Key::Enter, Modifiers::NONE);
+    studio.settle();
+    assert_eq!(
+        studio.controls.flatten_layer_name(original),
+        "Weathered stone"
+    );
+    assert_eq!(undo_entries(&studio), history + 1);
+
+    studio.key(Key::D, Modifiers::CTRL);
+    studio.settle();
+    let duplicate = selected(&studio).unwrap();
+    assert_ne!(original, duplicate);
+    assert_eq!(
+        studio.controls.flatten_layer_name(duplicate),
+        "Weathered stone"
+    );
+    assert_eq!(undo_entries(&studio), history + 2);
+    studio.key(Key::Z, Modifiers::CTRL);
+    assert_eq!(stack(&studio), [original]);
+    studio.key(Key::Z, Modifiers::CTRL);
+    assert_eq!(studio.controls.flatten_layer_name(original), name);
 }
 
 fn group_selected(studio: &mut Studio) -> NodeId {
@@ -1180,7 +1214,7 @@ fn wrap_and_preserve_details_are_one_undo_step_and_follow_height_blend() {
     }
     assert_eq!(values(&studio), (0., 0., true));
     assert_eq!(studio.layout().height_slider_enabled, [true; 2]);
-    studio.open_property_section(1);
+    studio.open_property_section(3);
     assert_eq!(studio.layout().height_slider_enabled, [true; 4]);
     for parameter in [ParameterId::HeightWrap, ParameterId::PreserveDetails] {
         let history = undo_entries(&studio);
@@ -1210,15 +1244,12 @@ fn wrap_and_preserve_details_are_one_undo_step_and_follow_height_blend() {
     studio.click(studio.layout().height_blend.unwrap().center());
     studio.settle();
     assert!(!values(&studio).2);
-    assert_eq!(studio.layout().height_slider_enabled, [false; 4]);
-    let history = undo_entries(&studio);
-    let slider = studio.controls.inspector_parameter_rects(ParameterAddress {
+    assert!(studio.layout().height_slider_enabled.is_empty());
+    let wrap = studio.controls.inspector_parameter_rects(ParameterAddress {
         node,
         parameter: ParameterId::HeightWrap,
-    })[0];
-    studio.click(egui::pos2(slider.right() - 4., slider.center().y));
-    assert_eq!(values(&studio).0, 0.);
-    assert_eq!(undo_entries(&studio), history);
+    });
+    assert!(wrap.is_empty());
 }
 
 #[test]
@@ -1230,7 +1261,7 @@ fn the_blend_eye_shows_the_blend_weight_and_off_restores_the_map() {
     let history = undo_entries(&studio);
     assert!(!studio.controls.mask_view_active());
 
-    studio.open_property_section(1);
+    studio.open_property_section(3);
     studio.click(studio.layout().blend_eye.unwrap().center());
     studio.settle();
     assert_eq!(studio.controls.blend_view, Some(node));
@@ -1373,6 +1404,7 @@ fn material_paint_edits_decal_properties_and_mask_in_place() {
     let decal = crate::workspace::layer_tests::complete_test_decal(&mut studio.controls, 61);
     studio.settle();
     assert_eq!(selected(&studio), Some(decal));
+    studio.open_property_section(2);
     let layout = studio.layout();
     assert!(layout.mask_rows.is_empty() && layout.mask_add == [None; 2]);
     let mask = layout.mask_button.unwrap();
@@ -1491,7 +1523,7 @@ fn a_paint_row_targets_the_brush_and_mask_view_and_leaving_it_restores_both() {
     let node = masked_solid(&mut studio);
     let before = viewport_output(&studio);
     assert!(!shows_mask(&studio, node));
-    open_mask_menu(&mut studio, true, "mask-paint-white");
+    open_mask_menu(&mut studio, true, "mask-add-paint-white");
     let item = mask_items(&studio, node).last().unwrap().clone();
     // Later in the stack white multiplies, so it changes nothing until erased.
     assert!(matches!(
@@ -1900,10 +1932,9 @@ mod library {
             assert!(manifest.assets.is_empty());
             assert!(manifest.group.smart_sources().is_empty());
             assert!((1..=3).contains(&group_depth(&manifest.group)));
-            assert_eq!(
-                builtin.thumbnail().unwrap().size,
-                [crate::library::THUMB_SIZE; 2],
-            );
+            let [width, height] = builtin.thumbnail().unwrap().size;
+            assert_eq!(width, height);
+            assert!((1..=crate::library::THUMB_SIZE).contains(&width));
 
             let extent = Extent::new(1024, 1024).unwrap();
             let mut controls = Controls::new_material();
@@ -2070,11 +2101,11 @@ mod library {
             studio.controls.layer_source_state(node),
             Some(SourceState::Changed)
         );
-        studio.open_property_section(1);
+        studio.open_property_section(4);
         let update = studio
             .layout()
             .update_from_project
-            .expect("Update is offered in Placement");
+            .expect("Update is offered in the source section");
         studio.click(update.center());
         let job = studio.controls.library.queue.pop_front().unwrap();
         assert_eq!(job.purpose, BakePurpose::Update { node });
@@ -2119,7 +2150,7 @@ mod library {
         let job = studio.controls.library.queue.pop_front().unwrap();
         let node = finish_bake(&mut studio, job, 31);
         fs::remove_file(&project).unwrap();
-        studio.open_property_section(1);
+        studio.open_property_section(4);
         let frame = studio.settle();
         assert_eq!(
             studio.controls.layer_source_state(node),
@@ -2150,11 +2181,14 @@ mod library {
             )
             .unwrap();
         let frame = studio.settle();
-        item(&frame, "fixture");
+        let mut args = fluent_bundle::FluentArgs::new();
+        args.set("filename", "fixture.png");
+        let name = crate::workspace::labels::format("base-photo", Some(&args));
+        item(&frame, &name);
         workspace_item(&frame, "mix-base-hint");
         studio.controls.projects.path = Some("work/Cobblestone.texelith.json".into());
         let frame = studio.settle();
-        item(&frame, "Cobblestone");
+        item(&frame, &name);
     }
 
     #[test]

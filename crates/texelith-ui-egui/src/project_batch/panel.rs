@@ -106,12 +106,14 @@ impl Controls {
                 ui.close();
             }
         });
-        ui.menu_button(label("menu-layer"), |ui| {
-            for key in ["add-layer", "duplicate-layer", "delete-layer"] {
-                ui.add_enabled(false, egui::Button::new(label(key)))
-                    .on_disabled_hover_text(label("faz2-tooltip"));
-            }
-        });
+        if self.session.has_document() {
+            ui.menu_button(label("menu-layer"), |ui| {
+                ui.menu_button(label("add-layer"), |ui| {
+                    self.show_add_layer_entries(ui, false)
+                });
+                self.layer_menu_selection_actions(ui);
+            });
+        }
         ui.menu_button(label("menu-texture"), |ui| {
             use crate::material_ui::ImportKind;
             ui.label(crate::input_locale::labels::text("native-open-image"));
