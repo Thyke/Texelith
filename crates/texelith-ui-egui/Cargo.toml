@@ -10,6 +10,9 @@ readme = "../../README.md"
 keywords = ["pbr", "textures", "materials"]
 categories = ["graphics", "multimedia::images"]
 
+[features]
+harness = []
+
 [dependencies]
 texelith-core = { path = "../texelith-core" }
 texelith-gpu = { path = "../texelith-gpu" }

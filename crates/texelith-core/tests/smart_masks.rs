@@ -1,11 +1,9 @@
 use texelith_core::*;
 
+mod test_support;
+
 fn photo(hash: u8) -> SourceDescriptor {
-    SourceDescriptor {
-        content_hash: [hash; 32],
-        interpretation: InputInterpretation::SrgbPhoto,
-        extent: Extent::new(24, 32).unwrap(),
-    }
+    test_support::source(hash, 24, 32, InputInterpretation::SrgbPhoto)
 }
 
 #[test]

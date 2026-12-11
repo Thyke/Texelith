@@ -19,8 +19,8 @@ fn document_switch_preserves_each_slot_and_close_reviews_both() {
             (
                 doc.projects.path.clone(),
                 doc.path.clone(),
-                doc.message.clone(),
-                doc.toast.clone(),
+                doc.messages.command.clone(),
+                doc.messages.toast.clone(),
                 doc.workspace.library_query.clone(),
             ),
             (
@@ -28,9 +28,9 @@ fn document_switch_preserves_each_slot_and_close_reviews_both() {
                 doc.preview.zoom,
                 doc.heatmap,
                 doc.blend_view,
-                doc.export_options.destination.clone(),
-                doc.naming.clone(),
-                doc.packing.selected_output,
+                doc.export.options.destination.clone(),
+                doc.export.naming.clone(),
+                doc.export.packing.selected_output,
             ),
         )
     }
@@ -43,16 +43,16 @@ fn document_switch_preserves_each_slot_and_close_reviews_both() {
         let name = format!("document-{index}");
         doc.projects.path = Some(PathBuf::from(format!("{name}.texelith")));
         doc.path = format!("{name}.png");
-        doc.message = name.clone();
-        doc.toast = Some((name.clone(), std::time::Instant::now()));
+        doc.messages.command = name.clone();
+        doc.messages.toast = Some((name.clone(), std::time::Instant::now()));
         doc.workspace.library_query = name.clone();
         doc.inspectors.brush.radius *= (index + 1) as f32;
         doc.preview.zoom += index as f32 * 25.;
         doc.heatmap = index == 1;
         doc.blend_view = Some(texelith_core::NodeId(index as u64 + 2));
-        doc.export_options.destination = PathBuf::from(&name);
-        doc.naming = Some(name);
-        doc.packing.selected_output = index;
+        doc.export.options.destination = PathBuf::from(&name);
+        doc.export.naming = Some(name);
+        doc.export.packing.selected_output = index;
     }
     let addresses = c.docs.each_ref().map(std::ptr::from_ref);
     let before = c.docs.each_ref().map(state);

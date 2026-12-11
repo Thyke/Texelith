@@ -153,8 +153,8 @@ impl Controls {
                     }
                 });
         }
-        if !self.message.is_empty() {
-            ui.colored_label(egui::Color32::LIGHT_RED, &self.message);
+        if !self.messages.command.is_empty() {
+            ui.colored_label(egui::Color32::LIGHT_RED, &self.messages.command);
         }
     }
 

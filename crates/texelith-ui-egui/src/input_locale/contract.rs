@@ -60,23 +60,7 @@ pub fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
 }
 
 pub fn fixture() -> Result<Controls, String> {
-    let mut c = Controls::new_material();
-    c.open_image("fixture.png".into());
-    let Effect::LoadImage { token, .. } = c.take_effects().remove(0) else {
-        return Err("missing fixture load effect".into());
-    };
-    c.complete_import(
-        token,
-        SourceDescriptor {
-            content_hash: [3; 32],
-            extent: Extent {
-                width: 64,
-                height: 32,
-            },
-            interpretation: InputInterpretation::SrgbPhoto,
-        },
-    )?;
-    Ok(c)
+    crate::test_support::photo_controls(3, Extent::new(64, 32).unwrap())
 }
 
 /// Headless event-shape coverage, also run by the hardware diagnostic.

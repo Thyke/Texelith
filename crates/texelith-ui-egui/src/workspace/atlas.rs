@@ -83,6 +83,7 @@ impl Picker {
     pub(super) fn detect(&mut self) {
         self.islands = Some(islands(&self.alpha, self.texture.size()));
     }
+    #[cfg(any(test, feature = "harness"))]
     pub(super) fn first_island(&mut self) -> Option<Region> {
         self.detect();
         self.islands.as_ref()?.bounds.first().copied()
@@ -97,8 +98,8 @@ impl Controls {
         maps: &SurfaceMaps<SourceDescriptor>,
     ) {
         match self.load_atlas(ctx, node, maps) {
-            Ok(picker) => self.workspace.atlas = Some(picker),
-            Err(error) => self.message = error,
+            Ok(picker) => self.workspace.mix.atlas = Some(picker),
+            Err(error) => self.messages.command = error,
         }
     }
 
@@ -180,11 +181,11 @@ impl Controls {
 
     pub(crate) fn atlas_canvas(&mut self, ui: &mut egui::Ui) -> bool {
         let doc = self.doc_mut();
-        let Some(picker) = &mut doc.workspace.atlas else {
+        let Some(picker) = &mut doc.workspace.mix.atlas else {
             return false;
         };
         if doc.session.view_state().selected_layer != Some(picker.node) {
-            self.workspace.atlas = None;
+            self.workspace.mix.atlas = None;
             return false;
         }
         let mut selection = None;
@@ -265,7 +266,7 @@ impl Controls {
         }
         let node = picker.node;
         if close || selection.is_some() {
-            self.workspace.atlas = None;
+            self.workspace.mix.atlas = None;
         }
         if let Some(region) = selection {
             self.action(UiAction::Change {

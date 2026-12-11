@@ -54,7 +54,7 @@ if ($SelfTest) {
         @(Validate-Trial $null 0 'canonical' 'default').Count -eq 0) { throw 'SelfTest: failure propagation broken' }
     $preflight = @(Validate-Trial ('{"passed":false,"error":"codec admission failed"}' | ConvertFrom-Json) 1 'canonical' 'default')
     if ($preflight -notcontains 'codec admission failed' -or $preflight -contains 'GPU validation errors') { throw 'SelfTest: missing counters confused with actual GPU errors' }
-    & cargo test -p texelith-ui-egui --test mvp_t096 --locked
+    & cargo test -p texelith-ui-egui --test export_performance_contract --locked --features harness
     if ($LASTEXITCODE -ne 0) { throw 'SelfTest: real metric/cache/publication behavioral contracts failed' }
     Write-Host 'PASS: boundaries, failure propagation, recomputation, immutable publication, script validator'
     exit 0
@@ -74,7 +74,7 @@ function Logged-Cargo($Name, [string[]]$Arguments) {
 }
 try {
     if (@($Profiles | Select-Object -Unique).Count -ne $Profiles.Count) { throw 'Duplicate profiles would overwrite trial evidence' }
-    Logged-Cargo 'build-release' @('build','-p','texelith-ui-egui','--release','--locked')
+    Logged-Cargo 'build-release' @('build','-p','texelith-ui-egui','--release','--locked','--features','harness')
     $sources = @('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') + @(& rg --files crates scripts .cargo)
     $hashes = @($sources | Sort-Object -Unique | ForEach-Object {
         @{ path=$_; sha256=(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }

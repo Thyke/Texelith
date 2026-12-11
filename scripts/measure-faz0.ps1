@@ -24,7 +24,7 @@ function Invoke-Logged($Name, [string[]]$Arguments) {
 }
 try {
     Invoke-Logged 'fixture' @('run','-p','texelith-io','--example','make_fixture','--release','--locked','--','--size','4096','--output','target/faz0-input.png')
-    Invoke-Logged 'build' @('build','-p','texelith-ui-egui','--release','--locked')
+    Invoke-Logged 'build' @('build','-p','texelith-ui-egui','--release','--locked','--features','harness')
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;

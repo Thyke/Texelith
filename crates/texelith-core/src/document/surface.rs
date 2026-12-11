@@ -393,6 +393,16 @@ pub(super) fn material_fields<'de, D: Deserializer<'de>>(
 }
 
 impl Layer {
+    pub fn imported_maps(&self) -> Option<&SurfaceMaps<ImageSource>> {
+        match &self.kind {
+            LayerKind::Material {
+                source: SurfaceSource::Imported(maps),
+                ..
+            } => Some(maps),
+            _ => None,
+        }
+    }
+
     pub(crate) fn images(&self) -> impl Iterator<Item = &ImageSource> {
         let maps = match &self.kind {
             LayerKind::Material {
@@ -434,12 +444,13 @@ impl Layer {
 
     /// The project an imported set was baked from.
     pub fn provenance(&self) -> Option<&SurfaceProvenance> {
-        match &self.kind {
-            LayerKind::Material {
-                source: SurfaceSource::Imported(maps),
-                ..
-            } => maps.provenance.as_deref(),
-            _ => None,
+        self.imported_maps()?.provenance.as_deref()
+    }
+
+    /// Update the saved provenance of an imported set during project rebasing.
+    pub fn set_provenance(&mut self, provenance: Option<Box<SurfaceProvenance>>) {
+        if let Some(slot) = self.provenance_mut() {
+            *slot = provenance;
         }
     }
 

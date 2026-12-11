@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::Studio;
 use crate::{input_locale::labels as input_labels, material_ui::ImportKind};
 use egui::{Event, FullOutput, Key, Modifiers, PointerButton, Pos2, Rect, Shape, ViewportCommand};
 use texelith_core::{CommandId, MapKind, NormalConvention, ViewMode, WorkspaceMode};
@@ -10,135 +11,7 @@ mod mode_tests;
 #[path = "tool_bar_tests.rs"]
 mod tool_bar_tests;
 
-struct Studio {
-    controls: Controls,
-    context: egui::Context,
-    bounds: Rect,
-}
-
 impl Studio {
-    fn new_mix(size: [f32; 2], scale: f32) -> Self {
-        let mut studio = Self::new(size, scale);
-        studio.start_mix();
-        studio
-    }
-
-    fn start_mix(&mut self) {
-        self.controls.start_mix(crate::library::SOLIDS[0].1, 2048);
-        self.settle();
-    }
-
-    fn new(size: [f32; 2], scale: f32) -> Self {
-        let mut controls = Controls::new_material();
-        controls.open_image("fixture.png".into());
-        let Effect::LoadImage { token, .. } = controls.take_effects().remove(0) else {
-            panic!("expected image load");
-        };
-        controls
-            .complete_import(
-                token,
-                SourceDescriptor {
-                    content_hash: [11; 32],
-                    extent: Extent::new(64, 64).unwrap(),
-                    interpretation: InputInterpretation::SrgbPhoto,
-                },
-            )
-            .unwrap();
-        controls.export_options_mut().destination =
-            std::env::temp_dir().join(format!("texelith-title-bar-{}", std::process::id()));
-        let context = egui::Context::default();
-        studio::theme(&context);
-        context.all_styles_mut(|style| style.animation_time = 0.);
-        context.set_pixels_per_point(scale);
-        let mut studio = Self {
-            controls,
-            context,
-            bounds: Rect::from_min_size(Pos2::ZERO, egui::Vec2::from(size) / scale),
-        };
-        studio.settle();
-        studio
-    }
-
-    fn frame(&mut self, events: Vec<Event>) -> FullOutput {
-        let control = &mut self.controls;
-        let mut output = self.context.run_ui(
-            egui::RawInput {
-                focused: true,
-                screen_rect: Some(self.bounds),
-                events,
-                ..Default::default()
-            },
-            |root| {
-                control.show(root);
-                let center = center_slot(root, |ui| {
-                    if control.start_screen {
-                        control.show_start_screen(ui);
-                        return;
-                    }
-                    if control.atlas_canvas(ui) {
-                        return;
-                    }
-                    control.viewport_controls(ui);
-                    ui.allocate_space(ui.available_size());
-                });
-                control.workspace.layout.center = Some(center.response.rect);
-            },
-        );
-        output.textures_delta.clear();
-        output
-    }
-
-    fn settle(&mut self) -> FullOutput {
-        for _ in 0..3 {
-            self.frame(Vec::new());
-        }
-        self.frame(Vec::new())
-    }
-
-    fn click(&mut self, pos: Pos2) {
-        self.frame(vec![Event::PointerMoved(pos)]);
-        self.press(pos, true);
-        self.press(pos, false);
-    }
-
-    fn press(&mut self, pos: Pos2, pressed: bool) -> FullOutput {
-        self.frame(vec![
-            Event::PointerMoved(pos),
-            Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            },
-        ])
-    }
-
-    fn key(&mut self, key: Key, modifiers: Modifiers) {
-        for pressed in [true, false] {
-            self.frame(vec![Event::Key {
-                key,
-                physical_key: None,
-                pressed,
-                repeat: false,
-                modifiers,
-            }]);
-        }
-    }
-
-    fn open_property_section(&mut self, index: usize) {
-        self.settle();
-        let (section, open) = self.layout().property_sections[index].expect("property section");
-        if !open {
-            self.click(section.center());
-            self.settle();
-            assert!(self.layout().property_sections[index].unwrap().1);
-        }
-    }
-
-    fn layout(&self) -> &Layout {
-        self.controls.workspace_layout()
-    }
-
     fn menu(&mut self) -> FullOutput {
         self.click(self.layout().logo_menu.unwrap().center());
         let menu = self.settle();
@@ -360,13 +233,16 @@ fn texture_view_and_help_keep_their_controls_and_actions() {
     ] {
         let texture = studio.settle();
         studio.click(input_item(&texture, key));
-        assert_eq!(studio.controls.import_kind, kind);
+        assert_eq!(studio.controls.workspace.material.import_kind, kind);
         assert!(studio.controls.take_effects().is_empty());
     }
     let texture = studio.section("menu-texture");
     item(&texture, "OpenGl");
     studio.click(item(&texture, "DirectX"));
-    assert_eq!(studio.controls.normal_convention, NormalConvention::DirectX);
+    assert_eq!(
+        studio.controls.workspace.material.normal_convention,
+        NormalConvention::DirectX
+    );
 
     assert_eq!(studio.controls.session().view_state().tiles.count, 1);
     for (label, count) in [("2 x 2", 2), ("1 x 1", 1), ("3 x 3", 3)] {

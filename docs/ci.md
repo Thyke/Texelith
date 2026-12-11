@@ -2,7 +2,9 @@
 
 `ci.yml` runs on every push, pull request and manual dispatch. Windows, Ubuntu
 and macOS hosted runners each run formatting, Clippy with warnings denied, and
-`cargo test --workspace --locked -- --nocapture`. A separate job checks MSRV
+`cargo test --workspace --locked --features texelith-ui-egui/harness -- --nocapture`.
+The harness feature enables the UI's smoke, snapshot and measurement tests.
+A separate job checks MSRV
 1.95.0 and the core crate on wasm32. The policy job checks layering, dependency
 versions/features/licenses, and cargo-deny licenses, bans and sources. Rust
 1.99.1 and its components come from `rust-toolchain.toml`; actions use immutable
@@ -13,10 +15,13 @@ Linux build prerequisites are listed in `scripts/install-linux-ci-deps.ps1`:
 compiler/pkg-config, X11/XCB, Wayland, xkbcommon, udev, EGL and Vulkan headers.
 The locked rfd defaults use XDG portals/Wayland on Linux, not GTK; its macOS
 backend is target-scoped Cocoa. eframe enables X11/Wayland only on applicable
-targets. No manifest feature change or new Rust dependency is needed.
+targets.
 PowerShell Core (`pwsh`) is explicitly selected on all three hosted platforms;
 Unix packaging scripts are invoked through Bash. macOS deployment minimum is
 13.0 (`.cargo/config.toml`).
+
+The layering script also checks document enum usage in the UI source. Run
+`pwsh -File scripts/check-layering.ps1 -DocumentViews` to run that policy on its own.
 
 ## GPU coverage
 
@@ -29,6 +34,8 @@ converted into a skip. Unset the variable to require the existing real-device
 checks (many historical suites require Windows/DX12); adapter/device/validation
 or numerical failures then fail normally. Native window and performance gates,
 including `measure-faz0.ps1`, are separate manual gates.
+Build the UI executable with `cargo build --release -p texelith-ui-egui --features harness`
+for these gates and [evidence captures](images/README.md).
 
 ## Packages
 
@@ -39,7 +46,9 @@ DMG plus ZIP, and Linux x86_64 produces a DEB plus tar.gz. Native package script
 retain their metadata, minimum OS, size, checksum and license checks. Ubuntu
 22.04 packaging deliberately preserves the glibc 2.35 floor; macOS uses the
 latest hosted runner and the package script requires native ARM64. Native launch checks remain opt-in script `--verify` modes and
-are reported as not run in hosted packaging. Windows is unsigned; macOS uses
+are reported as not run in hosted packaging. Linux verifies that the packaged
+application stays open, then runs the Vulkan frame assertions with a separate
+harness build. Windows is unsigned; macOS uses
 ad-hoc signing, without Developer ID/notarization. Hosted builds and downloads
 must still confirm platform compilation, package tooling and artifact contents;
 CPU CI does not establish rendering, performance or release readiness.

@@ -1,96 +1,12 @@
 use crate::{
     command_adapter::UiAction,
-    controls::Controls,
-    input_locale::contract::{fixture, key},
+    input_locale::contract::key,
     inspectors::{PaintPhase, PaintTool},
-    workspace::{labels, layers, studio},
+    test_support::Studio,
+    workspace::{labels, layers},
 };
-use egui::{Event, FullOutput, Id, Key, Modifiers, Pos2, Rect};
-use texelith_core::{CommandRequest, NodeId, WorkspaceMode, layer_stack};
-
-struct Studio {
-    controls: Controls,
-    ctx: egui::Context,
-}
-
-impl Studio {
-    fn new() -> Self {
-        let ctx = egui::Context::default();
-        studio::theme(&ctx);
-        let mut studio = Self {
-            controls: fixture().unwrap(),
-            ctx,
-        };
-        studio.settle();
-        studio
-    }
-
-    fn draw(&mut self, events: Vec<Event>, mut extra: impl FnMut(&mut egui::Ui)) -> FullOutput {
-        let mut output = self.ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1440., 900.))),
-                focused: true,
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                self.controls.show(ui);
-                self.controls.show_workspace_center(ui, |_| {});
-                extra(ui);
-            },
-        );
-        output.textures_delta.clear();
-        output
-    }
-
-    fn frame(&mut self, events: Vec<Event>) -> FullOutput {
-        self.draw(events, |_| {})
-    }
-
-    fn settle(&mut self) -> FullOutput {
-        for _ in 0..2 {
-            self.frame(vec![]);
-        }
-        self.frame(vec![])
-    }
-
-    fn key(&mut self, key_code: Key, modifiers: Modifiers) -> FullOutput {
-        let event = key(key_code, modifiers);
-        let mut release = event.clone();
-        if let Event::Key { pressed, .. } = &mut release {
-            *pressed = false;
-        }
-        self.frame(vec![event, release])
-    }
-
-    fn button(&mut self, pos: Pos2, pressed: bool) {
-        self.frame(vec![
-            Event::PointerMoved(pos),
-            Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            },
-        ]);
-    }
-
-    fn click(&mut self, pos: Pos2) {
-        self.frame(vec![Event::PointerMoved(pos)]);
-        self.button(pos, true);
-        self.button(pos, false);
-    }
-
-    fn mode(&mut self, mode: WorkspaceMode) {
-        self.controls
-            .action(UiAction::Request(CommandRequest::SetWorkspace { mode }));
-    }
-
-    fn add_layer(&mut self) -> NodeId {
-        self.controls.add_paint_layer();
-        self.controls.session.view_state().selected_layer.unwrap()
-    }
-}
+use egui::{Event, FullOutput, Id, Key, Modifiers, Pos2};
+use texelith_core::{CommandRequest, WorkspaceMode, layer_stack};
 
 fn text_position(output: &FullOutput, label: &str) -> Option<Pos2> {
     fn find(shape: &egui::Shape, label: &str) -> Option<Pos2> {
@@ -110,7 +26,7 @@ fn text_position(output: &FullOutput, label: &str) -> Option<Pos2> {
 
 #[test]
 fn tool_shortcuts_switch_workspace_without_editing_the_document() {
-    let mut studio = Studio::new();
+    let mut studio = Studio::ergonomics();
     let revision = studio.controls.session.document_revision();
     let history = studio.controls.session.history();
     for (key, hint) in [
@@ -118,7 +34,7 @@ fn tool_shortcuts_switch_workspace_without_editing_the_document() {
         (Key::S, "clone-needs-paint-layer"),
     ] {
         let output = studio.key(key, Modifiers::NONE);
-        assert_eq!(studio.controls.message, labels::text(hint));
+        assert_eq!(studio.controls.messages.command, labels::text(hint));
         assert!(text_position(&output, &labels::text(hint)).is_some());
         assert_eq!(
             studio.controls.session.view_state().workspace,
@@ -161,13 +77,13 @@ fn tool_shortcuts_switch_workspace_without_editing_the_document() {
 
 #[test]
 fn decal_shortcut_and_selection_gate_paint_tools() {
-    let mut studio = Studio::new();
+    let mut studio = Studio::ergonomics();
     studio.mode(WorkspaceMode::Paint);
     let paint = studio.add_layer();
     studio.key(Key::V, Modifiers::NONE);
     assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
     assert_eq!(
-        studio.controls.message,
+        studio.controls.messages.command,
         labels::text("transform-needs-decal")
     );
     studio.controls.request_layer_photo(
@@ -216,7 +132,7 @@ fn decal_shortcut_and_selection_gate_paint_tools() {
 
 #[test]
 fn bracket_shortcuts_scale_and_clamp_shared_brush_settings() {
-    let mut studio = Studio::new();
+    let mut studio = Studio::ergonomics();
     studio.mode(WorkspaceMode::Paint);
     studio.add_layer();
     let extent = studio.controls.brush_extent().unwrap();
@@ -275,7 +191,7 @@ fn bracket_shortcuts_scale_and_clamp_shared_brush_settings() {
 
 #[test]
 fn turkish_q_bracket_positions_adjust_brush_during_key_repeat() {
-    let mut studio = Studio::new();
+    let mut studio = Studio::ergonomics();
     studio.mode(WorkspaceMode::Paint);
     studio.add_layer();
     let extent = studio.controls.brush_extent().unwrap();
@@ -308,7 +224,7 @@ fn turkish_q_bracket_positions_adjust_brush_during_key_repeat() {
 
 #[test]
 fn held_tool_and_tab_keys_act_once() {
-    let mut studio = Studio::new();
+    let mut studio = Studio::ergonomics();
     studio.mode(WorkspaceMode::Paint);
     studio.add_layer();
     studio.frame(vec![key(Key::E, Modifiers::NONE)]);
@@ -321,12 +237,12 @@ fn held_tool_and_tab_keys_act_once() {
     assert!(studio.controls.workspace.interface_hidden);
     studio.frame(vec![key(Key::Tab, Modifiers::NONE)]);
     assert!(studio.controls.workspace.interface_hidden);
-    assert_eq!(studio.ctx.memory(|memory| memory.focused()), None);
+    assert_eq!(studio.context.memory(|memory| memory.focused()), None);
 }
 
 #[test]
 fn tab_toggles_interface_and_escape_cancels_stroke_before_restoring_it() {
-    let mut studio = Studio::new();
+    let mut studio = Studio::ergonomics();
     studio.mode(WorkspaceMode::Paint);
     studio.add_layer();
     studio.key(Key::Tab, Modifiers::NONE);
@@ -348,7 +264,7 @@ fn tab_toggles_interface_and_escape_cancels_stroke_before_restoring_it() {
 
 #[test]
 fn paint_shortcuts_leave_text_input_and_tab_traversal_to_widgets() {
-    let mut studio = Studio::new();
+    let mut studio = Studio::ergonomics();
     studio.mode(WorkspaceMode::Paint);
     studio.add_layer();
     let original = studio.controls.inspectors.brush;
@@ -363,7 +279,9 @@ fn paint_shortcuts_leave_text_input_and_tab_traversal_to_widgets() {
         });
     };
     studio.draw(vec![], &mut form);
-    studio.ctx.memory_mut(|memory| memory.request_focus(first));
+    studio
+        .context
+        .memory_mut(|memory| memory.request_focus(first));
     studio.draw(
         vec![
             key(Key::B, Modifiers::NONE),
@@ -376,7 +294,10 @@ fn paint_shortcuts_leave_text_input_and_tab_traversal_to_widgets() {
         &mut form,
     );
     studio.draw(vec![key(Key::Tab, Modifiers::NONE)], &mut form);
-    assert_eq!(studio.ctx.memory(|memory| memory.focused()), Some(second));
+    assert_eq!(
+        studio.context.memory(|memory| memory.focused()),
+        Some(second)
+    );
     assert_eq!(buffer, "bes[}");
     assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
     assert_eq!(studio.controls.inspectors.brush, original);
@@ -385,15 +306,15 @@ fn paint_shortcuts_leave_text_input_and_tab_traversal_to_widgets() {
 
 #[test]
 fn paint_shortcuts_leave_an_open_palette_unchanged() {
-    let mut studio = Studio::new();
+    let mut studio = Studio::ergonomics();
     studio.mode(WorkspaceMode::Paint);
     studio.add_layer();
     let original = studio.controls.inspectors.brush;
     studio.key(Key::K, Modifiers::CTRL);
-    assert!(studio.controls.input.palette_focus || studio.ctx.text_edit_focused());
-    if let Some(focused) = studio.ctx.memory(|memory| memory.focused()) {
+    assert!(studio.controls.input.palette_focus || studio.context.text_edit_focused());
+    if let Some(focused) = studio.context.memory(|memory| memory.focused()) {
         studio
-            .ctx
+            .context
             .memory_mut(|memory| memory.surrender_focus(focused));
     }
     studio.frame(vec![
@@ -411,15 +332,11 @@ fn paint_shortcuts_leave_an_open_palette_unchanged() {
 
 #[test]
 fn channel_dots_follow_paint_erase_and_clone_strokes() {
-    let mut studio = Studio::new();
+    let mut studio = Studio::ergonomics();
     studio.mode(WorkspaceMode::Paint);
     let node = studio.add_layer();
-    let channels = |studio: &Studio| {
-        let snapshot = studio.controls.session.snapshot().unwrap();
-        layers::layer(&snapshot.graph, node)
-            .unwrap()
-            .painted_channels()
-    };
+    let channels =
+        |studio: &Studio| layers::paint_channels(&studio.controls.session, node).unwrap();
     let dab = |studio: &mut Studio| {
         studio.controls.paint_at([0.5; 2], PaintPhase::Begin);
         assert!(studio.controls.session.history().active_stroke.is_some());
@@ -441,7 +358,7 @@ fn channel_dots_follow_paint_erase_and_clone_strokes() {
     dab(&mut studio);
     assert_eq!(channels(&studio), [true; 4]);
 
-    studio.ctx.global_style_mut(|style| {
+    studio.context.global_style_mut(|style| {
         style.interaction.tooltip_delay = 0.;
         style.interaction.show_tooltips_only_when_still = false;
     });
@@ -462,7 +379,7 @@ fn channel_dots_follow_paint_erase_and_clone_strokes() {
 
 #[test]
 fn releasing_a_layer_drag_dispatches_one_move_and_base_is_inert() {
-    let mut studio = Studio::new();
+    let mut studio = Studio::ergonomics();
     studio.mode(WorkspaceMode::Paint);
     let bottom = studio.add_layer();
     let middle = studio.add_layer();
@@ -475,17 +392,17 @@ fn releasing_a_layer_drag_dispatches_one_move_and_base_is_inert() {
     let target = studio.controls.workspace.layout.layer_rows[&Some(top)].center();
 
     studio.frame(vec![Event::PointerMoved(grip)]);
-    studio.button(grip, true);
+    studio.press(grip, true);
     studio.frame(vec![Event::PointerMoved(base)]);
-    studio.button(base, false);
+    studio.press(base, false);
     assert_eq!(studio.controls.render_revision, revision);
     assert_eq!(studio.controls.session.history().undo_entries, history);
 
     studio.frame(vec![Event::PointerMoved(grip)]);
-    studio.button(grip, true);
+    studio.press(grip, true);
     studio.frame(vec![Event::PointerMoved(target)]);
     assert_eq!(studio.controls.render_revision, revision);
-    studio.button(target, false);
+    studio.press(target, false);
     studio.settle();
     assert_eq!(studio.controls.render_revision, revision + 1);
     assert_eq!(studio.controls.session.history().undo_entries, history + 1);
@@ -504,13 +421,13 @@ fn releasing_a_layer_drag_dispatches_one_move_and_base_is_inert() {
     studio.settle();
     let grip = studio.controls.workspace.layout.layer_grips[&bottom].center();
     studio.frame(vec![Event::PointerMoved(grip)]);
-    studio.button(grip, true);
+    studio.press(grip, true);
     let added = studio.add_layer();
     studio.settle();
     let target = studio.controls.workspace.layout.layer_rows[&Some(added)].center();
     let revision = studio.controls.render_revision;
     studio.frame(vec![Event::PointerMoved(target)]);
-    studio.button(target, false);
+    studio.press(target, false);
     assert_eq!(studio.controls.render_revision, revision);
     assert_eq!(
         layer_stack(&studio.controls.session.snapshot().unwrap().graph),
@@ -520,7 +437,7 @@ fn releasing_a_layer_drag_dispatches_one_move_and_base_is_inert() {
 
 #[test]
 fn brush_preset_menu_applies_the_four_defaults_without_document_history() {
-    let mut studio = Studio::new();
+    let mut studio = Studio::ergonomics();
     studio.key(Key::B, Modifiers::NONE);
     studio.settle();
     let original = studio.controls.inspectors.brush;

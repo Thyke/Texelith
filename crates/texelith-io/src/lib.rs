@@ -671,13 +671,8 @@ mod tests {
     }
     #[test]
     fn copy_fallback_does_not_replace_existing_destination() {
-        let base = std::env::temp_dir().join(format!(
-            "texelith-copy-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir(&base).unwrap();
+        let base_fixture = crate::test_support::unique_temp_dir("copy-destination");
+        let base = base_fixture.path().to_path_buf();
         let source = base.join("source");
         let dest = base.join("dest");
         fs::write(&source, b"new").unwrap();
@@ -705,11 +700,8 @@ mod tests {
                 Ok(4)
             }
         }
-        let path = std::env::temp_dir().join(format!(
-            "texelith-copy-failure-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let dir = crate::test_support::unique_temp_dir("copy-failure");
+        let path = dir.join("partial");
         let error = copy_new(FailingReader(false), &path).unwrap_err();
         assert!(
             matches!(error, IoError::Io(error) if error.to_string() == "injected copy failure")
@@ -748,3 +740,6 @@ pub fn publish_png_if_current(
     }
     write_png_checked(path, encoded, true, current)
 }
+#[cfg(test)]
+#[path = "../../test_support.rs"]
+mod test_support;

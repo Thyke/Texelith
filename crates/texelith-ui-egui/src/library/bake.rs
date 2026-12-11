@@ -184,7 +184,7 @@ impl Running {
         let plan = bake_preset(&snapshot.graph)
             .bind(&snapshot.graph, &[])
             .map_err(|e| e.to_string())?;
-        c.message.clear();
+        c.messages.command.clear();
         c.action(UiAction::Request(CommandRequest::SetExportSettings {
             settings: plan,
         }));
@@ -194,7 +194,7 @@ impl Running {
             .into_iter()
             .map(|(effect, _)| effect)
             .find(|effect| matches!(effect, Effect::Export { .. }))
-            .ok_or_else(|| c.message.clone())?;
+            .ok_or_else(|| c.messages.command.clone())?;
         self.exports.start(
             effect,
             ExportOptions {

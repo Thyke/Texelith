@@ -2,7 +2,9 @@
 pub mod labels;
 pub(crate) mod presenter;
 mod runtime;
+#[cfg(any(test, feature = "harness"))]
 pub mod smoke;
+#[cfg(any(test, feature = "harness"))]
 pub(crate) mod snapshots;
 pub(crate) use runtime::MaterialIntegration;
 pub(crate) use runtime::{SurfaceImport, decode_source};

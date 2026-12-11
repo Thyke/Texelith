@@ -1,3 +1,5 @@
+#![cfg(feature = "harness")]
+
 use std::time::Duration;
 use texelith_ui_egui::measurement::{Lifecycle, SHUTDOWN_LIMIT, STARTUP_LIMIT, WindowSample};
 

@@ -1,13 +1,13 @@
 use texelith_ui_egui::startup::Config;
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "harness"))]
 #[path = "../../texelith-gpu/tests/common/gpu_availability.rs"]
 mod gpu_availability;
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "harness"))]
 static SNAPSHOT_RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "harness"))]
 fn run_studio_snapshots(resize: bool) -> (std::path::PathBuf, serde_json::Value) {
     let _run = SNAPSHOT_RUN.lock().unwrap();
     let stamp = std::time::SystemTime::now()
@@ -48,7 +48,7 @@ fn run_studio_snapshots(resize: bool) -> (std::path::PathBuf, serde_json::Value)
     (dir, result)
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "harness"))]
 #[test]
 fn dx12_studio_snapshots_close_without_validation_errors() {
     if gpu_availability::skip_if_no_gpu() {
@@ -62,7 +62,7 @@ fn dx12_studio_snapshots_close_without_validation_errors() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "harness"))]
 #[test]
 fn dx12_growing_resize_renders_at_the_held_size() {
     if gpu_availability::skip_if_no_gpu() {

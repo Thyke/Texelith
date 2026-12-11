@@ -3,7 +3,7 @@ use super::*;
 use crate::startup::Config;
 use std::{
     path::Path,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 fn require(ok: bool, message: &str) -> Result<(), String> {
@@ -68,14 +68,7 @@ pub fn exercise(config: &Config) -> Result<serde_json::Value, String> {
         .as_ref()
         .and_then(|p| p.parent())
         .unwrap_or(Path::new("target/evidence/T-087"));
-    let root = parent.join(format!(
-        "batch-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(err)?
-            .as_nanos()
-    ));
+    let root = crate::test_support::unique_directory(parent, "batch").map_err(err)?;
     let input = root.join("inputs");
     std::fs::create_dir_all(&input).map_err(err)?;
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();

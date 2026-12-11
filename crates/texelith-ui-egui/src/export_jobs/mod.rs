@@ -2,6 +2,7 @@
 mod encode;
 #[cfg(test)]
 mod regressions;
+#[cfg(any(test, feature = "harness"))]
 pub mod smoke;
 mod worker;
 
@@ -191,6 +192,7 @@ impl ExportJobs {
             error: None,
             cancel_requested: false,
         };
+        #[cfg(any(test, feature = "harness"))]
         crate::export_perf::mark(crate::export_perf::Event::Accepted);
         self.send
             .try_send(Job {

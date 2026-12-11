@@ -32,7 +32,7 @@ impl Driver {
                 c.action(UiAction::Request(CommandRequest::SetWorkspace {
                     mode: WorkspaceMode::Export,
                 }));
-                c.packing.advanced = self.stage == 1;
+                c.export.packing.advanced = self.stage == 1;
                 c.export_options_mut().destination = "C:/Textures/Texelith".into();
             } else if self.stage == 0 {
                 if c.open_packing_editor().is_err() {
@@ -49,7 +49,7 @@ impl Driver {
                     },
                 );
                 preset.outputs[0].import_hints = None;
-                c.packing.save_name = "Stone".into();
+                c.export.packing.save_name = "Stone".into();
             } else if self.stage == 1 {
                 let output = &mut c.packing_preset_mut().unwrap().outputs[0];
                 output.channels[1] = PresetChannelSpec {

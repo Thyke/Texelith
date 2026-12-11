@@ -1,8 +1,35 @@
-param([switch]$SelfTest, [switch]$ValidateWorkflow)
+param([switch]$SelfTest, [switch]$ValidateWorkflow, [switch]$DocumentViews)
 $ErrorActionPreference = 'Stop'
 $allowed = @{ 'texelith-core'=@(); 'texelith-gpu'=@('texelith-core'); 'texelith-io'=@('texelith-core'); 'texelith-ui-egui'=@('texelith-core','texelith-gpu','texelith-io') }
 function PackagePath($root, $name) { return [IO.Path]::GetFullPath((Join-Path $root "crates/$name")).TrimEnd('\','/').ToLowerInvariant() }
 function CanonicalPath($path) { return [IO.Path]::GetFullPath($path).TrimEnd('\','/').ToLowerInvariant() }
+function CheckDocumentViews([string]$sourceRoot) {
+    $views = @(
+        'compare/controls.rs',
+        'inspectors/gestures.rs', 'inspectors/panel.rs', 'inspectors/runtime.rs',
+        'workspace/layers.rs', 'workspace/layers/mask_components.rs', 'workspace/layers/mix.rs',
+        'workspace/layout.rs', 'workspace/material.rs', 'workspace/model.rs', 'workspace/panels.rs'
+    )
+    $fixtures = @(
+        'batch_jobs/smoke.rs', 'compare/smoke.rs', 'compare/snapshots.rs',
+        'export_perf/fixture.rs', 'library/mask_tests.rs',
+        'material_ui/defaults_tests.rs', 'material_ui/live_drag_tests.rs',
+        'material_ui/runtime_tests.rs', 'material_ui/smoke.rs', 'material_ui/thumbnail_tests.rs',
+        'test_support/layers.rs', 'workspace/layer_tests.rs', 'workspace/mix_tests.rs',
+        'workspace/snapshots.rs', 'workspace/tool_bar_tests.rs'
+    )
+    $pattern = '\b(?:MaskComponent|SurfaceSource|LayerKind|MaterialNodeParams)\s*(?:::|as\s+\w)'
+    $errors = @()
+    foreach ($file in Get-ChildItem -LiteralPath $sourceRoot -Recurse -Filter '*.rs' -File) {
+        $path = [IO.Path]::GetRelativePath($sourceRoot, $file.FullName).Replace('\', '/')
+        if ($path -in $views -or $path -in $fixtures) { continue }
+        $enumHits = @(Select-String -LiteralPath $file.FullName -Pattern $pattern)
+        foreach ($match in $enumHits) {
+            $errors += "Document enum outside a named view or fixture module at ${path}:$($match.LineNumber)"
+        }
+    }
+    return ,$errors
+}
 function Check($m) {
     $errors = @()
     $members = @($m.packages | Where-Object { $m.workspace_members -contains $_.id })
@@ -25,8 +52,8 @@ function CheckWorkflow([string]$workflow) {
         'name: CI', '  push:', '  pull_request:', 'shell: pwsh',
         'TEXELITH_CI_NO_GPU: ''1''', 'cancel-in-progress: true',
         'cargo fmt --all -- --check',
-        'cargo clippy --workspace --all-targets --locked -- -D warnings',
-        'cargo test --workspace --locked -- --nocapture',
+        'cargo clippy --workspace --all-targets --locked --features texelith-ui-egui/harness -- -D warnings',
+        'cargo test --workspace --locked --features texelith-ui-egui/harness -- --nocapture',
         'check-layering.ps1 -SelfTest', 'check-layering.ps1 -ValidateWorkflow',
         'check-dependencies.ps1 -SelfTest', 'cargo deny check licenses bans sources',
         'cargo +1.95.0 check --workspace --all-targets --locked',
@@ -46,7 +73,7 @@ function CheckWorkflow([string]$workflow) {
     $native = $sections['native']
     if ($native -notmatch '(?m)^    runs-on: \$\{\{ matrix\.os \}\}\s*$') { $errors += 'Native runner must bind to matrix.os' }
     if ($native -notmatch '(?m)^        os: \[windows-latest, ubuntu-latest, macos-latest\]\s*$') { $errors += 'All native platforms must run on every push/PR' }
-    foreach ($gate in @('cargo fmt --all -- --check','cargo clippy --workspace --all-targets --locked -- -D warnings','cargo test --workspace --locked -- --nocapture')) {
+    foreach ($gate in @('cargo fmt --all -- --check','cargo clippy --workspace --all-targets --locked --features texelith-ui-egui/harness -- -D warnings','cargo test --workspace --locked --features texelith-ui-egui/harness -- --nocapture')) {
         if (-not $native.Contains($gate)) { $errors += "Missing native gate: $gate" }
     }
     foreach ($job in $sections.Keys) {
@@ -60,6 +87,12 @@ function CheckWorkflow([string]$workflow) {
         if ($action.Groups[1].Value -notmatch '@[0-9a-f]{40}$') { $errors += 'Unpinned action' }
     }
     return ,$errors
+}
+if ($DocumentViews) {
+    $errors = CheckDocumentViews (Join-Path $PSScriptRoot '../crates/texelith-ui-egui/src')
+    if ($errors.Count) { $errors | ForEach-Object { Write-Error $_ -ErrorAction Continue }; exit 1 }
+    Write-Host 'Document view policy passed.'
+    exit 0
 }
 if ($ValidateWorkflow) {
     $workflow = Get-Content (Join-Path $PSScriptRoot '../.github/workflows/ci.yml') -Raw
@@ -83,6 +116,11 @@ if ($ValidateWorkflow) {
 $json = & cargo metadata --format-version 1 --locked --no-deps
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $m = $json | ConvertFrom-Json
+$documentErrors = CheckDocumentViews (Join-Path $m.workspace_root 'crates/texelith-ui-egui/src')
+if ($documentErrors.Count) {
+    $documentErrors | ForEach-Object { Write-Error $_ -ErrorAction Continue }
+    exit 1
+}
 if ($SelfTest) {
     if ((Check $m).Count) { throw 'Baseline graph rejected' }
     $cases = @('upward','alias','target','build','dev','optional','package','impostor')

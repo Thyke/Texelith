@@ -967,6 +967,33 @@ impl MaterialNodeParams {
         }
     }
 
+    /// Decoded source and convention of an imported normal map.
+    pub fn normal_source(&self) -> Option<(&SourceDescriptor, NormalConvention)> {
+        match self {
+            Self::NormalSource { source, convention } => Some((source, *convention)),
+            _ => None,
+        }
+    }
+
+    /// The linked image descriptor on a source node, for project relinking.
+    pub fn linked_source_mut(&mut self) -> Option<&mut SourceDescriptor> {
+        match self {
+            Self::LegacySource(source)
+            | Self::ColorSource(source)
+            | Self::HeightSource(source)
+            | Self::ScalarSource { source, .. }
+            | Self::NormalSource { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+
+    pub fn color_source(&self) -> Option<&SourceDescriptor> {
+        match self {
+            Self::ColorSource(source) => Some(source),
+            _ => None,
+        }
+    }
+
     fn source_extent(&self) -> Option<Extent> {
         match self {
             Self::LegacySource(source)
@@ -1614,6 +1641,15 @@ impl Graph {
 
     pub fn material_node(&self, id: NodeId) -> Option<&MaterialNode> {
         self.material.as_ref()?.node(id)
+    }
+
+    /// Resolve the evaluated mask texture referenced by an authored layer ID.
+    pub fn layer_mask_output(&self, layer: NodeId) -> Option<OutputRef> {
+        self.material_node(layer)?
+            .inputs
+            .iter()
+            .find(|edge| edge.port == InputPort::Mask)
+            .map(|edge| edge.source)
     }
 
     pub fn material_outputs(&self) -> Option<&MaterialOutputs> {

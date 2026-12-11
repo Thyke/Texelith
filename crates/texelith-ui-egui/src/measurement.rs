@@ -505,10 +505,8 @@ mod tests {
 
     #[test]
     fn independent_watchdog_terminates_a_blocked_shutdown_and_preserves_evidence() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../target/evidence/T-120/watchdog-test-{}.json",
-            std::process::id()
-        ));
+        let dir = crate::test_support::unique_temp_dir("blocked-watchdog");
+        let path = dir.join("watchdog.json");
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",

@@ -36,7 +36,7 @@ impl Controls {
         }
         self.studio_menu_dialogs(root);
         self.layer_rename_dialog(&ctx);
-        if self.palette {
+        if self.palette.open {
             egui::Window::new(crate::input_locale::labels::text("commands"))
                 .collapsible(false)
                 .show(root, |ui| {
@@ -75,7 +75,7 @@ impl Controls {
                         }
                         if format!("{} {}", e.id.as_str(), e.label)
                             .to_lowercase()
-                            .contains(&self.search.to_lowercase())
+                            .contains(&self.palette.search.to_lowercase())
                             && ui
                                 .add_enabled(
                                     e.enabled
@@ -90,7 +90,7 @@ impl Controls {
                                 .clicked()
                         {
                             self.invoke(e.id, ActionOrigin::Palette);
-                            self.palette = false;
+                            self.palette.open = false;
                         }
                     }
                 });
@@ -114,26 +114,28 @@ impl Controls {
                     self.focus = None;
                 }
                 egui::ComboBox::from_id_salt("import-kind")
-                    .selected_text(crate::input_locale::labels::import_kind(self.import_kind))
+                    .selected_text(crate::input_locale::labels::import_kind(
+                        self.workspace.material.import_kind,
+                    ))
                     .show_ui(ui, |ui| {
                         for value in [ImportKind::Photo, ImportKind::Height, ImportKind::Normal] {
                             ui.selectable_value(
-                                &mut self.import_kind,
+                                &mut self.workspace.material.import_kind,
                                 value,
                                 crate::input_locale::labels::import_kind(value),
                             );
                         }
                     });
-                if self.import_kind == ImportKind::Normal {
+                if self.workspace.material.import_kind == ImportKind::Normal {
                     egui::ComboBox::from_id_salt("import-convention")
-                        .selected_text(format!("{:?}", self.normal_convention))
+                        .selected_text(format!("{:?}", self.workspace.material.normal_convention))
                         .show_ui(ui, |ui| {
                             for value in [
                                 texelith_core::NormalConvention::OpenGl,
                                 texelith_core::NormalConvention::DirectX,
                             ] {
                                 ui.selectable_value(
-                                    &mut self.normal_convention,
+                                    &mut self.workspace.material.normal_convention,
                                     value,
                                     format!("{value:?}"),
                                 );
@@ -155,7 +157,7 @@ impl Controls {
             ui.separator();
             ui.heading(text(material_ui::map_label(selected.port.map_kind())));
             if let Some(node) = snapshot.graph.material_nodes().iter().find(|node| {
-                crate::workspace::layers::photo_source(&node.params).is_some()
+                node.params.color_source().is_some()
                     || matches!(
                         node.params,
                         MaterialNodeParams::HeightSource(_)
@@ -338,8 +340,8 @@ impl Controls {
                 }
             }
         });
-        if !self.message.is_empty() {
-            ui.colored_label(egui::Color32::LIGHT_RED, &self.message);
+        if !self.messages.command.is_empty() {
+            ui.colored_label(egui::Color32::LIGHT_RED, &self.messages.command);
         }
         if ui.button(text("Commands (Ctrl+K)")).clicked() {
             self.open_palette();

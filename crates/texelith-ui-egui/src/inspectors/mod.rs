@@ -4,6 +4,7 @@ pub(crate) mod key_controls;
 pub mod labels;
 pub(crate) mod rows;
 pub(crate) mod seamless;
+#[cfg(any(test, feature = "harness"))]
 pub mod smoke;
 use texelith_core::*;
 

@@ -120,18 +120,18 @@ impl Controls {
             // A ComboBox opens a memory-backed popup and replaces the logo menu.
             for kind in [ImportKind::Photo, ImportKind::Height, ImportKind::Normal] {
                 ui.selectable_value(
-                    &mut self.import_kind,
+                    &mut self.workspace.material.import_kind,
                     kind,
                     crate::input_locale::labels::import_kind(kind),
                 );
             }
-            if self.import_kind == ImportKind::Normal {
+            if self.workspace.material.import_kind == ImportKind::Normal {
                 for convention in [
                     texelith_core::NormalConvention::OpenGl,
                     texelith_core::NormalConvention::DirectX,
                 ] {
                     ui.selectable_value(
-                        &mut self.normal_convention,
+                        &mut self.workspace.material.normal_convention,
                         convention,
                         format!("{convention:?}"),
                     );
@@ -348,7 +348,7 @@ impl Controls {
                             ui.label(text("batch-manifest"));
                             ui.text_edit_singleline(&mut self.projects.batch_manifest);
                             ui.checkbox(&mut self.projects.batch_continue, text("batch-continue"));
-                            let busy = self.batch_status.busy;
+                            let busy = self.batch.status.busy;
                             ui.horizontal_wrapped(|ui| {
                                 if ui
                                     .add_enabled(
@@ -448,7 +448,7 @@ impl Controls {
                                     }
                                 });
                             }
-                            if let Some(error) = &self.batch_status.error {
+                            if let Some(error) = &self.batch.status.error {
                                 ui.label(error);
                             }
                             if let Some(job) = self.session.batch() {

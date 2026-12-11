@@ -61,6 +61,32 @@ impl SmartMaterial {
 }
 
 impl Layer {
+    /// Use the model's baked curvature for direct child masks in a smart group.
+    pub fn use_mesh_curvature(&mut self) {
+        if let LayerKind::Group { children } = &mut self.kind {
+            for item in children
+                .iter_mut()
+                .filter_map(|layer| layer.mask.as_mut())
+                .flat_map(|mask| &mut mask.items)
+            {
+                if let MaskItemKind::Component { source, .. } = &mut item.kind
+                    && let MaskComponent::Curvature { mode, .. } = *source
+                {
+                    *source = MaskComponent::MeshCurvature { mode };
+                    item.derived.clear();
+                }
+            }
+        }
+    }
+
+    /// Detach every imported set in this subtree from its source project.
+    pub fn detach_provenance(&mut self) {
+        self.set_provenance(None);
+        if let LayerKind::Group { children } = &mut self.kind {
+            children.iter_mut().for_each(Self::detach_provenance);
+        }
+    }
+
     /// Replace references outside this package with an unbound package-local ID.
     /// The document being edited keeps its original references.
     pub fn detach_external_mask_targets(&mut self) -> bool {

@@ -4,7 +4,7 @@ use crate::{export_jobs::ExportJobs, startup::Config};
 use std::{
     path::Path,
     sync::Arc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use texelith_gpu::*;
 
@@ -32,20 +32,13 @@ fn material(source: SourceDescriptor) -> Result<Controls, String> {
     Ok(c)
 }
 pub fn exercise(config: &Config) -> Result<serde_json::Value, String> {
-    let root = config
+    let parent = config
         .report
         .as_ref()
         .and_then(|p| p.parent())
-        .unwrap_or(Path::new("."))
-        .join(format!(
-            "packing-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(|e| e.to_string())?
-                .as_nanos()
-        ));
-    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        .unwrap_or(Path::new("."));
+    let root =
+        crate::test_support::unique_directory(parent, "packing").map_err(|e| e.to_string())?;
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = config.backends()?;
     let instance = wgpu::Instance::new(descriptor);

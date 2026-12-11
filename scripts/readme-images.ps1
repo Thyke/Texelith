@@ -18,7 +18,7 @@ if (-not $SkipCapture) {
             throw "Missing Poly Haven CC0 input: $file"
         }
     }
-    cargo build -p texelith-ui-egui --locked
+    cargo build -p texelith-ui-egui --locked --features harness
     if ($LASTEXITCODE -ne 0) { throw 'Snapshot build failed' }
     # Sequential captures share the GPU. egui captures its own surface at scale 1.0.
     $exe = Join-Path $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }) 'debug/texelith-ui-egui.exe'

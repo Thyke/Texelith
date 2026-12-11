@@ -7,12 +7,15 @@ const CHANNELS: [OutputPort; 4] = [
     OutputPort::Metallic,
 ];
 
+mod test_support;
+
 fn photo(hash: u8) -> SourceDescriptor {
-    SourceDescriptor {
-        content_hash: [hash; 32],
-        extent: Extent::new(40 * u32::from(hash), 20).unwrap(),
-        interpretation: InputInterpretation::SrgbPhoto,
-    }
+    test_support::source(
+        hash,
+        40 * u32::from(hash),
+        20,
+        InputInterpretation::SrgbPhoto,
+    )
 }
 
 fn session(interpretation: InputInterpretation) -> Session {

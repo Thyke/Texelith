@@ -93,6 +93,7 @@ pub(super) fn run(gpu: &GpuWorker, shared: &Mutex<Shared>, stop: &AtomicBool, jo
                     return writer.write_all(&serde_json::to_vec_pretty(&manifest).map_err(error)?);
                 }
                 output_identity = plan.outputs[index].name.clone();
+                #[cfg(any(test, feature = "harness"))]
                 crate::export_perf::mark(crate::export_perf::Event::Waiting(
                     output_identity.clone(),
                 ));
@@ -143,6 +144,7 @@ pub(super) fn run(gpu: &GpuWorker, shared: &Mutex<Shared>, stop: &AtomicBool, jo
                     }
                     std::thread::sleep(Duration::from_millis(2));
                 };
+                #[cfg(any(test, feature = "harness"))]
                 crate::export_perf::mark(crate::export_perf::Event::Readback(
                     output_identity.clone(),
                 ));
@@ -169,10 +171,12 @@ pub(super) fn run(gpu: &GpuWorker, shared: &Mutex<Shared>, stop: &AtomicBool, jo
                         crate::batch_jobs::memory::reserve_encode(reservation, || check().is_ok())
                             .map_err(|e| check().err().unwrap_or_else(|| error(e)))?;
                     check()?;
+                    #[cfg(any(test, feature = "harness"))]
                     crate::export_perf::mark(crate::export_perf::Event::Encoding(
                         output_identity.clone(),
                     ));
                     let bytes = encode::encode(&plane).map_err(error)?;
+                    #[cfg(any(test, feature = "harness"))]
                     crate::export_perf::mark(crate::export_perf::Event::Encoded(
                         output_identity.clone(),
                     ));
@@ -233,6 +237,7 @@ pub(super) fn run(gpu: &GpuWorker, shared: &Mutex<Shared>, stop: &AtomicBool, jo
                 // Retain recovery journals on failure, remove them only after
                 // publication and all backup cleanup have succeeded.
                 std::fs::remove_file(job.options.destination.join(".texelith-transaction"))?;
+                #[cfg(any(test, feature = "harness"))]
                 crate::export_perf::mark(crate::export_perf::Event::Published);
                 Ok(())
             }

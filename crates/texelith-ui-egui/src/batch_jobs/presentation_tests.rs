@@ -34,21 +34,6 @@ fn device() -> (Arc<wgpu::Device>, Arc<wgpu::Queue>) {
     (Arc::new(d), Arc::new(q))
 }
 
-fn directory(name: &str) -> std::path::PathBuf {
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/evidence/T-087")
-        .join(format!(
-            "{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-    std::fs::create_dir_all(&root).unwrap();
-    root
-}
-
 fn until(mut step: impl FnMut() -> bool) {
     let started = Instant::now();
     while !step() {
@@ -68,7 +53,7 @@ fn four_k_import_slider_and_standalone_export_succeed_and_batch_waits() {
     let (device, queue) = device();
     let gpu =
         Arc::new(GpuWorker::spawn(device.clone(), queue.clone(), Default::default()).unwrap());
-    let root = directory("four-k");
+    let root = crate::test_support::unique_temp_dir("four-k");
     let path = root.join("source.png");
     texelith_io::write_normal_png(&path, 4096, 4096, &[128, 64, 32].repeat(4096 * 4096), false)
         .unwrap();
@@ -230,7 +215,7 @@ fn tiled_samples_and_saves_match_numeric_oracle_including_tail_rows() {
         return;
     }
     let (device, queue) = device();
-    let root = directory("tiled-oracle");
+    let root = crate::test_support::unique_temp_dir("tiled-oracle");
     for (width, height) in [(1051, 131), (1, 193), (257, 1)] {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: None,

@@ -67,8 +67,8 @@ struct Transform {
     angle: f32,
 }
 
-impl From<Decal<'_>> for Transform {
-    fn from(decal: Decal<'_>) -> Self {
+impl From<&Decal> for Transform {
+    fn from(decal: &Decal) -> Self {
         Self {
             center: Vec2::from(decal.center),
             size: Vec2::from(decal.size),
@@ -257,13 +257,10 @@ impl Controls {
         let Some(node) = self.session.view_state().selected_layer else {
             return;
         };
-        let Some(snapshot) = self.session.snapshot() else {
+        let Some(decal) = layers::decal(&self.session, node) else {
             return;
         };
-        let Some(decal) = layers::decal(&snapshot.graph, node) else {
-            return;
-        };
-        let transform = Transform::from(decal);
+        let transform = Transform::from(&decal);
         let tiles = self.session.view_state().tiles;
         let (pos, focused, escape, pressed, down, released, space, modifiers) = ui.input(|i| {
             (

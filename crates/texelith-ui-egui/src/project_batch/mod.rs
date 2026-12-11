@@ -1,6 +1,8 @@
 //! Project persistence and batch controls share the application's command route.
 mod panel;
+#[cfg(any(test, feature = "harness"))]
 pub mod smoke;
+#[cfg(any(test, feature = "harness"))]
 pub(crate) mod snapshots;
 mod worker;
 use crate::{command_adapter::UiAction, controls::Controls, input_locale::labels::text};
@@ -94,7 +96,12 @@ pub(crate) struct State {
     uploading: Option<(ProjectOpenToken, [u8; 32])>,
     upload_pins: Option<ProjectOpenToken>,
     pub path: Option<PathBuf>,
-    pub(crate) model: Option<worker::LoadedModel>,
+    pub(crate) model: Option<std::sync::Arc<worker::LoadedModel>>,
+    // Retain decoded sources for undo and redo until closing the document.
+    model_sources: Vec<(
+        texelith_core::ModelBinding,
+        std::sync::Arc<worker::LoadedModel>,
+    )>,
     source_paths: SourcePaths,
     pub feedback: String,
     pub save_picker: bool,
@@ -117,9 +124,34 @@ pub(crate) struct State {
     saved_document_id: u64,
 }
 impl State {
+    pub(crate) fn remember_model(&mut self, binding: texelith_core::ModelBinding) {
+        if let Some(model) = &self.model {
+            self.model_sources
+                .retain(|(old, _)| !same_model_sources(old, &binding));
+            self.model_sources.push((binding, model.clone()));
+        }
+    }
+
+    pub(crate) fn restore_model(&mut self, binding: Option<&texelith_core::ModelBinding>) {
+        self.model = binding.and_then(|binding| {
+            self.model_sources
+                .iter()
+                .find(|(previous, _)| same_model_sources(previous, binding))
+                .map(|(_, model)| model.clone())
+        });
+    }
+
     pub(crate) fn source_hashes(&self) -> Vec<[u8; 32]> {
         self.source_paths.keys().map(|(hash, _)| *hash).collect()
     }
+}
+
+fn same_model_sources(a: &texelith_core::ModelBinding, b: &texelith_core::ModelBinding) -> bool {
+    a.mesh == b.mesh
+        && a.mesh_maps.normal == b.mesh_maps.normal
+        && a.mesh_maps.curvature == b.mesh_maps.curvature
+        && a.mesh_maps.ao == b.mesh_maps.ao
+        && a.mesh_maps.id == b.mesh_maps.id
 }
 
 impl Controls {
@@ -185,6 +217,7 @@ impl Controls {
         self.projects.sending_copy = false;
         self.projects.path = None;
         self.projects.model = None;
+        self.projects.model_sources.clear();
         self.projects.pending_source = None;
         self.projects.document_id += 1;
     }
@@ -340,7 +373,7 @@ impl Controls {
                 self.projects.latest = Some(token);
                 self.projects.opened = None;
                 self.projects.pending_source = None;
-                self.batch_interactive_import = None;
+                self.batch.interactive_import = None;
                 self.projects
                     .pending
                     .retain(|t| !matches!(t, worker::Task::Open { .. }));
@@ -461,6 +494,7 @@ impl Controls {
                             let had_document = self.session.has_document();
                             let path_changed = old.is_some_and(|old| old.path() != model.path());
                             let revision = self.session.document_revision();
+                            let previous_binding = self.session.model_binding().cloned();
                             if let Some(old) = old.filter(|old| old.hash == model.hash) {
                                 model.imports = old.imports.clone();
                                 model.links.maps.clone_from(&old.links.maps);
@@ -483,8 +517,11 @@ impl Controls {
                             } else if path_changed && revision == self.session.document_revision() {
                                 self.session.mark_project_modified();
                             }
-                            self.projects.model = Some(*model);
-                            self.workspace.model.refresh_geometry();
+                            if let Some(binding) = previous_binding {
+                                self.projects.remember_model(binding);
+                            }
+                            self.projects.model = Some(std::sync::Arc::new(*model));
+                            self.workspace.mix.model.refresh_geometry();
                             self.reset_mask_view();
                             self.workspace.clear_thumbnails();
                             self.workspace.inspector_open = Some(true);
@@ -493,7 +530,7 @@ impl Controls {
                             self.preview.revision += 1;
                             self.sync_adapter();
                             self.render_revision += 1;
-                            self.toast =
+                            self.messages.toast =
                                 Some((text("mix-model-loaded"), std::time::Instant::now()));
                             Ok(())
                         })
@@ -605,10 +642,17 @@ impl Controls {
             content_hash: image.content_hash,
         });
         let revision = self.session.document_revision();
+        let before = self.session.model_binding().expect("active model").clone();
         self.session
-            .update_model_binding(binding)
+            .dispatch(CommandRequest::SetModelBinding {
+                binding: Box::new(binding),
+            })
             .map_err(|error| error.to_string())?;
+        if revision != self.session.document_revision() {
+            self.projects.remember_model(before);
+        }
         let loaded = self.projects.model.as_mut().expect("active model");
+        let loaded = std::sync::Arc::make_mut(loaded);
         let link_changed = loaded.links.maps[slot].as_ref() != Some(&path);
         let imports = std::sync::Arc::make_mut(&mut loaded.imports);
         let plane = [
@@ -622,7 +666,7 @@ impl Controls {
         if link_changed && revision == self.session.document_revision() {
             self.session.mark_project_modified();
         }
-        self.workspace.model.retry_bake = true;
+        self.workspace.mix.model.retry_bake = true;
         self.render_revision += 1;
         Ok(())
     }
@@ -645,8 +689,8 @@ impl Controls {
         {
             self.input.pending = Some(crate::input_locale::CapturedIntent {
                 intent: crate::input_locale::DropIntent::Project(opened.path.clone()),
-                import_kind: self.import_kind,
-                convention: self.normal_convention,
+                import_kind: self.workspace.material.import_kind,
+                convention: self.workspace.material.normal_convention,
                 linear_height: false,
             });
             self.projects.guarded_open = Some(opened);
@@ -673,7 +717,7 @@ impl Controls {
                 .begin_project_open(opened.token)
                 .expect("validated open token");
             let status = format!("{} · {}", self.family_label(), text("project-open-pending"));
-            self.toast = Some((status, std::time::Instant::now()));
+            self.messages.toast = Some((status, std::time::Instant::now()));
         }
         self.projects.approved_open = Some(opened.token);
         if opened.issues.is_empty() && opened.uploads.is_empty() {
@@ -787,8 +831,9 @@ impl Controls {
                 self.remember_recent_project(&opened.path);
                 self.preview.mesh_hint = Default::default();
                 self.projects.path = Some(opened.path);
-                self.projects.model = opened.model;
-                self.workspace.model.refresh_geometry();
+                self.projects.model = opened.model.map(std::sync::Arc::new);
+                self.projects.model_sources.clear();
+                self.workspace.mix.model.refresh_geometry();
                 self.projects.source_paths = source_paths.into_iter().collect();
                 self.projects.latest = None;
                 self.projects.send_copy = None;
@@ -807,13 +852,13 @@ impl Controls {
                 }
                 self.sync_adapter();
                 self.render_revision += 1;
-                self.packing.draft = None;
-                self.packing.open = false;
+                self.export.packing.draft = None;
+                self.export.packing.open = false;
                 self.restore_project_export();
                 self.projects.approved_open = None;
                 self.projects.feedback = text("project-opened");
                 let status = format!("{} · {}", self.family_label(), self.projects.feedback);
-                self.toast = Some((status, std::time::Instant::now()));
+                self.messages.toast = Some((status, std::time::Instant::now()));
             }
             Err(error) => self.projects.feedback = error,
         }
@@ -917,9 +962,9 @@ impl Controls {
                 import_hints: output.import_hints.clone(),
             });
         }
-        self.export_options.preset = preset.profile.id.clone();
-        self.export_options.size = preset.size;
-        self.naming = None;
-        self.packing.draft = Some(preset);
+        self.export.options.preset = preset.profile.id.clone();
+        self.export.options.size = preset.size;
+        self.export.naming = None;
+        self.export.packing.draft = Some(preset);
     }
 }

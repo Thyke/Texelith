@@ -9,9 +9,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 use texelith_core::{
-    AssetId, AssetRef, CommandRequest, ImportToken, InputInterpretation, Layer, LayerId, LayerKind,
-    MapKind, MaskComponent, MaskItemKind, NodeId, NormalConvention, SmartMaterial,
-    SourceDescriptor, SurfaceSource,
+    AssetId, AssetRef, CommandRequest, ImportToken, InputInterpretation, LayerId, MapKind, NodeId,
+    NormalConvention, SmartMaterial, SourceDescriptor,
 };
 
 pub(super) const SUFFIX: &str = ".texelith-smart";
@@ -368,31 +367,17 @@ impl Controls {
             return Err(text("smart-busy"));
         }
         let mut manifest = builtin_manifest(index)?.clone();
-        if self.session.model_binding().is_some()
-            && BUILTINS[index].id == "edge-wear"
-            && let LayerKind::Group { children } = &mut manifest.group.kind
-        {
-            for item in children
-                .iter_mut()
-                .filter_map(|layer| layer.mask.as_mut())
-                .flat_map(|mask| &mut mask.items)
-            {
-                if let MaskItemKind::Component { source, .. } = &mut item.kind
-                    && let MaskComponent::Curvature { mode, .. } = *source
-                {
-                    *source = MaskComponent::MeshCurvature { mode };
-                    item.derived.clear();
-                }
-            }
+        if self.session.model_binding().is_some() && BUILTINS[index].id == "edge-wear" {
+            manifest.group.use_mesh_curvature();
         }
         let token = self.next_library_token();
         let above = above.or(self.session.view_state().selected_layer);
         self.insert_smart(manifest, BTreeMap::new(), token, above);
-        if self.message.is_empty() {
+        if self.messages.command.is_empty() {
             self.library.smart.saved = None;
             Ok(())
         } else {
-            Err(self.message.clone())
+            Err(self.messages.command.clone())
         }
     }
 
@@ -414,11 +399,11 @@ impl Controls {
             above,
             files: files.clone(),
         }));
-        if self.batch_interactive_import != Some(token) {
+        if self.batch.interactive_import != Some(token) {
             for locator in files.into_values() {
                 self.take_path(locator);
             }
-            if self.message.is_empty() {
+            if self.messages.command.is_empty() {
                 self.expand_inserted_group();
             }
         }
@@ -439,20 +424,10 @@ impl Controls {
             .session
             .layer_document()
             .and_then(|doc| doc.layers.layer(LayerId(node.0)))
-            .filter(|l| matches!(l.kind, LayerKind::Group { .. }))
+            .filter(|layer| layer.is_group())
             .ok_or("Missing layer group")?
             .clone();
-        fn unlink(layer: &mut Layer) {
-            match &mut layer.kind {
-                LayerKind::Group { children } => children.iter_mut().for_each(unlink),
-                LayerKind::Material {
-                    source: SurfaceSource::Imported(maps),
-                    ..
-                } => maps.provenance = None,
-                _ => {}
-            }
-        }
-        unlink(&mut group);
+        group.detach_provenance();
         let detached_masks = group.detach_external_mask_targets();
         let mut assets: Vec<AssetRef> = Vec::new();
         let mut sources = Vec::new();
@@ -512,7 +487,7 @@ impl Controls {
             height,
         })))?;
         if detached_masks {
-            self.message = text("mask-external-save");
+            self.messages.command = text("mask-external-save");
         }
         Ok(())
     }
@@ -553,14 +528,14 @@ impl Controls {
         let apply = self.library.smart.apply.take();
         match result {
             Ok(Reply::MaskSaved) => {
-                self.message.clear();
+                self.messages.command.clear();
                 self.refresh_library();
             }
             Ok(Reply::MaskOpened(loaded, node, revision, token)) => {
                 if self.session.document_revision() == revision && self.next_import == token.0 {
                     self.apply_loaded_mask(node, token, *loaded);
                 } else {
-                    self.message = text("preset-changed");
+                    self.messages.command = text("preset-changed");
                 }
             }
             Ok(Reply::Saved(name)) => {
@@ -582,7 +557,7 @@ impl Controls {
                 self.insert_smart(loaded.manifest, loaded.paths, apply.token, apply.above);
                 self.library
                     .feedback
-                    .clone_from(&self.docs[self.active as usize].message);
+                    .clone_from(&self.docs[self.active as usize].messages.command);
             }
             Err(error) => {
                 if let Some(apply) = apply
@@ -596,7 +571,7 @@ impl Controls {
                         warning: Some(error.clone()),
                     };
                 }
-                self.message.clone_from(&error);
+                self.messages.command.clone_from(&error);
                 self.library.feedback = error;
             }
         }

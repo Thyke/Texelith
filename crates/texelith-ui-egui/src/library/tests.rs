@@ -6,16 +6,6 @@ use texelith_core::{
 };
 use texelith_io::encoders::{PngChannels, PngColorIntent, encode_png8};
 
-/// A fresh folder under target/evidence for one test.
-fn root(name: &str) -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/evidence/F-8b")
-        .join(format!("{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    normal_path(&root)
-}
-
 fn png(path: &Path, rgb: [u8; 3]) {
     let bytes = encode_png8(
         8,
@@ -39,7 +29,8 @@ fn project(path: &Path, asset: &str) {
 
 #[test]
 fn scan_lists_default_added_and_recent_projects_once_with_sets() {
-    let root = root("scan");
+    let root_fixture = crate::test_support::unique_temp_dir("scan");
+    let root = normal_path(root_fixture.path());
     let (default, added, elsewhere) = (root.join("Library"), root.join("Added"), root.join("Work"));
     for folder in [&default, &added, &elsewhere, &added.join("Rock")] {
         fs::create_dir_all(folder).unwrap();
@@ -94,7 +85,8 @@ fn scan_lists_default_added_and_recent_projects_once_with_sets() {
 
 #[test]
 fn digest_follows_the_project_file_and_its_assets() {
-    let root = root("digest");
+    let root_fixture = crate::test_support::unique_temp_dir("digest");
+    let root = normal_path(root_fixture.path());
     let path = root.join("Brick.texelith.json");
     project(&path, "brick.png");
     png(&root.join("brick.png"), [1, 2, 3]);
@@ -112,7 +104,8 @@ fn smart_package_deduplicates_images_verifies_both_normal_conventions_and_marks_
     use texelith_core::{
         EvaluationSnapshot, ImportToken, NormalConvention, OpaqueLocator, Session, SmartMaterial,
     };
-    let root = root("smart-assets");
+    let root_fixture = crate::test_support::unique_temp_dir("smart-assets");
+    let root = normal_path(root_fixture.path());
     let cutout = root.join("leaves-opacity.png");
     png(&cutout, [160; 3]);
     let opacity = decode_source(&cutout, ImportKind::Height, NormalConvention::OpenGl, true)
@@ -217,7 +210,8 @@ fn smart_package_deduplicates_images_verifies_both_normal_conventions_and_marks_
 
 #[test]
 fn saving_writes_a_thumbnail_next_to_the_project() {
-    let root = root("thumbnail");
+    let root_fixture = crate::test_support::unique_temp_dir("thumbnail");
+    let root = normal_path(root_fixture.path());
     let mut c = Controls::new_material();
     let albedo = egui::ColorImage::new(
         [512, 512],
@@ -244,7 +238,8 @@ fn saving_writes_a_thumbnail_next_to_the_project() {
 
 #[test]
 fn provenance_resolves_relative_first_and_reports_a_missing_source() {
-    let root = root("resolve");
+    let root_fixture = crate::test_support::unique_temp_dir("resolve");
+    let root = normal_path(root_fixture.path());
     fs::create_dir_all(root.join("Library")).unwrap();
     let source = root.join("Library/Brick.texelith.json");
     project(&source, "brick.png");
@@ -364,7 +359,8 @@ fn baking_a_saved_project_writes_its_maps_and_adds_a_linked_set() {
     if crate::gpu_availability::skip_if_no_gpu() {
         return;
     }
-    let root = root("bake");
+    let root_fixture = crate::test_support::unique_temp_dir("bake");
+    let root = normal_path(root_fixture.path());
     let library = root.join("Library");
     fs::create_dir_all(&library).unwrap();
     let source = source_project(&library, "Brick", [150, 70, 40]);

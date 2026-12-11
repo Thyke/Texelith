@@ -316,7 +316,11 @@ fn material_set_with_a_failed_decode_leaves_the_document_untouched() {
         ..Default::default()
     });
     h.until(&mut c, |r, _| !r.loading_surface);
-    assert!(c.message.contains("bad_rough.png"), "{}", c.message);
+    assert!(
+        c.messages.command.contains("bad_rough.png"),
+        "{}",
+        c.messages.command
+    );
     assert_eq!(c.session().document_revision(), revision);
     assert_eq!(c.session().history().undo_entries, history);
     assert!(c.session().layer_document().unwrap().layers.is_empty());
@@ -387,16 +391,14 @@ fn signed_and_hdr_exr_heights_reach_height_normal_and_ao_without_clipping() {
     }
     let _serial = GPU.lock().unwrap_or_else(|e| e.into_inner());
     let h = Harness::new();
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/evidence/T-061/tests");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_support::unique_temp_dir("signed-hdr");
     let mut c = Controls::new_material();
     for (id, offset) in [(1, -3.0), (2, 2.0)] {
         let upload = height_upload(offset);
         let TypedSourcePixels::HeightF32(values) = &upload.pixels else {
             unreachable!()
         };
-        let path = dir.join(format!("signed-hdr-{}-{offset}.exr", std::process::id()));
+        let path = dir.join(format!("signed-hdr-{offset}.exr"));
         std::fs::write(
             &path,
             texelith_io::encoders::encode_exr32(32, 32, values).unwrap(),

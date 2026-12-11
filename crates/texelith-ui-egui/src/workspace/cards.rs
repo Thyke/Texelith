@@ -93,8 +93,8 @@ impl Controls {
             .show(root, |ui| {
                 ui.horizontal(|ui| {
                     let busy = self.export_busy() || self.workspace.busy || bake.is_some();
-                    let failed = !self.export_feedback.is_empty();
-                    let command_failed = !self.export_busy() && !self.message.is_empty();
+                    let failed = !self.export.feedback.is_empty();
+                    let command_failed = !self.export_busy() && !self.messages.command.is_empty();
                     let mesh_error = self
                         .preview
                         .mesh_error
@@ -113,16 +113,16 @@ impl Controls {
                         ui.painter().circle_filled(rect.center(), theme::XS, color);
                     }
                     let status = if failed {
-                        self.export_feedback.clone()
+                        self.export.feedback.clone()
                     } else if self.export_busy() {
                         crate::input_locale::labels::text("export-busy")
                     } else if let Some(error) = mesh_error {
                         error.clone()
                     } else if command_failed {
-                        self.message.clone()
+                        self.messages.command.clone()
                     } else if let Some(status) = &bake {
                         status.clone()
-                    } else if let Some((status, started)) = &self.toast
+                    } else if let Some((status, started)) = &self.messages.toast
                         && started.elapsed() < std::time::Duration::from_secs(8)
                     {
                         status.clone()
@@ -134,7 +134,7 @@ impl Controls {
                         label("ready")
                     };
                     let hover = mesh_error.cloned().unwrap_or_else(|| {
-                        format!("{}\n{}", self.workspace.status, self.export_detail)
+                        format!("{}\n{}", self.workspace.status, self.export.detail)
                     });
                     let status = if failed || command_failed || mesh_error.is_some() {
                         egui::RichText::new(status).color(ui.visuals().error_fg_color)

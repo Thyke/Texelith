@@ -5,6 +5,16 @@ use texelith_core::{
     ParameterId, ParameterValue, Session, SourceDescriptor,
 };
 
+mod batch;
+mod export;
+mod messages;
+mod palette;
+
+use batch::BatchController;
+use export::{ExportController, ExportState};
+use messages::Messages;
+use palette::PaletteState;
+
 #[path = "input_locale/runtime.rs"]
 mod global_input;
 #[path = "inspectors/gestures.rs"]
@@ -60,69 +70,47 @@ impl Controls {
 /// Authoring, view and export state owned by one document slot.
 pub struct DocumentState {
     pub(crate) projects: crate::project_batch::State,
-    pub(crate) export_options: crate::export_jobs::ExportOptions,
-    pub(crate) export_feedback: String,
-    export_status: Option<crate::export_jobs::JobStatus>,
+    pub(crate) export: ExportState,
     pub(crate) render_quality: texelith_gpu::Quality,
-    reveal_export_field: Option<export_controls::ExportField>,
     pub(crate) preview: crate::compare::UiState,
     pub(crate) mask_view: Option<(OutputRef, MapKind)>,
     /// The selected material layer whose blend mask replaces the preview map.
     pub(crate) blend_view: Option<texelith_core::NodeId>,
     pub(crate) inspectors: crate::inspectors::InspectorState,
     pub(crate) workspace: crate::workspace::Workspace,
-    pub(crate) import_kind: crate::material_ui::ImportKind,
-    pub(crate) normal_convention: texelith_core::NormalConvention,
     pub(crate) heatmap: bool,
     pub(crate) session: Session,
     pub(crate) adapter: CommandAdapter,
     pub(crate) path: String,
     pub(crate) destination: String,
-    pub(crate) message: String,
+    pub(crate) messages: Messages,
     pub(crate) focus: Option<CommandId>,
     pub(crate) suppressed_slider: Option<ParameterAddress>,
     pub(crate) import_interrupted_drag: bool,
-    pub(crate) linear_height: bool,
     pub(crate) gpu_viewport: Option<Box<crate::compare::Viewport>>,
-    pub(crate) packing: crate::packing_editor::DraftState,
-    pub(crate) naming: Option<String>,
-    pub(crate) folder_base: Option<std::path::PathBuf>,
-    pub(crate) toast: Option<(String, std::time::Instant)>,
-    pub(crate) export_detail: String,
 }
 
 impl Default for DocumentState {
     fn default() -> Self {
         Self {
             projects: Default::default(),
-            export_options: Default::default(),
-            export_feedback: String::new(),
-            export_status: None,
+            export: Default::default(),
             render_quality: texelith_gpu::Quality::Full,
-            reveal_export_field: None,
             preview: Default::default(),
             mask_view: None,
             blend_view: None,
             inspectors: Default::default(),
             workspace: Default::default(),
-            import_kind: crate::material_ui::ImportKind::Photo,
-            normal_convention: texelith_core::NormalConvention::OpenGl,
             heatmap: false,
             session: Session::new(),
             adapter: CommandAdapter::default(),
             path: String::new(),
             destination: String::new(),
-            message: String::new(),
+            messages: Default::default(),
             focus: None,
             suppressed_slider: None,
             import_interrupted_drag: false,
-            linear_height: false,
             gpu_viewport: None,
-            packing: Default::default(),
-            naming: None,
-            folder_base: None,
-            toast: None,
-            export_detail: String::new(),
         }
     }
 }
@@ -140,19 +128,13 @@ pub struct Controls {
     pub(crate) native_files: native_files::State,
     pub(crate) project_source_quota: Option<texelith_gpu::SourceQuota>,
     pub(crate) gpu_label: String,
-    pub(crate) library: crate::library::State,
-    pub(crate) batch_submission: Option<crate::batch_jobs::Submission>,
-    pub(crate) batch_status: crate::batch_jobs::Status,
-    pub(crate) batch_dirty: bool,
-    pub(crate) batch_cancel_requested: bool,
-    pub(crate) batch_interactive_import: Option<ImportToken>,
+    pub(crate) library: crate::library::LibraryState,
+    pub(crate) batch: BatchController,
     pub(crate) packing_library: crate::packing_editor::State,
-    export_busy: bool,
-    export_native_options: std::collections::VecDeque<crate::export_jobs::ExportOptions>,
+    exports: ExportController,
     pub(crate) input: crate::input_locale::InputState,
     pub(crate) material_mode: bool,
-    palette: bool,
-    search: String,
+    palette: PaletteState,
     pub(crate) next_import: u64,
     pub(crate) effects: Vec<Effect>,
     diagnostic: bool,
@@ -195,19 +177,13 @@ impl Controls {
             native_files: Default::default(),
             project_source_quota: None,
             gpu_label: String::new(),
-            library: crate::library::State::new(),
-            batch_submission: None,
-            batch_status: Default::default(),
-            batch_dirty: false,
-            batch_cancel_requested: false,
-            batch_interactive_import: None,
+            library: crate::library::LibraryState::new(),
+            batch: Default::default(),
             packing_library: Default::default(),
-            export_busy: false,
-            export_native_options: Default::default(),
+            exports: Default::default(),
             input: Default::default(),
             material_mode: false,
-            palette: false,
-            search: String::new(),
+            palette: Default::default(),
             next_import: 0,
             effects: Vec::new(),
             diagnostic,
@@ -260,18 +236,19 @@ impl Controls {
         }));
         controls
     }
+    #[cfg(any(test, feature = "harness"))]
     pub(crate) fn close_palette(&mut self) {
-        self.palette = false;
+        self.palette.open = false;
     }
     pub(crate) fn open_palette(&mut self) {
-        self.palette = true;
+        self.palette.open = true;
         self.input.palette_focus = true;
     }
     pub(crate) fn use_scripted_input(&mut self) {
         self.scripted = true;
     }
     pub fn take_effects(&mut self) -> Vec<Effect> {
-        self.export_native_options.clear();
+        self.exports.native_options.clear();
         std::mem::take(&mut self.effects)
     }
     pub(crate) fn sync_adapter(&mut self) {
@@ -346,7 +323,7 @@ impl Controls {
         self.action(UiAction::Request(CommandRequest::SelectOutput {
             output: output.node,
         }));
-        if self.message.is_empty() {
+        if self.messages.command.is_empty() {
             self.mask_view = Some((output, previous.port.map_kind()));
         }
     }
@@ -381,7 +358,7 @@ impl Controls {
             .session
             .view_state()
             .selected_layer
-            .and_then(|layer| crate::workspace::layers::layer_mask(graph, layer));
+            .and_then(|layer| graph.layer_mask_output(layer));
         if selected_mask == Some(output) && graph.selected_output_ref() == output {
             return;
         }
@@ -424,7 +401,7 @@ impl Controls {
 
     pub(crate) fn document_busy(&self) -> bool {
         self.project_busy()
-            || self.batch_interactive_import.is_some()
+            || self.batch.interactive_import.is_some()
             || self.library.busy()
             || self.library.flatten.busy()
             || self.library.smart.busy()
@@ -433,7 +410,7 @@ impl Controls {
                 .effects
                 .iter()
                 .any(|effect| matches!(effect, Effect::Export { .. }))
-            || self.batch_status.busy
+            || self.batch.status.busy
     }
 
     pub(crate) fn inactive_source_hashes(&self) -> Vec<[u8; 32]> {
@@ -568,7 +545,7 @@ impl Controls {
                 && self.session.history().active_stroke.is_none()
                 && self.inspectors.armed.is_none()
             {
-                self.packing.open = false;
+                self.export.packing.open = false;
             }
             self.inspectors.cancel_transients();
         }
@@ -582,8 +559,8 @@ impl Controls {
                     mode: texelith_core::WorkspaceMode::Paint | texelith_core::WorkspaceMode::Mix
                 }
             );
-            if matches!(request, CommandRequest::BatchCancel {}) && self.batch_status.busy {
-                self.batch_cancel_requested = true;
+            if matches!(request, CommandRequest::BatchCancel {}) && self.batch.status.busy {
+                self.batch.cancel_requested = true;
                 continue;
             }
             let batch_command = matches!(
@@ -643,7 +620,13 @@ impl Controls {
                         | CommandRequest::CommitStroke { .. }
                         | CommandRequest::CancelStroke { .. }
                 );
-            let was_bound = self.session.model_binding().is_some();
+            let model_history = matches!(
+                request,
+                CommandRequest::Undo | CommandRequest::Redo | CommandRequest::SetMesh { .. }
+            );
+            let previous_model = model_history
+                .then(|| self.session.model_binding().cloned())
+                .flatten();
             let capture_a = matches!(request, CommandRequest::CaptureA {});
             let fit_camera = matches!(request, CommandRequest::SetMesh { .. })
                 || (matches!(
@@ -662,12 +645,12 @@ impl Controls {
                         self.new_project_document();
                         self.cancel_library_bakes();
                         self.path.clear();
-                        self.batch_interactive_import = None;
+                        self.batch.interactive_import = None;
                         self.reset_mask_view();
                         self.workspace.clear_thumbnails();
                         self.workspace.inspector_open = Some(true);
                         self.workspace.export_maps = None;
-                        self.packing.draft = None;
+                        self.export.packing.draft = None;
                         self.preview.compare_enabled = false;
                         self.inspectors.cancel_transients();
                         self.inspectors.paint_tool = None;
@@ -675,14 +658,25 @@ impl Controls {
                         self.import_interrupted_drag = active_address.is_some();
                         self.diagnostic = false;
                     }
-                    if was_bound && self.session.model_binding().is_none() {
-                        self.projects.model = None;
-                        self.workspace.model.refresh_geometry();
-                        self.set_paint_tool(None);
+                    if model_history && previous_model.as_ref() != self.session.model_binding() {
+                        let binding = self.session.model_binding().cloned();
+                        let mesh_changed = previous_model.as_ref().map(|model| &model.mesh)
+                            != binding.as_ref().map(|model| &model.mesh);
+                        if let Some(before) = previous_model {
+                            self.projects.remember_model(before);
+                        }
+                        self.projects.restore_model(binding.as_ref());
+                        if mesh_changed {
+                            self.workspace.mix.model.refresh_geometry();
+                            self.preview.fit_pending = true;
+                        }
+                        if binding.is_none() {
+                            self.set_paint_tool(None);
+                        }
                         self.render_revision += 1;
                     }
                     self.preview.fit_pending |= fit_camera;
-                    self.batch_dirty |= batch_command;
+                    self.batch.dirty |= batch_command;
                     if capture_a {
                         self.preview.compare_enabled = true;
                     }
@@ -691,27 +685,28 @@ impl Controls {
                             Effect::LoadImage { token, source }
                             | Effect::LoadLayerPhoto { token, source }
                             | Effect::LoadDecalImage { token, source } => {
-                                self.batch_interactive_import = Some(*token);
+                                self.batch.interactive_import = Some(*token);
                                 let path = self.paths.get(&source.0).cloned();
                                 self.remember_project_source(*token, path);
                             }
                             Effect::LoadMaterialSet { token, .. }
                             | Effect::LoadGroupAssets { token, .. }
                             | Effect::LoadMaterialMap { token, .. } => {
-                                self.batch_interactive_import = Some(*token);
+                                self.batch.interactive_import = Some(*token);
                                 self.remember_project_source(*token, None);
                             }
                             _ => {}
                         }
                         if matches!(effect, Effect::Export { .. }) {
-                            self.export_native_options
-                                .push_back(self.export_options.clone());
+                            self.exports
+                                .native_options
+                                .push_back(self.export.options.clone());
                         }
                         if let Some(effect) = self.route_project_effect(effect) {
                             self.effects.push(effect);
                         }
                     }
-                    self.message.clear();
+                    self.messages.command.clear();
                     self.sync_adapter();
                     let layer_changed = previous_layer != self.session.view_state().selected_layer;
                     if layer_changed || entering_paint {
@@ -752,7 +747,7 @@ impl Controls {
                     self.sync_blend_view();
                 }
                 Err(error) => {
-                    self.message = error.to_string();
+                    self.messages.command = error.to_string();
                     self.adapter = previous.clone();
                 }
             }
@@ -830,7 +825,7 @@ impl Controls {
             },
         };
         self.action(UiAction::Request(request));
-        if self.batch_interactive_import != Some(token) {
+        if self.batch.interactive_import != Some(token) {
             self.take_path(source);
         }
     }
@@ -850,7 +845,7 @@ impl Controls {
             token,
             files: Box::new(files.clone()),
         }));
-        if self.batch_interactive_import != Some(token) {
+        if self.batch.interactive_import != Some(token) {
             for (_, locator) in files.iter() {
                 self.take_path(locator.clone());
             }
@@ -871,7 +866,7 @@ impl Controls {
             token,
             source: source.clone(),
         }));
-        if self.batch_interactive_import != Some(token) {
+        if self.batch.interactive_import != Some(token) {
             self.take_path(source);
         }
     }
@@ -890,7 +885,7 @@ impl Controls {
             token,
             source: source.clone(),
         }));
-        if self.batch_interactive_import != Some(token) {
+        if self.batch.interactive_import != Some(token) {
             self.take_path(source);
         }
     }
@@ -934,7 +929,7 @@ impl Controls {
         }
     }
     pub(crate) fn interpretation(&self) -> InputInterpretation {
-        if self.linear_height {
+        if self.workspace.material.linear_height {
             InputInterpretation::LinearHeight
         } else {
             InputInterpretation::SrgbPhoto
@@ -945,7 +940,7 @@ impl Controls {
         token: ImportToken,
         source: SourceDescriptor,
     ) -> Result<(), String> {
-        self.complete_typed_import(token, source, self.normal_convention)
+        self.complete_typed_import(token, source, self.workspace.material.normal_convention)
     }
     pub(crate) fn complete_typed_import(
         &mut self,
@@ -998,8 +993,8 @@ impl Controls {
             }));
         }
         self.commit_project_source(token, &source, true);
-        if self.batch_interactive_import == Some(token) {
-            self.batch_interactive_import = None;
+        if self.batch.interactive_import == Some(token) {
+            self.batch.interactive_import = None;
         }
         self.workspace.clear_thumbnails();
         self.inspectors.cancel_transients();
@@ -1032,8 +1027,8 @@ impl Controls {
         }
         .map_err(|e| e.to_string())?;
         self.commit_project_source(token, &source, false);
-        if self.batch_interactive_import == Some(token) {
-            self.batch_interactive_import = None;
+        if self.batch.interactive_import == Some(token) {
+            self.batch.interactive_import = None;
         }
         if outcome.snapshot.is_some() {
             self.sync_adapter();
@@ -1095,14 +1090,14 @@ impl Controls {
                 .workspace
                 .status
                 .clone_from(&self.library.feedback);
-            self.toast = Some((self.library.feedback.clone(), std::time::Instant::now()));
+            self.messages.toast = Some((self.library.feedback.clone(), std::time::Instant::now()));
         }
         self.projects.covering_import = None;
         if matches!(import, SurfaceImport::Group(_)) {
             self.expand_inserted_group();
         }
-        if self.batch_interactive_import == Some(token) {
-            self.batch_interactive_import = None;
+        if self.batch.interactive_import == Some(token) {
+            self.batch.interactive_import = None;
         }
         if outcome.snapshot.is_some() {
             self.sync_adapter();
@@ -1119,8 +1114,8 @@ impl Controls {
         self.library.flatten.import.take_if(|i| i.token == token);
         let failed = self.session.fail_import(token).is_ok();
         self.discard_project_source(token);
-        if self.batch_interactive_import == Some(token) {
-            self.batch_interactive_import = None;
+        if self.batch.interactive_import == Some(token) {
+            self.batch.interactive_import = None;
         }
         failed
     }
@@ -1180,9 +1175,9 @@ impl Controls {
             CommandId::SaveExportPreset => {
                 self.workspace.inspector_open = Some(true);
                 if let Err(error) = self.open_packing_editor() {
-                    self.packing.feedback = error;
+                    self.export.packing.feedback = error;
                 }
-                self.packing.focus_name = true;
+                self.export.packing.focus_name = true;
             }
             CommandId::RequestExport => {
                 self.confirm_material_export();
@@ -1261,7 +1256,7 @@ impl Controls {
                         self.request_image(self.path.clone().into());
                     }
                     ui.checkbox(
-                        &mut self.linear_height,
+                        &mut self.workspace.material.linear_height,
                         crate::input_locale::labels::text(
                             "legacy-import-as-linear-height-red-channel",
                         ),
@@ -1427,8 +1422,8 @@ impl Controls {
                             self.effects.len()
                         ));
                     }
-                    if !self.message.is_empty() {
-                        ui.colored_label(egui::Color32::LIGHT_RED, &self.message);
+                    if !self.messages.command.is_empty() {
+                        ui.colored_label(egui::Color32::LIGHT_RED, &self.messages.command);
                     }
                     if ui
                         .button(crate::input_locale::labels::text("commands"))
@@ -1438,7 +1433,7 @@ impl Controls {
                     }
                 });
             });
-        if self.palette {
+        if self.palette.open {
             egui::Window::new(crate::input_locale::labels::text("commands"))
                 .collapsible(false)
                 .show(root, |ui| {
@@ -1446,7 +1441,7 @@ impl Controls {
                     for e in self.adapter.palette(&self.session) {
                         if format!("{} {}", e.id.as_str(), e.label)
                             .to_lowercase()
-                            .contains(&self.search.to_lowercase())
+                            .contains(&self.palette.search.to_lowercase())
                             && ui
                                 .add_enabled(
                                     e.enabled,
@@ -1455,7 +1450,7 @@ impl Controls {
                                 .clicked()
                         {
                             self.invoke(e.id, ActionOrigin::Palette);
-                            self.palette = false;
+                            self.palette.open = false;
                         }
                     }
                 });

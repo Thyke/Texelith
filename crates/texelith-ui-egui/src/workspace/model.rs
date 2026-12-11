@@ -84,7 +84,7 @@ impl Controls {
         };
         let hash = binding.mesh.content_hash;
         !matches!(
-                self.workspace.model.bake_status,
+                self.workspace.mix.model.bake_status,
                 Some(ModelBakeStatus::Ready { .. })
             )
             && self.session.layer_document().is_some_and(|document| {
@@ -107,11 +107,12 @@ impl Controls {
     }
 
     pub(crate) fn viewing_bound_model(&self) -> bool {
-        self.model_preview_active() && self.workspace.model.preview_shape.is_none()
+        self.model_preview_active() && self.workspace.mix.model.preview_shape.is_none()
     }
 
     pub(crate) fn mix_preview_mesh(&self) -> &PreviewMesh {
         self.workspace
+            .mix
             .model
             .preview_shape
             .as_ref()
@@ -122,7 +123,7 @@ impl Controls {
         if self.model_preview_active() {
             self.action(UiAction::FocusLost);
             self.set_paint_tool(None);
-            self.workspace.model.preview_shape = shape;
+            self.workspace.mix.model.preview_shape = shape;
             self.preview.fit_pending = true;
             self.preview.revision += 1;
         } else if let Some(mesh) = shape {
@@ -147,7 +148,7 @@ impl Controls {
         };
         let settings = binding.mesh_maps.settings;
         let maps = &binding.mesh_maps;
-        let status = self.workspace.model.bake_status.as_ref();
+        let status = self.workspace.mix.model.bake_status.as_ref();
         let name = match status {
             Some(ModelBakeStatus::Baking(progress)) => format!(
                 "{} {}%",
@@ -181,14 +182,14 @@ impl Controls {
                 )
                 .clicked()
             {
-                self.workspace.model.import_open = true;
+                self.workspace.mix.model.import_open = true;
                 ui.close();
             }
             self.model_feedback(ui);
         });
         if is_baking {
             if ui.small_button(text("model-cancel")).clicked() {
-                self.workspace.model.cancel_bake = true;
+                self.workspace.mix.model.cancel_bake = true;
             }
             ui.ctx().request_repaint_after(Duration::from_millis(35));
         } else if ui
@@ -198,7 +199,7 @@ impl Controls {
             )
             .clicked()
         {
-            self.workspace.model.bake_settings = Some(settings);
+            self.workspace.mix.model.bake_settings = Some(settings);
         }
         if let Some((node, placement)) = self.selected_model_placement() {
             if compact || is_baking {
@@ -213,7 +214,7 @@ impl Controls {
     }
 
     pub(crate) fn model_dialogs(&mut self, ui: &Ui) {
-        if let Some(mut settings) = self.workspace.model.bake_settings {
+        if let Some(mut settings) = self.workspace.mix.model.bake_settings {
             let mut apply = false;
             let modal = egui::Modal::new(egui::Id::unique("model-bake")).show(ui.ctx(), |ui| {
                 ui.heading(text("model-bake"));
@@ -232,22 +233,26 @@ impl Controls {
                     }
                 });
             });
-            self.workspace.model.bake_settings =
+            self.workspace.mix.model.bake_settings =
                 (!apply && !modal.should_close()).then_some(settings);
             if apply {
                 self.action(UiAction::FocusLost);
                 let mut binding = self.session.model_binding().expect("loaded model").clone();
                 binding.mesh_maps.settings = settings;
-                match self.session.update_model_binding(binding) {
-                    Ok(()) => {
-                        self.workspace.model.retry_bake = true;
+                match self
+                    .session
+                    .dispatch(texelith_core::CommandRequest::SetModelBinding {
+                        binding: Box::new(binding),
+                    }) {
+                    Ok(_) => {
+                        self.workspace.mix.model.retry_bake = true;
                         self.render_revision += 1;
                     }
                     Err(error) => self.projects.feedback = error.to_string(),
                 }
             }
         }
-        if self.workspace.model.import_open {
+        if self.workspace.mix.model.import_open {
             let mut assign = None;
             let modal = egui::Modal::new(egui::Id::unique("model-import")).show(ui.ctx(), |ui| {
                 ui.heading(text("model-import-heading"));
@@ -266,7 +271,7 @@ impl Controls {
                 }
                 self.model_feedback(ui);
             });
-            self.workspace.model.import_open = !modal.should_close();
+            self.workspace.mix.model.import_open = !modal.should_close();
             if let Some(slot) = assign
                 && let Some(path) = rfd::FileDialog::new()
                     .set_title(text("model-import-heading"))
@@ -317,7 +322,7 @@ impl Controls {
         let erase = tool == PaintTool::Eraser || (tool == PaintTool::Fill && item.is_some() && alt);
         let values = self.inspectors.paint.values();
         if item.is_none() && !erase && values == Default::default() {
-            self.message = text("choose-paint-channel");
+            self.messages.command = text("choose-paint-channel");
             return;
         }
         let existing = if let Some(id) = item {
@@ -350,7 +355,7 @@ impl Controls {
                     stroke_id,
                 }));
             } else {
-                self.workspace.model.paint_stroke = Some(stroke_id);
+                self.workspace.mix.model.paint_stroke = Some(stroke_id);
                 self.preview.turntable = false;
             }
         }
@@ -383,32 +388,33 @@ impl Controls {
             });
         let active = self
             .workspace
+            .mix
             .model
             .paint_stroke
             .filter(|id| self.session.history().active_stroke == Some(*id));
-        self.workspace.model.paint_stroke = active;
+        self.workspace.mix.model.paint_stroke = active;
         if !focused || escape {
             if let Some(stroke_id) = active {
                 self.action(UiAction::Request(CommandRequest::CancelStroke {
                     stroke_id,
                 }));
             }
-            self.workspace.model.paint_stroke = None;
-            self.workspace.model.resize_brush = false;
+            self.workspace.mix.model.paint_stroke = None;
+            self.workspace.mix.model.resize_brush = false;
             return;
         }
         let hover = response.hovered();
         let brush = matches!(tool, Some(PaintTool::Brush | PaintTool::Eraser));
         let long = rect.width().max(rect.height()).max(1.);
         if right_pressed {
-            self.workspace.model.resize_brush = hover && brush && active.is_none();
+            self.workspace.mix.model.resize_brush = hover && brush && active.is_none();
         }
-        if right_down && self.workspace.model.resize_brush {
+        if right_down && self.workspace.mix.model.resize_brush {
             let radius = &mut self.inspectors.brush.radius;
             *radius = (*radius + delta.x / long).clamp(0.5 / long, 0.5);
         }
         if !right_down {
-            self.workspace.model.resize_brush = false;
+            self.workspace.mix.model.resize_brush = false;
         }
         let uv = pos.map(|p| {
             [
@@ -437,15 +443,15 @@ impl Controls {
                 }));
                 self.inspectors.last_uv = Some(uv);
             }
-            if released || !self.message.is_empty() {
-                let message = self.message.clone();
+            if released || !self.messages.command.is_empty() {
+                let message = self.messages.command.clone();
                 self.action(UiAction::Request(CommandRequest::CommitStroke {
                     stroke_id,
                 }));
                 if !message.is_empty() {
-                    self.message = message;
+                    self.messages.command = message;
                 }
-                self.workspace.model.paint_stroke = None;
+                self.workspace.mix.model.paint_stroke = None;
                 self.inspectors.last_uv = None;
             }
         } else if pressed
@@ -471,11 +477,11 @@ impl Controls {
                 ProjectedFootprint::Stamps {
                     camera,
                     stamps: vec![BrushSample { uv, pressure: 1. }],
-                    facing: self.workspace.model.paint_facing,
+                    facing: self.workspace.mix.model.paint_facing,
                 }
             };
             self.begin_model_paint(tool, footprint, alt);
-            if self.workspace.model.paint_stroke.is_some() {
+            if self.workspace.mix.model.paint_stroke.is_some() {
                 self.inspectors.last_uv = Some(uv);
             }
         }
@@ -573,7 +579,7 @@ impl Controls {
         let Some(model) = &doc.projects.model else {
             return;
         };
-        let texture = doc.workspace.model.wire.get_or_insert_with(|| {
+        let texture = doc.workspace.mix.model.wire.get_or_insert_with(|| {
             ui.ctx().load_texture(
                 "model UV0 wire",
                 model.uv_wire.clone(),
@@ -800,12 +806,50 @@ mod tests {
     }
 
     #[test]
+    fn model_undo_restores_the_decoded_geometry_and_replays_unbinding() {
+        let root = crate::test_support::unique_temp_dir("model-history");
+        let mut controls = Controls::new_material();
+        let extent = Extent::new(128, 128).unwrap();
+        let load = |controls: &mut Controls, name: &str, x: f32| {
+            let path = root.join(name);
+            std::fs::write(
+                &path,
+                format!("v 0 0 0\nv {x} 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n"),
+            )
+            .unwrap();
+            let mesh = controls.locator(path);
+            controls.action(UiAction::Request(CommandRequest::NewModel { mesh, extent }));
+            let started = Instant::now();
+            while controls.project_busy() {
+                controls.poll_project_io();
+                assert!(started.elapsed() < crate::test_support::POLL_TIMEOUT);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let binding = controls.session.model_binding().expect("linked model");
+            assert_eq!(binding.mesh.relative_path, name);
+            binding.mesh.content_hash
+        };
+        let original = load(&mut controls, "original.obj", 1.0);
+        let replacement = load(&mut controls, "replacement.obj", 2.0);
+        assert_ne!(original, replacement);
+        controls.action(UiAction::UndoShortcut);
+        assert_eq!(controls.projects.model.as_ref().unwrap().hash, original);
+        controls.action(UiAction::Request(CommandRequest::Redo));
+        assert_eq!(controls.projects.model.as_ref().unwrap().hash, replacement);
+        controls.action(UiAction::Request(CommandRequest::SetMesh {
+            mesh: texelith_core::PreviewMesh::Plane,
+        }));
+        assert!(controls.projects.model.is_none());
+        controls.action(UiAction::UndoShortcut);
+        assert_eq!(controls.projects.model.as_ref().unwrap().hash, replacement);
+        controls.action(UiAction::Request(CommandRequest::Redo));
+        assert!(controls.projects.model.is_none());
+    }
+
+    #[test]
     fn model_drag_commits_one_projected_stroke_and_fill_uses_the_clicked_island() {
-        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/verify")
-            .join(format!("model-paint-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root_fixture = crate::test_support::unique_temp_dir("model-paint");
+        let root = root_fixture.path().to_path_buf();
         let path = root.join("quad.obj");
         std::fs::write(&path, b"v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3\nf 1/1 3/3 4/4\n").unwrap();
 
@@ -817,7 +861,7 @@ mod tests {
         while c.projects.model.is_none() {
             c.poll_project_io();
             assert!(
-                start.elapsed() < Duration::from_secs(5),
+                start.elapsed() < crate::test_support::POLL_TIMEOUT,
                 "{}",
                 c.project_feedback()
             );

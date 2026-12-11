@@ -1,8 +1,11 @@
 //! Global input is translated to the same typed commands used by the panels.
 #[doc(hidden)]
+#[cfg(any(test, feature = "harness"))]
 pub mod contract;
 pub mod labels;
+#[cfg(any(test, feature = "harness"))]
 pub mod smoke;
+#[cfg(any(test, feature = "harness"))]
 pub(crate) mod snapshots;
 
 use crate::inspectors::PaintTool;

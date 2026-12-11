@@ -2,17 +2,8 @@ use super::*;
 
 #[test]
 fn retry_and_resume_preserve_unrelated_manifest_and_recovery_sentinels() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/evidence/T-087")
-        .join(format!(
-            "manifest-regression-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-    std::fs::create_dir_all(&root).unwrap();
+    let root_fixture = crate::test_support::unique_temp_dir("batch-manifest-regression");
+    let root = root_fixture.path().to_path_buf();
     let source = SourceDescriptor::from_rgba8(
         &[127; 4 * 32 * 32],
         Extent::new(32, 32).unwrap(),

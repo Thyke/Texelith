@@ -40,15 +40,7 @@ pub fn exercise(config: &Config) -> Result<serde_json::Value, String> {
         .as_ref()
         .and_then(|p| p.parent())
         .unwrap_or(std::path::Path::new("target/evidence/T-088"));
-    let root = parent.join(format!(
-        "projects-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(err)?
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&root).map_err(err)?;
+    let root = crate::test_support::unique_directory(parent, "projects").map_err(err)?;
     let root = std::fs::canonicalize(root).map_err(err)?;
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
     desc.backends = config.backends()?;
@@ -341,16 +333,7 @@ mod layer_photo_tests {
         let fresh_gpu = || {
             Arc::new(GpuWorker::spawn(device.clone(), queue.clone(), Default::default()).unwrap())
         };
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/evidence/T-220")
-            .join(format!(
-                "{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
+        let root = crate::test_support::unique_temp_dir("decal-reopen");
         fs::create_dir_all(root.join("moved")).unwrap();
         let input = root.join("input.png");
         let decal = root.join("decal.png");
@@ -486,17 +469,7 @@ mod layer_photo_tests {
         let fresh_gpu = || {
             Arc::new(GpuWorker::spawn(device.clone(), queue.clone(), Default::default()).unwrap())
         };
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/evidence/T-226")
-            .join(format!(
-                "{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-        fs::create_dir_all(&root).unwrap();
+        let root = crate::test_support::unique_temp_dir("layer-reopen");
         let input = root.join("base.png");
         let photo = root.join("layer.png");
         let bad = root.join("bad.png");
@@ -515,7 +488,7 @@ mod layer_photo_tests {
         let history = c.session().history();
         c.request_layer_photo(LayerPhotoKind::Material, bad, None);
         until(&mut runtime, &mut c, |_, c| {
-            c.message.contains("Import failed")
+            c.messages.command.contains("Import failed")
         });
         assert_eq!(c.session().snapshot(), Some(base));
         assert_eq!(c.session().history(), history);

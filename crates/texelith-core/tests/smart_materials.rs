@@ -1,12 +1,10 @@
 use std::collections::BTreeMap;
 use texelith_core::*;
 
+mod test_support;
+
 fn photo(edge: u32, hash: u8) -> SourceDescriptor {
-    SourceDescriptor {
-        content_hash: [hash; 32],
-        extent: Extent::new(edge, edge).unwrap(),
-        interpretation: InputInterpretation::SrgbPhoto,
-    }
+    test_support::source(hash, edge, edge, InputInterpretation::SrgbPhoto)
 }
 
 fn session(edge: u32) -> Session {

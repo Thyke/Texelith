@@ -4,18 +4,20 @@ use crate::{
     io_worker::{IoRequest, IoResult, IoWorker},
     routing::RenderRouting,
 };
+#[cfg(any(test, feature = "harness"))]
+use std::time::{Duration, Instant};
 use std::{
     path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
 };
 use texelith_core::{
-    CommandRequest, Effect, ImportToken, InputInterpretation, MapKind, NodeId, ParameterAddress,
-    ParameterId, ParameterValue, SourceDescriptor,
+    CommandRequest, Effect, ImportToken, InputInterpretation, MapKind, NodeId, SourceDescriptor,
 };
+#[cfg(any(test, feature = "harness"))]
+use texelith_core::{ParameterAddress, ParameterId, ParameterValue};
 use texelith_gpu::{
     CompletedFrame, GpuWorker, Quality, RenderRequest, SourceUpload, TypedSourcePixels,
     TypedSourceUpload, WorkerEvent,
@@ -75,6 +77,7 @@ pub(crate) struct Integration {
     baker: crate::library::Baker,
     exports: Option<crate::export_jobs::ExportJobs>,
     pub(crate) material: Option<crate::material_ui::MaterialIntegration>,
+    #[cfg(any(test, feature = "harness"))]
     pub perf: Option<crate::perf_runtime::Shared>,
     pub gpu: Arc<GpuWorker>,
     pub io: Arc<IoWorker>,
@@ -98,11 +101,17 @@ pub(crate) struct Integration {
     pub error: Option<String>,
     pub painted: Arc<AtomicU64>,
     completed: Arc<AtomicU64>,
+    #[cfg(any(test, feature = "harness"))]
     stale_discarded: u64,
+    #[cfg(any(test, feature = "harness"))]
     publications: Vec<serde_json::Value>,
+    #[cfg(any(test, feature = "harness"))]
     smoke_stage: u8,
+    #[cfg(any(test, feature = "harness"))]
     smoke_started: Instant,
+    #[cfg(any(test, feature = "harness"))]
     pub smoke_done: bool,
+    #[cfg(any(test, feature = "harness"))]
     saved: Option<serde_json::Value>,
     preview_height: bool,
 }
@@ -127,6 +136,7 @@ impl Integration {
             baker,
             exports: exports.ok(),
             material: None,
+            #[cfg(any(test, feature = "harness"))]
             perf: None,
             gpu,
             io,
@@ -149,11 +159,17 @@ impl Integration {
             error: export_error,
             painted: Arc::default(),
             completed: Arc::default(),
+            #[cfg(any(test, feature = "harness"))]
             stale_discarded: 0,
+            #[cfg(any(test, feature = "harness"))]
             publications: Vec::new(),
+            #[cfg(any(test, feature = "harness"))]
             smoke_stage: 0,
+            #[cfg(any(test, feature = "harness"))]
             smoke_started: Instant::now(),
+            #[cfg(any(test, feature = "harness"))]
             smoke_done: false,
+            #[cfg(any(test, feature = "harness"))]
             saved: None,
             preview_height,
         }
@@ -162,7 +178,7 @@ impl Integration {
         if controls.packing_library.worker.is_none()
             && let Err(error) = controls.start_preset_io(None)
         {
-            controls.packing.feedback = error;
+            controls.export.packing.feedback = error;
         }
         controls.poll_preset_io();
         if let Some(exports) = &mut self.exports {
@@ -292,9 +308,14 @@ impl Integration {
                     self.save = None;
                     match result {
                         Ok(()) => {
-                            self.saved = Some(
-                                serde_json::json!({ "generation": generation, "width": extent.width, "height": extent.height, "kind": format!("{kind:?}") }),
-                            );
+                            #[cfg(any(test, feature = "harness"))]
+                            {
+                                self.saved = Some(
+                                    serde_json::json!({ "generation": generation, "width": extent.width, "height": extent.height, "kind": format!("{kind:?}") }),
+                                );
+                            }
+                            #[cfg(not(any(test, feature = "harness")))]
+                            let _ = generation;
                             self.save_status =
                                 format!("Saved {} × {} {kind:?} PNG", extent.width, extent.height);
                         }
@@ -437,6 +458,7 @@ impl Integration {
                 .issue(snapshot, output, controls.render_quality)
             {
                 Ok(request) => {
+                    #[cfg(any(test, feature = "harness"))]
                     if let Some(perf) = &self.perf {
                         let start = Instant::now();
                         let mut r = perf.lock().unwrap();
@@ -543,6 +565,7 @@ impl Integration {
             return;
         }
         if let Some(frame) = self.gpu.try_latest() {
+            #[cfg(any(test, feature = "harness"))]
             if let Some(perf) = &self.perf {
                 let start = Instant::now();
                 let mut r = perf.lock().unwrap();
@@ -570,9 +593,11 @@ impl Integration {
                     frame.request_id,
                     frame.generation
                 );
+                #[cfg(any(test, feature = "harness"))]
                 self.publications.push(serde_json::json!({ "request_id": frame.request_id, "generation": frame.generation,
                     "output": frame.output.0, "quality": format!("{:?}", frame.quality), "width": frame.extent.width, "height": frame.extent.height }));
                 // Keep diagnostic history bounded during long interactive sessions.
+                #[cfg(any(test, feature = "harness"))]
                 if self.publications.len() > 64 {
                     self.publications.remove(0);
                 }
@@ -581,7 +606,9 @@ impl Integration {
                     // Every previously submitted draw also owns a callback lease.
                     old.frame.lease.retire_after_submission();
                 }
-            } else {
+            }
+            #[cfg(any(test, feature = "harness"))]
+            if !fresh {
                 self.stale_discarded += 1;
             }
         }
@@ -613,6 +640,7 @@ impl Integration {
             let scale = (available.x / extent.width as f32).min(available.y / extent.height as f32);
             let size = egui::vec2(extent.width as f32 * scale, extent.height as f32 * scale);
             let response = ui.image((display.id, size));
+            #[cfg(any(test, feature = "harness"))]
             self.perf_fence(ui, response.rect, Some(display.frame.request_id));
             ui.painter().add(egui_wgpu::Callback::new_paint_callback(
                 response.rect,
@@ -624,9 +652,11 @@ impl Integration {
                 },
             ));
         } else {
+            #[cfg(any(test, feature = "harness"))]
             self.perf_fence(ui, ui.min_rect(), None);
         }
     }
+    #[cfg(any(test, feature = "harness"))]
     fn perf_fence(&self, ui: &egui::Ui, rect: egui::Rect, id: Option<u64>) {
         if let Some(recorder) = &self.perf {
             let index = recorder.lock().unwrap().frame_index;
@@ -643,6 +673,7 @@ impl Integration {
             }
         }
     }
+    #[cfg(any(test, feature = "harness"))]
     pub fn full_visible(&self, controls: &Controls) -> bool {
         if let Some(material) = &self.material {
             return if let Some(viewport) = controls
@@ -660,6 +691,7 @@ impl Integration {
                 && self.painted.load(Ordering::Acquire) == d.frame.request_id
         })
     }
+    #[cfg(any(test, feature = "harness"))]
     pub(crate) fn settled(&self) -> bool {
         self.current.as_ref().is_some_and(|d| {
             self.routing.accepts(&d.frame)
@@ -667,6 +699,7 @@ impl Integration {
                 && self.completed.load(Ordering::Acquire) >= d.frame.request_id
         })
     }
+    #[cfg(any(test, feature = "harness"))]
     pub fn smoke(&mut self, controls: &mut Controls, destination: &std::path::Path) {
         if self.smoke_started.elapsed() > Duration::from_secs(90) {
             self.error = Some("Integration smoke timed out".into());
@@ -766,6 +799,7 @@ impl Integration {
         }
         self.smoke_stage += 1;
     }
+    #[cfg(any(test, feature = "harness"))]
     pub fn report(&self) -> serde_json::Value {
         if let Some(material) = &self.material {
             return material.report();

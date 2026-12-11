@@ -3,7 +3,7 @@ use super::*;
 use crate::{command_adapter::UiAction, controls::Controls, startup::Config};
 use std::{
     path::Path,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use texelith_gpu::*;
 
@@ -88,15 +88,8 @@ pub fn exercise(config: &Config) -> Result<serde_json::Value, String> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let root = parent.join(format!(
-        "exports-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let root =
+        crate::test_support::unique_directory(parent, "exports").map_err(|e| e.to_string())?;
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = config.backends()?;
     let instance = wgpu::Instance::new(descriptor);
@@ -407,7 +400,7 @@ fn exercise_jobs(
     // -.5 by using midlevel 1, preserving the signed EXR assertion below.
     let mut float_preset = BuiltinExportPresets.find("blender-v1", 1).unwrap().clone();
     float_preset.displacement.midlevel = 1.0;
-    c.packing.draft = Some(float_preset);
+    c.export.packing.draft = Some(float_preset);
     c.request_material_export()?;
     jobs.tick(&mut c);
     let float = finish(&mut jobs, &mut c, device)?;
@@ -766,8 +759,8 @@ fn f24_uv_export_resamples_and_round_trips_packing_transfer_and_float() {
         import_hints: None,
     };
     recipe.outputs = vec![srgb, linear, packed, float];
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
     let destination = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

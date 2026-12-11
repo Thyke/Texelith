@@ -11,7 +11,7 @@ fn replacing() -> PublishOptions {
 #[test]
 fn failed_rollback_renames_retain_journal_original_backup_and_both_errors() {
     for fail_retire in [false, true] {
-        let root = Sandbox::new();
+        let root = test_support::unique_temp_dir("export-publication");
         let dest = original_set(root.path());
         let mut stage = None;
         let error = publish_set(&dest, &entries(), replacing(), encode, |point| {
@@ -91,7 +91,7 @@ fn failed_rollback_renames_retain_journal_original_backup_and_both_errors() {
 
 #[test]
 fn failed_publish_and_failed_restore_keep_recovery_metadata() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-publication");
     let dest = original_set(root.path());
     let result = publish_set(&dest, &entries(), replacing(), encode, |point| {
         if point == FailurePoint::AfterBackupRename {
@@ -115,7 +115,7 @@ fn failed_publish_and_failed_restore_keep_recovery_metadata() {
 
 #[test]
 fn partial_backup_cleanup_is_committed_with_a_retained_cleanup_journal() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-publication");
     let dest = original_set(root.path());
     let outcome = publish_set(&dest, &entries(), replacing(), encode, |point| {
         if point == FailurePoint::AfterBackupCleanup(0) {
@@ -165,7 +165,7 @@ fn partial_backup_cleanup_is_committed_with_a_retained_cleanup_journal() {
 #[test]
 fn replacement_preflights_case_aliases_and_regular_files_before_encoding() {
     for regular_file in [false, true] {
-        let root = Sandbox::new();
+        let root = test_support::unique_temp_dir("export-publication");
         let dest = root.path().join("Rock");
         if regular_file {
             fs::write(&dest, b"keep").unwrap();
@@ -199,7 +199,7 @@ fn replacement_preflights_case_aliases_and_regular_files_before_encoding() {
 
 #[test]
 fn replacement_checks_all_siblings_even_when_exact_destination_exists() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-publication");
     let dest = original_set(root.path());
     // NTFS can represent composed and decomposed Unicode siblings, including
     // on the Windows test host. These collide only after normalization.
@@ -248,7 +248,7 @@ fn canonical_unicode_equivalents_collide_in_batch_disk_and_replacement_preflight
         ("\u{ac01}", "\u{1100}\u{1161}\u{11a8}"),
         ("\u{1e0a}\u{323}", "D\u{323}\u{307}"),
     ] {
-        let root = Sandbox::new();
+        let root = test_support::unique_temp_dir("export-publication");
         let (a, b) = (format!("{a}.png"), format!("{b}.png"));
         assert_eq!(
             preflight(root.path(), &[&a, &b]).unwrap_err().kind(),
@@ -297,7 +297,7 @@ fn canonical_unicode_equivalents_collide_in_batch_disk_and_replacement_preflight
 
 #[test]
 fn component_length_limits_are_checked_before_any_staging_or_encoder_write() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-publication");
     for valid in [
         "a".repeat(255),
         format!("{}x", "é".repeat(127)),
@@ -350,7 +350,7 @@ fn component_length_limits_are_checked_before_any_staging_or_encoder_write() {
 
 #[test]
 fn windows_devices_include_superscripts_console_devices_and_space_dot_aliases() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-publication");
     for invalid in [
         "COM¹",
         "com².png",
@@ -415,7 +415,7 @@ fn windows_devices_include_superscripts_console_devices_and_space_dot_aliases() 
 
 #[test]
 fn retry_after_failed_rollback_retirement_preserves_the_original_recovery_mapping() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-publication");
     let dest = original_set(root.path());
     let error = publish_set(&dest, &entries(), replacing(), encode, |point| {
         if matches!(
@@ -470,7 +470,7 @@ fn retry_after_failed_rollback_retirement_preserves_the_original_recovery_mappin
 
 #[test]
 fn retry_after_partial_cleanup_preserves_the_pending_backup_and_journal() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-publication");
     let dest = original_set(root.path());
     let outcome = publish_set(&dest, &entries(), replacing(), encode, |point| {
         if point == FailurePoint::AfterBackupCleanup(0) {
@@ -544,7 +544,7 @@ fn retry_after_partial_cleanup_preserves_the_pending_backup_and_journal() {
 
 #[test]
 fn successful_sets_can_be_replaced_repeatedly_after_cleanup() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-publication");
     let dest = root.path().join("Rock");
     for _ in 0..3 {
         assert!(matches!(
@@ -557,7 +557,7 @@ fn successful_sets_can_be_replaced_repeatedly_after_cleanup() {
 
 #[test]
 fn replacement_rechecks_recovery_journal_before_moving_the_destination() {
-    let root = Sandbox::new();
+    let root = test_support::unique_temp_dir("export-publication");
     let dest = original_set(root.path());
     let manifest_path = dest.join(".texelith-transaction");
     let journal = b"destination=Rock\nstate=rollback-failed\n";

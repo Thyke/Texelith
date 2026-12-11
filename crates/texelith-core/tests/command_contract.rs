@@ -265,6 +265,21 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             PayloadSchema::NewModel,
         ),
         (
+            CommandRequest::SetModelBinding {
+                binding: Box::new(texelith_core::ModelBinding {
+                    mesh: texelith_core::MeshAssetRef {
+                        relative_path: "mesh.obj".into(),
+                        content_hash: [1; 32],
+                    },
+                    extent: texelith_core::Extent::new(2048, 1024).unwrap(),
+                    texture_set: 0,
+                    mesh_maps: Default::default(),
+                }),
+            },
+            "document.set_model_binding",
+            PayloadSchema::ModelBinding,
+        ),
+        (
             CommandRequest::SetBaseSolid {
                 values: Default::default(),
                 gesture: None,

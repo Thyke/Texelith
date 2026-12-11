@@ -156,11 +156,8 @@ fn drop_swatch_on_empty_canvas_then_save_and_reopen_without_uploads() {
     assert_eq!(doc.base_solid().unwrap().1, crate::library::SOLIDS[2].1);
     assert!(doc.layers.is_empty());
     let graph = c.session.snapshot().unwrap().graph;
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/evidence/F-13")
-        .join(std::process::id().to_string());
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir_fixture = crate::test_support::unique_temp_dir("mix-save");
+    let dir = dir_fixture.path().to_path_buf();
     let path = dir.join("Clay.texelith.json");
     c.save_project_to(path.clone(), true).unwrap();
     let finish = |c: &mut Controls| {
@@ -207,9 +204,9 @@ fn drop_swatch_on_empty_canvas_then_save_and_reopen_without_uploads() {
 fn add_solid(studio: &mut Studio) -> NodeId {
     studio.controls.add_material_solid();
     assert!(
-        studio.controls.message.is_empty(),
+        studio.controls.messages.command.is_empty(),
         "{}",
-        studio.controls.message
+        studio.controls.messages.command
     );
     studio.settle();
     studio.controls.session.view_state().selected_layer.unwrap()
@@ -312,12 +309,12 @@ fn masked_solid(studio: &mut Studio) -> NodeId {
     let node = add_solid(studio);
     studio.controls.add_mask_and_open(node);
     assert!(
-        studio.controls.message.is_empty(),
+        studio.controls.messages.command.is_empty(),
         "{}",
-        studio.controls.message
+        studio.controls.messages.command
     );
     studio.settle();
-    assert_eq!(studio.controls.workspace.mix_mask_view, Some(node));
+    assert_eq!(studio.controls.workspace.mix.mask_view, Some(node));
     node
 }
 
@@ -645,7 +642,7 @@ fn group_disclosure_and_mask_slot_work_in_mix() {
     studio.settle();
     let doc = studio.controls.session.layer_document().unwrap();
     assert!(doc.layers.layer(LayerId(group.0)).unwrap().mask.is_some());
-    assert_eq!(studio.controls.workspace.mix_mask_view, Some(group));
+    assert_eq!(studio.controls.workspace.mix.mask_view, Some(group));
     assert_eq!(undo_entries(&studio), history + 1);
 }
 
@@ -698,7 +695,7 @@ fn the_bottom_sibling_cannot_clip_and_clipped_rows_share_the_base() {
     studio.click(clip.center());
     studio.settle();
     assert_eq!(undo_entries(&studio), history);
-    assert!(studio.controls.message.is_empty());
+    assert!(studio.controls.messages.command.is_empty());
 
     for node in [middle, top] {
         let (clip, enabled) = studio.layout().layer_clips[&node];
@@ -748,7 +745,7 @@ fn a_third_level_group_rejects_grouping_its_child_and_receiving_a_group() {
     assert_eq!(stack(&studio), [outer, loose_group]);
     assert_eq!(group_children(&studio, inner), [child]);
     assert_eq!(group_children(&studio, middle), [inner]);
-    assert!(studio.controls.message.is_empty());
+    assert!(studio.controls.messages.command.is_empty());
 }
 
 #[test]
@@ -933,7 +930,7 @@ fn mask_thumbnail_opens_the_mask_view_and_back_returns() {
     // A layer that can carry a mask always shows its slot, empty until it has one.
     assert!(studio.layout().mask_thumbs.contains_key(&node));
     assert!(studio.layout().mask_rows.is_empty());
-    assert!(studio.controls.workspace.mix_mask_view.is_none());
+    assert!(studio.controls.workspace.mix.mask_view.is_none());
     // Without a mask, expanding Mask offers "+ Mask".
     assert!(!studio.layout().property_sections[2].unwrap().1);
     studio.open_property_section(2);
@@ -941,23 +938,23 @@ fn mask_thumbnail_opens_the_mask_view_and_back_returns() {
     studio.click(studio.layout().mask_button.unwrap().center());
     studio.settle();
     assert_eq!(studio.controls.session.history().undo_entries, history + 1);
-    assert_eq!(studio.controls.workspace.mix_mask_view, Some(node));
+    assert_eq!(studio.controls.workspace.mix.mask_view, Some(node));
     assert!(!studio.layout().mask_rows.is_empty() && studio.layout().mask_back.is_some());
     assert!(studio.layout().height_blend.is_none());
     assert!(studio.layout().mask_thumbs.contains_key(&node));
 
     studio.click(studio.layout().mask_back.unwrap().center());
     studio.settle();
-    assert_eq!(studio.controls.workspace.mix_mask_view, None);
+    assert_eq!(studio.controls.workspace.mix.mask_view, None);
     assert!(studio.layout().mask_rows.is_empty() && studio.layout().height_blend.is_some());
 
     studio.click(studio.layout().mask_thumbs[&node].center());
     studio.settle();
-    assert_eq!(studio.controls.workspace.mix_mask_view, Some(node));
+    assert_eq!(studio.controls.workspace.mix.mask_view, Some(node));
     assert!(!studio.layout().mask_rows.is_empty());
     // A new selection leaves the mask view of the previous layer.
     let other = add_solid(&mut studio);
-    assert_eq!(studio.controls.workspace.mix_mask_view, None);
+    assert_eq!(studio.controls.workspace.mix.mask_view, None);
     studio.click(studio.layout().mask_thumbs[&node].center());
     studio.settle();
     assert_eq!(selected(&studio), Some(node));
@@ -966,12 +963,12 @@ fn mask_thumbnail_opens_the_mask_view_and_back_returns() {
     // Changing the selection leaves the mask view; removing the mask does too.
     studio.click(studio.layout().layer_rows[&Some(other)].center());
     studio.settle();
-    assert_eq!(studio.controls.workspace.mix_mask_view, None);
+    assert_eq!(studio.controls.workspace.mix.mask_view, None);
     studio.click(studio.layout().mask_thumbs[&node].center());
     studio.settle();
     studio.click(studio.layout().mask_remove.unwrap().center());
     studio.settle();
-    assert_eq!(studio.controls.workspace.mix_mask_view, None);
+    assert_eq!(studio.controls.workspace.mix.mask_view, None);
     // The slot stays, empty again.
     assert!(studio.layout().mask_thumbs.contains_key(&node));
     assert!(studio.layout().mask_rows.is_empty());
@@ -987,7 +984,7 @@ fn the_empty_mask_slot_in_a_layer_row_adds_a_mask_and_opens_it() {
     studio.settle();
     assert_eq!(studio.controls.session.history().undo_entries, history + 1);
     assert!(!mask_items(&studio, node).is_empty());
-    assert_eq!(studio.controls.workspace.mix_mask_view, Some(node));
+    assert_eq!(studio.controls.workspace.mix.mask_view, Some(node));
     // Paint layers cannot carry a mask, so their rows have no slot.
     studio.controls.add_paint_layer();
     studio.settle();
@@ -1007,7 +1004,7 @@ fn mask_stack_menus_dispatch_the_item_commands_one_undo_step_each() {
 
     // A later component multiplies into the mask built so far.
     open_mask_menu(&mut studio, true, "mask-item-solid");
-    assert!(studio.controls.message.is_empty());
+    assert!(studio.controls.messages.command.is_empty());
     let items = mask_items(&studio, node);
     assert_eq!(items.len(), start.len() + 1);
     let added = items.last().unwrap();
@@ -1021,7 +1018,7 @@ fn mask_stack_menus_dispatch_the_item_commands_one_undo_step_each() {
     ));
     assert_eq!(undo_entries(&studio), history + 1);
     // The new row opens so its parameters are at hand.
-    assert_eq!(studio.controls.workspace.mix_mask_item, Some(added.id));
+    assert_eq!(studio.controls.workspace.mix.mask_item, Some(added.id));
 
     open_mask_menu(&mut studio, false, "mask-clamp");
     let items = mask_items(&studio, node);
@@ -1075,7 +1072,7 @@ fn weathering_items_are_in_the_menus_and_dragging_a_remap_stop_is_one_step() {
         let history = undo_entries(&studio);
         open_mask_menu(&mut studio, component, key);
         assert_eq!(undo_entries(&studio), history + 1);
-        assert!(studio.controls.message.is_empty());
+        assert!(studio.controls.messages.command.is_empty());
     }
     let item = mask_items(&studio, node).pop().unwrap();
     let bar = studio.layout().mask_item_fields[&(item.id, "mask-remap-bar")][0];
@@ -1129,7 +1126,7 @@ fn mask_item_op_and_opacity_edits_are_one_undo_step_each() {
     // Opening the row shows the opacity slider; one drag is one gesture.
     studio.click(mask_row(&studio, component.id).name.center());
     studio.settle();
-    assert_eq!(studio.controls.workspace.mix_mask_item, Some(component.id));
+    assert_eq!(studio.controls.workspace.mix.mask_item, Some(component.id));
     let slider = studio.layout().mask_item_fields[&(component.id, "opacity")][0];
     let from = egui::pos2(slider.right() - 1., slider.center().y);
     let to = egui::pos2(slider.left() + slider.width() * 0.25, from.y);
@@ -1161,16 +1158,16 @@ fn mask_rows_toggle_reorder_expand_one_at_a_time_and_delete() {
     assert!(mask_items(&studio, node)[0].enabled);
 
     // One row is open at a time; clicking it again closes it.
-    assert_eq!(studio.controls.workspace.mix_mask_item, None);
+    assert_eq!(studio.controls.workspace.mix.mask_item, None);
     studio.click(mask_row(&studio, ids[0]).name.center());
     studio.settle();
-    assert_eq!(studio.controls.workspace.mix_mask_item, Some(ids[0]));
+    assert_eq!(studio.controls.workspace.mix.mask_item, Some(ids[0]));
     studio.click(mask_row(&studio, ids[1]).name.center());
     studio.settle();
-    assert_eq!(studio.controls.workspace.mix_mask_item, Some(ids[1]));
+    assert_eq!(studio.controls.workspace.mix.mask_item, Some(ids[1]));
     studio.click(mask_row(&studio, ids[1]).name.center());
     studio.settle();
-    assert_eq!(studio.controls.workspace.mix_mask_item, None);
+    assert_eq!(studio.controls.workspace.mix.mask_item, None);
     assert_eq!(undo_entries(&studio), history);
 
     // Dragging the first row's grip onto the second moves it there.
@@ -1382,7 +1379,7 @@ fn mix_tool_strip_is_visible_and_tools_follow_the_layer() {
     );
     assert_eq!(studio.controls.active_paint_tool(), None);
     assert_eq!(
-        studio.controls.message,
+        studio.controls.messages.command,
         labels::text("mix-tools-need-layer")
     );
 }
@@ -1447,7 +1444,7 @@ fn viewport_output(studio: &Studio) -> texelith_core::OutputRef {
 
 fn shows_mask(studio: &Studio, node: NodeId) -> bool {
     let graph = studio.controls.session.snapshot().unwrap().graph;
-    layers::layer_mask(&graph, node) == Some(graph.selected_output_ref())
+    graph.layer_mask_output(node) == Some(graph.selected_output_ref())
 }
 
 #[test]
@@ -1456,7 +1453,7 @@ fn n_and_alt_n_add_paint_components_and_pick_the_brush() {
     // The base has no mask to paint.
     studio.key(Key::N, Modifiers::NONE);
     assert_eq!(
-        studio.controls.message,
+        studio.controls.messages.command,
         labels::text("mask-paint-needs-layer")
     );
     let node = add_solid(&mut studio);
@@ -1467,9 +1464,9 @@ fn n_and_alt_n_add_paint_components_and_pick_the_brush() {
     studio.key(Key::N, Modifiers::NONE);
     studio.settle();
     assert!(
-        studio.controls.message.is_empty(),
+        studio.controls.messages.command.is_empty(),
         "{}",
-        studio.controls.message
+        studio.controls.messages.command
     );
     let items = mask_items(&studio, node);
     assert_eq!(items.len(), 1);
@@ -1482,8 +1479,8 @@ fn n_and_alt_n_add_paint_components_and_pick_the_brush() {
         }
     );
     assert_eq!(undo_entries(&studio), history + 1);
-    assert_eq!(studio.controls.workspace.mix_mask_view, Some(node));
-    assert_eq!(studio.controls.workspace.mix_mask_item, Some(items[0].id));
+    assert_eq!(studio.controls.workspace.mix.mask_view, Some(node));
+    assert_eq!(studio.controls.workspace.mix.mask_item, Some(items[0].id));
     assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
     assert!(studio.layout().tool_rail.is_some());
     assert!(studio.layout().mask_paint_hint.is_some());
@@ -1503,7 +1500,7 @@ fn n_and_alt_n_add_paint_components_and_pick_the_brush() {
         }
     );
     assert_eq!(undo_entries(&studio), history + 2);
-    assert_eq!(studio.controls.workspace.mix_mask_item, Some(items[1].id));
+    assert_eq!(studio.controls.workspace.mix.mask_item, Some(items[1].id));
     assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
 
     // Undoing both removes the mask; the brush is put down and the map returns.
@@ -1535,7 +1532,7 @@ fn a_paint_row_targets_the_brush_and_mask_view_and_leaving_it_restores_both() {
         }
     ));
     // The new row opens, so the brush is ready on the mask.
-    assert_eq!(studio.controls.workspace.mix_mask_item, Some(item.id));
+    assert_eq!(studio.controls.workspace.mix.mask_item, Some(item.id));
     assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
     assert!(studio.layout().tool_rail.is_some());
     assert!(shows_mask(&studio, node));
@@ -1544,7 +1541,7 @@ fn a_paint_row_targets_the_brush_and_mask_view_and_leaving_it_restores_both() {
     // Closing the row puts the brush down and shows the map again.
     studio.click(mask_row(&studio, item.id).name.center());
     studio.settle();
-    assert_eq!(studio.controls.workspace.mix_mask_item, None);
+    assert_eq!(studio.controls.workspace.mix.mask_item, None);
     assert_eq!(studio.controls.active_paint_tool(), None);
     assert!(studio.layout().mix_tools.iter().all(Option::is_some));
     assert_eq!(viewport_output(&studio), before);
@@ -1553,7 +1550,7 @@ fn a_paint_row_targets_the_brush_and_mask_view_and_leaving_it_restores_both() {
     let other = mask_items(&studio, node)[0].id;
     studio.click(mask_row(&studio, other).name.center());
     studio.settle();
-    assert_eq!(studio.controls.workspace.mix_mask_item, Some(other));
+    assert_eq!(studio.controls.workspace.mix.mask_item, Some(other));
     assert!(studio.layout().mix_tools.iter().all(Option::is_some));
 
     // Reopening the paint row picks the brush again; E takes the eraser,
@@ -1569,7 +1566,7 @@ fn a_paint_row_targets_the_brush_and_mask_view_and_leaving_it_restores_both() {
     // Leaving Mix leaves the mask view too.
     studio.click(studio.layout().workspace_tabs[0].unwrap().center());
     studio.settle();
-    assert_eq!(studio.controls.workspace.mask_paint, None);
+    assert_eq!(studio.controls.workspace.mix.mask_paint, None);
     assert_eq!(viewport_output(&studio), material_output);
 }
 
@@ -1581,16 +1578,16 @@ fn painting_a_mask_row_dispatches_mask_strokes_and_clear_is_one_undo_step() {
     let node = add_solid(&mut studio);
     studio.key(Key::N, Modifiers::NONE);
     studio.settle();
-    let item = studio.controls.workspace.mix_mask_item.unwrap();
+    let item = studio.controls.workspace.mix.mask_item.unwrap();
     let history = undo_entries(&studio);
 
     // The brush reveals: on a white item the stored raster (what is hidden)
     // goes down. One stroke is one step.
     studio.controls.paint_at([0.3, 0.5], PaintPhase::Begin);
     assert!(
-        studio.controls.message.is_empty(),
+        studio.controls.messages.command.is_empty(),
         "{}",
-        studio.controls.message
+        studio.controls.messages.command
     );
     assert!(studio.controls.session.history().active_stroke.is_some());
     studio.controls.paint_at([0.6, 0.5], PaintPhase::Append);
@@ -1746,11 +1743,8 @@ mod library {
     #[test]
     fn sending_edits_overwrites_one_copy_and_updates_one_layer() {
         let mut studio = Studio::new([1280., 800.], 1.);
-        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/evidence/F-15")
-            .join(std::process::id().to_string());
-        let _ = fs::remove_dir_all(&folder);
-        fs::create_dir_all(&folder).unwrap();
+        let folder_fixture = crate::test_support::unique_temp_dir("mix-library-import");
+        let folder = folder_fixture.path().to_path_buf();
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/smart/edge-wear.png");
         let descriptor = crate::material_ui::decode_source(
             &source,
@@ -1807,7 +1801,7 @@ mod library {
         assert_eq!(stack(&studio), [node]);
         assert_eq!(undo_entries(&studio), history + 2);
         assert_eq!(
-            studio.controls.toast.as_ref().unwrap().0,
+            studio.controls.messages.toast.as_ref().unwrap().0,
             labels::text("send-updated")
         );
     }
@@ -1826,11 +1820,8 @@ mod library {
     }
 
     /// Mix with a library folder holding one saved project, `Brick`.
-    fn library_studio(name: &str) -> (Studio, PathBuf) {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/evidence/F-8b")
-            .join(format!("{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+    fn library_studio(name: &str) -> (Studio, crate::test_support::TempDir, PathBuf) {
+        let root = crate::test_support::unique_temp_dir(name);
         fs::create_dir_all(root.join("Library")).unwrap();
         let library = normal_path(&root.join("Library"));
         let project = library.join("Brick.texelith.json");
@@ -1845,7 +1836,7 @@ mod library {
         studio.controls.library.default_folder = Some(library);
         studio.controls.library.scanned = false;
         wait_for_scan(&mut studio);
-        (studio, project)
+        (studio, root, project)
     }
 
     /// Stands in for the GPU bake: maps in a cache folder, the completion the
@@ -1871,7 +1862,7 @@ mod library {
             .into_iter()
             .find(|e| matches!(e, Effect::LoadMaterialSet { .. }))
         else {
-            panic!("expected a set load: {}", studio.controls.message);
+            panic!("expected a set load: {}", studio.controls.messages.command);
         };
         assert_eq!(files.provenance.as_ref().unwrap().digest, digest);
         let decoded = files
@@ -1973,7 +1964,7 @@ mod library {
 
     #[test]
     fn save_group_from_more_menu_and_apply_it_from_smart_materials() {
-        let (mut studio, project) = library_studio("smart-group");
+        let (mut studio, _fixture, project) = library_studio("smart-group");
         let child = add_solid(&mut studio);
         let group = group_selected(&mut studio);
         let more = |studio: &Studio, node| {
@@ -2058,7 +2049,7 @@ mod library {
 
     #[test]
     fn clicking_a_saved_project_bakes_it_into_a_linked_layer_named_after_it() {
-        let (mut studio, project) = library_studio("add");
+        let (mut studio, _fixture, project) = library_studio("add");
         assert_eq!(studio.controls.library.items.len(), 1);
         let tile = studio.layout().library_items[0];
         studio.click(tile.center());
@@ -2087,7 +2078,7 @@ mod library {
 
     #[test]
     fn a_changed_source_offers_update_which_replaces_the_maps_in_one_undo_step() {
-        let (mut studio, project) = library_studio("update");
+        let (mut studio, _fixture, project) = library_studio("update");
         studio.click(studio.layout().library_items[0].center());
         let job = studio.controls.library.queue.pop_front().unwrap();
         let node = finish_bake(&mut studio, job, 31);
@@ -2145,7 +2136,7 @@ mod library {
 
     #[test]
     fn a_missing_source_project_keeps_the_layer_and_says_so() {
-        let (mut studio, project) = library_studio("missing");
+        let (mut studio, _fixture, project) = library_studio("missing");
         studio.click(studio.layout().library_items[0].center());
         let job = studio.controls.library.queue.pop_front().unwrap();
         let node = finish_bake(&mut studio, job, 31);

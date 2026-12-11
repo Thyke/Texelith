@@ -68,6 +68,7 @@ pub(super) struct ModelLinks {
     pub(super) maps: [Option<PathBuf>; 4],
 }
 
+#[derive(Clone)]
 pub(crate) struct LoadedModel {
     pub(super) links: ModelLinks,
     pub(crate) hash: [u8; 32],
@@ -152,16 +153,6 @@ fn absolute(path: &std::path::Path) -> Result<PathBuf, String> {
             .ok_or_else(|| text("project-invalid-path"))?,
     ))
 }
-fn source_mut(params: &mut MaterialNodeParams) -> Option<&mut SourceDescriptor> {
-    match params {
-        MaterialNodeParams::LegacySource(s)
-        | MaterialNodeParams::ColorSource(s)
-        | MaterialNodeParams::HeightSource(s)
-        | MaterialNodeParams::ScalarSource { source: s, .. }
-        | MaterialNodeParams::NormalSource { source: s, .. } => Some(s),
-        _ => None,
-    }
-}
 fn decode_project_source(
     path: &std::path::Path,
     kind: crate::material_ui::ImportKind,
@@ -185,24 +176,14 @@ fn open(
         .graph()
         .material_nodes()
         .iter()
-        .filter_map(|n| {
-            if let MaterialNodeParams::NormalSource { source, convention } = &n.params {
-                Some((source.content_hash, *convention))
-            } else {
-                None
-            }
-        })
+        .filter_map(|node| node.params.normal_source())
+        .map(|(source, convention)| (source.content_hash, convention))
         .collect();
     let mut dto = validated.into_document();
-    let surface_set = dto.layers.walk().any(|layer| {
-        matches!(
-            layer.kind,
-            LayerKind::Material {
-                source: SurfaceSource::Imported(_),
-                ..
-            }
-        )
-    });
+    let surface_set = dto
+        .layers
+        .walk()
+        .any(|layer| layer.imported_maps().is_some());
     // The configured source quota also bounds project reloads with 4K PBR sets.
     // Keep the existing CPU allowance for other projects and headless callers.
     let memory_limit = if surface_set {
@@ -370,7 +351,7 @@ fn open(
                 .graph
                 .graph
                 .iter_mut()
-                .filter_map(|n| source_mut(&mut n.params))
+                .filter_map(|n| n.params.linked_source_mut())
                 .chain(dto.layers.sources_mut())
                 .any(|s| {
                     source_key(s.content_hash, s.interpretation) == key
@@ -402,7 +383,7 @@ fn open(
             .graph
             .graph
             .iter_mut()
-            .filter_map(|n| source_mut(&mut n.params))
+            .filter_map(|n| n.params.linked_source_mut())
             .chain(dto.layers.sources_mut())
         {
             if let Some(replacement) =
@@ -454,10 +435,7 @@ fn restore_metadata(
             return;
         };
         layer.tag = saved.tag;
-        if let LayerKind::Material {
-            source: SurfaceSource::Imported(maps),
-            ..
-        } = &mut layer.kind
+        if layer.imported_maps().is_some()
             && let Some(saved) = &saved.provenance
         {
             let mut saved = saved.clone();
@@ -466,7 +444,7 @@ fn restore_metadata(
                     .unwrap_or_else(|_| PathBuf::from(&saved.path));
                 saved.relative_path = relative(folder, &source).ok();
             }
-            maps.provenance = Some(Box::new(saved));
+            layer.set_provenance(Some(Box::new(saved)));
         }
     });
 }
@@ -513,7 +491,7 @@ fn save(
         .graph
         .graph
         .iter_mut()
-        .filter_map(|node| source_mut(&mut node.params))
+        .filter_map(|node| node.params.linked_source_mut())
         .chain(document.layers.sources_mut())
         .map(|source| (source.content_hash, source.interpretation))
         .collect();
@@ -571,10 +549,8 @@ mod tests {
         use crate::input_locale::DirtyChoice;
         use std::time::{Duration, Instant};
 
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/verify")
-            .join(format!("drop-project-{}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
+        let root_fixture = crate::test_support::unique_temp_dir("drop-project");
+        let root = root_fixture.path().to_path_buf();
         let path = root.join("mix.texelith");
         let mut c = Controls::new_material();
         c.start_mix(crate::library::SOLIDS[0].1, 1024);
@@ -584,7 +560,7 @@ mod tests {
             while !done(c) {
                 c.poll_project_io();
                 assert!(
-                    start.elapsed() < Duration::from_secs(5),
+                    start.elapsed() < crate::test_support::POLL_TIMEOUT,
                     "{}",
                     c.project_feedback()
                 );
@@ -612,18 +588,22 @@ mod tests {
         c.resolve_dirty(DirtyChoice::Discard);
         assert_eq!(c.active, DocumentFamily::Mix);
         assert_eq!(c.session.snapshot().unwrap().graph, saved);
-        assert!(c.toast.as_ref().unwrap().0.contains(&c.family_label()));
+        assert!(
+            c.messages
+                .toast
+                .as_ref()
+                .unwrap()
+                .0
+                .contains(&c.family_label())
+        );
     }
 
     #[test]
     fn legacy_model_project_opens_in_mix_and_relinks_a_missing_mesh() {
         use crate::controls::DocumentFamily;
         use std::time::{Duration, Instant};
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/evidence/M-1a")
-            .join(std::process::id().to_string());
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root_fixture = crate::test_support::unique_temp_dir("legacy-model");
+        let root = root_fixture.path().to_path_buf();
         let root = root.canonicalize().unwrap();
         let mesh = root.join("mesh.obj");
         fs::write(
@@ -646,7 +626,7 @@ mod tests {
             while !done(controls) {
                 controls.poll_project_io();
                 assert!(
-                    start.elapsed() < Duration::from_secs(5),
+                    start.elapsed() < crate::test_support::POLL_TIMEOUT,
                     "{}",
                     controls.project_feedback()
                 );
@@ -748,11 +728,8 @@ mod tests {
     fn first_save_and_open_link_each_surface_asset_with_its_own_normal_convention() {
         use crate::material_ui::ImportKind;
         use texelith_io::encoders::{PngChannels, PngColorIntent, encode_png8, encode_png16};
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/evidence/F-4a")
-            .join(std::process::id().to_string());
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root_fixture = crate::test_support::unique_temp_dir("layer-asset-links");
+        let root = root_fixture.path().to_path_buf();
         let extent = Extent::new(16, 16).unwrap();
         let mut paths = SourcePaths::new();
         let mut image = |name: &str, bytes: Vec<u8>, kind, convention| {
@@ -979,12 +956,8 @@ mod tests {
             export,
             view: ViewState::default().into(),
         };
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/evidence/T-220");
-        fs::create_dir_all(&root).unwrap();
-        let path = root.join(format!(
-            "existing-assets-{}.texelith.json",
-            std::process::id()
-        ));
+        let root = crate::test_support::unique_temp_dir("existing-assets");
+        let path = root.join("existing-assets.texelith.json");
         let saved = save(path, None, document, &[], (SourcePaths::new(), None), 1, 1).unwrap();
         let reopened = io::read_project(&fs::read(&saved.path).unwrap()).unwrap();
         assert_eq!(reopened.document().assets, [asset]);

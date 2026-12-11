@@ -1,7 +1,6 @@
 use super::*;
 use crate::workspace::{
     labels::text as label,
-    layers::layer_mask,
     studio::{self, Icon},
 };
 use egui::{Align2, AtomExt as _, Pos2, Rect, Ui};
@@ -114,9 +113,10 @@ impl Controls {
         if !fold_maps && self.workspace.maps_open.unwrap_or(true) {
             let snapshot = self.session.snapshot();
             let selected = snapshot.as_ref().map(|s| s.graph.selected_output_ref());
-            let mask = snapshot
-                .as_ref()
-                .and_then(|s| layer_mask(&s.graph, self.session.view_state().selected_layer?));
+            let mask = snapshot.as_ref().and_then(|s| {
+                s.graph
+                    .layer_mask_output(self.session.view_state().selected_layer?)
+            });
             let dropdown = bounds.width() < theme::XL * 34.;
             let map_width = if dropdown {
                 theme::XL * 4.
@@ -286,7 +286,7 @@ impl Controls {
             if self.workspace.maps_open.unwrap_or(true)
                 && let Some(snapshot) = self.session.snapshot()
                 && let Some(node) = self.session.view_state().selected_layer
-                && let Some(output) = layer_mask(&snapshot.graph, node)
+                && let Some(output) = snapshot.graph.layer_mask_output(node)
             {
                 pill(
                     ui,
@@ -403,7 +403,7 @@ impl Controls {
                 }
                 ui.separator();
                 if let Some(model) = model {
-                    let loaded = self.workspace.model.preview_shape.is_none();
+                    let loaded = self.workspace.mix.model.preview_shape.is_none();
                     let name = if loaded {
                         format!("✓ {model}")
                     } else {

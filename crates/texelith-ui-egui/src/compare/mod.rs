@@ -2,7 +2,9 @@
 pub(crate) mod assets;
 pub mod labels;
 mod runtime;
+#[cfg(any(test, feature = "harness"))]
 pub mod smoke;
+#[cfg(any(test, feature = "harness"))]
 pub(crate) mod snapshots;
 pub(crate) use runtime::Viewport;
 #[cfg(test)]

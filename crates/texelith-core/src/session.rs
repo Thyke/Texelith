@@ -12,6 +12,21 @@ use crate::{
 };
 use std::borrow::Cow;
 
+mod document;
+mod export;
+mod layer;
+mod mask;
+mod paint;
+mod project;
+mod view;
+
+#[derive(Default)]
+struct DispatchState {
+    effects: Vec<Effect>,
+    preview_changed: bool,
+    document_changed: bool,
+}
+
 #[derive(Clone, Debug)]
 struct StrokeDiff<T> {
     node: NodeId,
@@ -51,6 +66,10 @@ enum HistoryDiff {
         previous_tiles: crate::Tiles,
         previous_pom: crate::Pom,
     },
+    ModelBinding {
+        before: Box<ModelState>,
+        after: Box<ModelState>,
+    },
     ExportSettings {
         before: Option<ExportPlan>,
         after: Option<ExportPlan>,
@@ -72,6 +91,41 @@ enum HistoryDiff {
 }
 
 #[derive(Clone, Debug)]
+struct ModelState {
+    binding: Option<crate::ModelBinding>,
+    intent: crate::MaterialIntent,
+    preview: crate::PreviewMesh,
+    export_size: Option<crate::SizePolicy>,
+    tiles: crate::Tiles,
+    pom: crate::Pom,
+}
+
+impl ModelState {
+    fn byte_count(&self) -> usize {
+        let preview = match &self.preview {
+            crate::PreviewMesh::Custom(path) => path.0.capacity(),
+            _ => 0,
+        };
+        let assets = self.binding.as_ref().map_or(0, |binding| {
+            binding.mesh.relative_path.capacity()
+                + [
+                    &binding.mesh_maps.normal,
+                    &binding.mesh_maps.curvature,
+                    &binding.mesh_maps.ao,
+                    &binding.mesh_maps.id,
+                ]
+                .iter()
+                .map(|origin| match origin {
+                    crate::MeshMapOrigin::Imported(asset) => asset.relative_path.capacity(),
+                    crate::MeshMapOrigin::Baked => 0,
+                })
+                .sum::<usize>()
+        });
+        size_of::<Self>() + preview + assets
+    }
+}
+
+#[derive(Clone, Debug)]
 struct Arrangement {
     layers: Vec<crate::Layer>,
     output: crate::OutputRef,
@@ -90,6 +144,7 @@ impl HistoryDiff {
         size_of::<Self>()
             + match self {
                 Self::MaterialOptions { .. } | Self::Intent { .. } | Self::Tag { .. } => 0,
+                Self::ModelBinding { before, after } => before.byte_count() + after.byte_count(),
                 Self::Name { before, after, .. } => {
                     before.iter().chain(after).map(String::capacity).sum()
                 }
@@ -547,6 +602,7 @@ impl Session {
             CommandId::BatchCancel => self.batch.as_ref().is_some_and(crate::BatchJob::can_cancel),
             CommandId::BatchRetryFailed => self.batch.as_ref().is_some_and(crate::BatchJob::can_retry_failed) && self.last_batch_id != Some(u64::MAX),
             CommandId::NewFromImage | CommandId::NewMix | CommandId::NewModel | CommandId::OpenProject | CommandId::SetWorkspace => true,
+            CommandId::SetModelBinding => self.material.is_some() && self.gesture.is_none() && self.stroke.is_none(),
             CommandId::SetBaseSolid => self.stroke.is_none() && self.material.as_ref().and_then(MaterialDocument::base_solid).is_some(),
             CommandId::CancelExport => self.export_active,
             CommandId::SetExportSettings | CommandId::SaveExportPreset | CommandId::SaveProject | CommandId::SaveProjectAs => self.document.is_some(),
@@ -607,1032 +663,107 @@ impl Session {
 
     pub fn dispatch(&mut self, request: CommandRequest) -> Result<CommandOutcome, CommandError> {
         let persisted_view_before = crate::SavedView::from(self.view.clone());
-        let mut effects = Vec::new();
         let previous_generation = self.document.as_ref().map(|d| d.generation);
-        let mut preview_changed = false;
-        let mut document_changed = false;
+        let mut state = DispatchState::default();
         let changed = match request {
-            CommandRequest::SaveProject { ref destination }
-            | CommandRequest::SaveProjectAs { ref destination } => {
-                self.document.as_ref().ok_or(CommandError::NoDocument)?;
-                effects.push(Effect::SaveProject {
-                    destination: destination.clone(),
-                    save_as: matches!(request, CommandRequest::SaveProjectAs { .. }),
-                });
-                false
-            }
-            CommandRequest::OpenProject { token, source } => {
-                self.begin_project_open(token)?;
-                effects.push(Effect::OpenProject { token, source });
-                false
-            }
-            CommandRequest::SendToMix {} => {
-                if !self.enabled(CommandId::SendToMix) {
-                    return Err(CommandError::Disabled(CommandId::SendToMix));
-                }
-                effects.push(Effect::SendToMix);
-                false
-            }
-            CommandRequest::NewMix { base, extent } => {
-                if !matches!(extent, 1024 | 2048 | 4096) {
-                    return Err(CoreError::InvalidMaterial("unsupported mix resolution").into());
-                }
-                let graph = crate::material::material_from_solid(
-                    base,
-                    crate::Extent::new(extent, extent)?,
-                )?;
-                return self.install_import(graph, crate::WorkspaceMode::Mix);
-            }
-            CommandRequest::NewModel { mesh, extent } => {
-                extent.validate()?;
-                self.pending_import = None;
-                self.pending_project_open = None;
-                self.pending_model = Some((mesh.clone(), extent));
-                effects.push(Effect::LoadModel { mesh, extent });
-                false
-            }
+            CommandRequest::NewMix { base, extent } => return self.new_mix(base, extent),
             CommandRequest::SetBaseSolid { values, gesture } => {
-                let (node, _) = self
-                    .material
-                    .as_ref()
-                    .and_then(MaterialDocument::base_solid)
-                    .ok_or(CommandError::Disabled(CommandId::SetBaseSolid))?;
-                return self.dispatch(CommandRequest::SetParameter {
-                    address: ParameterAddress {
-                        node,
-                        parameter: crate::ParameterId::BaseSolid,
-                    },
-                    value: ParameterValue::Solid(values),
-                    gesture,
-                });
+                return self.set_base_solid(values, gesture);
             }
-            CommandRequest::NewFromImage { token, source } => {
-                self.pending_model = None;
-                self.pending_import = Some((token, ImportPurpose::Document));
-                self.pending_project_open = None;
-                effects.push(Effect::LoadImage { token, source });
-                false
+            CommandRequest::SaveProject { .. }
+            | CommandRequest::SaveProjectAs { .. }
+            | CommandRequest::OpenProject { .. } => self.dispatch_project(request, &mut state)?,
+            CommandRequest::SendToMix { .. }
+            | CommandRequest::NewModel { .. }
+            | CommandRequest::SetModelBinding { .. }
+            | CommandRequest::NewFromImage { .. }
+            | CommandRequest::SetParameter { .. }
+            | CommandRequest::BeginGesture { .. }
+            | CommandRequest::CommitGesture { .. }
+            | CommandRequest::CancelGesture { .. }
+            | CommandRequest::Undo
+            | CommandRequest::Redo
+            | CommandRequest::SetMaterialIntent { .. }
+            | CommandRequest::ConfigureMaterial { .. } => {
+                self.dispatch_document(request, &mut state)?
             }
-            CommandRequest::SetParameter {
-                address,
-                ref value,
-                gesture,
-            } if self.authored_mask_owner(address.node).is_some()
-                || self
-                    .gesture
-                    .as_ref()
-                    .is_some_and(|g| matches!(g.item, Some((None, _)))) =>
-            {
-                self.edit_authored_mask_parameter(address, value.clone(), gesture)?
-            }
-            CommandRequest::SetParameter {
-                address,
-                value,
-                gesture,
-            } => {
-                if let ParameterValue::Placement(placement) = &value
-                    && !placement.projection.is_uv()
-                    && self.model_binding().is_none()
-                {
-                    return Err(CoreError::InvalidMaterial(
-                        "Box projection requires a Model document",
-                    )
-                    .into());
-                }
-                if self.stroke.is_some() || self.gesture.as_ref().is_some_and(|g| g.item.is_some())
-                {
-                    return Err(CommandError::GestureAlreadyActive);
-                }
-                if let (Some(active), Some(id)) = (&self.gesture, gesture)
-                    && active.id == id
-                    && active.grouped
-                    && active.diffs[0].address.node != address.node
-                {
-                    return Err(CommandError::GestureAlreadyActive);
-                }
-                self.ensure_unlocked(address.node)?;
-                match (&self.gesture, gesture) {
-                    (Some(active), Some(id)) if active.id != id => {
-                        return Err(CommandError::StaleGesture(id));
-                    }
-                    (None, Some(id)) => return Err(CommandError::StaleGesture(id)),
-                    (Some(active), Some(_))
-                        if !active.grouped && active.diffs[0].address != address =>
-                    {
-                        return Err(CommandError::GestureAlreadyActive);
-                    }
-                    (Some(_), None) => return Err(CommandError::GestureAlreadyActive),
-                    _ => {}
-                }
-                let before = self.history_parameter(address)?;
-                let changed = self.change_parameter(address, value)?;
-                if changed {
-                    let after = self.history_parameter(address)?;
-                    if let Some(active) = &mut self.gesture {
-                        let address = history_address(address);
-                        if let Some(diff) =
-                            active.diffs.iter_mut().find(|diff| diff.address == address)
-                        {
-                            diff.after = after;
-                        } else {
-                            active.diffs.push(ParameterDiff {
-                                address,
-                                before,
-                                after,
-                            });
-                        }
-                    } else {
-                        self.commit_diff(ParameterDiff {
-                            address,
-                            before,
-                            after,
-                        });
-                    }
-                }
-                changed
-            }
-            CommandRequest::BeginGesture { gesture, address } => {
-                if self.gesture.is_some() || self.stroke.is_some() {
-                    return Err(CommandError::GestureAlreadyActive);
-                }
-                self.ensure_unlocked(address.node)?;
-                let value = self.history_parameter(address)?;
-                let grouped =
-                    groups_parameters(self.require_document()?.graph.material_node(address.node));
-                let item = self.authored_mask_owner(address.node).map(|index| {
-                    let layer = self
-                        .material
-                        .as_ref()
-                        .expect("mask owner")
-                        .layers
-                        .at(index)
-                        .clone();
-                    (
-                        None,
-                        Box::new(LayerDiff {
-                            from: Some(index),
-                            to: Some(index),
-                            layer,
-                            changed: None,
-                        }),
-                    )
-                });
-                self.gesture = Some(Gesture {
-                    id: gesture,
-                    grouped,
-                    item,
-                    diffs: vec![ParameterDiff {
-                        address: history_address(address),
-                        before: value.clone(),
-                        after: value,
-                    }],
-                });
-                false
-            }
-            CommandRequest::CommitGesture { gesture } => {
-                self.match_gesture(gesture)?;
-                self.commit_gesture();
-                false
-            }
-            CommandRequest::CancelGesture { gesture } => {
-                let active = self.match_gesture(gesture)?;
-                let changed = if active.changed() {
-                    self.change_diff(&active.history_diff(), false)?
-                } else {
-                    false
-                };
-                self.gesture = None;
-                changed
-            }
-            CommandRequest::AddDecalLayer { token, source } => {
-                effects.push(self.request_layer_photo(PhotoKind::Decal, None, token, source)?);
-                false
-            }
-            CommandRequest::AddMaterialLayer { token, source } => {
-                effects.push(self.request_layer_photo(PhotoKind::Material, None, token, source)?);
-                false
-            }
-            CommandRequest::InsertGroup {
-                token,
-                group,
-                assets,
-                mut files,
-                above,
-            } => {
-                self.require_surface_edit(CommandId::InsertGroup)?;
-                group.validate_group_assets(&assets)?;
-                if files.len() != assets.len() {
-                    return Err(CoreError::InvalidMaterial("incorrect smart material files").into());
-                }
-                let sources = group.smart_sources();
-                let mut imports = std::collections::BTreeMap::new();
-                let mut expected = std::collections::BTreeMap::new();
-                for asset in assets {
-                    let (descriptor, convention) = sources
-                        .iter()
-                        .copied()
-                        .find(|(s, _)| {
-                            s.content_hash == asset.decoded_hash
-                                && s.interpretation == asset.interpretation
-                        })
-                        .ok_or(CoreError::InvalidMaterial(
-                            "unexpected smart material asset",
-                        ))?;
-                    let source = files
-                        .remove(&asset.id)
-                        .ok_or(CoreError::InvalidMaterial("missing smart material file"))?;
-                    expected.insert(asset.id, descriptor.clone());
-                    imports.insert(
-                        asset.id,
-                        crate::GroupAssetFile {
-                            source,
-                            expected: descriptor.clone(),
-                            convention,
-                        },
-                    );
-                }
-                if imports.is_empty() {
-                    self.insert_group(*group, above)?;
-                    self.pending_import = None;
-                    self.pending_project_open = None;
-                    true
-                } else {
-                    self.pending_import = Some((
-                        token,
-                        ImportPurpose::Group {
-                            group,
-                            above,
-                            expected,
-                        },
-                    ));
-                    self.pending_project_open = None;
-                    effects.push(Effect::LoadGroupAssets {
-                        token,
-                        files: imports,
-                    });
-                    false
-                }
-            }
-            CommandRequest::LoadMaskPreset {
-                node,
-                token,
-                mask,
-                files,
-            } => {
-                self.require_surface_edit(CommandId::EditMaskItem)?;
-                mask.validate()?;
-                if files.len() > 64
-                    || mask
-                        .images()
-                        .any(|i| !files.values().any(|f| f.expected == i.source))
-                    || files
-                        .values()
-                        .any(|f| !mask.images().any(|i| i.source == f.expected))
-                {
-                    return Err(CoreError::InvalidMaterial("incorrect mask preset assets").into());
-                }
-                self.pending_import = None;
-                self.pending_project_open = None;
-                if files.is_empty() {
-                    self.install_mask_preset(node, *mask)?;
-                    true
-                } else {
-                    let expected = files
-                        .iter()
-                        .map(|(id, f)| (*id, f.expected.clone()))
-                        .collect();
-                    self.pending_import = Some((
-                        token,
-                        ImportPurpose::MaskPreset {
-                            node,
-                            mask,
-                            revision: self.document_revision,
-                            expected,
-                        },
-                    ));
-                    effects.push(Effect::LoadGroupAssets { token, files });
-                    false
-                }
-            }
-            CommandRequest::AddMaterialSet { token, files } => {
-                self.require_surface_edit(CommandId::AddMaterialSet)?;
-                let purpose = set_purpose(&files)?;
-                self.pending_import = Some((token, purpose));
-                self.pending_project_open = None;
-                effects.push(Effect::LoadMaterialSet {
-                    token,
-                    files: *files,
-                });
-                false
-            }
-            CommandRequest::UpdateMaterialSet { node, token, files } => {
-                self.require_surface_edit(CommandId::UpdateMaterialSet)?;
-                self.imported_maps(node)?;
-                let ImportPurpose::Set {
-                    channels,
-                    convention,
-                } = set_purpose(&files)?
-                else {
-                    unreachable!("set purpose");
-                };
-                self.pending_import = Some((
-                    token,
-                    ImportPurpose::Update {
-                        node,
-                        channels,
-                        convention,
-                    },
-                ));
-                self.pending_project_open = None;
-                effects.push(Effect::LoadMaterialSet {
-                    token,
-                    files: *files,
-                });
-                false
-            }
-            CommandRequest::ReplaceMaterialMap {
-                node,
-                channel,
-                token,
-                source,
-            } => {
-                self.require_surface_edit(CommandId::ReplaceMaterialMap)?;
-                let (_, maps) = self.imported_maps(node)?;
-                if !maps.iter().any(|(p, _)| p == channel) {
-                    return Err(CoreError::InvalidMaterial("target map is absent").into());
-                }
-                let convention = maps
-                    .normal
-                    .as_ref()
-                    .filter(|_| channel == crate::OutputPort::Normal)
-                    .map(|(_, c)| *c);
-                self.pending_import = Some((token, ImportPurpose::Map { node, channel }));
-                self.pending_project_open = None;
-                effects.push(Effect::LoadMaterialMap {
-                    token,
-                    source,
-                    channel,
-                    convention,
-                });
-                false
-            }
-            CommandRequest::AddMaterialSolid { values } => {
-                self.require_surface_edit(CommandId::AddMaterialSolid)?;
-                self.insert_surface(|_| Ok(crate::SurfaceSource::Solid(values)))?;
-                true
-            }
-            CommandRequest::AddMaterialNoise { values } => {
-                self.require_surface_edit(CommandId::AddMaterialNoise)?;
-                self.insert_surface(|_| Ok(crate::SurfaceSource::Noise(values)))?;
-                true
-            }
-            CommandRequest::AddMaterialLiquid { values } => {
-                self.require_surface_edit(CommandId::AddMaterialLiquid)?;
-                self.insert_surface(|_| Ok(crate::SurfaceSource::Liquid(values)))?;
-                true
-            }
-            CommandRequest::ReplaceDecalImage {
-                node,
-                token,
-                source,
-            } => {
-                effects.push(self.request_layer_photo(
-                    PhotoKind::Decal,
-                    Some(node),
-                    token,
-                    source,
-                )?);
-                false
-            }
-            CommandRequest::ReplaceMaterialPhoto {
-                node,
-                token,
-                source,
-            } => {
-                effects.push(self.request_layer_photo(
-                    PhotoKind::Material,
-                    Some(node),
-                    token,
-                    source,
-                )?);
-                false
-            }
-            CommandRequest::AddMask { node }
-            | CommandRequest::RemoveMask { node }
-            | CommandRequest::SetMaskSource { node, .. } => {
-                if self.stroke.is_some() || self.gesture.is_some() {
-                    return Err(CommandError::GestureAlreadyActive);
-                }
-                let edit = match request {
-                    CommandRequest::AddMask { .. } => MaskEdit::Add,
-                    CommandRequest::SetMaskSource { source, .. } => MaskEdit::Source(source),
-                    _ => MaskEdit::Remove,
-                };
-                self.require_document()?;
-                let material = self.material.as_ref().ok_or(CoreError::InvalidMaterial(
-                    "smart masks require a material graph",
-                ))?;
-                if let Some(changed) = crate::document::edit_mask(material, node, edit)? {
-                    let index = material.layers.position(changed.id).expect("edited layer");
-                    let diff = HistoryDiff::Layer(Box::new(LayerDiff {
-                        from: Some(index),
-                        to: Some(index),
-                        layer: material.layers.at(index).clone(),
-                        changed: Some(Box::new(changed)),
-                    }));
-                    self.change_diff(&diff, true)?;
-                    self.commit_diff(diff);
-                    true
-                } else {
-                    false
-                }
-            }
-            CommandRequest::EditMaskItem { node, edit } => self.edit_mask_item(node, edit)?,
-            CommandRequest::ImportMaskImage {
-                node,
-                replace,
-                token,
-                source,
-            } => {
-                self.require_surface_edit(CommandId::EditMaskItem)?;
-                self.pending_import = Some((
-                    token,
-                    ImportPurpose::MaskImage {
-                        node,
-                        replace,
-                        revision: self.document_revision,
-                    },
-                ));
-                self.pending_project_open = None;
-                effects.push(Effect::LoadMaterialMap {
-                    token,
-                    source,
-                    channel: crate::OutputPort::Mask,
-                    convention: None,
-                });
-                false
-            }
-            CommandRequest::AddPaintLayer {} => {
-                let graph = &self.require_document()?.graph;
-                let material = self
-                    .material
-                    .as_ref()
-                    .ok_or(CoreError::InvalidMaterial("layers require a material"))?;
-                let layer = crate::document::new_paint(material, graph)?;
-                let id = layer.id.node();
-                let index = material.layers.layers.len();
-                self.edit_layer(LayerDiff {
-                    from: None,
-                    to: Some(index),
-                    layer,
-                    changed: None,
-                })?;
-                self.view.selected_layer = Some(id);
-                true
-            }
-            CommandRequest::SetLayerTag { node, tag } => {
-                if self.gesture.is_some() || self.stroke.is_some() {
-                    return Err(CommandError::GestureAlreadyActive);
-                }
-                let id = LayerId(node.0);
-                let layer = self
-                    .material
-                    .as_mut()
-                    .and_then(|m| m.layers.layer_mut(id))
-                    .ok_or(CoreError::MissingNode(node))?;
-                let before = std::mem::replace(&mut layer.tag, tag);
-                document_changed = before != tag;
-                if document_changed {
-                    self.commit_diff(HistoryDiff::Tag {
-                        node: id,
-                        before,
-                        after: tag,
-                    });
-                }
-                false
-            }
-            CommandRequest::RenameLayer { node, ref name } => {
-                if self.gesture.is_some() || self.stroke.is_some() {
-                    return Err(CommandError::GestureAlreadyActive);
-                }
-                let id = LayerId(node.0);
-                let layer = self
-                    .material
-                    .as_mut()
-                    .and_then(|m| m.layers.layer_mut(id))
-                    .ok_or(CoreError::MissingNode(node))?;
-                let name = name.trim();
-                let after = (!name.is_empty()).then(|| name.to_owned());
-                document_changed = layer.name != after;
-                if document_changed {
-                    let before = std::mem::replace(&mut layer.name, after.clone());
-                    self.commit_diff(HistoryDiff::Name {
-                        node: id,
-                        before,
-                        after,
-                    });
-                }
-                false
-            }
-            CommandRequest::DuplicateLayer { node } => {
-                if self.gesture.is_some() || self.stroke.is_some() {
-                    return Err(CommandError::GestureAlreadyActive);
-                }
-                let doc = self.material.as_ref().ok_or(CommandError::NoDocument)?;
-                let (layers, selected) = crate::document::duplicate_layer(doc, node)?;
-                self.record_arrangement(layers, Some(selected))?
-            }
-            CommandRequest::GroupLayers { .. }
+            CommandRequest::AddDecalLayer { .. }
+            | CommandRequest::AddMaterialLayer { .. }
+            | CommandRequest::InsertGroup { .. }
+            | CommandRequest::AddMaterialSet { .. }
+            | CommandRequest::UpdateMaterialSet { .. }
+            | CommandRequest::ReplaceMaterialMap { .. }
+            | CommandRequest::AddMaterialSolid { .. }
+            | CommandRequest::AddMaterialNoise { .. }
+            | CommandRequest::AddMaterialLiquid { .. }
+            | CommandRequest::ReplaceDecalImage { .. }
+            | CommandRequest::ReplaceMaterialPhoto { .. }
+            | CommandRequest::AddPaintLayer { .. }
+            | CommandRequest::SetLayerTag { .. }
+            | CommandRequest::RenameLayer { .. }
+            | CommandRequest::DuplicateLayer { .. }
+            | CommandRequest::GroupLayers { .. }
             | CommandRequest::UngroupLayer { .. }
             | CommandRequest::SetClip { .. }
-            | CommandRequest::MoveLayerTo(_) => self.restructure(&request)?,
-            CommandRequest::RemoveLayer { .. } | CommandRequest::MoveLayer { .. }
-                if self.material.as_ref().is_some_and(|m| {
-                    m.layers
-                        .layers
-                        .iter()
-                        .any(|l| matches!(l.kind, LayerKind::Group { .. }))
-                }) =>
-            {
-                self.restructure(&request)?
-            }
-            CommandRequest::RemoveLayer { node } | CommandRequest::MoveLayer { node, .. } => {
-                self.require_document()?;
-                let layers = self.material.as_ref().map(|m| &m.layers);
-                let index = layers
-                    .and_then(|layers| layers.position(LayerId(node.0)))
-                    .ok_or(CoreError::InvalidMaterial("target must be a layer"))?;
-                let to = match request {
-                    CommandRequest::MoveLayer { index, .. } => Some(index),
-                    _ => None,
-                };
-                let layer = layers.expect("material stack").layers[index].clone();
-                self.edit_layer(LayerDiff {
-                    from: Some(index),
-                    to,
-                    layer,
-                    changed: None,
-                })?
-            }
-            CommandRequest::SelectLayer { node } => {
-                self.require_document()?;
-                let layers = self.material.as_ref().map(|m| &m.layers);
-                if layers.is_none()
-                    || node.is_some_and(|n| {
-                        layers.is_some_and(|layers| layers.position(LayerId(n.0)).is_none())
-                    })
-                {
-                    return Err(CoreError::InvalidMaterial("target must be a layer").into());
-                }
-                self.view.selected_layer = node;
-                false
-            }
-            CommandRequest::BeginPaintStroke {
-                node,
-                stroke_id,
-                brush,
-                paint,
-                erase,
-                clone,
-                sample,
-            } => self.begin_stroke(
-                node,
-                stroke_id,
-                brush,
-                StrokeStart::Uv(sample),
-                Some(StrokePaint {
-                    values: paint,
-                    erase,
-                    clone,
-                }),
-            )?,
-            CommandRequest::BeginStroke {
-                node,
-                stroke_id,
-                brush,
-                sample,
-            } => self.begin_stroke(node, stroke_id, brush, StrokeStart::Uv(sample), None)?,
-            CommandRequest::BeginMaskStroke {
-                node,
-                item,
-                stroke_id,
-                brush,
-                erase,
-                sample,
-            } => self.begin_mask_stroke(
-                node,
-                item,
-                stroke_id,
-                brush,
-                erase,
-                StrokeStart::Uv(sample),
-            )?,
-            CommandRequest::BeginProjectedStroke {
-                node,
-                item,
-                stroke_id,
-                brush,
-                paint,
-                erase,
-                footprint,
-            } => {
-                let binding = self.model_binding().ok_or(CoreError::InvalidMaterial(
-                    "projected paint requires a model",
-                ))?;
-                let fill = matches!(*footprint, crate::ProjectedFootprint::Fill { .. });
-                let start = StrokeStart::Projected(crate::ProjectedStroke {
-                    mesh_hash: binding.mesh.content_hash,
-                    footprint: *footprint,
-                });
-                let brush = if fill {
-                    Brush {
-                        opacity: 1.0,
-                        ..brush
-                    }
-                } else {
-                    brush
-                };
-                if let Some(item) = item {
-                    self.begin_mask_stroke(node, item, stroke_id, brush, erase, start)?
-                } else {
-                    self.begin_stroke(
-                        node,
-                        stroke_id,
-                        brush,
-                        start,
-                        Some(StrokePaint {
-                            values: paint,
-                            erase,
-                            clone: None,
-                        }),
-                    )?
-                }
-            }
-            CommandRequest::AppendStroke { stroke_id, samples } => {
-                self.append_stroke(stroke_id, &samples)?
-            }
-            CommandRequest::CommitStroke { stroke_id } => {
-                self.match_stroke(stroke_id)?;
-                self.commit_stroke();
-                false
-            }
-            CommandRequest::CancelStroke { stroke_id } => {
-                let diff = self.stroke_diff(self.match_stroke(stroke_id)?);
-                let changed = self.change_diff(&diff, false)?;
-                self.stroke = None;
-                changed
-            }
-            CommandRequest::Undo => {
-                let (result, is_map, metadata_only) = self.replay(false)?;
-                document_changed = (is_map || metadata_only) && result;
-                preview_changed = is_map && result;
-                result && !is_map && !metadata_only
-            }
-            CommandRequest::Redo => {
-                let (result, is_map, metadata_only) = self.replay(true)?;
-                document_changed = (is_map || metadata_only) && result;
-                preview_changed = is_map && result;
-                result && !is_map && !metadata_only
-            }
-            CommandRequest::SelectOutput { output } => {
-                let document = self.document.as_mut().ok_or(CommandError::NoDocument)?;
-                let changed = document.graph.selected_output() != output;
-                document.graph.select_output(output)?;
-                self.sync_selection();
-                preview_changed = changed;
-                changed
-            }
-            CommandRequest::InspectSeams { enabled } => {
-                if !self
-                    .document
-                    .as_ref()
-                    .is_some_and(|d| d.graph.is_material())
-                {
-                    return Err(CommandError::Disabled(CommandId::InspectSeams));
-                }
-                effects.push(Effect::InspectSeams { enabled });
-                preview_changed = true;
-                false
-            }
-            CommandRequest::SetMaterialIntent { intent } => {
-                if self.gesture.is_some() || self.stroke.is_some() {
-                    return Err(CommandError::GestureAlreadyActive);
-                }
-                let before = self
-                    .material
-                    .as_ref()
-                    .ok_or(CommandError::NoDocument)?
-                    .layers
-                    .intent;
-                if intent != before {
-                    if self
-                        .material
-                        .as_ref()
-                        .is_some_and(|doc| doc.model.is_some())
-                    {
-                        return Err(CommandError::Disabled(CommandId::SetMaterialIntent));
-                    }
-                    let diff = HistoryDiff::Intent {
-                        before,
-                        after: intent,
-                        previous_size: self.export_settings.as_ref().map(|s| s.size),
-                        previous_tiles: self.view.tiles,
-                        previous_pom: self.view.pom,
-                    };
-                    self.change_diff(&diff, true)?;
-                    self.commit_diff(diff);
-                    true
-                } else {
-                    false
-                }
-            }
-            CommandRequest::ConfigureMaterial {
-                seamless,
-                painted_mask,
-            } => {
-                if self.gesture.is_some() || self.stroke.is_some() {
-                    return Err(CommandError::GestureAlreadyActive);
-                }
-                let before = &self.require_document()?.graph;
-                let material = self.material.as_ref().ok_or(CoreError::InvalidMaterial(
-                    "material configuration requires a material graph",
-                ))?;
-                let material = crate::document::configure(material, seamless, painted_mask)?;
-                let after = Graph::try_from(material.compile()?)?;
-                if *before != after {
-                    let options = crate::material_options(before);
-                    let generation = self.next_generation()?;
-                    self.document = Some(EvaluationSnapshot {
-                        generation,
-                        graph: after,
-                    });
-                    self.material = Some(material);
-                    self.commit_diff(HistoryDiff::MaterialOptions {
-                        before: options,
-                        after: (seamless, painted_mask),
-                    });
-                    true
-                } else {
-                    false
-                }
-            }
-            CommandRequest::SelectMap { map } => {
-                let document = self.document.as_mut().ok_or(CommandError::NoDocument)?;
-                let changed = document.graph.select_map(map)?;
-                self.sync_selection();
-                preview_changed = true;
-                changed
-            }
-            CommandRequest::SetVisible { map, visible } => {
-                let mut state = self.map_view(map)?;
-                state.visible = visible;
-                document_changed = self.set_map(map, state)?;
-                preview_changed = document_changed;
-                false
-            }
-            CommandRequest::SetLocked { map, locked } => {
-                let mut state = self.map_view(map)?;
-                state.locked = locked;
-                document_changed = self.set_map(map, state)?;
-                preview_changed = document_changed;
-                false
-            }
-            CommandRequest::SetWorkspace { mode } => {
-                if !matches!(
-                    mode,
-                    crate::WorkspaceMode::Generate
-                        | crate::WorkspaceMode::Tile
-                        | crate::WorkspaceMode::Mix
-                ) {
-                    self.require_document()?;
-                }
-                if self.view.workspace != mode {
-                    self.commit_gesture();
-                    self.commit_stroke();
-                    self.view.workspace = mode;
-                    preview_changed = true;
-                }
-                false
-            }
-            CommandRequest::SetMode { mode } => {
-                self.require_document()?;
-                preview_changed = self.view.mode != mode;
-                self.view.mode = mode;
-                false
-            }
-            CommandRequest::SetMesh { mesh } => {
-                self.require_document()?;
-                if self.model_binding().is_some() && self.view.mesh != mesh {
-                    if matches!(mesh, crate::PreviewMesh::Custom(_)) {
-                        return Err(CommandError::Disabled(CommandId::SetMesh));
-                    }
-                    self.commit_gesture();
-                    self.commit_stroke();
-                    let mut material = self.material.clone().expect("bound material");
-                    material.model = None;
-                    material.layers.intent = crate::MaterialIntent::Tileable;
-                    self.install_material_intent(material, None)?;
-                }
-                preview_changed = self.view.mesh != mesh;
-                self.view.mesh = mesh;
-                false
-            }
-            CommandRequest::SetLight { light } => {
-                self.require_document()?;
-                if !light.intensity.is_finite()
-                    || light.intensity < 0.0
-                    || !light.direction.iter().all(|v| v.is_finite())
-                    || light.direction.iter().all(|v| *v == 0.0)
-                {
-                    return Err(CoreError::InvalidMaterial("invalid light").into());
-                }
-                preview_changed = self.view.light != light;
-                self.view.light = light;
-                false
-            }
-            CommandRequest::SetTiles { tiles } => {
-                self.require_document()?;
-                let tiles = if self.material_intent() == crate::MaterialIntent::UvTexture {
-                    crate::Tiles::default()
-                } else {
-                    tiles
-                };
-                if !(1..=3).contains(&tiles.count) {
-                    return Err(CoreError::InvalidMaterial("invalid tile count").into());
-                }
-                preview_changed = self.view.tiles != tiles;
-                self.view.tiles = tiles;
-                false
-            }
-            CommandRequest::SetPom { pom } => {
-                self.require_document()?;
-                let pom = if self.material_intent() == crate::MaterialIntent::UvTexture {
-                    crate::Pom::default()
-                } else {
-                    pom
-                };
-                if !pom.scale.is_finite() || pom.scale < 0.0 {
-                    return Err(CoreError::InvalidMaterial("invalid POM scale").into());
-                }
-                preview_changed = self.view.pom != pom;
-                self.view.pom = pom;
-                false
-            }
-            CommandRequest::SetCamera { camera } => {
-                self.require_document()?;
-                if !camera.yaw.is_finite()
-                    || !camera.pitch.is_finite()
-                    || !camera.distance.is_finite()
-                    || camera.distance <= 0.0
-                    || !camera.target.iter().all(|v| v.is_finite())
-                {
-                    return Err(CoreError::InvalidMaterial("invalid camera").into());
-                }
-                preview_changed = self.view.camera != camera;
-                self.view.camera = camera;
-                false
-            }
-            CommandRequest::CaptureA {} => {
-                let capture = self.capture()?;
-                self.capture_a_snapshot = self.snapshot();
-                self.view.capture_a = Some(capture);
-                preview_changed = true;
-                false
-            }
-            CommandRequest::CaptureB {} => {
-                let capture = self.capture()?;
-                self.capture_b_snapshot = self.snapshot();
-                self.view.capture_b = Some(capture);
-                preview_changed = true;
-                false
-            }
-            CommandRequest::SetSplit { fraction } => {
-                self.require_document()?;
-                if !fraction.is_finite() {
-                    return Err(CoreError::InvalidMaterial("invalid split").into());
-                }
-                let fraction = fraction.clamp(0.0, 1.0);
-                preview_changed = self.view.split_fraction != fraction;
-                self.view.split_fraction = fraction;
-                false
-            }
-            CommandRequest::SetExportSettings { mut settings } => {
-                if self.material_intent() == crate::MaterialIntent::UvTexture {
-                    settings.size = crate::uv_export_size(settings.source_extent, settings.size);
-                }
-                self.require_document()?;
-                if self.gesture.is_some() || self.stroke.is_some() {
-                    return Err(CommandError::GestureAlreadyActive);
-                }
-                validate_export_for_graph(&settings, &self.require_document()?.graph)?;
-                if self.export_settings.as_ref() != Some(&settings) {
-                    let before = self.export_settings.replace(settings.clone());
-                    self.commit_diff(HistoryDiff::ExportSettings {
-                        before,
-                        after: Some(settings),
-                    });
-                    document_changed = true;
-                }
-                false
-            }
-            CommandRequest::CancelExport { job_id } => {
-                effects.push(Effect::CancelExport { job_id });
-                false
-            }
-            CommandRequest::SaveExportPreset {
-                destination,
-                preset,
-            } => {
-                preset.bind(&self.require_document()?.graph, &[])?;
-                effects.push(Effect::SaveExportPreset {
-                    destination,
-                    preset,
-                });
-                false
-            }
-            CommandRequest::RequestExport {} => {
-                self.require_document()?;
-                let plan = self
-                    .export_settings
-                    .clone()
-                    .ok_or(CommandError::Disabled(CommandId::RequestExport))?;
-                let capture =
-                    ExportCapture::new(self.require_document()?, self.document_revision, &plan)?;
-                effects.push(Effect::Export {
-                    plan,
-                    capture: Box::new(capture),
-                });
-                false
-            }
-            CommandRequest::BatchStart {} => {
-                let job = self
-                    .batch
-                    .as_mut()
-                    .ok_or(CommandError::Disabled(CommandId::BatchStart))?;
-                let index = job
-                    .items()
-                    .iter()
-                    .find(|item| item.state == crate::BatchState::Queued)
-                    .map(|item| item.index)
-                    .ok_or(CommandError::Disabled(CommandId::BatchStart))?;
-                let work = job.work_id(index).map_err(CommandError::Batch)?;
-                job.transition(work, crate::BatchState::Loading)
-                    .map_err(CommandError::Batch)?;
-                false
-            }
-            CommandRequest::BatchCancel {} => {
-                self.batch
-                    .as_mut()
-                    .ok_or(CommandError::Disabled(CommandId::BatchCancel))?
-                    .cancel()
-                    .map_err(CommandError::Batch)?;
-                false
-            }
-            CommandRequest::BatchRetryFailed {} => {
-                let job = self
-                    .batch
-                    .as_ref()
-                    .ok_or(CommandError::Disabled(CommandId::BatchRetryFailed))?;
-                let id = job
-                    .id()
-                    .checked_add(1)
-                    .ok_or(CommandError::GenerationOverflow)?;
-                let retry = job.retry_failed(id).map_err(CommandError::Batch)?;
-                self.set_batch(retry).map_err(CommandError::Batch)?;
-                false
-            }
-            CommandRequest::SavePng { destination, map } => {
-                let document = self.document.as_ref().ok_or(CommandError::NoDocument)?;
-                // Prefer the selected output when it matches. Otherwise take the
-                // last matching compute node on its ancestry, then a stable DAG fallback.
-                let output = self.export_output(map)?;
-                effects.push(Effect::SavePng {
-                    destination,
-                    map,
-                    output,
-                    generation: document.generation,
-                });
-                false
-            }
+            | CommandRequest::MoveLayerTo(_)
+            | CommandRequest::RemoveLayer { .. }
+            | CommandRequest::MoveLayer { .. }
+            | CommandRequest::SelectLayer { .. } => self.dispatch_layer(request, &mut state)?,
+            CommandRequest::LoadMaskPreset { .. }
+            | CommandRequest::AddMask { .. }
+            | CommandRequest::RemoveMask { .. }
+            | CommandRequest::SetMaskSource { .. }
+            | CommandRequest::EditMaskItem { .. }
+            | CommandRequest::ImportMaskImage { .. } => self.dispatch_mask(request, &mut state)?,
+            CommandRequest::BeginPaintStroke { .. }
+            | CommandRequest::BeginStroke { .. }
+            | CommandRequest::BeginMaskStroke { .. }
+            | CommandRequest::BeginProjectedStroke { .. }
+            | CommandRequest::AppendStroke { .. }
+            | CommandRequest::CommitStroke { .. }
+            | CommandRequest::CancelStroke { .. } => self.dispatch_paint(request, &mut state)?,
+            CommandRequest::SelectOutput { .. }
+            | CommandRequest::InspectSeams { .. }
+            | CommandRequest::SelectMap { .. }
+            | CommandRequest::SetVisible { .. }
+            | CommandRequest::SetLocked { .. }
+            | CommandRequest::SetWorkspace { .. }
+            | CommandRequest::SetMode { .. }
+            | CommandRequest::SetMesh { .. }
+            | CommandRequest::SetLight { .. }
+            | CommandRequest::SetTiles { .. }
+            | CommandRequest::SetPom { .. }
+            | CommandRequest::SetCamera { .. }
+            | CommandRequest::CaptureA { .. }
+            | CommandRequest::CaptureB { .. }
+            | CommandRequest::SetSplit { .. } => self.dispatch_view(request, &mut state)?,
+            CommandRequest::SetExportSettings { .. }
+            | CommandRequest::CancelExport { .. }
+            | CommandRequest::SaveExportPreset { .. }
+            | CommandRequest::RequestExport { .. }
+            | CommandRequest::BatchStart { .. }
+            | CommandRequest::BatchCancel { .. }
+            | CommandRequest::BatchRetryFailed { .. }
+            | CommandRequest::SavePng { .. } => self.dispatch_export(request, &mut state)?,
         };
         if self.document.as_ref().map(|d| d.generation) != previous_generation {
-            document_changed = true;
-            preview_changed = true;
+            state.document_changed = true;
+            state.preview_changed = true;
         }
         // Visibility/lock edits already participate in the document revision.
         if self.document.is_some()
-            && !document_changed
+            && !state.document_changed
             && crate::SavedView::from(self.view.clone()) != persisted_view_before
         {
             self.view_revision = self.view_revision.saturating_add(1);
         }
-        if document_changed {
+        if state.document_changed {
             self.document_revision = self.document_revision.saturating_add(1);
         }
-        if preview_changed {
+        if state.preview_changed {
             self.request_id = self.request_id.saturating_add(1);
         }
-        Ok(self.outcome(effects, changed))
+        Ok(self.outcome(state.effects, changed))
     }
 
     pub fn project_assets(&self) -> &[crate::AssetRef] {
@@ -1671,6 +802,7 @@ impl Session {
         }
     }
 
+    /// Complete a pending project open after the frontend validates and loads its assets.
     pub fn complete_project_open(
         &mut self,
         token: crate::ProjectOpenToken,
@@ -1764,6 +896,7 @@ impl Session {
     }
 
     /// Commit only after the host retained every verified source.
+    /// Complete a pending group or mask-preset import after decoding its assets.
     pub fn complete_group_import(
         &mut self,
         token: ImportToken,
@@ -1841,6 +974,7 @@ impl Session {
 
     /// Install the complete decoded set in one history entry. Token, channels
     /// and convention must correspond to the host's load request.
+    /// Complete the pending material-set load with the frontend's decoded maps.
     pub fn complete_material_set_import(
         &mut self,
         token: ImportToken,
@@ -1849,7 +983,7 @@ impl Session {
         self.install_material_set_import(token, maps, false)
     }
 
-    /// Insert the sent surface at full coverage in the same undo entry as its maps.
+    /// Complete the pending material-set import, optionally inserting it at full coverage.
     pub fn install_material_set_import(
         &mut self,
         token: ImportToken,
@@ -1904,7 +1038,7 @@ impl Session {
         Ok(self.finish_surface_import(true))
     }
 
-    /// Install a bake over the same entering stack and keep its group output address.
+    /// Complete a pending flatten bake over the same entering stack and keep its output address.
     pub fn install_flattened_surface(
         &mut self,
         token: ImportToken,
@@ -1950,6 +1084,7 @@ impl Session {
     }
 
     /// Replace a single linked map, preserving its private node ID.
+    /// Complete a pending material-map or mask-image load after decoding the image.
     pub fn complete_material_map_import(
         &mut self,
         token: ImportToken,
@@ -2099,6 +1234,7 @@ impl Session {
     }
 
     /// Complete a layer import after the host has decoded and retained its linked image.
+    /// Complete the pending decal photo load with its decoded descriptor.
     pub fn complete_decal_import(
         &mut self,
         token: ImportToken,
@@ -2108,6 +1244,7 @@ impl Session {
     }
 
     /// Add a material layer or replace its photo, according to the pending request.
+    /// Complete the pending material-layer photo load with its decoded descriptor.
     pub fn complete_layer_material_import(
         &mut self,
         token: ImportToken,
@@ -2172,6 +1309,7 @@ impl Session {
 
     /// Installs the default material graph only after successful decode/validation.
     /// The caller installs matching decoded pixels before scheduling this snapshot.
+    /// Complete the pending image-document import with its decoded descriptor.
     pub fn complete_import(
         &mut self,
         token: ImportToken,
@@ -2197,6 +1335,7 @@ impl Session {
     }
 
     /// Install a typed material through the same token-checked import transaction.
+    /// Complete the pending photo-material import using the default normal convention.
     pub fn complete_material_import(
         &mut self,
         token: ImportToken,
@@ -2210,6 +1349,7 @@ impl Session {
     }
 
     /// The captured import convention is part of the new document, not an undoable edit.
+    /// Complete the pending photo-material import with its normal convention.
     pub fn complete_material_import_with_convention(
         &mut self,
         token: ImportToken,
@@ -2235,6 +1375,7 @@ impl Session {
         self.material.as_ref()?.model.as_ref()
     }
 
+    /// Complete a pending `NewModel` after the frontend decodes and validates the mesh.
     pub fn complete_model_import(
         &mut self,
         locator: crate::OpaqueLocator,
@@ -2256,7 +1397,9 @@ impl Session {
             let preview =
                 crate::PreviewMesh::Custom(crate::OpaqueLocator(mesh.relative_path.clone()));
             replacement.mesh = mesh;
-            self.update_model_binding(replacement)?;
+            self.dispatch(CommandRequest::SetModelBinding {
+                binding: Box::new(replacement),
+            })?;
             self.pending_model = None;
             self.view.mesh = preview;
             self.view.mode = crate::ViewMode::ThreeD;
@@ -2282,17 +1425,14 @@ impl Session {
         model.validate()?;
         let preview =
             crate::PreviewMesh::Custom(crate::OpaqueLocator(model.mesh.relative_path.clone()));
-        if let Some(existing) = &self.material {
-            let mut material = existing.clone();
-            material.layers.intent = crate::MaterialIntent::UvTexture;
-            material.model = Some(model);
-            self.install_material_intent(material, None)?;
+        if self.material.is_some() {
+            self.dispatch(CommandRequest::SetModelBinding {
+                binding: Box::new(model),
+            })?;
             self.pending_model = None;
             self.view.mesh = preview;
             self.view.mode = crate::ViewMode::ThreeD;
             self.view.workspace = crate::WorkspaceMode::Mix;
-            self.document_revision = self.document_revision.saturating_add(1);
-            self.request_id = self.request_id.saturating_add(1);
             return Ok(self.outcome(Vec::new(), true));
         }
 
@@ -2316,32 +1456,7 @@ impl Session {
         Ok(outcome)
     }
 
-    /// Change the linked mesh or mesh-map recipe while preserving authored layers.
-    pub fn update_model_binding(
-        &mut self,
-        binding: crate::ModelBinding,
-    ) -> Result<(), CommandError> {
-        binding.validate()?;
-        let material = self.material.as_ref().ok_or(CommandError::NoDocument)?;
-        let current = material.model.as_ref().ok_or(CommandError::NoDocument)?;
-        if binding.extent != current.extent {
-            return Err(
-                CoreError::InvalidMaterial("model replacement cannot change resolution").into(),
-            );
-        }
-        if self.gesture.is_some() || self.stroke.is_some() {
-            return Err(CommandError::GestureAlreadyActive);
-        }
-        if &binding != current {
-            let mut material = material.clone();
-            material.model = Some(binding);
-            self.install_material(material)?;
-            self.document_revision = self.document_revision.saturating_add(1);
-            self.request_id = self.request_id.saturating_add(1);
-        }
-        Ok(())
-    }
-
+    /// Complete the pending photo-material import with its convention and texture intent.
     pub fn complete_material_import_with_intent(
         &mut self,
         token: ImportToken,
@@ -3354,6 +2469,10 @@ impl Session {
                     self.view.tiles = *previous_tiles;
                     self.view.pom = *previous_pom;
                 }
+                Ok(true)
+            }
+            HistoryDiff::ModelBinding { before, after } => {
+                self.apply_model_state(if redo { after } else { before })?;
                 Ok(true)
             }
             HistoryDiff::ExportSettings { before, after } => {

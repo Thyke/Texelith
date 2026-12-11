@@ -66,12 +66,10 @@ enum Step {
     Capture(&'static str),
 }
 
+mod test_support;
+
 fn photo(hash: u8, interpretation: InputInterpretation) -> SourceDescriptor {
-    SourceDescriptor {
-        content_hash: [hash; 32],
-        extent: Extent::new(48, 32).unwrap(),
-        interpretation,
-    }
+    test_support::source(hash, 48, 32, interpretation)
 }
 
 fn layer_photo(hash: u8) -> SourceDescriptor {

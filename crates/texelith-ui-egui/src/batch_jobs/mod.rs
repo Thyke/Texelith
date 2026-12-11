@@ -5,6 +5,7 @@ pub(crate) mod memory;
 pub(crate) mod presentation;
 #[cfg(test)]
 pub(crate) mod regressions;
+#[cfg(any(test, feature = "harness"))]
 pub mod smoke;
 use crate::{
     command_adapter::UiAction,
@@ -239,13 +240,13 @@ impl BatchJobs {
             }
         }
         self.status.cpu_reserved_bytes = memory::peak_bytes();
-        c.batch_status = self.status.clone();
+        c.batch.status = self.status.clone();
     }
     fn advance(&mut self, c: &mut Controls, exports: &mut ExportJobs) -> Result<(), String> {
-        self.dirty |= std::mem::take(&mut c.batch_dirty);
-        self.cancel_requested |= std::mem::take(&mut c.batch_cancel_requested);
+        self.dirty |= std::mem::take(&mut c.batch.dirty);
+        self.cancel_requested |= std::mem::take(&mut c.batch.cancel_requested);
         if !self.status.busy
-            && let Some(submission) = c.batch_submission.take()
+            && let Some(submission) = c.batch.submission.take()
         {
             self.cancel_requested = false;
             self.status = Status {
@@ -470,7 +471,7 @@ impl BatchJobs {
         if let Some((work, upload)) = self.upload.take() {
             // Do not replace the GPU's source-ready acknowledgement while an
             // interactive import still owns it. Its decoder has priority too.
-            if exports.busy() || c.batch_interactive_import.is_some() {
+            if exports.busy() || c.batch.interactive_import.is_some() {
                 self.upload = Some((work, upload));
                 return Ok(());
             }
@@ -554,7 +555,7 @@ impl BatchJobs {
         }
         let job = c.session.batch().unwrap();
         if let Some(work) = job.pending_work() {
-            if c.batch_interactive_import.is_some() {
+            if c.batch.interactive_import.is_some() {
                 return Ok(());
             }
             if job
@@ -590,7 +591,7 @@ impl Controls {
         manifest: PathBuf,
         continue_on_error: bool,
     ) -> Result<(), String> {
-        if self.batch_status.busy || self.batch_submission.is_some() || self.export_busy() {
+        if self.batch.status.busy || self.batch.submission.is_some() || self.export_busy() {
             return Err("Batch coordinator busy".into());
         }
         self.action(UiAction::FocusLost);
@@ -614,7 +615,7 @@ impl Controls {
             .batch()
             .map_or(Some(1), |j| j.id().checked_add(1))
             .ok_or("Batch IDs exhausted")?;
-        self.batch_submission = Some(Submission {
+        self.batch.submission = Some(Submission {
             id,
             selection,
             destination,
@@ -623,11 +624,11 @@ impl Controls {
             plan,
             continue_on_error,
         });
-        self.batch_status.busy = true;
+        self.batch.status.busy = true;
         Ok(())
     }
     pub fn batch_status(&self) -> &Status {
-        &self.batch_status
+        &self.batch.status
     }
     pub fn resume_batch(&mut self) -> Result<(), String> {
         let job = self.session.batch().ok_or("Missing recovered batch")?;

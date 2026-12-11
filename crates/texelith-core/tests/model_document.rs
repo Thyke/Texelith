@@ -124,7 +124,11 @@ fn projected_paint_round_trips_and_uses_one_history_entry_per_stroke() {
     let original = authored.model.clone().unwrap();
     let mut replacement = original.clone();
     replacement.mesh.content_hash = [8; 32];
-    session.update_model_binding(replacement).unwrap();
+    session
+        .dispatch(CommandRequest::SetModelBinding {
+            binding: Box::new(replacement),
+        })
+        .unwrap();
     let replacement_graph = session.snapshot().unwrap().graph;
     assert!(matches!(
         &replacement_graph.material_node(node).unwrap().params,
@@ -136,7 +140,11 @@ fn projected_paint_round_trips_and_uses_one_history_entry_per_stroke() {
     );
     session.dispatch(CommandRequest::Undo).unwrap();
     session.dispatch(CommandRequest::Redo).unwrap();
-    session.update_model_binding(original.clone()).unwrap();
+    session
+        .dispatch(CommandRequest::SetModelBinding {
+            binding: Box::new(original.clone()),
+        })
+        .unwrap();
     assert_eq!(session.snapshot().unwrap().graph, painted);
 
     session
@@ -218,7 +226,11 @@ fn projected_mask_fill_survives_replacing_and_restoring_the_mesh() {
     let original = session.model_binding().unwrap().clone();
     let mut replacement = original.clone();
     replacement.mesh.content_hash = [8; 32];
-    session.update_model_binding(replacement).unwrap();
+    session
+        .dispatch(CommandRequest::SetModelBinding {
+            binding: Box::new(replacement),
+        })
+        .unwrap();
     let replacement_graph = session.snapshot().unwrap().graph;
     assert!(
         !replacement_graph
@@ -233,7 +245,11 @@ fn projected_mask_fill_survives_replacing_and_restoring_the_mesh() {
         reopened.document().layers,
         session.layer_document().unwrap().layers
     );
-    session.update_model_binding(original.clone()).unwrap();
+    session
+        .dispatch(CommandRequest::SetModelBinding {
+            binding: Box::new(original.clone()),
+        })
+        .unwrap();
     assert_eq!(session.snapshot().unwrap().graph, authored_graph);
 
     session
@@ -333,7 +349,11 @@ fn replacing_geometry_keeps_authored_layers_and_undo_history() {
         relative_path: "curvature.png".into(),
         content_hash: [2; 32],
     });
-    session.update_model_binding(recipe.clone()).unwrap();
+    session
+        .dispatch(CommandRequest::SetModelBinding {
+            binding: Box::new(recipe.clone()),
+        })
+        .unwrap();
     let layers = session.layer_document().unwrap().layers.clone();
     let undo = session.history().undo_entries;
     let locator = OpaqueLocator("replacement".into());
@@ -358,10 +378,22 @@ fn replacing_geometry_keeps_authored_layers_and_undo_history() {
     assert_eq!(replacement.mesh_maps.curvature, MeshMapOrigin::Baked);
     assert_eq!(replacement.mesh_maps.settings.ao_samples, 32);
     assert_eq!(session.layer_document().unwrap().layers, layers);
-    assert_eq!(session.history().undo_entries, undo);
+    assert_eq!(session.history().undo_entries, undo + 1);
     session.dispatch(CommandRequest::Undo).unwrap();
-    assert!(session.layer_document().unwrap().layers.layers.is_empty());
+    assert_eq!(session.model_binding(), Some(&recipe));
+    assert_eq!(session.layer_document().unwrap().layers, layers);
+    session.dispatch(CommandRequest::Redo).unwrap();
     assert_eq!(session.model_binding().unwrap().mesh.content_hash, [3; 32]);
+    session
+        .dispatch(CommandRequest::SetMesh {
+            mesh: PreviewMesh::Plane,
+        })
+        .unwrap();
+    assert!(session.model_binding().is_none());
+    session.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(session.model_binding().unwrap().mesh.content_hash, [3; 32]);
+    session.dispatch(CommandRequest::Redo).unwrap();
+    assert!(session.model_binding().is_none());
 }
 
 #[test]

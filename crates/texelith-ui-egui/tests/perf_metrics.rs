@@ -1,5 +1,6 @@
 //! Synthetic contracts for the production ADR 0003 evaluator, before implementation.
 //! Covers completed proxy timestamps and their accumulation across input changes.
+#![cfg(feature = "harness")]
 
 use std::process::ExitCode;
 

@@ -77,6 +77,8 @@ pub enum CommandId {
     NewMix,
     #[serde(rename = "document.new_model")]
     NewModel,
+    #[serde(rename = "document.set_model_binding")]
+    SetModelBinding,
     #[serde(rename = "document.send_to_mix")]
     SendToMix,
     #[serde(rename = "material.set_base_solid")]
@@ -191,6 +193,7 @@ impl CommandId {
             Self::InspectSeams => "view.inspect_seams",
             Self::NewMix => "document.new_mix",
             Self::NewModel => "document.new_model",
+            Self::SetModelBinding => "document.set_model_binding",
             Self::SendToMix => "document.send_to_mix",
             Self::SetBaseSolid => "material.set_base_solid",
             Self::NewFromImage => "document.new_from_image",
@@ -488,6 +491,9 @@ pub enum CommandRequest {
         mesh: OpaqueLocator,
         extent: crate::Extent,
     },
+    /// Bind a decoded model, replace it, or change its mesh-map recipe.
+    #[serde(rename = "document.set_model_binding")]
+    SetModelBinding { binding: Box<crate::ModelBinding> },
     #[serde(rename = "material.set_base_solid")]
     SetBaseSolid {
         values: crate::SolidValues,
@@ -662,6 +668,7 @@ impl CommandRequest {
             Self::InspectSeams { .. } => CommandId::InspectSeams,
             Self::NewMix { .. } => CommandId::NewMix,
             Self::NewModel { .. } => CommandId::NewModel,
+            Self::SetModelBinding { .. } => CommandId::SetModelBinding,
             Self::SendToMix { .. } => CommandId::SendToMix,
             Self::SetBaseSolid { .. } => CommandId::SetBaseSolid,
             Self::NewFromImage { .. } => CommandId::NewFromImage,
@@ -708,6 +715,7 @@ impl CommandRequest {
 pub enum PayloadSchema {
     NewMix,
     NewModel,
+    ModelBinding,
     BaseSolid,
     InsertGroup,
     MaskItemEdit,
@@ -787,6 +795,9 @@ pub enum AvailabilityRequirement {
 pub enum UndoPolicy {
     LayerDiff,
     NewDocument,
+    ModelBinding,
+    NewDocumentOrModelBinding,
+    UnbindModelOnly,
     ParameterDiff,
     Gesture,
     History,
@@ -1031,7 +1042,14 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             label: "document.new_model",
             payload: P::NewModel,
             availability: A::Always,
-            undo_policy: U::NewDocument,
+            undo_policy: U::NewDocumentOrModelBinding,
+        },
+        CommandDescriptor {
+            id: C::SetModelBinding,
+            label: "document.set_model_binding",
+            payload: P::ModelBinding,
+            availability: A::NoActiveGesture,
+            undo_policy: U::ModelBinding,
         },
         CommandDescriptor {
             id: C::SetBaseSolid,
@@ -1180,7 +1198,7 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             label: "view.set_mesh",
             payload: P::ViewMesh,
             availability: A::Document,
-            undo_policy: U::None,
+            undo_policy: U::UnbindModelOnly,
         },
         CommandDescriptor {
             id: C::SetLight,

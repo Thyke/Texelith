@@ -2,6 +2,12 @@
 
 The gallery uses Texelith's own `--ui-snapshot --readme-snapshots` mode at **1920×1080, scale 1.0**. The hero screenshot and captured interface panels retain their native resolution. The composites resize texture and viewport crops and draw their Segoe UI labels at output size. All files use lossless RGB PNG encoding.
 
+Enable the evidence harness when building the capture executable.
+
+```powershell
+cargo run --release -p texelith-ui-egui --features harness -- --input <photo> --ui-snapshot <directory> --readme-snapshots
+```
+
 ## Sources
 
 Sample textures: Poly Haven (CC0). The original diffuse 2K JPGs are local screenshot inputs only and are not redistributed.

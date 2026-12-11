@@ -75,11 +75,121 @@ impl ResizeProbeLoad {
     }
 }
 
+type Config = crate::startup::Config;
+
+#[derive(Clone, Copy)]
+enum ScenarioKind {
+    Studio,
+    PanelCleanup,
+    SendToMix,
+    Model,
+    UvTexture,
+    Flatten,
+    Atlas,
+    LinkedMasks,
+    ProceduralSurface,
+    Weathering,
+    Placement,
+    Channels,
+}
+
+struct Scenario {
+    steps: Vec<ScenarioKind>,
+}
+
+type ScenarioFlag = (fn(&Config) -> bool, ScenarioKind, usize);
+
+impl Scenario {
+    fn from_config(config: &Config) -> Self {
+        use ScenarioKind::*;
+        // In precedence order, matching the CLI selectors for the Studio harness.
+        const FLAGS: &[ScenarioFlag] = &[
+            (|c| c.panel_cleanup_snapshots, PanelCleanup, 6), // --panel-cleanup-snapshots
+            (|c| c.send_snapshots, SendToMix, 2),             // --send-to-mix-snapshots
+            (
+                |c| c.snapshot_model.is_some() && c.input.is_some(),
+                Model,
+                7,
+            ), // --snapshot-model
+            (|c| c.snapshot_uv_mesh.is_some(), UvTexture, 3), // --snapshot-uv-mesh
+            (|c| c.snapshot_flatten, Flatten, 3),             // --snapshot-flatten
+            (|c| c.snapshot_atlas.is_some(), Atlas, 3),       // --snapshot-atlas
+            (|c| c.snapshot_mask_image.is_some(), LinkedMasks, 2), // --snapshot-mask-image
+            (|c| c.snapshot_surface.is_some(), ProceduralSurface, 1), // --snapshot-liquid / --snapshot-noise
+            (|c| c.snapshot_weathering, Weathering, 3),               // --snapshot-weathering
+            (|c| c.snapshot_placement.is_some(), Placement, 3),       // --snapshot-placement
+            (|c| c.snapshot_channels.is_some(), Channels, 3),         // --snapshot-channels
+        ];
+        let (kind, count) = FLAGS
+            .iter()
+            .find(|(enabled, _, _)| enabled(config))
+            .map(|(_, kind, count)| (*kind, *count))
+            .unwrap_or_else(|| {
+                (
+                    Studio,
+                    studio_state_count(config)
+                        * if config.studio_snapshot_size.is_some() {
+                            1
+                        } else {
+                            3
+                        },
+                )
+            });
+        Self {
+            steps: vec![kind; count],
+        }
+    }
+}
+
+fn studio_state_count(config: &Config) -> usize {
+    let smart_only = config.snapshot_smart.is_some()
+        && config.snapshot_decal.is_none()
+        && config.snapshot_material.is_none()
+        && !config.studio_resize_smoke;
+    if config.mix_snapshots {
+        3
+    } else if smart_only || config.input.is_none() {
+        1
+    } else {
+        4 + crate::material_ui::MAPS.len()
+            + if config.readme_snapshots {
+                8 + usize::from(config.snapshot_decal.is_some())
+                    + usize::from(config.snapshot_material.is_some())
+                    + 6 * usize::from(config.snapshot_mask)
+                    + usize::from(config.snapshot_smart.is_some())
+            } else {
+                1
+            }
+    }
+}
+
+enum StepResult {
+    Pending,
+    Advance,
+    Complete,
+}
+
+impl StepResult {
+    fn finishing(complete: bool) -> Self {
+        if complete {
+            Self::Complete
+        } else {
+            Self::Pending
+        }
+    }
+}
+
+#[derive(Default)]
+struct StepProgress {
+    started: Option<Instant>,
+    requested: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Driver {
     stage: usize,
-    started: Option<Instant>,
-    requested: bool,
+    scenario: Option<Scenario>,
+    step: StepProgress,
     pub(crate) last_capture_at: Option<Instant>,
     probe_width: Option<u32>,
     held_since_frame: Option<u64>,
@@ -143,7 +253,7 @@ impl Driver {
                 color,
             );
             ctx.request_repaint();
-        } else if self.started.is_some() {
+        } else if self.step.started.is_some() {
             if load.arm()? && self.probe_width.is_none_or(|w| w == width) {
                 let next = if width >= 1984 { 1920 } else { width + 1 };
                 self.probe_width = Some(next);
@@ -165,84 +275,147 @@ impl Driver {
         config: &crate::startup::Config,
         captures: &Captures,
     ) -> bool {
-        if config.panel_cleanup_snapshots {
-            return self.panel_cleanup(ctx, c, settled, config, captures);
-        }
-        if config.send_snapshots {
-            return self.send_to_mix(ctx, c, settled, captures);
-        }
-        if let (Some(mesh), Some(photo)) = (&config.snapshot_model, &config.input) {
-            if self.stage == 0
-                && let Some([width, height]) = config.studio_snapshot_size
-            {
-                let desired = egui::vec2(width as f32, height as f32) / ctx.pixels_per_point();
-                if (ctx.content_rect().size() - desired).abs().max_elem() > 1. {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
-                    return false;
+        let Some(kind) = self
+            .scenario
+            .get_or_insert_with(|| Scenario::from_config(config))
+            .steps
+            .get(self.stage)
+            .copied()
+        else {
+            return true;
+        };
+        use ScenarioKind::*;
+        let result = match kind {
+            Studio => self.studio(ctx, c, settled, config, captures),
+            PanelCleanup => self.panel_cleanup(ctx, c, settled, config, captures),
+            SendToMix => self.send_to_mix(ctx, c, settled, captures),
+            Model => {
+                if self.stage == 0
+                    && let Some([width, height]) = config.studio_snapshot_size
+                {
+                    let desired = egui::vec2(width as f32, height as f32) / ctx.pixels_per_point();
+                    if (ctx.content_rect().size() - desired).abs().max_elem() > 1. {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
+                        return false;
+                    }
                 }
+                self.model(
+                    ctx,
+                    c,
+                    settled,
+                    config.snapshot_model.as_deref().unwrap(),
+                    config.input.as_deref().unwrap(),
+                    captures,
+                )
             }
-            return self.model(ctx, c, settled, mesh, photo, captures);
+            UvTexture => self.uv_texture(
+                ctx,
+                c,
+                settled,
+                config.snapshot_uv_mesh.as_deref().unwrap(),
+                captures,
+            ),
+            Flatten => self.flatten(ctx, c, settled, captures),
+            Atlas => self.atlas(
+                ctx,
+                c,
+                settled,
+                config.snapshot_atlas.as_deref().unwrap(),
+                captures,
+            ),
+            LinkedMasks => self.linked_masks(
+                ctx,
+                c,
+                settled,
+                config.snapshot_mask_image.as_deref().unwrap(),
+                captures,
+            ),
+            ProceduralSurface => {
+                self.procedural_surface(ctx, c, settled, config.snapshot_surface.unwrap(), captures)
+            }
+            Weathering => self.weathering(ctx, c, settled, captures),
+            Placement => self.surface_controls(
+                ctx,
+                c,
+                settled,
+                config.snapshot_placement.as_deref().unwrap(),
+                captures,
+                false,
+            ),
+            Channels => self.surface_controls(
+                ctx,
+                c,
+                settled,
+                config.snapshot_channels.as_deref().unwrap(),
+                captures,
+                true,
+            ),
+        };
+        match result {
+            StepResult::Pending => false,
+            StepResult::Advance => {
+                self.stage += 1;
+                self.step = StepProgress::default();
+                false
+            }
+            StepResult::Complete => true,
         }
-        if let Some(mesh) = &config.snapshot_uv_mesh {
-            return self.uv_texture(ctx, c, settled, mesh, captures);
+    }
+
+    fn request_capture(
+        &mut self,
+        ctx: &egui::Context,
+        captures: &Captures,
+        name: impl Into<String>,
+    ) {
+        let captures = captures.clone();
+        let name = name.into();
+        ctx.request_screenshot(move |image| {
+            captures.lock().unwrap().insert(name, image);
+        });
+        self.step.requested = true;
+    }
+
+    fn capture_complete(&self, captures: &Captures, name: &str) -> bool {
+        self.step.requested && captures.lock().unwrap().contains_key(name)
+    }
+
+    fn capture_when(
+        &mut self,
+        ctx: &egui::Context,
+        captures: &Captures,
+        name: &str,
+        ready: bool,
+    ) -> bool {
+        if !self.step.requested && ready {
+            self.request_capture(ctx, captures, name);
         }
-        if config.snapshot_flatten {
-            return self.flatten(ctx, c, settled, captures);
-        }
-        if let Some(folder) = &config.snapshot_atlas {
-            return self.atlas(ctx, c, settled, folder, captures);
-        }
-        if let Some(path) = &config.snapshot_mask_image {
-            return self.linked_masks(ctx, c, settled, path, captures);
-        }
-        if let Some(source) = config.snapshot_surface {
-            return self.procedural_surface(ctx, c, settled, source, captures);
-        }
-        if config.snapshot_weathering {
-            return self.weathering(ctx, c, settled, captures);
-        }
-        if let Some(path) = &config.snapshot_placement {
-            return self.surface_controls(ctx, c, settled, path, captures, false);
-        }
-        if let Some(path) = &config.snapshot_channels {
-            return self.surface_controls(ctx, c, settled, path, captures, true);
-        }
+        self.capture_complete(captures, name)
+    }
+
+    fn studio(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        config: &Config,
+        captures: &Captures,
+    ) -> StepResult {
         let material = config.input.is_some();
         let requested_size = config.studio_snapshot_size;
         let map_states = 4 + crate::material_ui::MAPS.len();
-        let smart_only = config.snapshot_smart.is_some()
-            && config.snapshot_decal.is_none()
-            && config.snapshot_material.is_none()
-            && !config.studio_resize_smoke;
-        let states = if config.mix_snapshots {
-            3
-        } else if smart_only {
-            1
-        } else if material {
-            map_states
-                + if config.readme_snapshots {
-                    8 + usize::from(config.snapshot_decal.is_some())
-                        + usize::from(config.snapshot_material.is_some())
-                        + 6 * usize::from(config.snapshot_mask)
-                        + usize::from(config.snapshot_smart.is_some())
-                } else {
-                    1
-                }
-        } else {
-            1
-        };
-        let size_count = if requested_size.is_some() { 1 } else { 3 };
-        if self.stage == size_count * states {
-            return true;
-        }
+        let states = studio_state_count(config);
         // A 3D capture needs a settled viewport render at the current extent.
         // Finish the resize probe in the initial 2D state before taking any
         // of the 19 captures or switching to a size-dependent material view.
-        if config.studio_resize_smoke && self.started.is_some() && self.held_since_frame.is_none() {
-            return false;
+        if config.studio_resize_smoke
+            && self.step.started.is_some()
+            && self.held_since_frame.is_none()
+        {
+            return StepResult::Pending;
         }
         if material && c.session().snapshot().is_none() {
-            return false;
+            return StepResult::Pending;
         }
         let [width, height] =
             requested_size.unwrap_or([[1600, 1000], [1280, 800], [960, 600]][self.stage / states]);
@@ -276,10 +449,10 @@ impl Driver {
         {
             c.activate_document(crate::controls::DocumentFamily::Mix);
             c.request_layer_photo(LayerPhotoKind::Material, base.clone(), None);
-            return false;
+            return StepResult::Pending;
         }
-        if c.batch_interactive_import.is_some() && self.started.is_none() {
-            return false;
+        if c.batch.interactive_import.is_some() && self.step.started.is_none() {
+            return StepResult::Pending;
         }
         let review = config.readme_snapshots
             && state >= map_states + 4
@@ -299,7 +472,7 @@ impl Driver {
         };
         let desired_size = egui::vec2(width as f32, height as f32) / scale;
         if self.probe_width.is_none()
-            && self.started.is_none()
+            && self.step.started.is_none()
             && (ctx.content_rect().size() - desired_size).abs().max_elem() > 1.
         {
             // Resize only between settled states, before requesting new GPU work.
@@ -311,7 +484,7 @@ impl Driver {
                 );
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(desired_size));
             }
-            return false;
+            return StepResult::Pending;
         }
         let smart_name = smart.map(|index| format!("workspace-mix-{}", BUILTINS[index].id));
         let name = format!(
@@ -351,11 +524,11 @@ impl Driver {
                 "empty"
             }
         );
-        if self.started.is_none() {
+        if self.step.started.is_none() {
             eprintln!("Starting snapshot {name}");
             if config.readme_snapshots && self.stage == 0 {
-                c.export_options.destination = r"C:\Textures\Texelith".into();
-                c.export_options.material_name = match config
+                c.export.options.destination = r"C:\Textures\Texelith".into();
+                c.export.options.material_name = match config
                     .input
                     .as_ref()
                     .and_then(|p| p.file_stem())
@@ -518,7 +691,9 @@ impl Driver {
                         }
                     }
                     let snapshot = c.session().snapshot().expect("snapshot document");
-                    let output = super::layers::layer_mask(&snapshot.graph, layer)
+                    let output = snapshot
+                        .graph
+                        .layer_mask_output(layer)
                         .expect("snapshot layer mask");
                     if mask_properties && let Some(breakup) = config.snapshot_mask_breakup {
                         c.action(UiAction::Change {
@@ -537,7 +712,7 @@ impl Driver {
                     }
                     if mix_stage {
                         c.workspace.library_open = Some(!mix_collapsed);
-                        c.workspace.mix_mask_view = mix_mask_view.then_some(layer);
+                        c.workspace.mix.mask_view = mix_mask_view.then_some(layer);
                     }
                 } else if paint {
                     if let Some(path) = material_photo {
@@ -602,16 +777,16 @@ impl Driver {
                     c.blend_view = c.session().view_state().selected_layer;
                 }
             }
-            self.started = Some(Instant::now());
-        } else if self.requested {
-            if captures.lock().unwrap().contains_key(&name) {
+            self.step.started = Some(Instant::now());
+        } else if self.step.requested {
+            if self.capture_complete(captures, &name) {
                 self.last_capture_at = Some(Instant::now());
                 // The last Mix capture removes the layer the earlier ones share.
                 let keep_layer = config.snapshot_mask
                     && (material_photo.is_some() || (mask_stage && !mix_blend));
                 if mix_stage {
                     c.workspace.library_open = None;
-                    c.workspace.mix_mask_view = None;
+                    c.workspace.mix.mask_view = None;
                     c.blend_view = None;
                 }
                 if paint
@@ -621,15 +796,13 @@ impl Driver {
                     c.action(UiAction::Request(CommandRequest::RemoveLayer { node }));
                     c.set_brush_enabled(false);
                 }
-                self.stage += 1;
-                self.started = None;
-                self.requested = false;
+                return StepResult::Advance;
             }
         } else if (decal.is_none() || c.selected_decal())
             && (material_photo.is_none() || c.selected_material_layer())
             && (!(material || (config.mix_snapshots && state == 1))
                 || (settled && c.map_thumbnails_current()))
-            && self.started.unwrap().elapsed() > Duration::from_millis(800)
+            && self.step.started.unwrap().elapsed() > Duration::from_millis(800)
         {
             if let (Some(index), Some(dir)) = (smart, &config.smart_thumbnail_dir) {
                 use crate::library::{shaded_tile, write_thumbnail};
@@ -644,13 +817,9 @@ impl Driver {
                 write_thumbnail(&path, &shaded_tile(albedo, Some(height)))
                     .expect("write rendered smart-material thumbnail");
             }
-            let captures = captures.clone();
-            ctx.request_screenshot(move |image| {
-                captures.lock().unwrap().insert(name, image);
-            });
-            self.requested = true;
+            self.request_capture(ctx, captures, name);
         }
-        false
+        StepResult::Pending
     }
 
     fn panel_cleanup(
@@ -660,7 +829,7 @@ impl Driver {
         settled: bool,
         config: &crate::startup::Config,
         captures: &Captures,
-    ) -> bool {
+    ) -> StepResult {
         let names = [
             "mix-properties-height-off",
             "mix-properties-height-on",
@@ -670,12 +839,12 @@ impl Driver {
             "layers-rename-duplicate",
         ];
         let Some(&name) = names.get(self.stage) else {
-            return true;
+            return StepResult::Complete;
         };
         let desired = egui::vec2(1920., 1080.) / ctx.pixels_per_point();
         if (ctx.content_rect().size() - desired).abs().max_elem() > 1. {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
-            return false;
+            return StepResult::Pending;
         }
         if c.active == crate::controls::DocumentFamily::Material {
             c.activate_document(crate::controls::DocumentFamily::Mix);
@@ -684,12 +853,12 @@ impl Driver {
                 config.input.clone().expect("snapshot reference photo"),
                 None,
             );
-            return false;
+            return StepResult::Pending;
         }
         let Some(node) = c.session.view_state().selected_layer else {
-            return false;
+            return StepResult::Pending;
         };
-        if self.started.is_none() {
+        if self.step.started.is_none() {
             c.workspace.inspector_open = Some(true);
             match self.stage {
                 0 | 1 | 4 => c.action(UiAction::Change {
@@ -703,7 +872,7 @@ impl Driver {
                     c.workspace.export_open = true;
                     c.export_options_mut().material_name = "Stone".into();
                     c.export_options_mut().destination = "C:/Textures/Stone".into();
-                    c.packing.advanced = self.stage == 3;
+                    c.export.packing.advanced = self.stage == 3;
                 }
                 5 => {
                     c.action(UiAction::Request(CommandRequest::RenameLayer {
@@ -725,25 +894,19 @@ impl Driver {
             }
             if self.stage == 4 {
                 c.workspace.export_open = false;
-                c.packing.advanced = false;
+                c.export.packing.advanced = false;
                 c.workspace.library_open = Some(true);
                 c.workspace.library_filter = super::library::LibraryFilter::Smart;
             }
-            self.started = Some(Instant::now());
-        } else if self.requested {
-            if captures.lock().unwrap().contains_key(name) {
-                self.stage += 1;
-                self.started = None;
-                self.requested = false;
+            self.step.started = Some(Instant::now());
+        } else if self.step.requested {
+            if self.capture_complete(captures, name) {
+                return StepResult::Advance;
             }
-        } else if settled && self.started.unwrap().elapsed() > Duration::from_millis(450) {
-            let captures = captures.clone();
-            ctx.request_screenshot(move |image| {
-                captures.lock().unwrap().insert(name.into(), image);
-            });
-            self.requested = true;
+        } else if settled && self.step.started.unwrap().elapsed() > Duration::from_millis(450) {
+            self.request_capture(ctx, captures, name);
         }
-        false
+        StepResult::Pending
     }
 
     fn send_to_mix(
@@ -752,17 +915,16 @@ impl Driver {
         c: &mut Controls,
         settled: bool,
         captures: &Captures,
-    ) -> bool {
+    ) -> StepResult {
         let name = if self.stage == 0 { "generate" } else { "mix" };
-        if self.requested && captures.lock().unwrap().contains_key(name) {
+        if self.capture_complete(captures, name) {
             if self.stage == 1 {
-                return true;
+                return StepResult::Complete;
             }
             self.last_capture_at = Some(Instant::now());
-            self.stage += 1;
-            self.requested = false;
             c.send_to_mix();
-        } else if !self.requested
+            return StepResult::Advance;
+        } else if !self.step.requested
             && settled
             && !c.document_busy()
             && c.session.has_document()
@@ -771,13 +933,9 @@ impl Driver {
                     && c.session.view_state().selected_layer.is_some())
         {
             c.workspace.inspector_open = Some(true);
-            let captures = captures.clone();
-            ctx.request_screenshot(move |image| {
-                captures.lock().unwrap().insert(name.into(), image);
-            });
-            self.requested = true;
+            self.request_capture(ctx, captures, name);
         }
-        false
+        StepResult::Pending
     }
 
     fn model(
@@ -788,38 +946,29 @@ impl Driver {
         mesh: &std::path::Path,
         photo: &std::path::Path,
         captures: &Captures,
-    ) -> bool {
-        let capture = |name: &'static str| {
-            let captures = captures.clone();
-            ctx.request_screenshot(move |image| {
-                captures.lock().unwrap().insert(name.into(), image);
-            });
-        };
-        let has = |name: &str| captures.lock().unwrap().contains_key(name);
+    ) -> StepResult {
         match self.stage {
             0 => {
                 c.action(UiAction::Request(CommandRequest::SetWorkspace {
                     mode: WorkspaceMode::Mix,
                 }));
-                self.stage = 1;
+                return StepResult::Advance;
             }
             1 => {
-                capture("model-empty");
-                self.stage = 2;
+                if self.capture_when(ctx, captures, "model-empty", true) {
+                    c.drop_paths(vec![mesh.into()]);
+                    return StepResult::Advance;
+                }
             }
-            2 if has("model-empty") => {
-                c.drop_paths(vec![mesh.into()]);
-                self.stage = 3;
-            }
-            3 if matches!(
-                c.workspace.model.bake_status,
+            2 if matches!(
+                c.workspace.mix.model.bake_status,
                 Some(texelith_gpu::mesh_maps::ModelBakeStatus::Ready { .. })
             ) =>
             {
                 c.request_layer_photo(LayerPhotoKind::Material, photo.into(), None);
-                self.stage = 4;
+                return StepResult::Advance;
             }
-            4 if settled && let Some((node, mut placement)) = c.selected_model_placement() => {
+            3 if settled && let Some((node, mut placement)) = c.selected_model_placement() => {
                 placement.projection = Projection::Box {
                     scale: 1.8,
                     rotation: [0.; 3],
@@ -852,40 +1001,39 @@ impl Driver {
                     .expect("Edge wear child layer");
                 c.open_mask_view(child);
                 c.workspace.library_filter = crate::workspace::library::LibraryFilter::Smart;
-                self.stage = 5;
+                return StepResult::Advance;
             }
-            5 if settled
-                && c.thumbnail_generation(MapKind::Albedo)
-                    == c.session.snapshot().map(|s| s.generation) =>
-            {
-                capture("model-textured");
-                self.stage = 6;
+            4 => {
+                let ready = settled
+                    && c.thumbnail_generation(MapKind::Albedo)
+                        == c.session.snapshot().map(|s| s.generation);
+                if self.capture_when(ctx, captures, "model-textured", ready) {
+                    c.toggle_model_uv();
+                    return StepResult::Advance;
+                }
             }
-            6 if has("model-textured") => {
-                c.toggle_model_uv();
-                self.stage = 7;
+            5 => {
+                if self.capture_when(ctx, captures, "model-uv", settled) {
+                    c.toggle_model_uv();
+                    c.workspace.mix.mask_view = None;
+                    c.workspace.mix.mask_item = None;
+                    c.end_mask_view();
+                    c.workspace.library_filter = super::library::LibraryFilter::All;
+                    c.workspace.preview_menu_requested = true;
+                    return StepResult::Advance;
+                }
             }
-            7 if settled => {
-                capture("model-uv");
-                self.stage = 8;
+            6 => {
+                return StepResult::finishing(self.capture_when(
+                    ctx,
+                    captures,
+                    "model-preview-menu",
+                    settled,
+                ));
             }
-            8 if has("model-uv") => {
-                c.toggle_model_uv();
-                c.workspace.mix_mask_view = None;
-                c.workspace.mix_mask_item = None;
-                c.end_mask_view();
-                c.workspace.library_filter = super::library::LibraryFilter::All;
-                c.workspace.preview_menu_requested = true;
-                self.stage = 9;
-            }
-            9 if settled => {
-                capture("model-preview-menu");
-                self.stage = 10;
-            }
-            10 => return has("model-preview-menu"),
             _ => {}
         }
-        false
+        StepResult::Pending
     }
 
     fn uv_texture(
@@ -895,9 +1043,9 @@ impl Driver {
         settled: bool,
         mesh: &std::path::Path,
         captures: &Captures,
-    ) -> bool {
+    ) -> StepResult {
         if !c.session.has_document() {
-            return false;
+            return StepResult::Pending;
         }
         if self.stage == 0 {
             c.close_palette();
@@ -910,13 +1058,12 @@ impl Driver {
             c.action(UiAction::Request(CommandRequest::SetWorkspace {
                 mode: WorkspaceMode::Tile,
             }));
-            self.stage = 1;
-            return false;
+            return StepResult::Advance;
         }
         if !settled || !matches!(c.session.view_state().mesh, PreviewMesh::Custom(_)) {
-            return false;
+            return StepResult::Pending;
         }
-        if self.stage == 1 && self.started.is_none() {
+        if self.stage == 1 && self.step.started.is_none() {
             c.action(UiAction::Request(CommandRequest::SetCamera {
                 camera: Camera {
                     yaw: 0.62,
@@ -925,8 +1072,8 @@ impl Driver {
                     target: [0.; 3],
                 },
             }));
-            self.started = Some(Instant::now());
-            return false;
+            self.step.started = Some(Instant::now());
+            return StepResult::Pending;
         }
         c.preview.mesh_hint = crate::compare::MeshHint::Dismissed;
         let name = if self.stage == 1 {
@@ -934,26 +1081,21 @@ impl Driver {
         } else {
             "uv-model-tile-panel"
         };
-        if captures.lock().unwrap().contains_key(name) {
+        if self.capture_complete(captures, name) {
             if self.stage == 2 {
-                return true;
+                return StepResult::Complete;
             }
             c.action(UiAction::Request(CommandRequest::SetMaterialIntent {
                 intent: MaterialIntent::UvTexture,
             }));
-            self.stage = 2;
-            self.started = None;
-            self.requested = false;
-        } else if !self.requested
-            && self.started.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(800)
+            return StepResult::Advance;
+        } else if !self.step.requested
+            && self.step.started.get_or_insert_with(Instant::now).elapsed()
+                > Duration::from_millis(800)
         {
-            let captures = captures.clone();
-            ctx.request_screenshot(move |image| {
-                captures.lock().unwrap().insert(name.into(), image);
-            });
-            self.requested = true;
+            self.request_capture(ctx, captures, name);
         }
-        false
+        StepResult::Pending
     }
 
     fn atlas(
@@ -963,12 +1105,12 @@ impl Driver {
         settled: bool,
         folder: &std::path::Path,
         captures: &Captures,
-    ) -> bool {
+    ) -> StepResult {
         if !settled || c.document_busy() {
-            return false;
+            return StepResult::Pending;
         }
         let Some(node) = c.session.view_state().selected_layer else {
-            return false;
+            return StepResult::Pending;
         };
         if self.stage == 0 {
             c.action(UiAction::Change {
@@ -980,29 +1122,26 @@ impl Driver {
             });
             c.request_snapshot_material_set(folder)
                 .expect("snapshot atlas maps");
-            self.stage = 1;
-            return false;
+            return StepResult::Advance;
         }
         let Some(super::layers::MaterialLayer {
             source: super::layers::MaterialPropertiesSource::Set(maps),
             ..
         }) = super::layers::material_layer(&c.session, node)
         else {
-            return false;
+            return StepResult::Pending;
         };
         let name = if self.stage == 1 {
             "brick-atlas"
         } else {
             "atlas-region-picker"
         };
-        if self.requested && captures.lock().unwrap().contains_key(name) {
+        if self.capture_complete(captures, name) {
             if self.stage == 2 {
-                return true;
+                return StepResult::Complete;
             }
-            self.stage += 1;
-            self.requested = false;
-            self.started = None;
-        } else if self.started.is_none() {
+            return StepResult::Advance;
+        } else if self.step.started.is_none() {
             if self.stage == 1 {
                 c.close_palette();
                 c.workspace.library_open = Some(false);
@@ -1017,6 +1156,7 @@ impl Driver {
                 c.open_atlas(ctx, node, &maps);
                 let region = c
                     .workspace
+                    .mix
                     .atlas
                     .take()
                     .expect("decoded atlas sheet")
@@ -1046,20 +1186,19 @@ impl Driver {
             } else {
                 c.open_atlas(ctx, node, &maps);
                 c.workspace
+                    .mix
                     .atlas
                     .as_mut()
                     .expect("decoded atlas sheet")
                     .detect();
             }
-            self.started = Some(Instant::now());
-        } else if !self.requested && self.started.unwrap().elapsed() > Duration::from_millis(800) {
-            let captures = captures.clone();
-            ctx.request_screenshot(move |image| {
-                captures.lock().unwrap().insert(name.into(), image);
-            });
-            self.requested = true;
+            self.step.started = Some(Instant::now());
+        } else if !self.step.requested
+            && self.step.started.unwrap().elapsed() > Duration::from_millis(800)
+        {
+            self.request_capture(ctx, captures, name);
         }
-        false
+        StepResult::Pending
     }
 
     fn surface_controls(
@@ -1070,19 +1209,19 @@ impl Driver {
         image: &std::path::Path,
         captures: &Captures,
         channels: bool,
-    ) -> bool {
+    ) -> StepResult {
         if self.stage == 3 {
-            return true;
+            return StepResult::Complete;
         }
         if !settled || c.document_busy() {
-            return false;
+            return StepResult::Pending;
         }
         let Some(doc) = c.session().layer_document() else {
-            return false;
+            return StepResult::Pending;
         };
         if self.stage == 0 {
             let Some(rock) = doc.layers.layers.first() else {
-                return false;
+                return StepResult::Pending;
             };
             c.action(UiAction::Change {
                 address: ParameterAddress {
@@ -1092,11 +1231,10 @@ impl Driver {
                 value: ParameterValue::Bool(false),
             });
             c.request_layer_photo(LayerPhotoKind::Material, image.to_owned(), None);
-            self.stage = 1;
-            return false;
+            return StepResult::Advance;
         }
         if doc.layers.layers.len() != 2 {
-            return false;
+            return StepResult::Pending;
         }
         let node = doc.layers.layers[1].id.node();
         let rock = doc.layers.layers[0].id.node();
@@ -1106,11 +1244,9 @@ impl Driver {
             (false, 1) => "placement-tiling",
             (false, _) => "placement-freeform",
         };
-        if self.requested && captures.lock().unwrap().contains_key(name) {
-            self.requested = false;
-            self.started = None;
-            self.stage += 1;
-        } else if self.started.is_none() {
+        if self.capture_complete(captures, name) {
+            return StepResult::Advance;
+        } else if self.step.started.is_none() {
             c.close_palette();
             c.workspace.library_open = Some(false);
             c.workspace.inspector_open = Some(true);
@@ -1169,19 +1305,16 @@ impl Driver {
                     value,
                 });
             }
-            self.started = Some(Instant::now());
-        } else if !self.requested
+            self.step.started = Some(Instant::now());
+        } else if !self.step.requested
             && self
+                .step
                 .started
                 .is_some_and(|t| t.elapsed() > Duration::from_millis(800))
         {
-            let captures = captures.clone();
-            ctx.request_screenshot(move |image| {
-                captures.lock().unwrap().insert(name.into(), image);
-            });
-            self.requested = true;
+            self.request_capture(ctx, captures, name);
         }
-        false
+        StepResult::Pending
     }
 
     fn procedural_surface(
@@ -1191,18 +1324,18 @@ impl Driver {
         settled: bool,
         source: crate::startup::SnapshotSurface,
         captures: &Captures,
-    ) -> bool {
+    ) -> StepResult {
         let liquid = source == crate::startup::SnapshotSurface::Liquid;
         let name = if liquid { "brick-liquid" } else { "rock-noise" };
-        if self.requested {
-            return captures.lock().unwrap().contains_key(name);
+        if self.step.requested {
+            return StepResult::finishing(self.capture_complete(captures, name));
         }
         if !settled || c.document_busy() {
-            return false;
+            return StepResult::Pending;
         }
-        if self.started.is_none() {
+        if self.step.started.is_none() {
             let Some(base) = c.session.view_state().selected_layer else {
-                return false;
+                return StepResult::Pending;
             };
             c.close_palette();
             c.workspace.library_open = Some(false);
@@ -1313,18 +1446,15 @@ impl Driver {
             }));
             c.preview.split_view = true;
             c.preview.revision += 1;
-            self.started = Some(Instant::now());
+            self.step.started = Some(Instant::now());
         } else if self
+            .step
             .started
             .is_some_and(|t| t.elapsed() > Duration::from_millis(800))
         {
-            let captures = captures.clone();
-            ctx.request_screenshot(move |image| {
-                captures.lock().unwrap().insert(name.into(), image);
-            });
-            self.requested = true;
+            self.request_capture(ctx, captures, name);
         }
-        false
+        StepResult::Pending
     }
 
     fn weathering(
@@ -1333,22 +1463,19 @@ impl Driver {
         c: &mut Controls,
         settled: bool,
         captures: &Captures,
-    ) -> bool {
+    ) -> StepResult {
         let Some(&name) =
             ["weathering-mask", "weathering-albedo", "position-gradient"].get(self.stage)
         else {
-            return true;
+            return StepResult::Complete;
         };
-        if self.requested && captures.lock().unwrap().contains_key(name) {
-            self.stage += 1;
-            self.requested = false;
-            self.started = None;
-            return false;
+        if self.capture_complete(captures, name) {
+            return StepResult::Advance;
         }
-        if !settled || c.batch_interactive_import.is_some() || c.session().snapshot().is_none() {
-            return false;
+        if !settled || c.batch.interactive_import.is_some() || c.session().snapshot().is_none() {
+            return StepResult::Pending;
         }
-        if self.started.is_none() {
+        if self.step.started.is_none() {
             let component = |source| MaskItemKind::Component {
                 source,
                 op: MaskOp::Normal,
@@ -1417,8 +1544,8 @@ impl Driver {
                         },
                     }));
                 }
-                c.workspace.mix_mask_view = Some(node);
-                c.workspace.mix_mask_item = Some(2);
+                c.workspace.mix.mask_view = Some(node);
+                c.workspace.mix.mask_item = Some(2);
                 c.action(UiAction::Request(CommandRequest::SetMode {
                     mode: ViewMode::TwoD,
                 }));
@@ -1451,29 +1578,28 @@ impl Driver {
                         }),
                     },
                 }));
-                c.workspace.mix_mask_item = Some(1);
+                c.workspace.mix.mask_item = Some(1);
             }
             if self.stage == 1 {
                 c.end_mask_view();
             } else {
                 let snapshot = c.session().snapshot().expect("weathering snapshot");
-                let mask =
-                    super::layers::layer_mask(&snapshot.graph, node).expect("weathering mask");
+                let mask = snapshot
+                    .graph
+                    .layer_mask_output(node)
+                    .expect("weathering mask");
                 c.select_mask_view(mask);
             }
-            self.started = Some(Instant::now());
-        } else if !self.requested
+            self.step.started = Some(Instant::now());
+        } else if !self.step.requested
             && self
+                .step
                 .started
                 .is_some_and(|started| started.elapsed() > Duration::from_millis(800))
         {
-            let captures = captures.clone();
-            ctx.request_screenshot(move |image| {
-                captures.lock().unwrap().insert(name.into(), image);
-            });
-            self.requested = true;
+            self.request_capture(ctx, captures, name);
         }
-        false
+        StepResult::Pending
     }
 
     fn flatten(
@@ -1482,22 +1608,19 @@ impl Driver {
         c: &mut Controls,
         settled: bool,
         captures: &Captures,
-    ) -> bool {
+    ) -> StepResult {
         let Some(&name) = [
             "flatten-group-before",
             "flatten-group-after",
             "mask-preset-menu",
         ]
         .get(self.stage) else {
-            return true;
+            return StepResult::Complete;
         };
-        if self.requested && captures.lock().unwrap().contains_key(name) {
-            self.stage += 1;
-            self.started = None;
-            self.requested = false;
-            return false;
+        if self.capture_complete(captures, name) {
+            return StepResult::Advance;
         }
-        if self.started.is_none() {
+        if self.step.started.is_none() {
             match self.stage {
                 0 => {
                     c.close_palette();
@@ -1536,7 +1659,7 @@ impl Driver {
                         .id
                         .node();
                     if c.document_busy() {
-                        return false;
+                        return StepResult::Pending;
                     }
                     c.request_flatten(Some(group), c.flatten_layer_name(group));
                 }
@@ -1546,8 +1669,8 @@ impl Driver {
                     egui::Popup::open_id(ctx, egui::Id::unique("mask-preset-menu"));
                 }
             }
-            self.started = Some(Instant::now());
-            return false;
+            self.step.started = Some(Instant::now());
+            return StepResult::Pending;
         }
         if self.stage == 1
             && !c
@@ -1555,23 +1678,19 @@ impl Driver {
                 .layer_document()
                 .is_some_and(|d| d.layers.layers[0].provenance().is_some())
         {
-            if !c.document_busy() && !c.message.is_empty() {
-                panic!("flatten snapshot failed: {}", c.message);
+            if !c.document_busy() && !c.messages.command.is_empty() {
+                panic!("flatten snapshot failed: {}", c.messages.command);
             }
-            return false;
+            return StepResult::Pending;
         }
-        if !self.requested
+        if !self.step.requested
             && settled
             && !c.document_busy()
-            && self.started.unwrap().elapsed() > Duration::from_secs(1)
+            && self.step.started.unwrap().elapsed() > Duration::from_secs(1)
         {
-            let captures = captures.clone();
-            ctx.request_screenshot(move |image| {
-                captures.lock().unwrap().insert(name.into(), image);
-            });
-            self.requested = true;
+            self.request_capture(ctx, captures, name);
         }
-        false
+        StepResult::Pending
     }
 
     fn linked_masks(
@@ -1581,26 +1700,23 @@ impl Driver {
         settled: bool,
         image: &std::path::Path,
         captures: &Captures,
-    ) -> bool {
+    ) -> StepResult {
         if self.stage == 2 {
-            return true;
+            return StepResult::Complete;
         }
         let name = ["image-mask", "layer-coverage-mask"][self.stage];
-        if self.requested && captures.lock().unwrap().contains_key(name) {
-            self.stage += 1;
-            self.requested = false;
-            self.started = None;
-            if self.stage == 1 {
+        if self.capture_complete(captures, name) {
+            if self.stage == 0 {
                 let node = c.session().view_state().selected_layer.unwrap();
                 c.action(UiAction::Request(CommandRequest::RemoveLayer { node }));
                 c.request_layer_photo(LayerPhotoKind::Material, image.to_owned(), None);
             }
-            return false;
+            return StepResult::Advance;
         }
-        if !settled || c.batch_interactive_import.is_some() || c.session().snapshot().is_none() {
-            return false;
+        if !settled || c.batch.interactive_import.is_some() || c.session().snapshot().is_none() {
+            return StepResult::Pending;
         }
-        if self.started.is_none() {
+        if self.step.started.is_none() {
             let wood = c.session().view_state().selected_layer;
             if self.stage == 1 {
                 let wood = wood.expect("wood layer");
@@ -1680,30 +1796,27 @@ impl Driver {
                     },
                 }));
             }
-            c.workspace.mix_mask_view = Some(node);
-            c.workspace.mix_mask_item = Some(1);
+            c.workspace.mix.mask_view = Some(node);
+            c.workspace.mix.mask_item = Some(1);
             c.action(UiAction::Request(CommandRequest::SelectMap {
                 map: MapKind::Albedo,
             }));
             c.action(UiAction::Request(CommandRequest::SetMode {
                 mode: ViewMode::TwoD,
             }));
-            self.started = Some(Instant::now());
-        } else if c.workspace.mix_mask_view.is_none() {
-            c.workspace.mix_mask_view = c.session().view_state().selected_layer;
-            c.workspace.mix_mask_item = Some(1);
-        } else if !self.requested
+            self.step.started = Some(Instant::now());
+        } else if c.workspace.mix.mask_view.is_none() {
+            c.workspace.mix.mask_view = c.session().view_state().selected_layer;
+            c.workspace.mix.mask_item = Some(1);
+        } else if !self.step.requested
             && self
+                .step
                 .started
                 .is_some_and(|t| t.elapsed() > Duration::from_millis(800))
         {
-            let captures = captures.clone();
-            ctx.request_screenshot(move |image| {
-                captures.lock().unwrap().insert(name.into(), image);
-            });
-            self.requested = true;
+            self.request_capture(ctx, captures, name);
         }
-        false
+        StepResult::Pending
     }
 }
 

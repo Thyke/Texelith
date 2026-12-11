@@ -173,7 +173,7 @@ pub(crate) enum SourceState {
     Missing,
 }
 
-pub(crate) struct State {
+pub(crate) struct LibraryState {
     pub(crate) flatten: flatten::State,
     pub(crate) smart: smart::State,
     /// `None` (tests, headless hosts) keeps settings in memory only.
@@ -201,7 +201,7 @@ pub(crate) struct State {
     pub folder_picker: Option<PathBuf>,
 }
 
-impl State {
+impl LibraryState {
     pub(crate) fn new() -> Self {
         smart::initialize_builtins();
         Self {
@@ -711,7 +711,8 @@ impl Controls {
                     self.library.feedback =
                         crate::workspace::labels::format("library-bake-failed", Some(&args));
                     self.docs[self.active as usize]
-                        .message
+                        .messages
+                        .command
                         .clone_from(&self.library.feedback);
                 }
                 return;
@@ -733,12 +734,12 @@ impl Controls {
                 }
                 self.request_material_set(baked.maps);
                 if matches!(job.purpose, BakePurpose::Send { .. }) {
-                    self.projects.covering_import = self.batch_interactive_import;
+                    self.projects.covering_import = self.batch.interactive_import;
                 }
             }
             BakePurpose::Update { node } => {
                 self.request_material_update(node, baked.maps);
-                self.projects.updated_import = self.batch_interactive_import;
+                self.projects.updated_import = self.batch.interactive_import;
             }
             BakePurpose::Thumbnail => {}
         }
@@ -786,7 +787,7 @@ impl Controls {
             token,
             files: Box::new(files.clone()),
         }));
-        if self.batch_interactive_import != Some(token) {
+        if self.batch.interactive_import != Some(token) {
             for (_, locator) in files.iter() {
                 self.take_path(locator.clone());
             }
@@ -916,7 +917,7 @@ impl Controls {
             Ok(())
         }) {
             Ok(()) => self.projects.sending_copy = true,
-            Err(error) => self.message = error,
+            Err(error) => self.messages.command = error,
         }
     }
 

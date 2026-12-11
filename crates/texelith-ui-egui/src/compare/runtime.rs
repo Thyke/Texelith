@@ -180,9 +180,11 @@ impl Viewport {
     pub fn busy(&self) -> bool {
         self.pending.is_some() || !self.recipes.is_empty()
     }
+    #[cfg(any(test, feature = "harness"))]
     pub fn engaged(&self) -> bool {
         !self.key.is_empty()
     }
+    #[cfg(any(test, feature = "harness"))]
     pub fn settled(&self) -> bool {
         self.shown.is_some() && !self.busy() && !self.waiting_asset && self.error.is_none()
     }
@@ -566,6 +568,7 @@ impl Viewport {
                 self.key != self.intent_key(c, &requested_view(c), snapshot.generation)
             })
     }
+    #[cfg(any(test, feature = "harness"))]
     pub(crate) fn set_extent(&mut self, extent: Extent) {
         self.extent = extent;
     }
@@ -634,7 +637,7 @@ impl Viewport {
             height: pixels.y.max(1.) as u32,
         };
         if model && !flat {
-            c.workspace.model.paint_viewport = Some(extent);
+            c.workspace.mix.model.paint_viewport = Some(extent);
         }
         if extent != self.extent {
             self.extent = extent;
@@ -782,7 +785,7 @@ impl Viewport {
             c.model_uv_inset(ui, allocated);
         }
         if matches!(
-            c.workspace.model.bake_status,
+            c.workspace.mix.model.bake_status,
             Some(texelith_gpu::mesh_maps::ModelBakeStatus::Baking(_))
         ) {
             ui.ctx()
@@ -792,9 +795,11 @@ impl Viewport {
                 .request_repaint_after(std::time::Duration::from_millis(1));
         }
     }
+    #[cfg(any(test, feature = "harness"))]
     pub fn take_ready(&mut self) -> Option<(CompletedPreview, Option<CompletedPreview>)> {
         self.ready.take()
     }
+    #[cfg(any(test, feature = "harness"))]
     pub(crate) fn cached_materials(&self) -> impl Iterator<Item = &CompletedMaterial> {
         self.materials.iter().map(|(_, material)| material.as_ref())
     }

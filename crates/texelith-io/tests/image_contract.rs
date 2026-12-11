@@ -1,7 +1,5 @@
 use image::{DynamicImage, ImageBuffer, ImageFormat, Luma, Rgb, Rgba};
 use std::io::Cursor;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use texelith_io::{
     ColorIntent, IoError, decode_bytes, decode_path, encode_height_png, encode_normal_png,
     write_height_png, write_normal_png,
@@ -14,14 +12,8 @@ fn encoded(image: DynamicImage, format: ImageFormat) -> Vec<u8> {
     bytes.into_inner()
 }
 
-fn temp_path(label: &str) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    std::env::temp_dir().join(format!(
-        "texelith-io-{label}-{}-{}.png",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
+#[path = "../../test_support.rs"]
+mod test_support;
 
 fn assert_no_srgb_metadata(png: &[u8]) {
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
@@ -71,7 +63,8 @@ fn grayscale_png_expands_to_opaque_rgba() {
 fn jpeg_is_detected_from_content_and_decoded_through_path() {
     let rgb = ImageBuffer::from_pixel(3, 2, Rgb([80u8, 140, 200]));
     let bytes = encoded(DynamicImage::ImageRgb8(rgb), ImageFormat::Jpeg);
-    let path = temp_path("jpeg-content"); // deliberately has a .png extension
+    let fixture = test_support::unique_temp_dir("jpeg-content");
+    let path = fixture.join("image.png"); // deliberately has a .png extension
     std::fs::write(&path, &bytes).unwrap();
     let from_bytes = decode_bytes(&bytes, ColorIntent::PhotoSrgb).unwrap();
     let from_path = decode_path(&path, ColorIntent::PhotoSrgb).unwrap();
@@ -90,7 +83,8 @@ fn jpeg_is_detected_from_content_and_decoded_through_path() {
 
 #[test]
 fn failed_install_removes_sibling_temporary_file() {
-    let directory = temp_path("cleanup");
+    let fixture = test_support::unique_temp_dir("cleanup");
+    let directory = fixture.join("image.png");
     std::fs::create_dir(&directory).unwrap();
     let destination = directory.join("occupied");
     std::fs::create_dir(&destination).unwrap();
@@ -102,7 +96,8 @@ fn failed_install_removes_sibling_temporary_file() {
 
 #[test]
 fn overwrite_preserves_directory_and_contents() {
-    let directory = temp_path("directory-overwrite");
+    let fixture = test_support::unique_temp_dir("directory-overwrite");
+    let directory = fixture.join("image.png");
     std::fs::create_dir(&directory).unwrap();
     let child = directory.join("important");
     std::fs::write(&child, b"keep").unwrap();
@@ -156,7 +151,8 @@ fn dimensions_and_compressed_input_are_bounded() {
         decode_bytes(&oversized, ColorIntent::PhotoSrgb),
         Err(IoError::LimitExceeded { .. })
     ));
-    let path = temp_path("oversized-input");
+    let fixture = test_support::unique_temp_dir("oversized-input");
+    let path = fixture.join("image.png");
     let file = std::fs::File::create(&path).unwrap();
     file.set_len(128 * 1024 * 1024 + 1).unwrap();
     drop(file);
@@ -193,7 +189,8 @@ fn invalid_output_sizes_fail_without_overflow_or_large_allocation() {
 
 #[test]
 fn writes_require_explicit_overwrite_and_preserve_existing_on_failure() {
-    let path = temp_path("overwrite");
+    let fixture = test_support::unique_temp_dir("overwrite");
+    let path = fixture.join("image.png");
     std::fs::write(&path, b"original").unwrap();
     assert!(write_height_png(&path, 1, 1, &[1234], false).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"original");
@@ -209,7 +206,8 @@ fn writes_require_explicit_overwrite_and_preserve_existing_on_failure() {
 
 #[test]
 fn fixture_and_inspector_examples_report_reproducible_4k_content() {
-    let path = temp_path("fixture");
+    let fixture = test_support::unique_temp_dir("fixture");
+    let path = fixture.join("image.png");
     let run_fixture = || {
         std::process::Command::new(env!("CARGO"))
             .args([

@@ -5,8 +5,9 @@ use crate::input_locale::{
 
 impl Controls {
     pub(crate) fn palette_search(&mut self, ui: &mut egui::Ui) {
-        let response =
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(text("palette-search")));
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut self.palette.search).hint_text(text("palette-search")),
+        );
         if self.input.palette_focus {
             response.request_focus();
             self.input.palette_focus = false;
@@ -20,7 +21,10 @@ impl Controls {
                 text("command-material-select-map"),
                 crate::material_ui::labels::text(crate::material_ui::map_label(map))
             );
-            if !label.to_lowercase().contains(&self.search.to_lowercase()) {
+            if !label
+                .to_lowercase()
+                .contains(&self.palette.search.to_lowercase())
+            {
                 continue;
             }
             let enabled = self
@@ -29,7 +33,7 @@ impl Controls {
                 .is_some_and(|s| crate::material_ui::supported(&s, map));
             if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
                 self.input_action(InputAction::Request(CommandRequest::SelectMap { map }));
-                self.palette = false;
+                self.palette.open = false;
             }
         }
         for (key, action) in [
@@ -37,11 +41,13 @@ impl Controls {
             ("save-as", InputAction::SaveProject { save_as: true }),
         ] {
             let label = text(key);
-            if label.to_lowercase().contains(&self.search.to_lowercase())
+            if label
+                .to_lowercase()
+                .contains(&self.palette.search.to_lowercase())
                 && ui.button(label).clicked()
             {
                 self.input_action(action);
-                self.palette = false;
+                self.palette.open = false;
             }
         }
 
@@ -71,7 +77,9 @@ impl Controls {
             ),
         ] {
             let label = text(key);
-            if label.to_lowercase().contains(&self.search.to_lowercase())
+            if label
+                .to_lowercase()
+                .contains(&self.palette.search.to_lowercase())
                 && ui.add_enabled(enabled, egui::Button::new(label)).clicked()
             {
                 if matches!(action, InputAction::Request(_)) {
@@ -79,7 +87,7 @@ impl Controls {
                     self.workspace.inspector_open = Some(true);
                 }
                 self.input_action(action);
-                self.palette = false;
+                self.palette.open = false;
             }
         }
     }
@@ -88,7 +96,7 @@ impl Controls {
         match action {
             InputAction::Request(request) => self.action(UiAction::Request(request)),
             InputAction::Palette => {
-                self.palette = true;
+                self.palette.open = true;
                 self.input.palette_focus = true;
             }
             InputAction::NewMix => self.request_intent(DropIntent::NewMix),
@@ -182,16 +190,16 @@ impl Controls {
                 return;
             }
             self.activate_document(DocumentFamily::Material);
-            self.toast = Some((
+            self.messages.toast = Some((
                 format!("{} · {}", self.family_label(), text("native-open-image")),
                 std::time::Instant::now(),
             ));
         }
         self.request_captured(crate::input_locale::CapturedIntent {
             intent: DropIntent::Image(path),
-            import_kind: self.import_kind,
-            convention: self.normal_convention,
-            linear_height: self.linear_height,
+            import_kind: self.workspace.material.import_kind,
+            convention: self.workspace.material.normal_convention,
+            linear_height: self.workspace.material.linear_height,
         });
     }
 
@@ -199,7 +207,7 @@ impl Controls {
         self.request_captured(crate::input_locale::CapturedIntent {
             intent,
             import_kind: crate::material_ui::ImportKind::Photo,
-            convention: self.normal_convention,
+            convention: self.workspace.material.normal_convention,
             linear_height: false,
         });
     }
@@ -297,7 +305,8 @@ impl Controls {
             DropIntent::NewMix => {
                 let extent = self.docs[DocumentFamily::Mix as usize]
                     .workspace
-                    .mix_extent
+                    .mix
+                    .extent
                     .unwrap_or(2048);
                 self.start_mix(crate::library::SOLIDS[0].1, extent);
             }
@@ -305,9 +314,9 @@ impl Controls {
                 self.request_layer_photo(LayerPhotoKind::Material, path, None);
             }
             DropIntent::Image(path) => {
-                self.import_kind = captured.import_kind;
-                self.normal_convention = captured.convention;
-                self.linear_height = captured.linear_height;
+                self.workspace.material.import_kind = captured.import_kind;
+                self.workspace.material.normal_convention = captured.convention;
+                self.workspace.material.linear_height = captured.linear_height;
                 if self.material_mode
                     && captured.import_kind == crate::material_ui::ImportKind::Photo
                     && !captured.linear_height
@@ -341,7 +350,7 @@ impl Controls {
             }
             DropIntent::Mesh(path) if self.active == DocumentFamily::Mix => {
                 self.action(UiAction::FocusLost);
-                let side = self.workspace.mix_extent.unwrap_or(2048);
+                let side = self.workspace.mix.extent.unwrap_or(2048);
                 let extent = self.session.model_binding().map_or(
                     texelith_core::Extent {
                         width: side,
@@ -382,7 +391,7 @@ impl Controls {
             let active = self.session.history().active_gesture.is_some()
                 || self.session.history().active_stroke.is_some()
                 || self.inspectors.armed.is_some();
-            let packing_open = self.packing.open;
+            let packing_open = self.export.packing.open;
             self.action(UiAction::Escape);
             if !active {
                 if self.projects.save_picker {
@@ -399,17 +408,17 @@ impl Controls {
                     self.settings_open = false;
                 } else if self.workspace.export_open
                     && !packing_open
-                    && !self.palette
+                    && !self.palette.open
                     && !egui::Popup::is_any_open(ctx)
                 {
                     self.workspace.export_open = false;
                 } else if self.workspace.interface_hidden
-                    && !self.palette
+                    && !self.palette.open
                     && !self.input.project_picker
                 {
                     self.workspace.interface_hidden = false;
                 } else {
-                    self.palette = false;
+                    self.palette.open = false;
                     self.input.project_picker = false;
                     self.input.feedback = None;
                 }
@@ -436,9 +445,13 @@ impl Controls {
                 } else {
                     editing
                 };
-                let Some(action) =
-                    shortcut_with_physical_key(key, physical_key, modifiers, editing, self.palette)
-                else {
+                let Some(action) = shortcut_with_physical_key(
+                    key,
+                    physical_key,
+                    modifiers,
+                    editing,
+                    self.palette.open,
+                ) else {
                     continue;
                 };
                 if !self.material_mode
@@ -483,7 +496,7 @@ impl Controls {
         if !paths.is_empty() {
             if let [path] = paths.as_slice()
                 && crate::controls::is_material_map(path)
-                && let Some(node) = self.workspace.mix_mask_view
+                && let Some(node) = self.workspace.mix.mask_view
                 && self
                     .workspace
                     .layout
@@ -660,15 +673,18 @@ mod tests {
     #[test]
     fn dirty_intent_captures_typed_import_and_global_drop_uses_photo() {
         let mut c = crate::input_locale::contract::fixture().unwrap();
-        c.import_kind = crate::material_ui::ImportKind::Normal;
-        c.normal_convention = texelith_core::NormalConvention::DirectX;
+        c.workspace.material.import_kind = crate::material_ui::ImportKind::Normal;
+        c.workspace.material.normal_convention = texelith_core::NormalConvention::DirectX;
         c.request_image("normal.png".into());
-        c.import_kind = crate::material_ui::ImportKind::Height;
-        c.normal_convention = texelith_core::NormalConvention::OpenGl;
+        c.workspace.material.import_kind = crate::material_ui::ImportKind::Height;
+        c.workspace.material.normal_convention = texelith_core::NormalConvention::OpenGl;
         c.resolve_dirty(DirtyChoice::Discard);
-        assert_eq!(c.import_kind, crate::material_ui::ImportKind::Normal);
         assert_eq!(
-            c.normal_convention,
+            c.workspace.material.import_kind,
+            crate::material_ui::ImportKind::Normal
+        );
+        assert_eq!(
+            c.workspace.material.normal_convention,
             texelith_core::NormalConvention::DirectX
         );
         assert!(matches!(
@@ -677,8 +693,11 @@ mod tests {
         ));
         c.drop_paths(vec!["photo.jpg".into()]);
         c.resolve_dirty(DirtyChoice::Discard);
-        assert_eq!(c.import_kind, crate::material_ui::ImportKind::Photo);
-        assert!(!c.linear_height);
+        assert_eq!(
+            c.workspace.material.import_kind,
+            crate::material_ui::ImportKind::Photo
+        );
+        assert!(!c.workspace.material.linear_height);
         assert!(matches!(
             c.take_effects().as_slice(),
             [Effect::LoadImage { .. }]
@@ -689,14 +708,12 @@ mod tests {
 #[cfg(test)]
 mod drop_routing_tests {
     use super::*;
-    use std::{fs, path::PathBuf};
+    use std::fs;
 
     #[test]
     fn mix_photo_and_folder_drops_add_layers_and_material_photo_leaves_mix_intact() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/verify")
-            .join(format!("drop-pbr-{}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
+        let root_fixture = crate::test_support::unique_temp_dir("drop-pbr");
+        let root = root_fixture.path().to_path_buf();
         // Detection uses filenames. The IO worker decodes after the layer request.
         fs::write(root.join("brick_albedo.jpg"), []).unwrap();
         fs::write(root.join("brick_normal.jpg"), []).unwrap();
@@ -728,7 +745,7 @@ mod drop_routing_tests {
             c.take_effects().as_slice(),
             [Effect::LoadMaterialSet { .. }]
         ));
-        c.batch_interactive_import = None;
+        c.batch.interactive_import = None;
 
         c.activate_document(DocumentFamily::Material);
         c.input.preferred_intent = Some(texelith_core::MaterialIntent::Tileable);

@@ -37,10 +37,10 @@ fn decal_add_and_replace_buttons_use_the_picked_image_and_keep_the_layer_selecte
         Some(node)
     );
     let before = studio.controls.session.snapshot().unwrap();
-    let state = layers::decal(&before.graph, node).unwrap();
+    let state = crate::test_support::layers::compiled_decal(&before.graph, node).unwrap();
     assert_eq!(state.image.extent, Extent::new(48, 32).unwrap());
     assert_eq!(
-        studio.controls.project_source_path(state.image),
+        studio.controls.project_source_path(&state.image),
         Some(std::path::Path::new("emblem.png"))
     );
 
@@ -51,10 +51,10 @@ fn decal_add_and_replace_buttons_use_the_picked_image_and_keep_the_layer_selecte
         node
     );
     let after = studio.controls.session.snapshot().unwrap();
-    let replacement = layers::decal(&after.graph, node).unwrap();
+    let replacement = crate::test_support::layers::compiled_decal(&after.graph, node).unwrap();
     assert_eq!(replacement.image.content_hash, [52; 32]);
     assert_eq!(
-        studio.controls.project_source_path(replacement.image),
+        studio.controls.project_source_path(&replacement.image),
         Some(std::path::Path::new("replacement.jpg"))
     );
     assert_eq!(texelith_core::layer_stack(&after.graph), [node]);
@@ -297,7 +297,7 @@ fn atlas_menu_defaults_and_region_drag_is_one_undo_step() {
     let frame = studio.settle();
     studio.click(workspace_item(&frame, "atlas-pick"));
     studio.settle();
-    assert!(studio.controls.workspace.atlas.is_some());
+    assert!(studio.controls.workspace.mix.atlas.is_some());
     let rect = studio.layout().center.unwrap();
     let start = rect.center() - egui::vec2(95., 65.);
     let end = rect.center() + egui::vec2(100., 75.);
@@ -640,7 +640,10 @@ fn add_smart_mask(studio: &mut Studio, layer: NodeId) -> OutputRef {
     studio.settle();
     let snapshot = studio.controls.session.snapshot().unwrap();
     assert_eq!(studio.controls.session.history().undo_entries, history + 1);
-    layers::layer_mask(&snapshot.graph, layer).expect("layer.add_mask installed the mask")
+    snapshot
+        .graph
+        .layer_mask_output(layer)
+        .expect("layer.add_mask installed the mask")
 }
 
 #[test]
@@ -670,9 +673,9 @@ fn mask_stack_disables_height_components_for_a_heightless_decal() {
         studio.click(workspace_item(&popup, entry));
         // A dispatched disabled entry would produce a core error.
         assert!(
-            studio.controls.message.is_empty(),
+            studio.controls.messages.command.is_empty(),
             "{}",
-            studio.controls.message
+            studio.controls.messages.command
         );
         assert_eq!(studio.controls.session.history(), history);
     }
@@ -682,7 +685,7 @@ fn mask_stack_disables_height_components_for_a_heightless_decal() {
     studio.click(studio.layout().mask_add[0].unwrap().center());
     let popup = studio.settle();
     studio.click(workspace_item(&popup, "mask-item-solid"));
-    assert!(studio.controls.message.is_empty());
+    assert!(studio.controls.messages.command.is_empty());
     assert_eq!(
         studio.controls.session.history().undo_entries,
         history.undo_entries + 1
@@ -709,7 +712,7 @@ fn smart_mask_view_uses_the_private_output_and_restores_the_previous_map() {
         assert_eq!(snapshot.graph.selected_output_ref(), mask);
         let saved = studio.controls.project_snapshot().unwrap();
         assert_eq!(saved.graph.selected_output_ref(), previous);
-        assert_eq!(layers::layer_mask(&saved.graph, layer), Some(mask));
+        assert_eq!(saved.graph.layer_mask_output(layer), Some(mask));
         assert!(crate::compare::active(&studio.controls));
         let request = crate::compare::material_request(
             snapshot,
@@ -743,7 +746,7 @@ fn smart_mask_view_uses_the_private_output_and_restores_the_previous_map() {
     studio.click(studio.layout().mask_remove.unwrap().center());
     studio.settle();
     let snapshot = studio.controls.session.snapshot().unwrap();
-    assert_eq!(layers::layer_mask(&snapshot.graph, layer), None);
+    assert_eq!(snapshot.graph.layer_mask_output(layer), None);
     assert_eq!(snapshot.graph.selected_output_ref(), previous);
     assert!(studio.layout().mask_view.is_none());
     assert_eq!(studio.controls.session.history().undo_entries, history + 1);
@@ -841,7 +844,9 @@ fn decal_width_field_typing_and_drag_each_create_one_undo_entry() {
     let node = select_test_decal(&mut studio);
     let width = |s: &Studio| {
         let snap = s.controls.session.snapshot().unwrap();
-        layers::decal(&snap.graph, node).unwrap().size[0]
+        crate::test_support::layers::compiled_decal(&snap.graph, node)
+            .unwrap()
+            .size[0]
     };
     let original = width(&studio);
     let history = studio.controls.session.history().undo_entries;
@@ -961,7 +966,10 @@ fn tool_options_follow_tool_and_channel_toggles_feed_the_next_stroke() {
     let snapshot = studio.controls.session.snapshot().unwrap();
     let node = studio.controls.session.view_state().selected_layer.unwrap();
     assert_eq!(
-        layers::layer(&snapshot.graph, node).unwrap().strokes[0].paint,
+        crate::test_support::layers::compiled_paint(&snapshot.graph, node)
+            .unwrap()
+            .strokes[0]
+            .paint,
         expected
     );
     for tool in [PaintTool::Eraser, PaintTool::Clone] {

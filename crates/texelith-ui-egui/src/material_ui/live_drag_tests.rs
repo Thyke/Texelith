@@ -34,7 +34,7 @@ fn change(c: &mut Controls, address: ParameterAddress, value: f32) {
         ParameterValue::Float(value)
     };
     c.action(UiAction::Change { address, value });
-    assert!(c.message.is_empty(), "{}", c.message);
+    assert!(c.messages.command.is_empty(), "{}", c.messages.command);
 }
 
 #[test]

@@ -30,9 +30,8 @@ impl Controls {
             return false;
         };
         self.mask_paint_target().is_some()
-            || self.session.snapshot().is_some_and(|s| {
-                layers::layer(&s.graph, node).is_some() || layers::decal(&s.graph, node).is_some()
-            })
+            || layers::paint_layer(&self.session, node).is_some()
+            || layers::decal(&self.session, node).is_some()
     }
 
     pub(crate) fn paint_tool_hint(&self, tool: PaintTool) -> Option<&'static str> {
@@ -78,14 +77,12 @@ impl Controls {
         let Some(node) = self.session.view_state().selected_layer else {
             return false;
         };
-        self.session
-            .snapshot()
-            .is_some_and(|s| layers::decal(&s.graph, node).is_some())
+        layers::decal(&self.session, node).is_some()
     }
 
     pub(crate) fn select_paint_tool_shortcut(&mut self, tool: PaintTool) {
         if let Some(hint) = self.paint_tool_hint(tool) {
-            self.message = labels::text(hint);
+            self.messages.command = labels::text(hint);
             return;
         }
         let history = self.session.history();
@@ -100,7 +97,7 @@ impl Controls {
             WorkspaceMode::Mix if self.model_preview_active() || self.mix_tools_available() => {}
             WorkspaceMode::Mix => {
                 // Stay in Mix: the tools belong to paint and decal layers there.
-                self.message = labels::text("mix-tools-need-layer");
+                self.messages.command = labels::text("mix-tools-need-layer");
                 return;
             }
             _ => self.action(UiAction::Request(CommandRequest::SetWorkspace {
@@ -109,7 +106,7 @@ impl Controls {
         }
         self.set_paint_tool(Some(tool));
         if self.active_paint_tool() == Some(tool) {
-            self.message.clear();
+            self.messages.command.clear();
         }
     }
 
@@ -143,7 +140,7 @@ impl Controls {
     pub(crate) fn brush_extent(&self) -> Option<texelith_core::Extent> {
         if self.model_preview_active()
             && !self.model_uv_visible()
-            && let Some(extent) = self.workspace.model.paint_viewport
+            && let Some(extent) = self.workspace.mix.model.paint_viewport
         {
             return Some(extent);
         }
@@ -151,7 +148,7 @@ impl Controls {
         self.session
             .view_state()
             .selected_layer
-            .and_then(|id| layers::layer(&snapshot.graph, id))
+            .and_then(|id| layers::paint_layer(&self.session, id))
             .map(|layer| layer.extent)
             .or_else(|| {
                 snapshot
@@ -227,7 +224,7 @@ impl Controls {
         }
         let sample = BrushSample { uv, pressure: 1.0 };
         if let Err(e) = sample.validate() {
-            self.message = e.to_string();
+            self.messages.command = e.to_string();
             return;
         }
         match phase {
@@ -238,7 +235,7 @@ impl Controls {
                 let brush = self.inspectors.brush;
                 let clone = if tool == PaintTool::Clone {
                     let Some(source) = self.inspectors.clone.stroke_source(uv) else {
-                        self.message = crate::workspace::labels::text("clone-source-hint");
+                        self.messages.command = crate::workspace::labels::text("clone-source-hint");
                         return;
                     };
                     Some(source)
@@ -262,9 +259,9 @@ impl Controls {
                         sample,
                     }
                 } else if let Some(node) = selected {
-                    let Some(layer) = crate::workspace::layers::layer(&snapshot.graph, node) else {
+                    if layers::paint_layer(&self.session, node).is_none() {
                         return;
-                    };
+                    }
                     let erase = tool == PaintTool::Eraser;
                     let paint = if erase || clone.is_some() {
                         PaintValues::default()
@@ -272,12 +269,11 @@ impl Controls {
                         self.inspectors.paint.values()
                     };
                     if tool == PaintTool::Brush && paint == PaintValues::default() {
-                        self.message = crate::workspace::labels::text("choose-paint-channel");
+                        self.messages.command =
+                            crate::workspace::labels::text("choose-paint-channel");
                         return;
                     }
-                    let existing = self
-                        .authored_paint_id(node)
-                        .or_else(|| layer.strokes.iter().map(|s| s.stroke.id.0).max());
+                    let existing = self.authored_paint_id(node);
                     CommandRequest::BeginPaintStroke {
                         node,
                         stroke_id: self.next_stroke_id(existing),
@@ -307,7 +303,7 @@ impl Controls {
                     }
                 };
                 self.action(UiAction::Request(request));
-                if self.message.is_empty() {
+                if self.messages.command.is_empty() {
                     self.inspectors.clone.active_offset = clone.map(|source| source.offset);
                 }
             }
@@ -320,13 +316,13 @@ impl Controls {
                         stroke_id,
                         samples: vec![sample],
                     }));
-                    if !self.message.is_empty() {
+                    if !self.messages.command.is_empty() {
                         // Preserve the bounded prefix and require a new pointer press.
-                        let message = self.message.clone();
+                        let message = self.messages.command.clone();
                         self.action(UiAction::Request(CommandRequest::CommitStroke {
                             stroke_id,
                         }));
-                        self.message = message;
+                        self.messages.command = message;
                     }
                 }
             }
@@ -412,7 +408,7 @@ impl Controls {
             address: request.address,
             value: ParameterValue::Color(color),
         });
-        self.message.is_empty() && (self.session.snapshot().unwrap().generation >= before)
+        self.messages.command.is_empty() && (self.session.snapshot().unwrap().generation >= before)
     }
     pub fn viewport_gestures(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         self.inspectors.viewport = Some(rect);
@@ -472,7 +468,7 @@ impl Controls {
                 && let (Some(address), Some(uv)) = (self.inspectors.armed.take(), uv)
                 && let Err(e) = self.request_color_pick(address, uv)
             {
-                self.message = e;
+                self.messages.command = e;
             }
             return;
         }
@@ -484,7 +480,7 @@ impl Controls {
             && let Some(uv) = uv
         {
             self.inspectors.clone.set_source(uv);
-            self.message.clear();
+            self.messages.command.clear();
         } else if painting
             && let (Some(uv), Some(pos)) = (uv, position)
             && (response.hovered() || self.session.history().active_stroke.is_some())
@@ -562,7 +558,7 @@ impl Controls {
         self.inspectors.quality_status = crate::inspectors::labels::text("poisson-not-run");
     }
     pub(crate) fn set_inspector_error(&mut self, error: String) {
-        self.message = error;
+        self.messages.command = error;
     }
     pub fn thumbnail_generation(&self, map: MapKind) -> Option<u64> {
         self.workspace.thumbnails.get(&map).map(|t| t.generation)

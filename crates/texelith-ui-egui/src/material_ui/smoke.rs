@@ -348,8 +348,8 @@ pub fn run(config: &Config) -> Result<(), String> {
         }
         checks.push("failed-import-retains-material-and-history".into());
         for convention in [NormalConvention::OpenGl, NormalConvention::DirectX] {
-            c.import_kind = ImportKind::Normal;
-            c.normal_convention = convention;
+            c.workspace.material.import_kind = ImportKind::Normal;
+            c.workspace.material.normal_convention = convention;
             c.open_image(parent.join("Normal.png"));
             let previous = runtime.publications;
             wait(&mut runtime, &mut c, &device, |r, c| {
@@ -384,7 +384,7 @@ pub fn run(config: &Config) -> Result<(), String> {
                 "{convention:?}-LinearNormal-HeightFromNormal-real-gpu-preview"
             ));
         }
-        c.import_kind = ImportKind::Height;
+        c.workspace.material.import_kind = ImportKind::Height;
         c.open_image(parent.join("Height.png"));
         let previous = runtime.publications;
         wait(&mut runtime, &mut c, &device, |r, _| {

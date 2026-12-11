@@ -7,22 +7,30 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(any(test, feature = "harness"))]
+use crate::display::DISPLAY_BUDGET;
 use crate::{
-    display::{AllocationStats, DISPLAY_BUDGET, DisplayBridge, DisplayLease, SharedGpu},
+    display::{AllocationStats, DisplayBridge, DisplayLease, SharedGpu},
     startup::Config,
 };
 
 #[derive(Default)]
 struct Progress {
+    #[cfg(any(test, feature = "harness"))]
     material_captures: crate::material_ui::snapshots::Captures,
     rendered: AtomicU64,
     completed: AtomicU64,
     errors: Mutex<Vec<String>>,
     surface_reconfigure_timeouts: Mutex<SurfaceReconfigureTimeouts>,
+    #[cfg(any(test, feature = "harness"))]
     resize_capture: Mutex<Option<crate::workspace::snapshots::ResizeCapture>>,
+    #[cfg(any(test, feature = "harness"))]
     resize_probe_load: Option<Arc<crate::workspace::snapshots::ResizeProbeLoad>>,
+    #[cfg(any(test, feature = "harness"))]
     screenshot: Mutex<Option<Arc<egui::ColorImage>>>,
+    #[cfg(any(test, feature = "harness"))]
     resized_screenshot: Mutex<Option<Arc<egui::ColorImage>>>,
+    #[cfg(any(test, feature = "harness"))]
     integration: Mutex<Option<serde_json::Value>>,
 }
 
@@ -127,6 +135,7 @@ impl Progress {
     fn uncaptured_error(&self, error: wgpu::Error) {
         #[cfg(not(target_arch = "wasm32"))]
         if is_surface_reconfigure_timeout(&error) {
+            #[cfg(any(test, feature = "harness"))]
             if let Some(load) = &self.resize_probe_load {
                 load.stop();
             }
@@ -166,6 +175,7 @@ impl PollWorker {
         let thread = thread::Builder::new()
             .name("texelith-gpu-completion".into())
             .spawn(move || {
+                #[cfg(any(test, feature = "harness"))]
                 let resize_probe = progress.resize_probe_load.as_ref().map(|load| {
                     let scratch = gpu.device.create_buffer(&wgpu::BufferDescriptor {
                         label: Some("growing resize probe scratch"),
@@ -180,14 +190,15 @@ impl PollWorker {
                         progress.error(error);
                         break;
                     }
+                    #[cfg(any(test, feature = "harness"))]
                     if resize_probe
                         .as_ref()
                         .is_some_and(|(load, scratch)| load.pump(&gpu, scratch))
                     {
                         thread::yield_now();
-                    } else {
-                        thread::sleep(Duration::from_millis(2));
+                        continue;
                     }
+                    thread::sleep(Duration::from_millis(2));
                 }
             })?;
         Ok(Self {
@@ -251,15 +262,23 @@ impl egui_wgpu::CallbackTrait for FrameCompletion {
 }
 
 struct Shell {
+    #[cfg(any(test, feature = "harness"))]
     studio_snapshots: crate::workspace::snapshots::Driver,
     export_close_prompt: bool,
     export_close_after: bool,
+    #[cfg(any(test, feature = "harness"))]
     input_snapshots: crate::input_locale::snapshots::Driver,
+    #[cfg(any(test, feature = "harness"))]
     packing_snapshots: crate::packing_editor::snapshots::Driver,
+    #[cfg(any(test, feature = "harness"))]
     projects_snapshots: crate::project_batch::snapshots::Driver,
+    #[cfg(any(test, feature = "harness"))]
     viewport_snapshots: crate::compare::snapshots::Driver,
+    #[cfg(any(test, feature = "harness"))]
     material_snapshots: crate::material_ui::snapshots::Driver,
+    #[cfg(any(test, feature = "harness"))]
     perf: Option<crate::perf_runtime::Shared>,
+    #[cfg(any(test, feature = "harness"))]
     perf_driver: Option<crate::perf_runtime::Driver>,
     integration: Option<crate::integration::Integration>,
     controls: crate::controls::Controls,
@@ -267,13 +286,20 @@ struct Shell {
     config: Config,
     progress: Arc<Progress>,
     label: String,
+    #[cfg(any(test, feature = "harness"))]
     started: Instant,
     last_frame: Option<u64>,
+    #[cfg(any(test, feature = "harness"))]
     screenshot_requested: bool,
+    #[cfg(any(test, feature = "harness"))]
     resize_requested: bool,
+    #[cfg(any(test, feature = "harness"))]
     resized_screenshot_requested: bool,
+    #[cfg(any(test, feature = "harness"))]
     snapshot_palette_started: Option<Instant>,
+    #[cfg(any(test, feature = "harness"))]
     viewport_initialized: bool,
+    #[cfg(any(test, feature = "harness"))]
     snapshot_scale_ready_at: Option<Instant>,
     _worker: PollWorker,
 }
@@ -315,6 +341,7 @@ impl eframe::App for Shell {
         if self.controls.export_busy() {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
+        #[cfg(any(test, feature = "harness"))]
         if let Some(perf) = &self.perf {
             let r = perf.lock().unwrap();
             if let Some(monitor) = &r.measurement {
@@ -335,6 +362,8 @@ impl eframe::App for Shell {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let retry = self.progress.retry_surface_before_paint(ui.ctx(), frame);
+        #[cfg(not(any(test, feature = "harness")))]
+        let _ = retry;
         if self.export_close_prompt {
             use crate::input_locale::labels::text;
             egui::Window::new(text("export-close-title"))
@@ -355,8 +384,10 @@ impl eframe::App for Shell {
                     }
                 });
         }
+        #[cfg(any(test, feature = "harness"))]
         let update_started = self.perf.as_ref().map(|_| Instant::now());
         let ctx = ui.ctx().clone();
+        #[cfg(any(test, feature = "harness"))]
         if let Some(perf) = &self.perf {
             if let Some(monitor) = &perf.lock().unwrap().measurement {
                 monitor.phase("first_ui_tick");
@@ -378,6 +409,7 @@ impl eframe::App for Shell {
             r.begin_frame(ctx.cumulative_frame_nr(), update_started.unwrap());
             r.overhead(start);
         }
+        #[cfg(any(test, feature = "harness"))]
         if self.config.ui_snapshot.is_some() {
             if self.snapshot_scale_ready_at.is_none() {
                 ctx.set_pixels_per_point(self.config.scale.parse().unwrap());
@@ -530,11 +562,13 @@ impl eframe::App for Shell {
         }
         let rendered = self.progress.rendered.load(Ordering::Acquire);
         let completed = self.progress.completed.load(Ordering::Acquire);
+        #[cfg(any(test, feature = "harness"))]
         if self.config.render_smoke && self.started.elapsed() > Duration::from_secs(60) {
             self.progress
                 .error("smoke timed out before all requested frames completed");
         }
         let error = self.progress.errors.lock().unwrap().first().cloned();
+        #[cfg(any(test, feature = "harness"))]
         if self.config.render_smoke && (completed >= self.config.frames || error.is_some()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
@@ -542,6 +576,7 @@ impl eframe::App for Shell {
 
         self.controls.gpu_label.clone_from(&self.label);
         let frame_nr = ctx.cumulative_frame_nr();
+        #[cfg(any(test, feature = "harness"))]
         if self.config.render_smoke
             && !self.config.replace_texture_every_frame
             && self.config.frames >= 60
@@ -562,6 +597,7 @@ impl eframe::App for Shell {
                 });
             }
         }
+        #[cfg(any(test, feature = "harness"))]
         if self.config.render_smoke
             && self.config.report.is_some()
             && !self.screenshot_requested
@@ -594,6 +630,7 @@ impl eframe::App for Shell {
         {
             integration.receive_completed(&self.controls);
         }
+        #[cfg(any(test, feature = "harness"))]
         if self.config.viewport && !self.viewport_initialized {
             self.viewport_initialized =
                 crate::compare::snapshots::initialize(&self.config, &mut self.controls);
@@ -613,21 +650,27 @@ impl eframe::App for Shell {
             // Native registration happens once before this frame's image shapes.
             if self.last_frame != Some(frame_nr) {
                 self.last_frame = Some(frame_nr);
+                #[cfg(any(test, feature = "harness"))]
                 if self.config.integration_smoke {
                     integration.smoke(
                         &mut self.controls,
                         self.config.save_normal.as_ref().unwrap(),
                     );
                 }
+                #[cfg(any(test, feature = "harness"))]
                 if let (Some(driver), Some(perf)) = (&mut self.perf_driver, &self.perf) {
                     driver.tick(&mut self.controls, integration.settled(), perf, &ctx);
                 }
+                #[cfg(any(test, feature = "harness"))]
                 if self
                     .snapshot_scale_ready_at
                     .is_none_or(|ready| Instant::now() >= ready)
                 {
                     integration.tick(&mut self.controls);
                 }
+                #[cfg(not(any(test, feature = "harness")))]
+                integration.tick(&mut self.controls);
+                #[cfg(any(test, feature = "harness"))]
                 if let Some(perf) = &self.perf {
                     let start = Instant::now();
                     let d = integration.gpu.diagnostics();
@@ -642,6 +685,7 @@ impl eframe::App for Shell {
                 self.progress.error(error);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
+            #[cfg(any(test, feature = "harness"))]
             if self.config.integration_smoke && integration.smoke_done {
                 if !self.screenshot_requested {
                     self.screenshot_requested = true;
@@ -728,6 +772,7 @@ impl eframe::App for Shell {
         }) {
             ctx.request_repaint_after(Duration::from_millis(8));
         }
+        #[cfg(any(test, feature = "harness"))]
         if let Some(perf) = &self.perf {
             perf.lock().unwrap().end_frame();
         }
@@ -736,6 +781,7 @@ impl eframe::App for Shell {
 
 impl Drop for Shell {
     fn drop(&mut self) {
+        #[cfg(any(test, feature = "harness"))]
         if let Some(perf) = &self.perf
             && let Some(monitor) = &perf.lock().unwrap().measurement
         {
@@ -743,7 +789,10 @@ impl Drop for Shell {
             monitor.phase("shell_drop_started");
         }
         if let Some(integration) = &self.integration {
-            *self.progress.integration.lock().unwrap() = Some(integration.report());
+            #[cfg(any(test, feature = "harness"))]
+            {
+                *self.progress.integration.lock().unwrap() = Some(integration.report());
+            }
             if let Some(error) = &integration.error {
                 self.progress.error(error);
             }
@@ -755,12 +804,14 @@ impl Drop for Shell {
 struct Runtime {
     gpu: Option<SharedGpu>,
     accounting: Option<Arc<Mutex<AllocationStats>>>,
+    #[cfg(any(test, feature = "harness"))]
     adapter: Option<serde_json::Value>,
     compute: Option<Arc<texelith_gpu::GpuWorker>>,
     io: Option<Arc<crate::io_worker::IoWorker>>,
 }
 
 pub fn run(config: Config) -> Result<(), String> {
+    #[cfg(any(test, feature = "harness"))]
     if config.mvp_smoke {
         if config.projects_smoke || config.workflow_smoke {
             return crate::project_batch::smoke::run(&config);
@@ -788,6 +839,7 @@ pub fn run(config: Config) -> Result<(), String> {
         }
         return crate::material_ui::smoke::run(&config);
     }
+    #[cfg(any(test, feature = "harness"))]
     if config.perf_scenario {
         let watchdog = crate::measurement::Watchdog::start(
             config
@@ -810,26 +862,49 @@ pub fn run(config: Config) -> Result<(), String> {
         if let Some(reason) = lifecycle.stop_reason {
             return Err(reason);
         }
-        result
-    } else {
-        run_inner(config, None)
+        return result;
     }
+    #[cfg(not(any(test, feature = "harness")))]
+    if config.mvp_smoke
+        || config.perf_scenario
+        || config.render_smoke
+        || config.command_smoke
+        || config.integration_smoke
+        || config.ui_snapshot.is_some()
+        || config.studio_snapshots
+        || config.viewport
+        || config.report.is_some()
+    {
+        return Err("This mode requires the harness Cargo feature".into());
+    }
+    run_inner(
+        config,
+        #[cfg(any(test, feature = "harness"))]
+        None,
+    )
 }
 
 fn run_inner(
     config: Config,
-    measurement: Option<crate::measurement::Shared>,
+    #[cfg(any(test, feature = "harness"))] measurement: Option<crate::measurement::Shared>,
 ) -> Result<(), String> {
     crate::material_ui::labels::set_turkish(config.locale == "tr-TR");
+    #[cfg(any(test, feature = "harness"))]
     let started = Instant::now();
+    #[cfg(any(test, feature = "harness"))]
     let perf = config
         .perf_scenario
         .then(|| crate::perf_runtime::Recorder::new(started));
+    #[cfg(any(test, feature = "harness"))]
     if let Some(perf) = &perf {
         perf.lock().unwrap().measurement = measurement.clone();
     }
+    #[cfg(any(test, feature = "harness"))]
     let creator_perf = perf.clone();
+    #[cfg(any(test, feature = "harness"))]
     let mut options = config.native_options_measured(measurement.clone())?;
+    #[cfg(not(any(test, feature = "harness")))]
+    let mut options = config.native_options()?;
     if config.ui_snapshot.is_some() {
         // Preserve the same logical workspace when capturing at different scales.
         let scale: f32 = config.scale.parse().map_err(|_| "invalid snapshot scale")?;
@@ -839,6 +914,7 @@ fn run_inner(
             .with_inner_size([width as f32 * scale, height as f32 * scale]);
     }
     let progress = Arc::new(Progress {
+        #[cfg(any(test, feature = "harness"))]
         resize_probe_load: config.studio_resize_smoke.then(Arc::default),
         ..Default::default()
     });
@@ -846,7 +922,9 @@ fn run_inner(
     let creator_progress = Arc::clone(&progress);
     let creator_runtime = Arc::clone(&runtime);
     let app_config = config.clone();
+    #[cfg(any(test, feature = "harness"))]
     let creator_measurement = measurement.clone();
+    #[cfg(any(test, feature = "harness"))]
     if let Some(monitor) = &measurement {
         monitor.phase("native_run_started");
     }
@@ -854,6 +932,7 @@ fn run_inner(
         "Texelith",
         options,
         Box::new(move |cc| {
+            #[cfg(any(test, feature = "harness"))]
             if let Some(monitor) = &creator_measurement {
                 monitor.phase("app_created");
                 monitor.attach(&cc.egui_ctx)?;
@@ -910,16 +989,19 @@ fn run_inner(
                 None
             };
             let io = if integrated {
-                Some(Arc::new(
-                    if app_config.perf_scenario && app_config.input.is_none() {
-                        crate::io_worker::IoWorker::spawn_with_fixture(true)?
-                    } else {
-                        crate::io_worker::IoWorker::spawn()?
-                    },
-                ))
+                #[cfg(any(test, feature = "harness"))]
+                let io = if app_config.perf_scenario && app_config.input.is_none() {
+                    crate::io_worker::IoWorker::spawn_with_fixture()?
+                } else {
+                    crate::io_worker::IoWorker::spawn()?
+                };
+                #[cfg(not(any(test, feature = "harness")))]
+                let io = crate::io_worker::IoWorker::spawn()?;
+                Some(Arc::new(io))
             } else {
                 None
             };
+            #[cfg(any(test, feature = "harness"))]
             if let Some(monitor) = &creator_measurement {
                 monitor.phase("workers_spawned");
             }
@@ -931,6 +1013,7 @@ fn run_inner(
                     app_config.preview_height,
                 )
             });
+            #[cfg(any(test, feature = "harness"))]
             if let Some(i) = &mut integration {
                 i.perf = creator_perf.clone();
             }
@@ -972,18 +1055,14 @@ fn run_inner(
                 controls.library.settings = Default::default();
                 controls.library.default_folder = None;
             }
+            #[cfg(any(test, feature = "harness"))]
             if app_config.send_snapshots || app_config.snapshot_flatten {
                 controls.library.settings_path = None;
                 controls.library.settings = Default::default();
-                let nonce = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .expect("valid snapshot clock")
-                    .as_nanos();
-                controls.library.default_folder = Some(
-                    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../target/verify/send-library")
-                        .join(format!("{}-{nonce}", std::process::id())),
-                );
+                let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/evidence/send-library");
+                controls.library.default_folder =
+                    Some(crate::test_support::unique_directory(&parent, "library")?);
             }
             if app_config.ui_snapshot.is_some() && !app_config.studio_snapshots {
                 controls.set_inspector_advanced(true);
@@ -1018,6 +1097,7 @@ fn run_inner(
                 compute,
                 io,
                 accounting: Some(bridge.accounting()),
+                #[cfg(any(test, feature = "harness"))]
                 adapter: Some(serde_json::json!({
                     "name": info.name, "backend": format!("{:?}", info.backend),
                     "driver": info.driver, "driver_info": info.driver_info,
@@ -1034,15 +1114,23 @@ fn run_inner(
                 })),
             };
             Ok(Box::new(Shell {
+                #[cfg(any(test, feature = "harness"))]
                 studio_snapshots: Default::default(),
                 export_close_prompt: false,
                 export_close_after: false,
+                #[cfg(any(test, feature = "harness"))]
                 input_snapshots: Default::default(),
+                #[cfg(any(test, feature = "harness"))]
                 packing_snapshots: Default::default(),
+                #[cfg(any(test, feature = "harness"))]
                 projects_snapshots: Default::default(),
+                #[cfg(any(test, feature = "harness"))]
                 viewport_snapshots: Default::default(),
+                #[cfg(any(test, feature = "harness"))]
                 material_snapshots: Default::default(),
+                #[cfg(any(test, feature = "harness"))]
                 perf: creator_perf,
+                #[cfg(any(test, feature = "harness"))]
                 perf_driver: app_config
                     .perf_scenario
                     .then(|| crate::perf_runtime::Driver::new(app_config.duration_seconds)),
@@ -1052,13 +1140,20 @@ fn run_inner(
                 config: app_config,
                 progress: creator_progress,
                 label,
+                #[cfg(any(test, feature = "harness"))]
                 started,
                 last_frame: None,
+                #[cfg(any(test, feature = "harness"))]
                 screenshot_requested: false,
+                #[cfg(any(test, feature = "harness"))]
                 resize_requested: false,
+                #[cfg(any(test, feature = "harness"))]
                 resized_screenshot_requested: false,
+                #[cfg(any(test, feature = "harness"))]
                 snapshot_palette_started: None,
+                #[cfg(any(test, feature = "harness"))]
                 viewport_initialized: false,
+                #[cfg(any(test, feature = "harness"))]
                 snapshot_scale_ready_at: None,
                 _worker: worker,
             }))
@@ -1066,11 +1161,13 @@ fn run_inner(
     );
 
     // Shutdown only, outside App::ui: drain final presentation callbacks before reporting.
+    #[cfg(any(test, feature = "harness"))]
     if let Some(monitor) = &measurement {
         monitor.phase("shutdown_started");
         monitor.phase("native_run_returned");
     }
     let runtime = runtime.lock().unwrap();
+    #[cfg(any(test, feature = "harness"))]
     if let Some(monitor) = &measurement {
         monitor.phase("worker_joins_started");
     }
@@ -1084,6 +1181,7 @@ fn run_inner(
     {
         progress.error(error);
     }
+    #[cfg(any(test, feature = "harness"))]
     if let Some(monitor) = &measurement {
         monitor.phase("worker_joins_completed");
     }
@@ -1120,6 +1218,7 @@ fn run_inner(
             ));
         }
     }
+    #[cfg(any(test, feature = "harness"))]
     if let Some(perf) = &perf {
         // Error callbacks must remain able to acquire Progress while measuring.
         let invalid = measurement
@@ -1148,6 +1247,7 @@ fn run_inner(
             &errors,
         );
     }
+    #[cfg(any(test, feature = "harness"))]
     if config.integration_smoke
         && !progress
             .integration
@@ -1158,13 +1258,16 @@ fn run_inner(
     {
         progress.error("integration smoke did not complete full preview / PNG save");
     }
-    let rendered = progress.rendered.load(Ordering::Acquire);
-    let completed = progress.completed.load(Ordering::Acquire);
-    if config.render_smoke && (rendered != config.frames || completed != config.frames) {
-        progress.error(format!(
-            "expected {} rendered/completed diagnostic frames, got {rendered}/{completed}",
-            config.frames
-        ));
+    #[cfg(any(test, feature = "harness"))]
+    if config.render_smoke {
+        let rendered = progress.rendered.load(Ordering::Acquire);
+        let completed = progress.completed.load(Ordering::Acquire);
+        if rendered != config.frames || completed != config.frames {
+            progress.error(format!(
+                "expected {} rendered/completed diagnostic frames, got {rendered}/{completed}",
+                config.frames
+            ));
+        }
     }
     let accounting = runtime
         .accounting
@@ -1177,6 +1280,30 @@ fn run_inner(
             accounting.live
         ));
     }
+    #[cfg(any(test, feature = "harness"))]
+    return finish_harness(config, &progress, &runtime, accounting, started);
+
+    #[cfg(not(any(test, feature = "harness")))]
+    {
+        let errors = progress.errors.lock().unwrap();
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+}
+
+#[cfg(any(test, feature = "harness"))]
+fn finish_harness(
+    config: Config,
+    progress: &Progress,
+    runtime: &Runtime,
+    accounting: AllocationStats,
+    started: Instant,
+) -> Result<(), String> {
+    let rendered = progress.rendered.load(Ordering::Acquire);
+    let completed = progress.completed.load(Ordering::Acquire);
     let screenshot_path = config
         .report
         .as_ref()
@@ -1313,6 +1440,7 @@ fn run_inner(
 
 // Capture the composited surface as PNG (imports) or the existing diagnostic BMP.
 // Encoding and filesystem I/O run after the window closes, outside UI/GPU callbacks.
+#[cfg(any(test, feature = "harness"))]
 fn write_screenshot(path: &std::path::Path, image: &egui::ColorImage) -> std::io::Result<()> {
     use std::io::Write as _;
     if path.extension().is_some_and(|extension| extension == "png") {
@@ -1357,6 +1485,7 @@ fn write_screenshot(path: &std::path::Path, image: &egui::ColorImage) -> std::io
     std::fs::File::create(path)?.write_all(&bytes)
 }
 
+#[cfg(any(test, feature = "harness"))]
 fn write_evidence_screenshot(
     path: &std::path::Path,
     image: &egui::ColorImage,

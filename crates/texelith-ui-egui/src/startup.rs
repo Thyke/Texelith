@@ -683,12 +683,15 @@ impl Config {
     }
 
     pub fn native_options(&self) -> Result<eframe::NativeOptions, String> {
-        self.native_options_measured(None)
+        self.native_options_measured(
+            #[cfg(any(test, feature = "harness"))]
+            None,
+        )
     }
 
     pub(crate) fn native_options_measured(
         &self,
-        measurement: Option<crate::measurement::Shared>,
+        #[cfg(any(test, feature = "harness"))] measurement: Option<crate::measurement::Shared>,
     ) -> Result<eframe::NativeOptions, String> {
         let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
         setup.instance_descriptor.backends = self.backends()?;
@@ -698,6 +701,7 @@ impl Config {
             .insert(wgpu::InstanceFlags::VALIDATION);
         setup.power_preference = wgpu::PowerPreference::HighPerformance;
         let requested_name = self.adapter_name.clone();
+        #[cfg(any(test, feature = "harness"))]
         let selector_measurement = measurement.clone();
         setup.native_adapter_selector =
             Some(Arc::new(move |adapters, surface| {
@@ -720,6 +724,7 @@ impl Config {
                 adapters.iter().map(|a| a.get_info()).collect::<Vec<_>>()
             ))?;
                 validate_adapter(adapter)?;
+                #[cfg(any(test, feature = "harness"))]
                 if let Some(monitor) = &selector_measurement {
                     monitor.phase("adapter_selected");
                 }
@@ -727,6 +732,7 @@ impl Config {
             }));
         let diagnostic = self.perf_scenario;
         setup.device_descriptor = Arc::new(move |adapter| {
+            #[cfg(any(test, feature = "harness"))]
             if let Some(monitor) = &measurement {
                 monitor.phase("device_requested");
             }

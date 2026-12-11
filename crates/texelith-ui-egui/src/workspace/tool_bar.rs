@@ -68,10 +68,7 @@ impl Controls {
         let Some(node) = self.session.view_state().selected_layer else {
             return;
         };
-        let Some(snapshot) = self.session.snapshot() else {
-            return;
-        };
-        let Some(decal) = layers::decal(&snapshot.graph, node) else {
+        let Some(decal) = layers::decal(&self.session, node) else {
             return;
         };
         let compact = width < DECAL_SINGLE_ROW_WIDTH;
@@ -319,7 +316,7 @@ impl Controls {
         if self.model_preview_active() && !self.model_uv_visible() {
             theme::separator(ui);
             ui.checkbox(
-                &mut self.workspace.model.paint_facing,
+                &mut self.workspace.mix.model.paint_facing,
                 text("model-paint-facing"),
             );
         }

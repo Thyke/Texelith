@@ -102,7 +102,14 @@ if [[ $mode == verify ]]; then
   mkdir -p "$isolated/home/user"
   printf 'preserve\n' > "$isolated/home/user/project.texelith"
   # Requires an available native graphical session and Vulkan adapter.
-  HOME="$isolated/home/user" timeout 60 "$isolated/opt/texelith/texelith-ui-egui" --render-smoke --backend vulkan --frames 3 --report "$out/launch.json" > "$out/launch.log" 2>&1
+  HOME="$isolated/home/user" "$isolated/opt/texelith/texelith-ui-egui" --backend vulkan > "$out/launch.log" 2>&1 &
+  app_pid=$!
+  sleep 10
+  if ! kill -0 "$app_pid" 2>/dev/null; then wait "$app_pid" || true; echo 'Application exited during launch check' >&2; exit 1; fi
+  kill "$app_pid"; wait "$app_pid" || true
+  cargo build --release --locked -p texelith-ui-egui --target x86_64-unknown-linux-gnu --features harness --target-dir target/package-harness
+  harness=target/package-harness/x86_64-unknown-linux-gnu/release/texelith-ui-egui
+  HOME="$isolated/home/user" timeout 60 "$harness" --render-smoke --backend vulkan --frames 3 --report "$out/launch.json" > "$out/harness-launch.log" 2>&1
   fakeroot dpkg --root="$isolated" --remove texelith > "$out/remove.txt" 2>&1
   test ! -e "$isolated/opt/texelith/texelith-ui-egui"
   test "$(cat "$isolated/home/user/project.texelith")" = preserve

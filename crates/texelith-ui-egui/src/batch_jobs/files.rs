@@ -499,11 +499,9 @@ pub(super) fn decode(
         .material_nodes()
         .iter()
         .find_map(|node| {
-            if let MaterialNodeParams::NormalSource { convention, .. } = node.params {
-                Some(convention)
-            } else {
-                None
-            }
+            node.params
+                .normal_source()
+                .map(|(_, convention)| convention)
         })
         .unwrap_or(NormalConvention::OpenGl);
     crate::material_ui::presenter::decode(path, kind, convention)

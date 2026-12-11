@@ -225,7 +225,7 @@ impl Controls {
                     self.library.flatten.export_id = Some(id);
                     self.library.flatten.running = Some((job, id, folder));
                 }
-                Err(error) => self.message = error,
+                Err(error) => self.messages.command = error,
             }
         }
         let Some((_, id, _)) = &self.library.flatten.running else {
@@ -236,7 +236,7 @@ impl Controls {
         };
         let (job, _, folder) = self.library.flatten.running.take().unwrap();
         if status.stage != texelith_gpu::ExportStage::Completed {
-            self.message = status
+            self.messages.command = status
                 .error
                 .unwrap_or_else(|| labels::text("library-bake-cancelled"));
             return;
@@ -250,9 +250,9 @@ impl Controls {
         if job.revision != self.session.document_revision()
             || job.slot != self.slot_revision
             || job.document != self.projects.document_id
-            || self.batch_interactive_import.is_some()
+            || self.batch.interactive_import.is_some()
         {
-            self.message = labels::text("flatten-changed");
+            self.messages.command = labels::text("flatten-changed");
             return;
         }
         let mut maps = super::bake::baked_files(&install.folder);
@@ -265,7 +265,7 @@ impl Controls {
             flattened_from: Some(job.name),
         }));
         self.request_material_set(maps);
-        if let Some(token) = self.batch_interactive_import {
+        if let Some(token) = self.batch.interactive_import {
             install.token = token;
             self.library.flatten.import = Some(install);
         }

@@ -78,11 +78,8 @@ fn preview_completes_while_export_is_paused_before_gpu_and_publication() {
     if gpu_availability::skip_if_no_gpu() {
         return;
     }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/evidence/T-087")
-        .join(format!("phase-regression-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let root_fixture = crate::test_support::unique_temp_dir("batch-phase-regression");
+    let root = root_fixture.path().to_path_buf();
     let mut config = crate::startup::Config::parse(
         [
             "--mvp-smoke",

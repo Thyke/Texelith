@@ -89,26 +89,31 @@ impl Controls {
             })
             .unwrap_or_default();
         let heading = ui.heading(text("packing-title"));
-        if std::mem::take(&mut self.packing.open) {
+        if std::mem::take(&mut self.export.packing.open) {
             heading.scroll_to_me(Some(egui::Align::Min));
         }
-        self.packing.layout.open = Some(heading.rect);
-        self.packing.layout.channel_sources.clear();
-        self.packing.layout.inverts.clear();
+        self.export.packing.layout.open = Some(heading.rect);
+        self.export.packing.layout.channel_sources.clear();
+        self.export.packing.layout.inverts.clear();
         ui.horizontal_wrapped(|ui| {
             ui.label(text("packing-output"));
-            self.packing.selected_output = self
+            self.export.packing.selected_output = self
+                .export
                 .packing
                 .selected_output
                 .min(recipe.outputs.len().saturating_sub(1));
             egui::ComboBox::from_id_salt("packing-output")
                 .selected_text(
-                    export_output_naming(&recipe.outputs[self.packing.selected_output].name, "").0,
+                    export_output_naming(
+                        &recipe.outputs[self.export.packing.selected_output].name,
+                        "",
+                    )
+                    .0,
                 )
                 .show_ui(ui, |ui| {
                     for (index, output) in recipe.outputs.iter().enumerate() {
                         ui.selectable_value(
-                            &mut self.packing.selected_output,
+                            &mut self.export.packing.selected_output,
                             index,
                             export_output_naming(&output.name, "").0,
                         );
@@ -128,7 +133,7 @@ impl Controls {
                     quantization: Some(Default::default()),
                     import_hints: None,
                 });
-                self.packing.selected_output = recipe.outputs.len() - 1;
+                self.export.packing.selected_output = recipe.outputs.len() - 1;
             }
             if ui
                 .add_enabled(
@@ -137,8 +142,8 @@ impl Controls {
                 )
                 .clicked()
             {
-                recipe.outputs.remove(self.packing.selected_output);
-                self.packing.selected_output = 0;
+                recipe.outputs.remove(self.export.packing.selected_output);
+                self.export.packing.selected_output = 0;
             }
         });
         let previous_convention = recipe.profile.normal_convention;
@@ -167,7 +172,7 @@ impl Controls {
                 }
             }
         }
-        let output = &mut recipe.outputs[self.packing.selected_output];
+        let output = &mut recipe.outputs[self.export.packing.selected_output];
         let before = output.clone();
         let (map, template) = export_output_naming(&output.name, "");
         let (mut map, mut template) = (map.to_owned(), template.to_owned());
@@ -292,7 +297,7 @@ impl Controls {
                         }
                         if ui.selectable_label(matches!(channel.source, PresetChannelSource::Constant(_)), text("packing-constant")).clicked() { channel.source = PresetChannelSource::Constant(1.0); }
                     }).response;
-                    self.packing.layout.channel_sources.push(response.rect);
+                    self.export.packing.layout.channel_sources.push(response.rect);
                     match &mut channel.source {
                         PresetChannelSource::Constant(value) => { ui.add(egui::DragValue::new(value).range(0.0..=1.0).speed(0.01)); }
                         PresetChannelSource::Map { map, component, .. } => {
@@ -306,7 +311,7 @@ impl Controls {
                         }
                     }
                     let response = ui.checkbox(&mut channel.invert, text("packing-invert"));
-                    self.packing.layout.inverts.push(response.rect);
+                    self.export.packing.layout.inverts.push(response.rect);
                     let srgb_allowed = output.format.allows_srgb() && index < 3 && albedo_component(channel);
                     if !srgb_allowed {
                         channel.transfer = Transfer::Linear;
@@ -332,18 +337,18 @@ impl Controls {
             .selected_packing_recipe()
             .is_some_and(|original| original != &recipe)
         {
-            let selected = self.packing.selected_output;
+            let selected = self.export.packing.selected_output;
             if let Err(error) = self.open_packing_editor() {
-                self.packing.feedback = error;
+                self.export.packing.feedback = error;
                 return;
             }
-            if let Some(draft) = self.packing.draft.as_mut() {
+            if let Some(draft) = self.export.packing.draft.as_mut() {
                 draft.outputs = recipe.outputs;
                 draft.profile.normal_convention = recipe.profile.normal_convention;
             }
             self.workspace.export_maps = None;
-            self.packing.selected_output = selected;
-            self.packing.open = false;
+            self.export.packing.selected_output = selected;
+            self.export.packing.open = false;
         }
         let validation = self.packing_plan();
         match &validation {
@@ -356,7 +361,7 @@ impl Controls {
                     ui.colored_label(ui.visuals().warn_fg_color, text("packing-mixed-transfer"));
                 }
                 ui.strong(text("packing-preview"));
-                if let Ok(names) = names(plan, &self.export_options.material_name) {
+                if let Ok(names) = names(plan, &self.export.options.material_name) {
                     for name in names {
                         ui.monospace(name);
                     }
@@ -375,12 +380,13 @@ impl Controls {
             .horizontal_wrapped(|ui| {
                 ui.label(text("packing-preset-name"));
                 let name = ui.add(
-                    egui::TextEdit::singleline(&mut self.packing.save_name).desired_width(150.0),
+                    egui::TextEdit::singleline(&mut self.export.packing.save_name)
+                        .desired_width(150.0),
                 );
-                if self.packing.focus_name {
+                if self.export.packing.focus_name {
                     name.request_focus();
                     name.scroll_to_me(None);
-                    self.packing.focus_name = false;
+                    self.export.packing.focus_name = false;
                 }
                 let response = ui.add_enabled(
                     validation.is_ok()
@@ -388,7 +394,7 @@ impl Controls {
                         && !self.packing_library.load_failed,
                     egui::Button::new(text("packing-save")),
                 );
-                self.packing.layout.save = Some(response.rect);
+                self.export.packing.layout.save = Some(response.rect);
                 let save = response.clicked();
                 let reload = ui
                     .add_enabled(
@@ -402,15 +408,16 @@ impl Controls {
                 (save, reload)
             })
             .inner;
-        if !self.packing.feedback.is_empty() {
-            ui.label(&self.packing.feedback);
+        if !self.export.packing.feedback.is_empty() {
+            ui.label(&self.export.packing.feedback);
         }
 
-        if save && let Err(error) = self.save_packing_preset(&self.packing.save_name.clone()) {
-            self.packing.feedback = error;
+        if save && let Err(error) = self.save_packing_preset(&self.export.packing.save_name.clone())
+        {
+            self.export.packing.feedback = error;
         }
         if reload && let Err(error) = self.reload_packing_presets() {
-            self.packing.feedback = error;
+            self.export.packing.feedback = error;
         }
         self.show_preset_sharing(ui, validation.is_ok());
     }
@@ -424,17 +431,17 @@ impl Controls {
                 match self.share_packing_preset() {
                     Ok(json) => {
                         ui.ctx().copy_text(json);
-                        self.packing.feedback = text("packing-json-copied");
+                        self.export.packing.feedback = text("packing-json-copied");
                     }
-                    Err(error) => self.packing.feedback = error,
+                    Err(error) => self.export.packing.feedback = error,
                 }
             }
             if ui.button(text("packing-paste-json")).clicked() {
-                self.packing.import_json = Some(String::new());
+                self.export.packing.import_json = Some(String::new());
             }
         });
         let busy = self.packing_library.busy;
-        let Some(json) = &mut self.packing.import_json else {
+        let Some(json) = &mut self.export.packing.import_json else {
             return;
         };
         ui.add(
@@ -454,12 +461,12 @@ impl Controls {
             })
             .inner;
         if cancel {
-            self.packing.import_json = None;
+            self.export.packing.import_json = None;
         } else if import {
-            let json = self.packing.import_json.take().unwrap();
+            let json = self.export.packing.import_json.take().unwrap();
             if let Err(error) = self.import_shared_preset(&json) {
-                self.packing.feedback = error;
-                self.packing.import_json = Some(json);
+                self.export.packing.feedback = error;
+                self.export.packing.import_json = Some(json);
             }
         }
     }

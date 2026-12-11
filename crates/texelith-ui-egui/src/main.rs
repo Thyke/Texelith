@@ -1,4 +1,5 @@
 fn main() -> std::process::ExitCode {
+    #[cfg(feature = "harness")]
     if let Some(result) = texelith_ui_egui::export_perf::dispatch(std::env::args_os().skip(1)) {
         return match result {
             Ok(()) => std::process::ExitCode::SUCCESS,

@@ -3,6 +3,7 @@ The CPU checks compile every example and test without private reference data.
 `TEXELITH_CI_NO_GPU=1` skips hardware assertions; native window and GPU performance
 checks remain separate hardware gates. Reports and captures default to
 `target/evidence/<suite>`; use `--report` to select another location when supported.
+Build native diagnostic executables with `--features harness`.
 
 ```powershell
 $release = Join-Path ([IO.Path]::GetTempPath()) 'texelith-public'
@@ -13,9 +14,9 @@ try {
     $env:TEXELITH_CI_NO_GPU = '1'
     cargo fmt --all -- --check
     if ($LASTEXITCODE) { throw 'Public format check failed' }
-    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy --workspace --all-targets --locked --features texelith-ui-egui/harness -- -D warnings
     if ($LASTEXITCODE) { throw 'Public lint/all-target compilation failed' }
-    cargo test --workspace --locked
+    cargo test --workspace --locked --features texelith-ui-egui/harness
     if ($LASTEXITCODE) { throw 'Public CPU tests failed' }
     cargo +1.95.0 check --workspace --all-targets --locked
     if ($LASTEXITCODE) { throw 'Public MSRV check failed' }

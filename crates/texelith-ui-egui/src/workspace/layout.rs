@@ -156,8 +156,8 @@ pub(crate) struct Thumbnail {
 #[derive(Default)]
 pub(crate) struct Workspace {
     pub layout: Layout,
-    pub(crate) model: super::model::State,
-    pub(super) atlas: Option<super::atlas::Picker>,
+    pub(crate) material: super::material::MaterialState,
+    pub(crate) mix: super::layers::MixState,
     pub(super) layer_tree: super::layers::LayerTreeState,
     pub(super) layer_rename: Option<(texelith_core::NodeId, String, bool)>,
     #[cfg(test)]
@@ -174,20 +174,8 @@ pub(crate) struct Workspace {
     pub inspector_toggle_id: Option<egui::Id>,
     /// Mix library panel; open unless the person hid it (L or the chevron).
     pub library_open: Option<bool>,
-    pub mix_extent: Option<u32>,
     pub library_query: String,
     pub library_filter: super::library::LibraryFilter,
-    /// The layer whose mask is shown in Mix Properties instead of the layer.
-    pub mix_mask_view: Option<texelith_core::NodeId>,
-    /// The one mask item whose parameters are open in the mask stack.
-    pub mix_mask_item: Option<u64>,
-    pub mask_images: BTreeMap<[u8; 32], egui::ColorImage>,
-    /// The Paint mask item the brush currently targets (layer, item), as of
-    /// the last `sync_mask_paint`.
-    pub mask_paint: Option<(texelith_core::NodeId, u64)>,
-    /// Whether painting that item opened the viewport's mask view, so leaving
-    /// it restores the map.
-    pub mask_paint_view: bool,
     pub thumbnails: BTreeMap<MapKind, Thumbnail>,
     /// Albedo and height at library-thumbnail size, for the image written
     /// next to a saved project.
@@ -221,7 +209,7 @@ impl Workspace {
     pub(crate) fn remember_mask_image(&mut self, upload: &texelith_gpu::TypedSourceUpload) {
         use texelith_gpu::TypedSourcePixels::*;
         let hash = upload.descriptor.content_hash;
-        if self.mask_images.contains_key(&hash) {
+        if self.mix.mask_images.contains_key(&hash) {
             return;
         }
         let extent = upload.descriptor.extent;
@@ -246,7 +234,8 @@ impl Workspace {
                 });
             }
         }
-        self.mask_images
+        self.mix
+            .mask_images
             .insert(hash, egui::ColorImage::new(size, pixels));
     }
     pub fn inspector_is_open(&self, logical_width: f32) -> bool {

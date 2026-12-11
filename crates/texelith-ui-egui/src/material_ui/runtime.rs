@@ -369,6 +369,7 @@ pub(crate) struct MaterialIntegration {
     pub last_id: u64,
     displayed: Option<(u64, Quality, Extent)>,
     metrics: Option<SeamMetrics>,
+    #[cfg(any(test, feature = "harness"))]
     started: Instant,
 }
 impl MaterialIntegration {
@@ -428,6 +429,7 @@ impl MaterialIntegration {
             last_id: 0,
             displayed: None,
             metrics: None,
+            #[cfg(any(test, feature = "harness"))]
             started: Instant::now(),
         })
     }
@@ -503,10 +505,10 @@ impl MaterialIntegration {
             (doc.session.model_binding(), doc.projects.model.as_ref())
         {
             let key = binding.map_key();
-            if std::mem::take(&mut doc.workspace.model.cancel_bake) {
+            if std::mem::take(&mut doc.workspace.mix.model.cancel_bake) {
                 self.gpu.cancel_model_bake();
             }
-            let retry = std::mem::take(&mut doc.workspace.model.retry_bake);
+            let retry = std::mem::take(&mut doc.workspace.mix.model.retry_bake);
             if self.requested_mesh_maps != Some(key) || retry {
                 match self
                     .gpu
@@ -516,7 +518,7 @@ impl MaterialIntegration {
                     Err(error) => doc.projects.feedback = error.to_string(),
                 }
             }
-            doc.workspace.model.bake_status = self.gpu.model_bake_status();
+            doc.workspace.mix.model.bake_status = self.gpu.model_bake_status();
         }
         self.inspectors.poll(c);
         self.generation.store(
@@ -546,11 +548,11 @@ impl MaterialIntegration {
                             kind: if layer_photo.is_some() {
                                 ImportKind::Photo
                             } else {
-                                c.import_kind
+                                c.workspace.material.import_kind
                             },
-                            convention: c.normal_convention,
+                            convention: c.workspace.material.normal_convention,
                         });
-                        self.convention = c.normal_convention;
+                        self.convention = c.workspace.material.normal_convention;
                         self.error = None;
                         self.status = "Loading... previous material retained".into();
                     } else {
@@ -1076,7 +1078,7 @@ impl MaterialIntegration {
                 self.status =
                     crate::workspace::labels::format("material-import-failed", Some(&args));
                 self.error = Some(self.status.clone());
-                c.message.clone_from(&self.status);
+                c.messages.command.clone_from(&self.status);
             }
         }
     }
@@ -1117,7 +1119,7 @@ impl MaterialIntegration {
             if c.fail_import(token) {
                 self.status = format!("Import failed: {error}. Previous material retained.");
                 if matches!(self.loading_layer_photo, Some(LayerPhotoKind::Material)) {
-                    c.message.clone_from(&self.status);
+                    c.messages.command.clone_from(&self.status);
                 }
             }
         }
@@ -1219,12 +1221,13 @@ impl MaterialIntegration {
             && self.pending_upload.is_none()
             && self.save.is_none()
             && !c.project_busy()
-            && !c.batch_status.busy
+            && !c.batch.status.busy
             && !c.export_busy()
     }
     pub(crate) fn import_upload_pending(&self) -> bool {
         self.pending_upload.is_some() || self.loading_surface
     }
+    #[cfg(any(test, feature = "harness"))]
     pub fn full_visible(&self) -> bool {
         self.texture.is_some()
             && self
@@ -1234,6 +1237,7 @@ impl MaterialIntegration {
             && !self.presenting
             && self.ready
     }
+    #[cfg(any(test, feature = "harness"))]
     pub fn report(&self) -> serde_json::Value {
         serde_json::json!({"material_demo":true,"publications":self.publications,"last_request_id":self.last_id,"displayed":self.displayed.map(|(generation, quality, extent)| serde_json::json!({"generation":generation,"quality":format!("{quality:?}"),"extent":extent})),"status":self.status,"error":self.error,"presentation_reservation_bytes":PRESENTATION_RESERVATION,"elapsed_seconds":self.started.elapsed().as_secs_f64()})
     }

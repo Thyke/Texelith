@@ -1,6 +1,8 @@
 //! Graph-independent channel recipes, bound through the existing export commands.
 mod panel;
+#[cfg(any(test, feature = "harness"))]
 pub mod smoke;
+#[cfg(any(test, feature = "harness"))]
 pub(crate) mod snapshots;
 
 use crate::{command_adapter::UiAction, controls::Controls, input_locale::labels::text};
@@ -102,16 +104,16 @@ impl Controls {
         &self.packing_library.library.presets
     }
     pub fn packing_layout(&self) -> &Layout {
-        &self.packing.layout
+        &self.export.packing.layout
     }
     pub fn preset_feedback(&self) -> &str {
-        &self.packing.feedback
+        &self.export.packing.feedback
     }
     pub fn preset_io_busy(&self) -> bool {
         self.packing_library.busy
     }
     pub fn packing_preset_mut(&mut self) -> Option<&mut ExportPreset> {
-        self.packing.draft.as_mut()
+        self.export.packing.draft.as_mut()
     }
 
     pub fn select_export_preset(&mut self, id: &str) -> Result<(), String> {
@@ -120,8 +122,8 @@ impl Controls {
         {
             return Err(text("packing-unknown-preset"));
         }
-        self.export_options.preset = id.into();
-        self.naming = None;
+        self.export.options.preset = id.into();
+        self.export.naming = None;
         if let Some(preset) = self
             .packing_library
             .library
@@ -129,15 +131,16 @@ impl Controls {
             .iter()
             .find(|p| p.profile.id == id)
         {
-            self.export_options.size = preset.size;
-            self.export_options.format = crate::export_jobs::FormatChoice::Preset;
+            self.export.options.size = preset.size;
+            self.export.options.format = crate::export_jobs::FormatChoice::Preset;
         }
-        self.packing.draft = None;
+        self.export.packing.draft = None;
         Ok(())
     }
     pub(crate) fn selected_packing_recipe(&self) -> Option<&ExportPreset> {
-        let id = &self.export_options.preset;
-        self.packing
+        let id = &self.export.options.preset;
+        self.export
+            .packing
             .draft
             .as_ref()
             .filter(|p| &p.profile.id == id)
@@ -154,10 +157,11 @@ impl Controls {
             }));
         }
         if self
+            .export
             .packing
             .draft
             .as_ref()
-            .is_none_or(|p| p.profile.id != self.export_options.preset)
+            .is_none_or(|p| p.profile.id != self.export.options.preset)
         {
             let mut preset = self
                 .selected_packing_recipe()
@@ -167,18 +171,18 @@ impl Controls {
                 preset.profile.id = "custom-draft".into();
             }
             preset.profile.engine_safe_srgb = false;
-            preset.size = self.export_options.size;
-            self.export_options.preset.clone_from(&preset.profile.id);
-            self.export_options.format = crate::export_jobs::FormatChoice::Preset;
-            self.packing.draft = Some(preset);
-            self.packing.selected_output = 0;
+            preset.size = self.export.options.size;
+            self.export.options.preset.clone_from(&preset.profile.id);
+            self.export.options.format = crate::export_jobs::FormatChoice::Preset;
+            self.export.packing.draft = Some(preset);
+            self.export.packing.selected_output = 0;
         }
-        self.packing.open = true;
-        self.packing.advanced = true;
+        self.export.packing.open = true;
+        self.export.packing.advanced = true;
         Ok(())
     }
     pub fn packing_plan(&self) -> Result<ExportPlan, String> {
-        let mut options = self.export_options.clone();
+        let mut options = self.export.options.clone();
         let snapshot = self
             .session
             .snapshot()
@@ -191,14 +195,15 @@ impl Controls {
             options.size = uv_export_size(extent, options.size);
         }
         let recipe = self
+            .export
             .packing
             .draft
             .as_ref()
-            .filter(|p| p.profile.id == self.export_options.preset)
+            .filter(|p| p.profile.id == self.export.options.preset)
             .or_else(|| {
                 self.custom_presets()
                     .iter()
-                    .find(|p| p.profile.id == self.export_options.preset)
+                    .find(|p| p.profile.id == self.export.options.preset)
             });
         let mut plan = if let Some(recipe) = recipe {
             let mut recipe = recipe.clone();
@@ -206,7 +211,7 @@ impl Controls {
             let mut plan = recipe
                 .bind(&snapshot.graph, &[])
                 .map_err(|e| e.to_string())?;
-            if self.export_options.format == crate::export_jobs::FormatChoice::FloatDisplacement {
+            if self.export.options.format == crate::export_jobs::FormatChoice::FloatDisplacement {
                 // Reuse the existing displacement conversion, retaining custom channels.
                 let mut options = options.clone();
                 options.preset = "blender-v1".into();
@@ -224,7 +229,7 @@ impl Controls {
         } else {
             crate::export_jobs::build_plan(&snapshot.graph, &options)?
         };
-        if let Some(template) = &self.naming {
+        if let Some(template) = &self.export.naming {
             plan.naming.clone_from(template);
         }
         if let Some(maps) = &self.workspace.export_maps {
@@ -289,12 +294,12 @@ impl Controls {
             }
             validate_export_for_graph(&plan, &snapshot.graph).map_err(|e| e.to_string())?;
         }
-        names(&plan, &self.export_options.material_name)?;
+        names(&plan, &self.export.options.material_name)?;
         validate_export_for_graph(&plan, &snapshot.graph).map_err(|e| e.to_string())?;
         Ok(plan)
     }
     pub fn packing_names(&self) -> Result<Vec<String>, String> {
-        names(&self.packing_plan()?, &self.export_options.material_name)
+        names(&self.packing_plan()?, &self.export.options.material_name)
     }
     pub fn start_preset_io(&mut self, path: Option<PathBuf>) -> Result<(), String> {
         if self.packing_library.worker.is_some() {
@@ -341,8 +346,8 @@ impl Controls {
             destination: OpaqueLocator("user-presets".into()),
             preset,
         }));
-        if !self.message.is_empty() {
-            return Err(self.message.clone());
+        if !self.messages.command.is_empty() {
+            return Err(self.messages.command.clone());
         }
         self.poll_preset_io();
         Ok(())
@@ -355,7 +360,7 @@ impl Controls {
             .ok_or_else(|| text("packing-open-first"))?;
         let plan = self.packing_plan()?;
         if self.workspace.export_maps.is_none()
-            && self.export_options.format == crate::export_jobs::FormatChoice::Preset
+            && self.export.options.format == crate::export_jobs::FormatChoice::Preset
         {
             preset.naming = plan.naming;
             preset.size = plan.size;
@@ -399,7 +404,7 @@ impl Controls {
         if !preset.profile.id.starts_with("custom-") {
             preset.profile.id = format!("custom-{}", preset.profile.id);
         }
-        let name = self.packing.save_name.trim();
+        let name = self.export.packing.save_name.trim();
         if !name.is_empty() {
             preset.profile.id = format!("custom-{name}");
         }
@@ -444,15 +449,16 @@ impl Controls {
                     self.packing_library.load_failed = false;
                     if let Some(id) = saved {
                         // Keep edits made while IO was in flight; only update the library.
-                        self.docs[self.active as usize].packing.feedback =
+                        self.docs[self.active as usize].export.packing.feedback =
                             format!("{}: {id}", text("packing-saved"));
                     } else {
-                        self.docs[self.active as usize].packing.feedback = text("packing-loaded");
+                        self.docs[self.active as usize].export.packing.feedback =
+                            text("packing-loaded");
                     }
                 }
                 Err(error) => {
                     self.packing_library.load_failed = true;
-                    self.docs[self.active as usize].packing.feedback =
+                    self.docs[self.active as usize].export.packing.feedback =
                         format!("{}: {error}", text("packing-io-error"));
                 }
             }
@@ -466,10 +472,11 @@ impl Controls {
                 } if destination.0 == "user-presets" => match worker.requests.try_send(preset) {
                     Ok(()) => {
                         self.packing_library.busy = true;
-                        self.docs[self.active as usize].packing.feedback = text("packing-saving");
+                        self.docs[self.active as usize].export.packing.feedback =
+                            text("packing-saving");
                     }
                     Err(e) => {
-                        self.docs[self.active as usize].packing.feedback =
+                        self.docs[self.active as usize].export.packing.feedback =
                             format!("{}: {e}", text("packing-io-error"))
                     }
                 },

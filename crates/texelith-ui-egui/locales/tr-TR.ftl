@@ -74,6 +74,7 @@ command-view-inspect-seams = Dikişleri incele
 command-document-new-from-image = Görselden yeni materyal
 command-document-new-mix = Yeni karışım
 command-document-new-model = Yeni model
+command-document-set-model-binding = Model bağlantısını ayarla
 command-material-set-base-solid = Düz renkli tabanı düzenle
 command-node-set-parameter = Parametreyi ayarla
 command-edit-begin-gesture = Parametre düzenlemesini başlat

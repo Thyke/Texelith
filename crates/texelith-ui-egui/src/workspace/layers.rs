@@ -10,12 +10,13 @@ use std::collections::BTreeSet;
 use studio::Icon;
 use texelith_core::{
     CloneMode, CommandId, CommandRequest, Extent, Graph, InputPort, LayerBlend, LayerChannels,
-    LayerId, LayerKind, LayerMoveTarget, MapKind, MaterialNodeParams, NodeId, OutputPort,
-    OutputRef, PaintStroke, ParameterAddress, ParameterId, ParameterSchema, ParameterValue,
-    Placement, PlacementMode, SolidValues, SourceDescriptor, SurfaceMaps, SurfaceSource, TagColour,
+    LayerId, LayerKind, LayerMoveTarget, MapKind, NodeId, OutputPort, PaintStroke,
+    ParameterAddress, ParameterId, ParameterSchema, ParameterValue, Placement, PlacementMode,
+    SolidValues, SourceDescriptor, SurfaceMaps, SurfaceSource, TagColour,
 };
 
 mod mix;
+pub(crate) use mix::MixState;
 
 fn placement_fields(
     ui: &mut egui::Ui,
@@ -89,22 +90,47 @@ const PAINT_CHANNELS: [(OutputPort, &str); 4] = [
     (OutputPort::Height, "H"),
 ];
 
-pub(crate) struct Layer<'a> {
-    pub ordinal: u32,
-    pub opacity: f32,
-    pub visible: bool,
-    pub blend: LayerBlend,
-    pub extent: Extent,
-    pub strokes: &'a [PaintStroke],
-    available_channels: [bool; 4],
+/// Paint toolbar eligibility comes from the authored layer kind.
+pub(crate) fn paint_layer(
+    session: &texelith_core::Session,
+    node: NodeId,
+) -> Option<&texelith_core::Layer> {
+    let layer = session.layer_document()?.layers.layer(LayerId(node.0))?;
+    matches!(layer.kind, LayerKind::Paint { .. }).then_some(layer)
 }
 
-impl Layer<'_> {
-    pub(super) fn painted_channels(&self) -> [bool; 4] {
+struct PaintRow {
+    ordinal: u32,
+    opacity: f32,
+    visible: bool,
+    blend: LayerBlend,
+    painted_channels: [bool; 4],
+}
+
+impl PaintRow {
+    fn read(
+        document: &texelith_core::MaterialDocument,
+        layer: &texelith_core::Layer,
+        strokes: &[PaintStroke],
+    ) -> Self {
+        let available =
+            PAINT_CHANNELS.map(|(port, _)| document.base.outputs.contains_key(&port.map_kind()));
+        let active_mesh = document
+            .model
+            .as_ref()
+            .map(|binding| binding.mesh.content_hash);
         let mut painted = [false; 4];
-        for stroke in self.strokes.iter().filter(|stroke| !stroke.erase) {
+        for stroke in strokes.iter().filter(|stroke| {
+            !stroke.erase
+                && stroke
+                    .stroke
+                    .projected
+                    .as_ref()
+                    .is_none_or(|p| Some(p.mesh_hash) == active_mesh)
+        }) {
             if stroke.clone.is_some() {
-                return self.available_channels;
+                painted = available;
+                break;
             }
             let values = stroke.paint;
             let channels = [
@@ -114,43 +140,24 @@ impl Layer<'_> {
                 values.height.is_some(),
             ];
             for (index, lit) in painted.iter_mut().enumerate() {
-                *lit |= channels[index] && self.available_channels[index];
+                *lit |= channels[index] && available[index];
             }
-            if painted == self.available_channels {
+            if painted == available {
                 break;
             }
         }
-        painted
+        Self {
+            ordinal: layer.ordinal,
+            opacity: layer.opacity,
+            visible: layer.visible,
+            blend: layer.blend,
+            painted_channels: painted,
+        }
     }
 }
 
-pub(crate) fn layer(graph: &Graph, node: NodeId) -> Option<Layer<'_>> {
-    let node = graph.material_node(node)?;
-    let MaterialNodeParams::PaintLayer {
-        ordinal,
-        opacity,
-        visible,
-        blend,
-        extent,
-        strokes,
-        ..
-    } = &node.params
-    else {
-        return None;
-    };
-    Some(Layer {
-        ordinal: *ordinal,
-        opacity: *opacity,
-        visible: *visible,
-        blend: *blend,
-        extent: *extent,
-        strokes,
-        available_channels: PAINT_CHANNELS.map(|(port, _)| node.has_output(port)),
-    })
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Decal<'a> {
+#[derive(Clone)]
+pub(crate) struct Decal {
     pub ordinal: u32,
     pub opacity: f32,
     pub visible: bool,
@@ -161,62 +168,49 @@ pub(crate) struct Decal<'a> {
     pub rotation: f32,
     pub wrap: bool,
     pub channels: [Option<f32>; 3],
-    pub image: &'a SourceDescriptor,
+    pub image: SourceDescriptor,
 }
 
-pub(crate) fn photo_source(params: &MaterialNodeParams) -> Option<&SourceDescriptor> {
-    match params {
-        MaterialNodeParams::ColorSource(source) => Some(source),
-        _ => None,
+impl Decal {
+    fn read(layer: &texelith_core::Layer) -> Option<Self> {
+        let LayerKind::Decal {
+            image,
+            center,
+            size,
+            rotation,
+            wrap,
+            roughness,
+            metallic,
+            height,
+        } = &layer.kind
+        else {
+            return None;
+        };
+        Some(Self {
+            ordinal: layer.ordinal,
+            opacity: layer.opacity,
+            visible: layer.visible,
+            blend: layer.blend,
+            extent: layer.extent,
+            center: *center,
+            size: *size,
+            rotation: *rotation,
+            wrap: *wrap,
+            channels: [*roughness, *metallic, *height],
+            image: image.source.clone(),
+        })
     }
 }
 
-pub(crate) fn layer_mask(graph: &Graph, layer: NodeId) -> Option<OutputRef> {
-    graph
-        .material_node(layer)?
-        .inputs
-        .iter()
-        .find(|edge| edge.port == InputPort::Mask)
-        .map(|edge| edge.source)
+pub(crate) fn decal(session: &texelith_core::Session, node: NodeId) -> Option<Decal> {
+    Decal::read(session.layer_document()?.layers.layer(LayerId(node.0))?)
 }
 
-pub(crate) fn decal(graph: &Graph, node: NodeId) -> Option<Decal<'_>> {
-    let node = graph.material_node(node)?;
-    let MaterialNodeParams::DecalLayer {
-        ordinal,
-        opacity,
-        visible,
-        blend,
-        extent,
-        center,
-        size,
-        rotation,
-        wrap,
-        roughness,
-        metallic,
-        height,
-    } = &node.params
-    else {
-        return None;
-    };
-    let edge = node
-        .inputs
-        .iter()
-        .find(|edge| edge.port == InputPort::DecalImage)?;
-    let image = photo_source(&graph.material_node(edge.source.node)?.params)?;
-    Some(Decal {
-        ordinal: *ordinal,
-        opacity: *opacity,
-        visible: *visible,
-        blend: *blend,
-        extent: *extent,
-        center: *center,
-        size: *size,
-        rotation: *rotation,
-        wrap: *wrap,
-        channels: [*roughness, *metallic, *height],
-        image,
-    })
+fn has_layer_mask(session: &texelith_core::Session, node: NodeId) -> bool {
+    session
+        .layer_document()
+        .and_then(|doc| doc.layers.layer(LayerId(node.0)))
+        .is_some_and(|layer| layer.mask.is_some())
 }
 
 pub(crate) enum MaterialPropertiesSource {
@@ -326,9 +320,9 @@ fn layer_name(ordinal: u32, key: &str) -> String {
     labels::format(key, Some(&args))
 }
 
-enum LayerRow<'a> {
-    Paint(Layer<'a>),
-    Decal(Decal<'a>),
+enum LayerRow {
+    Paint(PaintRow),
+    Decal(Decal),
     Material(MaterialLayer),
     Group {
         ordinal: u32,
@@ -337,25 +331,22 @@ enum LayerRow<'a> {
     },
 }
 
-impl<'a> LayerRow<'a> {
-    fn read(graph: &'a Graph, session: &texelith_core::Session, id: NodeId) -> Option<Self> {
-        if let MaterialNodeParams::GroupLayer {
-            ordinal,
-            opacity,
-            visible,
-            ..
-        } = &graph.material_node(id)?.params
-        {
-            return Some(Self::Group {
-                ordinal: *ordinal,
-                opacity: *opacity,
-                visible: *visible,
-            });
+impl LayerRow {
+    fn read(session: &texelith_core::Session, id: NodeId) -> Option<Self> {
+        let doc = session.layer_document()?;
+        let layer = doc.layers.layer(LayerId(id.0))?;
+        match &layer.kind {
+            LayerKind::Group { .. } => Some(Self::Group {
+                ordinal: layer.ordinal,
+                opacity: layer.opacity,
+                visible: layer.visible,
+            }),
+            LayerKind::Paint { strokes, .. } => {
+                Some(Self::Paint(PaintRow::read(doc, layer, strokes)))
+            }
+            LayerKind::Decal { .. } => Decal::read(layer).map(Self::Decal),
+            LayerKind::Material { .. } => material_layer(session, id).map(Self::Material),
         }
-        layer(graph, id)
-            .map(Self::Paint)
-            .or_else(|| decal(graph, id).map(Self::Decal))
-            .or_else(|| material_layer(session, id).map(Self::Material))
     }
 
     fn metadata(&self) -> (&'static str, u32, f32, bool, Option<Icon>) {
@@ -400,6 +391,14 @@ impl<'a> LayerRow<'a> {
                 Some(Icon::Folder),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn paint_channels(session: &texelith_core::Session, node: NodeId) -> Option<[bool; 4]> {
+    match LayerRow::read(session, node)? {
+        LayerRow::Paint(row) => Some(row.painted_channels),
+        _ => None,
     }
 }
 
@@ -644,7 +643,7 @@ impl Controls {
 
     pub(crate) fn add_paint_layer(&mut self) {
         self.action(UiAction::Request(CommandRequest::AddPaintLayer {}));
-        if self.message.is_empty() {
+        if self.messages.command.is_empty() {
             self.set_brush_enabled(true);
         }
     }
@@ -652,7 +651,6 @@ impl Controls {
     pub(crate) fn paint_status(&self) -> Option<String> {
         let tool = self.active_paint_tool()?;
         let node = self.session.view_state().selected_layer?;
-        let snapshot = self.session.snapshot()?;
         let mut args = FluentArgs::new();
         if tool == PaintTool::Transform {
             if self.session.view_state().tiles.random_rotation {
@@ -662,7 +660,7 @@ impl Controls {
                 "layer",
                 self.display_layer_name(
                     node,
-                    decal(&snapshot.graph, node)?.ordinal,
+                    decal(&self.session, node)?.ordinal,
                     "decal-layer-name",
                 ),
             );
@@ -672,7 +670,7 @@ impl Controls {
             "layer",
             self.display_layer_name(
                 node,
-                layer(&snapshot.graph, node)?.ordinal,
+                paint_layer(&self.session, node)?.ordinal,
                 "paint-layer-name",
             ),
         );
@@ -879,7 +877,7 @@ impl Controls {
     fn dispatch_group(&mut self, nodes: Vec<NodeId>) {
         let first = nodes[0];
         self.action(UiAction::Request(CommandRequest::GroupLayers { nodes }));
-        if !self.message.is_empty() {
+        if !self.messages.command.is_empty() {
             return;
         }
         let group = self.session.layer_document().and_then(|doc| {
@@ -962,7 +960,7 @@ impl Controls {
 
     fn ungroup(&mut self, node: NodeId) {
         self.action(UiAction::Request(CommandRequest::UngroupLayer { node }));
-        if self.message.is_empty() {
+        if self.messages.command.is_empty() {
             self.workspace.layer_tree.collapsed.remove(&node);
         }
     }
@@ -1093,12 +1091,10 @@ impl Controls {
     }
 
     pub(crate) fn flatten_layer_name(&self, node: NodeId) -> String {
-        self.session
-            .snapshot()
-            .and_then(|s| {
-                let row = LayerRow::read(&s.graph, &self.session, node)?;
+        LayerRow::read(&self.session, node)
+            .map(|row| {
                 let (key, ordinal, ..) = row.metadata();
-                Some(self.display_layer_name(node, ordinal, key))
+                self.display_layer_name(node, ordinal, key)
             })
             .unwrap_or_default()
     }
@@ -1325,7 +1321,7 @@ impl Controls {
                 .selected
                 .retain(|&node| position.level.index_of(node).is_some());
         }
-        self.layer_level_rows(ui, snapshot, root, root, mix);
+        self.layer_level_rows(ui, root, root, mix);
         if tree
             .iter()
             .any(|entry| entry.children.as_ref().is_some_and(|rows| !rows.is_empty()))
@@ -1364,7 +1360,6 @@ impl Controls {
     fn layer_level_rows(
         &mut self,
         ui: &mut egui::Ui,
-        snapshot: &texelith_core::EvaluationSnapshot,
         root: LayerLevel<'_>,
         level: LayerLevel<'_>,
         mix: bool,
@@ -1372,9 +1367,9 @@ impl Controls {
         for (index, entry) in level.entries.iter().enumerate().rev() {
             let node = entry.node;
             let position = LayerPosition { level, index };
-            if let Some(data) = LayerRow::read(&snapshot.graph, &self.session, node) {
+            if let Some(data) = LayerRow::read(&self.session, node) {
                 let mask = (mix && !matches!(data, LayerRow::Paint(_)))
-                    .then(|| layer_mask(&snapshot.graph, node).is_some());
+                    .then(|| has_layer_mask(&self.session, node));
                 let row = self.layer_row(ui, Some((position, &data)), false, mix, mask);
                 if let Some(drag) = self.layer_drag(&row)
                     && let Some(source) = root.find(drag.node)
@@ -1405,7 +1400,7 @@ impl Controls {
             if let Some(children) = position.children()
                 && !self.workspace.layer_tree.collapsed.contains(&node)
             {
-                self.layer_level_rows(ui, snapshot, root, children, mix);
+                self.layer_level_rows(ui, root, children, mix);
             }
         }
     }
@@ -1441,7 +1436,7 @@ impl Controls {
         };
         if row.dnd_release_payload::<LayerDrag>().is_some() {
             self.action(UiAction::Request(request));
-            return self.message.is_empty();
+            return self.messages.command.is_empty();
         }
         false
     }
@@ -1481,12 +1476,15 @@ impl Controls {
             return true;
         }
         theme::section_label(ui, label("paint-properties"));
-        if !self.message.is_empty() {
-            ui.colored_label(ui.visuals().error_fg_color, &self.message);
+        if !self.messages.command.is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, &self.messages.command);
         }
-        let Some((node, data)) = self.session.view_state().selected_layer.and_then(|id| {
-            LayerRow::read(&snapshot.graph, &self.session, id).map(|data| (id, data))
-        }) else {
+        let Some((node, data)) = self
+            .session
+            .view_state()
+            .selected_layer
+            .and_then(|id| LayerRow::read(&self.session, id).map(|data| (id, data)))
+        else {
             blend_picker(ui, None);
             self.paint_tools(ui);
             return false;
@@ -1516,8 +1514,8 @@ impl Controls {
         {
             self.action(UiAction::Request(request));
         }
-        if let LayerRow::Decal(decal) = data {
-            self.layer_photo_properties(ui, node, LayerPhotoKind::Decal, decal.image);
+        if let LayerRow::Decal(decal) = &data {
+            self.layer_photo_properties(ui, node, LayerPhotoKind::Decal, &decal.image);
         }
         if matches!(data, LayerRow::Decal(_) | LayerRow::Group { .. }) {
             theme::separator(ui);
@@ -2376,7 +2374,7 @@ impl Controls {
     fn layer_row(
         &mut self,
         ui: &mut egui::Ui,
-        layer: Option<(LayerPosition<'_>, &LayerRow<'_>)>,
+        layer: Option<(LayerPosition<'_>, &LayerRow)>,
         base_visible: bool,
         mix: bool,
         mask: Option<bool>,
@@ -2399,7 +2397,7 @@ impl Controls {
                         doc.base
                             .graph
                             .iter()
-                            .find_map(|node| photo_source(&node.params))
+                            .find_map(|node| node.params.color_source())
                     });
                     photo.map_or_else(
                         || label("mix-base-name"),
@@ -2423,7 +2421,7 @@ impl Controls {
             .and_then(|node| self.layer_source_state(node))
             .filter(|state| *state != crate::library::SourceState::Current);
         let channels = layer.and_then(|(_, data)| match data {
-            LayerRow::Paint(paint) => Some(paint.painted_channels()),
+            LayerRow::Paint(paint) => Some(paint.painted_channels),
             _ => None,
         });
         let selected = node.map_or_else(
@@ -2504,7 +2502,7 @@ impl Controls {
                         .allocate_exact_size(egui::Vec2::splat(theme::ICON), egui::Sense::hover());
                     studio::paint_icon(ui, icon, rect.center(), theme::ICON, theme::TEXT);
                 }
-                let mask_open = node.is_some() && self.workspace.mix_mask_view == node;
+                let mask_open = node.is_some() && self.workspace.mix.mask_view == node;
                 let (grip, more_left, mask_rect, name_rect) = ui
                     .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let grip = node.map(|_| {
@@ -2950,7 +2948,7 @@ const MIX_THUMB: f32 = 36.;
 
 /// Placeholder thumbnail: a solid layer shows its colour, others a kind icon.
 /// Real previews arrive with the library thumbnails (F-8b).
-fn mix_thumbnail(ui: &mut egui::Ui, data: Option<&LayerRow<'_>>) -> egui::Rect {
+fn mix_thumbnail(ui: &mut egui::Ui, data: Option<&LayerRow>) -> egui::Rect {
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(MIX_THUMB), egui::Sense::hover());
     let solid = match data {
         Some(LayerRow::Material(MaterialLayer {

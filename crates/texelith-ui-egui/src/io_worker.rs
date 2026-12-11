@@ -133,9 +133,19 @@ pub(crate) struct IoWorker {
 }
 impl IoWorker {
     pub fn spawn() -> Result<Self, String> {
-        Self::spawn_with_fixture(false)
+        Self::spawn_inner(
+            #[cfg(any(test, feature = "harness"))]
+            false,
+        )
     }
-    pub fn spawn_with_fixture(generated_fixture: bool) -> Result<Self, String> {
+    #[cfg(any(test, feature = "harness"))]
+    pub fn spawn_with_fixture() -> Result<Self, String> {
+        Self::spawn_inner(true)
+    }
+
+    fn spawn_inner(
+        #[cfg(any(test, feature = "harness"))] generated_fixture: bool,
+    ) -> Result<Self, String> {
         let (requests, receive) = bounded(1);
         let (send, results) = bounded(1);
         let (stop, stopped) = bounded(1);
@@ -156,6 +166,7 @@ impl IoWorker {
                             InputInterpretation::LinearHeight => texelith_io::ColorIntent::LinearHeight,
                             InputInterpretation::LinearNormal => return Err("Normal import is unsupported in this phase".to_string()),
                         };
+                        #[cfg(any(test, feature = "harness"))]
                         let image = if generated_fixture {
                             let mut rgba8 = Vec::with_capacity(4096 * 4096 * 4);
                             for y in 0..4096_u32 { for x in 0..4096_u32 {
@@ -164,6 +175,8 @@ impl IoWorker {
                             } }
                             texelith_io::DecodedImage { width:4096,height:4096,rgba8,color_intent:intent }
                         } else { texelith_io::decode_path(path, intent).map_err(|e| e.to_string())? };
+                        #[cfg(not(any(test, feature = "harness")))]
+                        let image = texelith_io::decode_path(path, intent).map_err(|e| e.to_string())?;
                         let extent = Extent { width: image.width, height: image.height };
                         // Both hashing and the one immutable Arc allocation are off the UI thread.
                         let descriptor = SourceDescriptor::from_rgba8(&image.rgba8, extent, interpretation).map_err(|e| e.to_string())?;
@@ -289,14 +302,6 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    fn directory(name: &str) -> PathBuf {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/evidence/T-019")
-            .join(format!("test-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        path
-    }
     fn readback(kind: MapKind, pixels: Vec<u8>) -> CompletedReadback {
         CompletedReadback {
             save_id: 1,
@@ -317,7 +322,7 @@ mod tests {
 
     #[test]
     fn io_worker_decodes_and_hashes_linear_height_without_changing_channel_bytes() {
-        let dir = directory("decode");
+        let dir = crate::test_support::unique_temp_dir("decode");
         let path = dir.join("input.png");
         texelith_io::write_normal_png(&path, 2, 1, &[128, 9, 240, 64, 250, 2], false).unwrap();
         let worker = IoWorker::spawn().unwrap();
@@ -358,7 +363,7 @@ mod tests {
 
     #[test]
     fn io_save_converts_big_endian_height_and_cancellation_preserves_destination() {
-        let dir = directory("save");
+        let dir = crate::test_support::unique_temp_dir("save");
         let path = dir.join("height.png");
         let current = AtomicU64::new(3);
         save(

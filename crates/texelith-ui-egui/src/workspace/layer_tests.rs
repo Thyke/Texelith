@@ -32,7 +32,7 @@ fn material() -> Controls {
 
 fn add(c: &mut Controls) -> NodeId {
     c.add_paint_layer();
-    assert!(c.message.is_empty(), "{}", c.message);
+    assert!(c.messages.command.is_empty(), "{}", c.messages.command);
     assert_eq!(c.active_paint_tool(), Some(PaintTool::Brush));
     c.session.view_state().selected_layer.unwrap()
 }
@@ -163,7 +163,7 @@ fn group_rejects_gaps_and_accepts_a_shift_range() {
     assert!(!enabled);
     panel.click(button.center(), Modifiers::NONE);
     assert_eq!(panel.controls.session.history().undo_entries, before);
-    assert!(panel.controls.message.is_empty());
+    assert!(panel.controls.messages.command.is_empty());
 
     panel.select(bottom, Modifiers::NONE);
     panel.select(top, Modifiers::SHIFT);
@@ -250,7 +250,7 @@ fn decal_gizmo_moves_scales_rotates_and_cancels_with_one_undo_per_drag() {
     };
     let numbers = |c: &Controls| {
         let s = c.session.snapshot().unwrap();
-        let d = layers::decal(&s.graph, node).unwrap();
+        let d = crate::test_support::layers::compiled_decal(&s.graph, node).unwrap();
         (d.center, d.size, d.rotation)
     };
     let button = |pos, pressed, modifiers| Event::PointerButton {
@@ -394,7 +394,12 @@ fn blend_picker_requires_a_selected_layer_and_sends_one_parameter_edit() {
         let mut requests = Vec::new();
         let selection = c.session.view_state().selected_layer.map(|node| {
             let snapshot = c.session.snapshot().unwrap();
-            (node, layers::layer(&snapshot.graph, node).unwrap().blend)
+            (
+                node,
+                crate::test_support::layers::compiled_paint(&snapshot.graph, node)
+                    .unwrap()
+                    .blend,
+            )
         });
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -463,7 +468,9 @@ fn blend_picker_requires_a_selected_layer_and_sends_one_parameter_edit() {
     assert_eq!(c.session.history().undo_entries, before + 1);
     let snapshot = c.session.snapshot().unwrap();
     assert_eq!(
-        layers::layer(&snapshot.graph, node).unwrap().blend,
+        crate::test_support::layers::compiled_paint(&snapshot.graph, node)
+            .unwrap()
+            .blend,
         LayerBlend::Multiply
     );
     assert!(draw(&c, vec![]).1.is_empty());
@@ -482,7 +489,7 @@ fn brush_paints_selected_channels_live_and_commits_once() {
     assert!(c.render_revision > revision);
     c.paint_at([0.5, 0.3], PaintPhase::Append);
     let during = c.session.snapshot().unwrap();
-    let layer = layers::layer(&during.graph, node).unwrap();
+    let layer = crate::test_support::layers::compiled_paint(&during.graph, node).unwrap();
     assert_eq!(layer.strokes.len(), 1);
     assert!(layer.strokes[0].stroke.points.len() > 1);
     assert_eq!(
@@ -503,19 +510,21 @@ fn brush_paints_selected_channels_live_and_commits_once() {
     assert_eq!(c.session.history().undo_entries, before + 1);
     let after = c.session.snapshot().unwrap();
     assert_eq!(
-        layers::layer(&after.graph, node).unwrap().strokes,
+        crate::test_support::layers::compiled_paint(&after.graph, node)
+            .unwrap()
+            .strokes,
         layer.strokes
     );
     c.action(UiAction::UndoShortcut);
     assert!(
-        layers::layer(&c.session.snapshot().unwrap().graph, node)
+        crate::test_support::layers::compiled_paint(&c.session.snapshot().unwrap().graph, node)
             .unwrap()
             .strokes
             .is_empty()
     );
     c.action(UiAction::RedoShortcut);
     assert_eq!(
-        layers::layer(&c.session.snapshot().unwrap().graph, node)
+        crate::test_support::layers::compiled_paint(&c.session.snapshot().unwrap().graph, node)
             .unwrap()
             .strokes,
         layer.strokes
@@ -531,7 +540,10 @@ fn empty_selection_of_channels_and_locked_maps_report_errors() {
     c.inspectors.paint.color_on = false;
     c.inspectors.paint.roughness_on = false;
     c.paint_at([0.1, 0.2], PaintPhase::Begin);
-    assert_eq!(c.message, super::labels::text("choose-paint-channel"));
+    assert_eq!(
+        c.messages.command,
+        super::labels::text("choose-paint-channel")
+    );
     assert_eq!(c.render_revision, revision);
     assert_eq!(c.session.history(), before);
     c.inspectors.paint.roughness_on = true;
@@ -540,7 +552,11 @@ fn empty_selection_of_channels_and_locked_maps_report_errors() {
         locked: true,
     }));
     c.paint_at([0.1, 0.2], PaintPhase::Begin);
-    assert!(c.message.contains("locked"), "{}", c.message);
+    assert!(
+        c.messages.command.contains("locked"),
+        "{}",
+        c.messages.command
+    );
     assert!(c.session.history().active_stroke.is_none());
 }
 
@@ -556,7 +572,7 @@ fn clone_source_pick_alignment_and_cancel_follow_viewport_gestures() {
     let history = c.session.history().undo_entries;
     let revision = c.render_revision;
     c.paint_at([0.5; 2], PaintPhase::Begin);
-    assert_eq!(c.message, super::labels::text("clone-source-hint"));
+    assert_eq!(c.messages.command, super::labels::text("clone-source-hint"));
     assert!(c.session.history().active_stroke.is_none());
     assert_eq!(c.render_revision, revision);
 
@@ -605,7 +621,7 @@ fn clone_source_pick_alignment_and_cancel_follow_viewport_gestures() {
         c.paint_at([0.5, 0.6], PaintPhase::Append);
         c.paint_at([0.5, 0.6], PaintPhase::End);
         let snapshot = c.session.snapshot().unwrap();
-        let stroke = layers::layer(&snapshot.graph, layer)
+        let stroke = crate::test_support::layers::compiled_paint(&snapshot.graph, layer)
             .unwrap()
             .strokes
             .last()
@@ -656,11 +672,13 @@ fn eraser_previews_and_commits_once_and_escape_cancels() {
     c.set_paint_tool(Some(PaintTool::Eraser));
     c.paint_at([0.2, 0.3], PaintPhase::Begin);
     c.paint_at([0.5, 0.3], PaintPhase::Append);
-    assert!(c.message.is_empty(), "{}", c.message);
+    assert!(c.messages.command.is_empty(), "{}", c.messages.command);
     assert!(c.render_revision > revision);
     assert_eq!(c.session.history().undo_entries, before);
     let during = c.session.snapshot().unwrap();
-    let strokes = layers::layer(&during.graph, node).unwrap().strokes;
+    let strokes = crate::test_support::layers::compiled_paint(&during.graph, node)
+        .unwrap()
+        .strokes;
     assert_eq!(strokes.len(), 2);
     assert!(strokes[1].erase && strokes[1].stroke.points.len() > 1);
     assert_eq!(strokes[1].paint, PaintValues::default());
@@ -727,7 +745,7 @@ fn base_selection_preserves_mask_painting() {
     c.paint_at([0.4, 0.2], PaintPhase::End);
     assert_eq!(c.session.history().undo_entries, before + 1);
     assert!(
-        layers::layer(&c.session.snapshot().unwrap().graph, node)
+        crate::test_support::layers::compiled_paint(&c.session.snapshot().unwrap().graph, node)
             .unwrap()
             .strokes
             .is_empty()
@@ -768,7 +786,12 @@ fn opacity_drag_visibility_order_and_delete_use_document_history() {
     frame(&mut c, &ctx, size, vec![pointer(end, false)]);
     assert_eq!(c.session.history().undo_entries, before + 1);
     let graph = c.session.snapshot().unwrap().graph;
-    assert!(layers::layer(&graph, top).unwrap().opacity < 0.9);
+    assert!(
+        crate::test_support::layers::compiled_paint(&graph, top)
+            .unwrap()
+            .opacity
+            < 0.9
+    );
     c.action(UiAction::Change {
         address: ParameterAddress {
             node: top,
@@ -777,7 +800,7 @@ fn opacity_drag_visibility_order_and_delete_use_document_history() {
         value: ParameterValue::Bool(false),
     });
     assert!(
-        !layers::layer(&c.session.snapshot().unwrap().graph, top)
+        !crate::test_support::layers::compiled_paint(&c.session.snapshot().unwrap().graph, top)
             .unwrap()
             .visible
     );
@@ -793,7 +816,11 @@ fn opacity_drag_visibility_order_and_delete_use_document_history() {
     c.action(UiAction::UndoShortcut);
     let restored = c.session.snapshot().unwrap();
     assert_eq!(layer_stack(&restored.graph), [bottom, top]);
-    assert!(!layers::layer(&restored.graph, top).unwrap().visible);
+    assert!(
+        !crate::test_support::layers::compiled_paint(&restored.graph, top)
+            .unwrap()
+            .visible
+    );
 }
 
 #[test]

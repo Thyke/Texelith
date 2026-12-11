@@ -7,8 +7,9 @@ mod layer_tests;
 pub(crate) mod layers;
 mod layout;
 mod library;
+mod material;
 pub(crate) mod model;
-mod modes;
+#[cfg(any(test, feature = "harness"))]
 pub(crate) mod snapshots;
 mod start;
 pub(crate) mod studio;
@@ -24,7 +25,10 @@ pub use layout::{
 };
 pub(crate) use library::LibraryFilter;
 
-use crate::{command_adapter::UiAction, controls::Controls, material_ui::MAPS, startup::Config};
+#[cfg(any(test, feature = "harness"))]
+use crate::{command_adapter::UiAction, startup::Config};
+use crate::{controls::Controls, material_ui::MAPS};
+#[cfg(any(test, feature = "harness"))]
 use texelith_core::{CommandRequest, Effect, Extent, InputInterpretation, SourceDescriptor};
 
 impl Controls {
@@ -103,6 +107,7 @@ pub fn neutral_preview(map: texelith_core::MapKind) -> egui::Color32 {
     }
 }
 
+#[cfg(any(test, feature = "harness"))]
 pub fn exercise() -> Result<usize, String> {
     let mut c = Controls::new_material();
     c.open_image("fixture.png".into());
@@ -209,6 +214,7 @@ pub fn exercise() -> Result<usize, String> {
     Ok(checks)
 }
 
+#[cfg(any(test, feature = "harness"))]
 pub fn smoke(config: &Config) -> Result<(), String> {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = config.backends()?;

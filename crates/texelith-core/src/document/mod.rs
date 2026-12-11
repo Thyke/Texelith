@@ -1318,6 +1318,10 @@ impl Layer {
         self.id == id || self.children().iter().any(|l| l.contains_layer(id))
     }
 
+    pub fn is_group(&self) -> bool {
+        matches!(self.kind, LayerKind::Group { .. })
+    }
+
     pub(crate) fn children(&self) -> &[Layer] {
         match &self.kind {
             LayerKind::Group { children } => children,
@@ -1539,7 +1543,7 @@ impl Layer {
         self.extent = extent;
     }
 
-    pub(crate) fn supports_mask(&self) -> bool {
+    pub fn supports_mask(&self) -> bool {
         !matches!(self.kind, LayerKind::Paint { .. })
     }
 

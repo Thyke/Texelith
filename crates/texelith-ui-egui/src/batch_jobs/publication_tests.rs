@@ -2,11 +2,8 @@ use super::*;
 
 #[test]
 fn a_manifest_created_after_preflight_cannot_be_replaced() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/evidence/T-087")
-        .join(format!("publication-race-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let root_fixture = crate::test_support::unique_temp_dir("publication-race");
+    let root = root_fixture.path().to_path_buf();
     let destination = root.join("job.json");
     let staged = root.join("staged.json");
     tx::preflight(&root, &["job.json"]).unwrap();

@@ -43,7 +43,7 @@ fn picked_parent_never_enters_plan_and_always_receives_a_named_child() {
     let plan = c.packing_plan().unwrap();
     for base in folders() {
         c.select_export_folder(base.clone());
-        assert_eq!(c.export_options.destination, base.join("Material"));
+        assert_eq!(c.export.options.destination, base.join("Material"));
         assert_eq!(c.packing_plan().unwrap(), plan, "{}", base.display());
         c.request_material_export().unwrap();
         let exports = c.take_export_effects();
@@ -92,22 +92,22 @@ fn invalid_fields_give_specific_errors_without_emitting_exports() {
         ("CON", "reserved"),
         ("trailing.", "trailing"),
     ] {
-        c.export_options.material_name = name.into();
+        c.export.options.material_name = name.into();
         let error = c.request_material_export().unwrap_err();
         assert!(error.contains(reason), "{error}");
         assert!(c.take_effects().is_empty());
     }
-    c.export_options.material_name = "Material".into();
-    c.naming = Some("{unknown}_{map}".into());
+    c.export.options.material_name = "Material".into();
+    c.export.naming = Some("{unknown}_{map}".into());
     assert!(
         c.request_material_export()
             .unwrap_err()
             .contains("unknown token")
     );
-    c.naming = None;
-    c.export_options.destination = PathBuf::new();
+    c.export.naming = None;
+    c.export.options.destination = PathBuf::new();
     assert!(!c.request_material_export().unwrap_err().is_empty());
-    c.export_options.destination = std::path::absolute(Path::new("/")).unwrap();
+    c.export.options.destination = std::path::absolute(Path::new("/")).unwrap();
     assert!(
         c.request_material_export()
             .unwrap_err()
@@ -162,7 +162,7 @@ fn failed_export_renders_a_specific_message_beside_export_and_tooltip_detail() {
     use texelith_core::WorkspaceMode;
     let mut c = material(63, 33);
     assert_eq!(c.session.view_state().workspace, WorkspaceMode::Generate);
-    c.export_options.material_name = "bad:name".into();
+    c.export.options.material_name = "bad:name".into();
     c.confirm_material_export();
     assert_eq!(c.session.view_state().workspace, WorkspaceMode::Generate);
     assert!(c.workspace.export_open);
@@ -211,8 +211,8 @@ fn failed_export_renders_a_specific_message_beside_export_and_tooltip_detail() {
     }), false);
     assert_eq!(c.session.view_state().workspace, WorkspaceMode::Paint);
     assert!(c.workspace.export_open);
-    assert!(c.export_detail.contains("captured-set"));
-    assert!(c.export_detail.contains("os error 5"));
+    assert!(c.export.detail.contains("captured-set"));
+    assert!(c.export.detail.contains("os error 5"));
     let summary = "Normal: Folder is not writable";
     for mode in [
         WorkspaceMode::Export,
