@@ -30,6 +30,17 @@ Material layers can store a `channels` object. Its six `enabled` booleans corres
 
 The writer omits `channels` when all six channels are enabled with identity adjustments. Readers supply these defaults for older manifests.
 
+### Procedural material sources
+
+Projects and packages store each procedural source inside the material layer's `source` field. Both kinds can use an empty asset list.
+
+| Source | Stored parameters | Evaluation |
+| --- | --- | --- |
+| `Noise` | `kind` (`Value`, `Perlin` or `Worley`), integer `scale` (1–64), `octaves` (1–8), unsigned 32-bit `seed`, `contrast` (0–2), linear RGB `colour_a` and `colour_b`, `roughness_a` and `roughness_b`, `metallic_a` and `metallic_b`, and `height_amount` (0–1) | The periodic noise value is contrast-adjusted around 0.5 and clamped to [0, 1]. It interpolates each pair of channel values. Height is `0.5 + (noise − 0.5) × height_amount`. |
+| `Liquid` | `level` (0–1), `edge_softness` (0–0.2), linear RGB `colour`, `depth_darkening` (0–1), and `roughness` (0–1, default 0.03) | Positive depth is the distance from the entering stack height to the liquid level. Coverage rises smoothly from zero at the level to one at the edge softness depth. Zero softness covers every texel strictly below the level. The covered surface takes the level height, liquid roughness, zero metallic and underlying albedo multiplied by the tint and by `clamp(1 − depth × depth_darkening, 0, 1)`. |
+
+The Height channel’s contrast adjusts the source level before filling. Liquid uses its fill coverage in place of the height-blend comparison. Opacity, masks and clipping multiply that coverage. The result is available to subsequent layers through the Coverage channel.
+
 ## Applying a package
 
 A material layer can store a `placement` object. Its `scale` contains X and Y repeat counts from 0.1 to 32. The sampler scales canvas UVs, applies `rotation` in degrees (−180 to 180), then adds the two-component UV `offset`. With `mode` set to `Tiling`, the sampler wraps. With `Freeform`, coverage is zero outside one copy. Tangent-space normals rotate with the surface. The writer omits the default one-to-one placement. All placement values survive insertion at a different resolution.

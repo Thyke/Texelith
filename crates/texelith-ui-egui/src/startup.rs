@@ -115,6 +115,12 @@ mod readme_tests {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotSurface {
+    Liquid,
+    Noise,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub studio_resize_smoke: bool,
@@ -127,6 +133,7 @@ pub struct Config {
     pub snapshot_mask: bool,
     pub snapshot_mask_image: Option<PathBuf>,
     pub snapshot_weathering: bool,
+    pub snapshot_surface: Option<SnapshotSurface>,
     pub snapshot_placement: Option<PathBuf>,
     pub snapshot_channels: Option<PathBuf>,
     pub snapshot_mask_source: Option<MaskSource>,
@@ -180,6 +187,7 @@ impl Default for Config {
             snapshot_mask: false,
             snapshot_mask_image: None,
             snapshot_weathering: false,
+            snapshot_surface: None,
             snapshot_placement: None,
             snapshot_channels: None,
             snapshot_mask_source: None,
@@ -359,6 +367,15 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1280, 800]);
                 }
+                option @ ("--snapshot-liquid" | "--snapshot-noise") => {
+                    config.snapshot_surface = Some(if option == "--snapshot-liquid" {
+                        SnapshotSurface::Liquid
+                    } else {
+                        SnapshotSurface::Noise
+                    });
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1600, 1000]);
+                }
                 "--snapshot-weathering" => {
                     config.snapshot_weathering = true;
                     config.studio_snapshots = true;
@@ -487,6 +504,9 @@ impl Config {
         }
         if config.snapshot_mask_image.is_some() && config.input.is_none() {
             return Err("--snapshot-mask-image requires a base --input".into());
+        }
+        if config.snapshot_surface.is_some() && config.input.is_none() {
+            return Err("surface snapshots require a base --input".into());
         }
         if config.snapshot_weathering && config.input.is_none() {
             return Err("--snapshot-weathering requires a base --input".into());

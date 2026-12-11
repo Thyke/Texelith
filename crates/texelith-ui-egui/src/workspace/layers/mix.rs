@@ -31,7 +31,7 @@ const OPS: [(MaskOp, &str); 6] = [
     (MaskOp::Min, "mask-op-min"),
 ];
 
-const NOISES: [(NoiseKind, &str); 3] = [
+pub(super) const NOISES: [(NoiseKind, &str); 3] = [
     (NoiseKind::Value, "mask-noise-value"),
     (NoiseKind::Perlin, "mask-noise-perlin"),
     (NoiseKind::Worley, "mask-noise-worley"),
@@ -1906,6 +1906,14 @@ fn target_label(layer: &texelith_core::Layer) -> (String, Icon) {
         LayerKind::Group { .. } => ("group-layer-name", Icon::Folder),
         LayerKind::Paint { .. } => ("paint-layer-name", Icon::Brush),
         LayerKind::Decal { .. } => ("decal-layer-name", Icon::Image),
+        LayerKind::Material {
+            source: SurfaceSource::Noise(_),
+            ..
+        } => ("noise-layer-name", Icon::Layers),
+        LayerKind::Material {
+            source: SurfaceSource::Liquid(_),
+            ..
+        } => ("liquid-layer-name", Icon::Layers),
         LayerKind::Material { .. } => ("material-layer-name", Icon::Layers),
     };
     (layer_name(layer.ordinal, key), icon)

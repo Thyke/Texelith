@@ -2123,7 +2123,7 @@ mod library {
         studio.click(workspace_item(&chips, "library-filter-solids"));
         studio.settle();
         let tiles = studio.layout().library_items.clone();
-        assert_eq!(tiles.len(), SOLIDS.len());
+        assert_eq!(tiles.len(), SOLIDS.len() + 2);
 
         // Steel, dragged onto the bottom row, lands between the two.
         let steel = SOLIDS

@@ -610,7 +610,7 @@ impl Controls {
         }));
     }
 
-    fn select_layer_if_present(&mut self, node: NodeId) {
+    pub(crate) fn select_layer_if_present(&mut self, node: NodeId) {
         let present = self
             .session
             .layer_document()

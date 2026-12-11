@@ -9,6 +9,11 @@ fn fixture(name: &str) -> (Controls, PathBuf) {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("evidence/T-088/tests")
         .join(format!("{name}-{}", std::process::id()));
+    match std::fs::remove_dir_all(&root) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => panic!("could not clear fixture {}: {e}", root.display()),
+    }
     std::fs::create_dir_all(&root).unwrap();
     let root = std::fs::canonicalize(root).unwrap();
     let source = root.join("source.png");

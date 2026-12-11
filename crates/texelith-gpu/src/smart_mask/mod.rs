@@ -213,6 +213,7 @@ pub(crate) fn pipeline(device: &wgpu::Device, expanded: bool) -> wgpu::ComputePi
         source: wgpu::ShaderSource::Wgsl(
             concat!(
                 include_str!("../material_layer/placement.wgsl"),
+                include_str!("noise.wgsl"),
                 include_str!("mask.wgsl")
             )
             .into(),

@@ -10,40 +10,6 @@ struct NodeUniform {
 @group(0) @binding(2) var<uniform> u: NodeUniform;
 @group(1) @binding(0) var component_field: texture_2d<f32>;
 
-fn lattice_value(cell: vec2<u32>, period: u32, octave: u32) -> f32 {
-    let wrapped = cell % vec2<u32>(period);
-    var hash = u.flags.w ^ (wrapped.x * 0x9e3779b9u) ^ (wrapped.y * 0x85ebca6bu)
-        ^ (octave * 0xc2b2ae35u);
-    hash = (hash ^ (hash >> 16u)) * 0x7feb352du;
-    hash = (hash ^ (hash >> 15u)) * 0x846ca68bu;
-    hash ^= hash >> 16u;
-    return f32(hash >> 8u) / 16777215.0;
-}
-
-fn value_noise(uv: vec2<f32>, period: u32, octave: u32) -> f32 {
-    let p = uv * f32(period);
-    let cell = vec2<u32>(floor(p));
-    let f = fract(p);
-    let fade = f * f * (3.0 - 2.0 * f);
-    let top = mix(lattice_value(cell, period, octave),
-        lattice_value(cell + vec2<u32>(1u, 0u), period, octave), fade.x);
-    let bottom = mix(lattice_value(cell + vec2<u32>(0u, 1u), period, octave),
-        lattice_value(cell + vec2<u32>(1u, 1u), period, octave), fade.x);
-    return mix(top, bottom, fade.y);
-}
-
-fn tile_noise(uv: vec2<f32>) -> f32 {
-    var period = u.flags.z;
-    var amplitude = 1.0;
-    var value = 0.0;
-    for (var octave = 0u; octave < 3u; octave++) {
-        value += amplitude * value_noise(uv, period, octave);
-        period *= 2u;
-        amplitude *= 0.5;
-    }
-    return value / 1.75;
-}
-
 fn occlusion(pixel: vec2<i32>) -> f32 {
     let center = textureLoad(input, pixel, 0).r;
     if u.parameters.w == 0.0 { return 1.0 - center; }
@@ -74,7 +40,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     var n = 0.0;
     if noise_source || breakup > 0.0 {
         let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(u.dimensions.xy);
-        n = tile_noise(uv);
+        n = tile_noise(uv, u.flags.z, u.flags.w);
     }
 
     // White selects convex edges, concave cavities, occluded areas, or high ground.
@@ -93,69 +59,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(output, id.xy, vec4<f32>(mask));
 }
 
-fn gradient(cell: vec2<u32>, period: u32, octave: u32) -> vec2<f32> {
-    let gradients = array<vec2<f32>, 8>(
-        vec2<f32>(1,0), vec2<f32>(0,1), vec2<f32>(-1,0), vec2<f32>(0,-1),
-        vec2<f32>(0.7071,0.7071), vec2<f32>(-0.7071,0.7071),
-        vec2<f32>(0.7071,-0.7071), vec2<f32>(-0.7071,-0.7071));
-    return gradients[min(7u, u32(lattice_value(cell, period, octave) * 8.0))];
-}
-
-fn perlin(p: vec2<f32>, period: u32, octave: u32) -> f32 {
-    let cell = vec2<u32>(floor(p));
-    let f = fract(p);
-    let w = f*f*f*(f*(f*6.0-15.0)+10.0);
-    let a = dot(gradient(cell, period, octave), f);
-    let b = dot(gradient(cell + vec2<u32>(1,0), period, octave), f - vec2<f32>(1,0));
-    let c = dot(gradient(cell + vec2<u32>(0,1), period, octave), f - vec2<f32>(0,1));
-    let d = dot(gradient(cell + vec2<u32>(1,1), period, octave), f - vec2<f32>(1,1));
-    return 0.5 + 0.5 * mix(mix(a,b,w.x), mix(c,d,w.x), w.y);
-}
-
-fn worley(p: vec2<f32>, period: u32, octave: u32) -> f32 {
-    let origin = vec2<i32>(floor(p));
-    let size = vec2<i32>(i32(period));
-    var nearest = 1.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let offset = vec2<i32>(x,y);
-            let cell = vec2<u32>((origin + offset + size) % size);
-            let jitter = vec2<f32>(lattice_value(cell, period, octave * 2u),
-                lattice_value(cell, period, octave * 2u + 1u));
-            let delta = vec2<f32>(offset) + 0.15 + 0.7 * jitter - fract(p);
-            nearest = min(nearest, dot(delta, delta));
-        }
-    }
-    return sqrt(nearest);
-}
-
-fn stack_noise(uv: vec2<f32>) -> f32 {
-    if u.flags.y == 0u && u.reserved.x == 3u { return tile_noise(uv); }
-    var period = u.flags.z;
-    var amplitude = 1.0;
-    var sum = 0.0;
-    var weight = 0.0;
-    for (var octave = 0u; octave < u.reserved.x; octave++) {
-        var n: f32;
-        switch u.flags.y {
-            case 1u: { n = perlin(uv * f32(period), period, octave); }
-            case 2u: { n = worley(uv * f32(period), period, octave); }
-            default: { n = value_noise(uv, period, octave); }
-        }
-        sum += amplitude * n;
-        weight += amplitude;
-        amplitude *= 0.5;
-        period *= 2u;
-    }
-    return sum / weight;
-}
-
 fn filtered_noise(pixel: vec2<u32>) -> f32 {
     let extent = vec2<f32>(u.dimensions.xy);
     let center = (vec2<f32>(pixel) + 0.5) / extent;
     // Preserve K26's sampling for both its fused and expanded representations.
     if (u.flags.y == 0u && u.reserved.x == 3u) || all(u.dimensions.xy == u.dimensions.zw) {
-        return stack_noise(center);
+        return stack_noise(center, u.flags.y, u.flags.z, u.reserved.x, u.flags.w);
     }
     let full = vec2<f32>(u.dimensions.zw);
     let lo = vec2<f32>(pixel) * full / extent;
@@ -165,7 +74,7 @@ fn filtered_noise(pixel: vec2<u32>) -> f32 {
         for (var x = u32(lo.x); x < u32(ceil(hi.x)); x++) {
             let p = vec2<f32>(f32(x), f32(y));
             let overlap = min(p + 1.0, hi) - max(p, lo);
-            sum += stack_noise((p + 0.5) / full) * overlap.x * overlap.y;
+            sum += stack_noise((p + 0.5) / full, u.flags.y, u.flags.z, u.reserved.x, u.flags.w) * overlap.x * overlap.y;
         }
     }
     return sum / ((hi.x - lo.x) * (hi.y - lo.y));
@@ -276,9 +185,9 @@ fn stack_main(@builtin(global_invocation_id) id: vec3<u32>) {
                 var offset: vec2<f32>;
                 if u.flags.y == 1u {
                     let p = uv * f32(u.flags.z);
-                    offset = vec2<f32>(perlin(p, u.flags.z, 0u), perlin(p, u.flags.z, 1u));
+                    offset = vec2<f32>(perlin(p, u.flags.z, 0u, u.flags.w), perlin(p, u.flags.z, 1u, u.flags.w));
                 } else {
-                    offset = vec2<f32>(value_noise(uv, u.flags.z, 0u), value_noise(uv, u.flags.z, 1u));
+                    offset = vec2<f32>(value_noise(uv, u.flags.z, 0u, u.flags.w), value_noise(uv, u.flags.z, 1u, u.flags.w));
                 }
                 result = sample_uv(input, uv + strength * (offset - 0.5) * 2.0, true).r;
             }

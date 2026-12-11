@@ -220,6 +220,8 @@ pub enum ParameterId {
     HeightWrap,
     PreserveDetails,
     BaseSolid,
+    NoiseSurface,
+    LiquidSurface,
     LayerPlacement,
     LayerChannels,
     SolidAlbedo,

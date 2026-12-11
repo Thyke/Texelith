@@ -48,7 +48,7 @@ pub(crate) fn pipeline(
         })
         .collect();
     if format == wgpu::TextureFormat::Rgba32Float {
-        entries.extend([5, 6].map(|binding| wgpu::BindGroupLayoutEntry {
+        entries.extend([5, 6, 7].map(|binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Buffer {
@@ -71,9 +71,13 @@ pub(crate) fn pipeline(
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label,
         source: wgpu::ShaderSource::Wgsl(
-            concat!(include_str!("placement.wgsl"), include_str!("blend.wgsl"))
-                .replace("OUTPUT_FORMAT", storage)
-                .into(),
+            concat!(
+                include_str!("placement.wgsl"),
+                include_str!("../smart_mask/noise.wgsl"),
+                include_str!("blend.wgsl")
+            )
+            .replace("OUTPUT_FORMAT", storage)
+            .into(),
         ),
     });
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {

@@ -1178,6 +1178,124 @@ fn placement_wrap_and_preserve_details_survive_a_project_round_trip() {
     );
 }
 
+#[test]
+fn procedural_surfaces_round_trip_without_assets() {
+    let mut s = Session::new();
+    s.dispatch(CommandRequest::NewMix {
+        base: Default::default(),
+        extent: 1024,
+    })
+    .unwrap();
+    let noise = NoiseSurface {
+        kind: NoiseKind::Worley,
+        scale: 64,
+        octaves: 8,
+        seed: 42,
+        ..Default::default()
+    };
+    let liquid = LiquidSurface {
+        level: 0.67,
+        colour: [0.25, 0.45, 0.7],
+        ..Default::default()
+    };
+    s.dispatch(CommandRequest::AddMaterialNoise { values: noise })
+        .unwrap();
+    let lower = s.view_state().selected_layer.unwrap();
+    s.dispatch(CommandRequest::AddMaterialLiquid { values: liquid })
+        .unwrap();
+    let upper = s.view_state().selected_layer.unwrap();
+    s.dispatch(CommandRequest::GroupLayers {
+        nodes: vec![lower, upper],
+    })
+    .unwrap();
+    let doc = s.layer_document().unwrap();
+    let edited = graph(&s);
+    let project = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: 2,
+        graph: doc.base.clone(),
+        layers: doc.layers.clone(),
+        assets: vec![],
+        export: plan(&edited),
+        view: s.view_state().clone().into(),
+    };
+    let reopened =
+        validate_project(serde_json::from_slice(&serde_json::to_vec(&project).unwrap()).unwrap())
+            .unwrap();
+    assert_eq!(reopened.graph(), &edited);
+    assert_eq!(
+        decompile(&compile(&doc.base, &doc.layers).unwrap())
+            .unwrap()
+            .1,
+        doc.layers
+    );
+    let package = SmartMaterial {
+        format: SmartMaterial::FORMAT.into(),
+        version: 1,
+        name: "Water on noise".into(),
+        group: doc.layers.layers[0].clone(),
+        assets: vec![],
+    };
+    let decoded: SmartMaterial =
+        serde_json::from_slice(&serde_json::to_vec(&package).unwrap()).unwrap();
+    decoded.validate().unwrap();
+    assert_eq!(decoded, package);
+    assert!(
+        s.dispatch(set(
+            lower,
+            ParameterId::NoiseSurface,
+            ParameterValue::Noise(NoiseSurface {
+                octaves: 9,
+                ..noise
+            }),
+            None
+        ))
+        .is_err()
+    );
+    assert!(
+        s.dispatch(set(
+            upper,
+            ParameterId::LiquidSurface,
+            ParameterValue::Liquid(LiquidSurface {
+                level: f32::NAN,
+                ..liquid
+            }),
+            None
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn liquid_cache_keys_read_entering_height_with_height_blend_off() {
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    s.dispatch(CommandRequest::AddMaterialLiquid {
+        values: Default::default(),
+    })
+    .unwrap();
+    let graph = graph(&s);
+    let layer = graph
+        .material_node(s.view_state().selected_layer.unwrap())
+        .unwrap();
+    let i = layer
+        .inputs
+        .iter()
+        .position(|e| e.port == InputPort::Height)
+        .unwrap();
+    let inputs = vec![CacheKey([1; 32]); layer.inputs.len()];
+    let mut raised = inputs.clone();
+    raised[i] = CacheKey([2; 32]);
+    for port in [
+        OutputPort::Albedo,
+        OutputPort::Height,
+        OutputPort::Roughness,
+        OutputPort::Metallic,
+        OutputPort::BlendMask,
+    ] {
+        assert_ne!(key(layer, port, &inputs), key(layer, port, &raised));
+    }
+}
+
 fn imported_layer(s: &Session, id: NodeId) -> Layer {
     s.layer_document()
         .unwrap()

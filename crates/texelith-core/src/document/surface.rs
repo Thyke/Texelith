@@ -152,6 +152,109 @@ impl SolidValues {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoiseSurface {
+    pub kind: super::NoiseKind,
+    pub scale: u32,
+    pub octaves: u32,
+    pub seed: u32,
+    pub contrast: f32,
+    pub colour_a: [f32; 3],
+    pub colour_b: [f32; 3],
+    pub roughness_a: f32,
+    pub roughness_b: f32,
+    pub metallic_a: f32,
+    pub metallic_b: f32,
+    pub height_amount: f32,
+}
+
+impl Default for NoiseSurface {
+    fn default() -> Self {
+        Self {
+            kind: super::NoiseKind::Value,
+            scale: 8,
+            octaves: 3,
+            seed: 1,
+            contrast: 1.,
+            colour_a: [0.04; 3],
+            colour_b: [0.4; 3],
+            roughness_a: 0.4,
+            roughness_b: 0.8,
+            metallic_a: 0.,
+            metallic_b: 0.,
+            height_amount: 0.5,
+        }
+    }
+}
+
+impl NoiseSurface {
+    pub(crate) fn validate(self) -> Result<(), crate::CoreError> {
+        if (1..=64).contains(&self.scale)
+            && (1..=8).contains(&self.octaves)
+            && (0.0..=2.0).contains(&self.contrast)
+            && self
+                .colour_a
+                .into_iter()
+                .chain(self.colour_b)
+                .chain([
+                    self.roughness_a,
+                    self.roughness_b,
+                    self.metallic_a,
+                    self.metallic_b,
+                    self.height_amount,
+                ])
+                .all(|v| (0.0..=1.0).contains(&v))
+        {
+            Ok(())
+        } else {
+            Err(crate::CoreError::InvalidMaterial(
+                "invalid noise surface parameters",
+            ))
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiquidSurface {
+    pub level: f32,
+    pub edge_softness: f32,
+    pub colour: [f32; 3],
+    pub depth_darkening: f32,
+    pub roughness: f32,
+}
+
+impl Default for LiquidSurface {
+    fn default() -> Self {
+        Self {
+            level: 0.4,
+            edge_softness: 0.025,
+            colour: [0.85, 0.9, 0.95],
+            depth_darkening: 0.5,
+            roughness: 0.03,
+        }
+    }
+}
+
+impl LiquidSurface {
+    pub(crate) fn validate(self) -> Result<(), crate::CoreError> {
+        if (0.0..=0.2).contains(&self.edge_softness)
+            && self
+                .colour
+                .into_iter()
+                .chain([self.level, self.depth_darkening, self.roughness])
+                .all(|v| (0.0..=1.0).contains(&v))
+        {
+            Ok(())
+        } else {
+            Err(crate::CoreError::InvalidMaterial(
+                "invalid liquid surface parameters",
+            ))
+        }
+    }
+}
+
 impl super::MaterialDocument {
     pub fn base_solid(&self) -> Option<(crate::NodeId, SolidValues)> {
         self.base.graph.iter().find_map(|node| match node.params {
@@ -178,6 +281,8 @@ impl Default for SolidValues {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum SurfaceSource {
+    Noise(NoiseSurface),
+    Liquid(LiquidSurface),
     Generated {
         photo: ImageSource,
         generator: Box<PhotoGenerator>,
@@ -191,6 +296,8 @@ pub enum SurfaceSource {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum SurfaceBinding {
+    Noise(NoiseSurface),
+    Liquid(LiquidSurface),
     #[default]
     Generated,
     Imported {
@@ -211,6 +318,8 @@ impl SurfaceSource {
         match self {
             Self::Generated { .. } => SurfaceBinding::Generated,
             Self::Solid(values) => SurfaceBinding::Solid(*values),
+            Self::Noise(v) => SurfaceBinding::Noise(*v),
+            Self::Liquid(v) => SurfaceBinding::Liquid(*v),
             Self::Imported(m) => SurfaceBinding::Imported {
                 normal: m.normal.as_ref().map(|(image, _)| image.node),
                 ao: m.ao.as_ref().map(|image| image.node),

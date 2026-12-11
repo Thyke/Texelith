@@ -38,7 +38,10 @@ mod edit;
 mod smart;
 pub use smart::SmartMaterial;
 mod surface;
-pub use surface::{SolidValues, SurfaceBinding, SurfaceMaps, SurfaceProvenance, SurfaceSource};
+pub use surface::{
+    LiquidSurface, NoiseSurface, SolidValues, SurfaceBinding, SurfaceMaps, SurfaceProvenance,
+    SurfaceSource,
+};
 
 pub use compile::compile;
 pub(crate) use compile::node_limit;
@@ -1362,10 +1365,11 @@ impl Layer {
             ) => {
                 self.placement = placement;
                 self.channels = channels;
-                if let (SurfaceSource::Solid(values), SurfaceBinding::Solid(next)) =
-                    (source, surface)
-                {
-                    *values = next;
+                match (source, surface) {
+                    (SurfaceSource::Solid(v), SurfaceBinding::Solid(next)) => *v = next,
+                    (SurfaceSource::Noise(v), SurfaceBinding::Noise(next)) => *v = next,
+                    (SurfaceSource::Liquid(v), SurfaceBinding::Liquid(next)) => *v = next,
+                    _ => {}
                 }
                 *height_blend = HeightBlend {
                     enabled,

@@ -59,10 +59,11 @@ pub use cache::*;
 pub use command::*;
 pub use document::{
     AlbedoAdjustment, CurvatureMode, GradientStop, HeightBlend, ImageSource, Layer, LayerChannels,
-    LayerDoc, LayerId, LayerKind, LayerMaskChannel, MaskChannel, MaskComponent, MaskItem,
-    MaskItemKind, MaskModifier, MaskOp, MaskStack, MaterialDocument, NoiseKind, PhotoGenerator,
-    Placement, PlacementMode, PrivateNode, SmartMaterial, SolidValues, SurfaceBinding, SurfaceMaps,
-    SurfaceProvenance, SurfaceSource, TagColour, compile, decompile,
+    LayerDoc, LayerId, LayerKind, LayerMaskChannel, LiquidSurface, MaskChannel, MaskComponent,
+    MaskItem, MaskItemKind, MaskModifier, MaskOp, MaskStack, MaterialDocument, NoiseKind,
+    NoiseSurface, PhotoGenerator, Placement, PlacementMode, PrivateNode, SmartMaterial,
+    SolidValues, SurfaceBinding, SurfaceMaps, SurfaceProvenance, SurfaceSource, TagColour, compile,
+    decompile,
 };
 pub use graph::*;
 pub use material::*;

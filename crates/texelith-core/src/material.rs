@@ -753,6 +753,7 @@ impl MaterialNodeParams {
                 ordinal,
                 opacity,
                 extent,
+                height_blend,
                 offset,
                 softness,
                 height_scale,
@@ -765,8 +766,16 @@ impl MaterialNodeParams {
             } => {
                 placement.validate()?;
                 channels.validate()?;
-                if let crate::SurfaceBinding::Solid(v) = surface {
-                    v.validate()?;
+                match surface {
+                    crate::SurfaceBinding::Solid(v) => v.validate()?,
+                    crate::SurfaceBinding::Noise(v) => v.validate()?,
+                    crate::SurfaceBinding::Liquid(v) => {
+                        v.validate()?;
+                        if *height_blend {
+                            return Err(invalid("liquid uses fill coverage"));
+                        }
+                    }
+                    _ => {}
                 }
                 if *ordinal == 0 {
                     return Err(invalid("material layer ordinals start at one"));
@@ -1171,7 +1180,12 @@ impl MaterialNode {
                 }
                 if channels.next().is_some()
                     || private.next().is_some()
-                    || (matches!(surface, crate::SurfaceBinding::Solid(_)) && !material.is_empty())
+                    || (matches!(
+                        surface,
+                        crate::SurfaceBinding::Solid(_)
+                            | crate::SurfaceBinding::Noise(_)
+                            | crate::SurfaceBinding::Liquid(_)
+                    ) && !material.is_empty())
                 {
                     return Err(invalid("incorrect material layer channels or order"));
                 }

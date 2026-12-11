@@ -363,6 +363,7 @@ pub(crate) fn new_surface(
 ) -> Result<Layer, CoreError> {
     let (id, ordinal, extent) = defaults(doc, graph, Kind::Material)?;
     let source = surface(id)?;
+    let liquid = matches!(source, super::SurfaceSource::Liquid(_));
     let first_import = doc.layers.is_empty()
         && doc.base_solid().is_some()
         && matches!(source, super::SurfaceSource::Imported(_));
@@ -373,7 +374,7 @@ pub(crate) fn new_surface(
         LayerKind::Material {
             source,
             height_blend: HeightBlend {
-                enabled: !first_import,
+                enabled: !first_import && !liquid,
                 offset: 0.0,
                 softness: 0.25,
                 cover_from_above: false,

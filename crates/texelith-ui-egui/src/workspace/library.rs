@@ -49,8 +49,15 @@ impl LibraryFilter {
 pub(crate) enum LibraryDrag {
     Item(usize),
     Solid(usize),
+    Noise,
+    Liquid,
     BuiltinSmart(usize),
 }
+
+pub(super) const PROCEDURAL_TILES: [(&str, LibraryDrag); 2] = [
+    ("material-source-noise", LibraryDrag::Noise),
+    ("material-source-liquid", LibraryDrag::Liquid),
+];
 
 /// One tile of the grid: what it adds and how it looks.
 struct Tile {
@@ -250,6 +257,16 @@ impl Controls {
                         warning: None,
                     }
                 })
+                .chain(PROCEDURAL_TILES.into_iter().filter_map(|(key, entry)| {
+                    let name = label(key);
+                    matches(&name).then(|| Tile {
+                        entry,
+                        tip: name.clone(),
+                        name,
+                        color: None,
+                        warning: None,
+                    })
+                }))
                 .collect(),
             filter => {
                 let builtins = smart::BUILTINS
@@ -350,7 +367,7 @@ impl Controls {
         let texture = match tile.entry {
             LibraryDrag::Item(index) => self.library_texture(ui.ctx(), index),
             LibraryDrag::BuiltinSmart(index) => self.builtin_smart_texture(ui.ctx(), index),
-            LibraryDrag::Solid(_) => None,
+            LibraryDrag::Solid(_) | LibraryDrag::Noise | LibraryDrag::Liquid => None,
         };
         if let Some(texture) = texture {
             painter.image(
@@ -495,6 +512,21 @@ impl Controls {
             return;
         }
         match entry {
+            LibraryDrag::Noise | LibraryDrag::Liquid => {
+                if let Some(node) = above {
+                    self.select_layer_if_present(node);
+                }
+                let command = if entry == LibraryDrag::Noise {
+                    texelith_core::CommandRequest::AddMaterialNoise {
+                        values: Default::default(),
+                    }
+                } else {
+                    texelith_core::CommandRequest::AddMaterialLiquid {
+                        values: Default::default(),
+                    }
+                };
+                self.action(crate::command_adapter::UiAction::Request(command));
+            }
             LibraryDrag::Item(index) => self.add_library_item(index, above),
             LibraryDrag::BuiltinSmart(index) => {
                 self.library.feedback = self

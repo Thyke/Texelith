@@ -171,6 +171,9 @@ impl Driver {
         if let Some(path) = &config.snapshot_mask_image {
             return self.linked_masks(ctx, c, settled, path, captures);
         }
+        if let Some(source) = config.snapshot_surface {
+            return self.procedural_surface(ctx, c, settled, source, captures);
+        }
         if config.snapshot_weathering {
             return self.weathering(ctx, c, settled, captures);
         }
@@ -711,6 +714,149 @@ impl Driver {
             && self
                 .started
                 .is_some_and(|t| t.elapsed() > Duration::from_millis(800))
+        {
+            let captures = captures.clone();
+            ctx.request_screenshot(move |image| {
+                captures.lock().unwrap().insert(name.into(), image);
+            });
+            self.requested = true;
+        }
+        false
+    }
+
+    fn procedural_surface(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        source: crate::startup::SnapshotSurface,
+        captures: &Captures,
+    ) -> bool {
+        let liquid = source == crate::startup::SnapshotSurface::Liquid;
+        let name = if liquid { "brick-liquid" } else { "rock-noise" };
+        if self.requested {
+            return captures.lock().unwrap().contains_key(name);
+        }
+        if !settled || c.document_busy() {
+            return false;
+        }
+        if self.started.is_none() {
+            let Some(base) = c.session.view_state().selected_layer else {
+                return false;
+            };
+            c.close_palette();
+            c.workspace.library_open = Some(false);
+            c.workspace.inspector_open = Some(true);
+            let change = |c: &mut Controls, node, parameter, value| {
+                c.action(UiAction::Change {
+                    address: ParameterAddress { node, parameter },
+                    value,
+                });
+            };
+            change(
+                c,
+                base,
+                ParameterId::HeightBlend,
+                ParameterValue::Bool(false),
+            );
+            if liquid {
+                // This brick photo has light mortar. Invert its luminance relief
+                // so that the joints sit below the faces of the darker bricks.
+                if let Some(LayerKind::Material {
+                    source: SurfaceSource::Generated { generator, .. },
+                    ..
+                }) = c
+                    .session
+                    .layer_document()
+                    .and_then(|doc| doc.layers.layer(LayerId(base.0)))
+                    .map(|layer| &layer.kind)
+                {
+                    let bands = generator.bands.id;
+                    change(
+                        c,
+                        bands,
+                        ParameterId::BandWeights,
+                        ParameterValue::FloatVector(vec![0., -0.5, -1.]),
+                    );
+                    change(
+                        c,
+                        bands,
+                        ParameterId::CoarseWeight,
+                        ParameterValue::Float(-1.),
+                    );
+                }
+            }
+            let entry = if liquid {
+                super::library::LibraryDrag::Liquid
+            } else {
+                super::library::LibraryDrag::Noise
+            };
+            c.add_library_entry(entry, None);
+            let node = c
+                .session
+                .view_state()
+                .selected_layer
+                .expect("procedural layer");
+            if liquid {
+                change(
+                    c,
+                    node,
+                    ParameterId::LiquidSurface,
+                    ParameterValue::Liquid(LiquidSurface {
+                        level: 0.76,
+                        ..Default::default()
+                    }),
+                );
+                // Light the joints from the reflection angle of the flat water.
+                c.action(UiAction::Request(CommandRequest::SetLight {
+                    light: Light {
+                        direction: [-0.42, -1.02, 1.0],
+                        intensity: 1.25,
+                        ..Default::default()
+                    },
+                }));
+            } else {
+                change(
+                    c,
+                    node,
+                    ParameterId::HeightBlend,
+                    ParameterValue::Bool(false),
+                );
+                change(
+                    c,
+                    node,
+                    ParameterId::LayerOpacity,
+                    ParameterValue::Float(0.48),
+                );
+                change(
+                    c,
+                    node,
+                    ParameterId::NoiseSurface,
+                    ParameterValue::Noise(NoiseSurface {
+                        kind: NoiseKind::Worley,
+                        scale: 13,
+                        contrast: 1.6,
+                        colour_a: [0.008, 0.006, 0.004],
+                        colour_b: [0.14, 0.115, 0.09],
+                        ..Default::default()
+                    }),
+                );
+            }
+            c.action(UiAction::Request(CommandRequest::SelectMap {
+                map: MapKind::Albedo,
+            }));
+            c.action(UiAction::Request(CommandRequest::SetMesh {
+                mesh: PreviewMesh::Plane,
+            }));
+            c.action(UiAction::Request(CommandRequest::SetMode {
+                mode: ViewMode::ThreeD,
+            }));
+            c.preview.split_view = true;
+            c.preview.revision += 1;
+            self.started = Some(Instant::now());
+        } else if self
+            .started
+            .is_some_and(|t| t.elapsed() > Duration::from_millis(800))
         {
             let captures = captures.clone();
             ctx.request_screenshot(move |image| {

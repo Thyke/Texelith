@@ -297,6 +297,20 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             PayloadSchema::SolidValues,
         ),
         (
+            CommandRequest::AddMaterialNoise {
+                values: Default::default(),
+            },
+            "layer.add_material_noise",
+            PayloadSchema::NoiseSurface,
+        ),
+        (
+            CommandRequest::AddMaterialLiquid {
+                values: Default::default(),
+            },
+            "layer.add_material_liquid",
+            PayloadSchema::LiquidSurface,
+        ),
+        (
             CommandRequest::UpdateMaterialSet {
                 node: NodeId(1),
                 token: ImportToken(1),

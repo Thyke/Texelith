@@ -344,7 +344,10 @@ fn encode(
             // A first detail writer may have no lower texture to alias.
             bytes.extend_from_slice(b"neutral-channel");
         }
-        if (*height_blend || output == OutputPort::Height) && channels.height_contrast != 1. {
+        let liquid = matches!(surface, crate::SurfaceBinding::Liquid(_));
+        if (*height_blend || liquid || output == OutputPort::Height)
+            && channels.height_contrast != 1.
+        {
             bytes.extend_from_slice(b"height-contrast");
             float_bytes(&mut bytes, channels.height_contrast);
         }
@@ -404,9 +407,40 @@ fn encode(
         // inputs are sparse, so identify their roles as well as their keys.
         if !surface.is_generated() {
             bytes.extend_from_slice(b"surface-v1");
-            if let crate::SurfaceBinding::Solid(v) = surface {
-                floats(&mut bytes, &v.albedo);
-                floats(&mut bytes, &[v.roughness, v.metallic, v.height]);
+            match surface {
+                crate::SurfaceBinding::Noise(v) => {
+                    bytes.extend_from_slice(b"noise-v1");
+                    bytes.push(v.kind as u8);
+                    for n in [v.scale, v.octaves, v.seed] {
+                        bytes.extend_from_slice(&n.to_le_bytes());
+                    }
+                    floats(&mut bytes, &v.colour_a);
+                    floats(&mut bytes, &v.colour_b);
+                    floats(
+                        &mut bytes,
+                        &[
+                            v.contrast,
+                            v.roughness_a,
+                            v.roughness_b,
+                            v.metallic_a,
+                            v.metallic_b,
+                            v.height_amount,
+                        ],
+                    );
+                }
+                crate::SurfaceBinding::Liquid(v) => {
+                    bytes.extend_from_slice(b"liquid-v1");
+                    floats(&mut bytes, &v.colour);
+                    floats(
+                        &mut bytes,
+                        &[v.level, v.edge_softness, v.depth_darkening, v.roughness],
+                    );
+                }
+                crate::SurfaceBinding::Solid(v) => {
+                    floats(&mut bytes, &v.albedo);
+                    floats(&mut bytes, &[v.roughness, v.metallic, v.height]);
+                }
+                _ => {}
             }
         }
         if let Some(i) = node
@@ -416,7 +450,7 @@ fn encode(
         {
             bytes.extend_from_slice(&inputs[i].0);
         }
-        if *height_blend && output != OutputPort::Height {
+        if (*height_blend || liquid) && output != OutputPort::Height {
             bytes.extend_from_slice(&inputs[channel_index(node, OutputPort::Height)].0);
         }
         let reads_channel = |port: OutputPort| {

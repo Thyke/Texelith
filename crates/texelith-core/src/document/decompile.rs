@@ -291,6 +291,8 @@ fn layer(index: &Index, node: &MaterialNode) -> Result<Layer, CoreError> {
                     }
                 }
                 crate::SurfaceBinding::Solid(values) => super::SurfaceSource::Solid(values),
+                crate::SurfaceBinding::Noise(v) => super::SurfaceSource::Noise(v),
+                crate::SurfaceBinding::Liquid(v) => super::SurfaceSource::Liquid(v),
                 crate::SurfaceBinding::Imported { normal, ao } => {
                     use crate::OutputPort as O;
                     let channel = |p| {

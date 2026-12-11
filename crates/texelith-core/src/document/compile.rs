@@ -240,7 +240,9 @@ fn compile_level(
                         });
                         inputs.extend(photo_pipeline(&mut dto.graph, photo.node, generator));
                     }
-                    super::SurfaceSource::Solid(_) => {}
+                    super::SurfaceSource::Solid(_)
+                    | super::SurfaceSource::Noise(_)
+                    | super::SurfaceSource::Liquid(_) => {}
                     super::SurfaceSource::Imported(maps) => {
                         if maps.iter().next().is_none() {
                             return Err(CoreError::InvalidMaterial("empty imported surface"));

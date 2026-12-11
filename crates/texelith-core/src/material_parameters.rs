@@ -13,6 +13,8 @@ pub enum ParameterSchema {
     Placement,
     LayerChannels,
     SolidValues,
+    NoiseSurface,
+    LiquidSurface,
     Float {
         min: f32,
         max: f32,
@@ -147,7 +149,9 @@ const fn smart_mask(id: ParameterId, value_schema: ParameterSchema) -> MaterialP
     }
 }
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 68] = [
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 70] = [
+    material_layer(ParameterId::NoiseSurface, ParameterSchema::NoiseSurface),
+    material_layer(ParameterId::LiquidSurface, ParameterSchema::LiquidSurface),
     material_layer(ParameterId::LayerChannels, ParameterSchema::LayerChannels),
     MaterialParameterDescriptor {
         id: ParameterId::LayerPlacement,
@@ -479,6 +483,8 @@ macro_rules! material_parameters {
         impl MaterialNodeParams {
             pub fn parameter(&self, parameter: ParameterId) -> Result<ParameterValue, CoreError> {
                 match (self, parameter) {
+                    (Self::MaterialLayer { surface: crate::SurfaceBinding::Noise(v), .. }, ParameterId::NoiseSurface) => Ok(ParameterValue::Noise(*v)),
+                    (Self::MaterialLayer { surface: crate::SurfaceBinding::Liquid(v), .. }, ParameterId::LiquidSurface) => Ok(ParameterValue::Liquid(*v)),
                     $((Self::MaterialLayer { surface: crate::SurfaceBinding::Solid(values), .. }, ParameterId::$solid_id) =>
                         Ok(ParameterValue::$type(values.$constant)),)+
                     $((Self::$node { $field, .. }, ParameterId::$id) =>
@@ -494,6 +500,8 @@ macro_rules! material_parameters {
             pub fn with_parameter(&self, parameter: ParameterId, value: ParameterValue) -> Result<Self, CoreError> {
                 let mut replacement = self.clone();
                 match (&mut replacement, parameter, value) {
+                    (Self::MaterialLayer { surface: crate::SurfaceBinding::Noise(v), .. }, ParameterId::NoiseSurface, ParameterValue::Noise(next)) => *v = next,
+                    (Self::MaterialLayer { surface: crate::SurfaceBinding::Liquid(v), .. }, ParameterId::LiquidSurface, ParameterValue::Liquid(next)) => *v = next,
                     $((Self::MaterialLayer { surface: crate::SurfaceBinding::Solid(values), .. }, ParameterId::$solid_id, ParameterValue::$type(value)) =>
                         values.$constant = value,)+
                     $((Self::$node { $field, .. }, ParameterId::$id, ParameterValue::$value(value)) => (*$field) $([$index])? = value,)*

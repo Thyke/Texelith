@@ -929,6 +929,209 @@ fn channel_controls_adjust_linear_values_while_height_only_drives_coverage() {
 }
 
 #[test]
+fn procedural_liquid_fills_ramp_and_darkens_with_depth() {
+    with_gpu(|gpu| {
+        let f = ramp(gpu, 65, 16);
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: f.base.clone(),
+        });
+        let mut v = LiquidSurface {
+            level: 0.5,
+            colour: [0.75, 0.5, 1.],
+            depth_darkening: 0.8,
+            ..Default::default()
+        };
+        s.dispatch(CommandRequest::AddMaterialLiquid { values: v })
+            .unwrap();
+        let node = s.view_state().selected_layer.unwrap();
+        let maps = [
+            MapKind::Height,
+            MapKind::Albedo,
+            MapKind::Roughness,
+            MapKind::Metallic,
+        ];
+        let base = full(&f, &f.base, &maps, 1);
+        let base_pixels = maps.map(|kind| read(gpu, &base, kind));
+        for (pass, softness) in [0., 0.125].into_iter().enumerate() {
+            v.edge_softness = softness;
+            set(
+                &mut s,
+                node,
+                ParameterId::LiquidSurface,
+                ParameterValue::Liquid(v),
+            );
+            let graph = s.snapshot().unwrap().graph;
+            let image = full(&f, &graph, &maps, 2 + 2 * pass as u64);
+            let [height, albedo, roughness, metallic] = maps.map(|kind| read(gpu, &image, kind));
+            let coverage = coverage_pixels(&f, gpu, &graph, node, 3 + 2 * pass as u64);
+            for (i, sample) in coverage.iter().enumerate() {
+                let h = base_pixels[0][i][0];
+                let depth = (0.5 - h).max(0.);
+                let w = if softness == 0. {
+                    f64::from(h < 0.5)
+                } else {
+                    let t = (depth / f64::from(softness)).clamp(0., 1.);
+                    t * t * (3. - 2. * t)
+                };
+                assert!((sample[0] - w).abs() < 1e-5);
+                assert!((height[i][0] - (h + depth * w)).abs() < 1e-5);
+                assert!(
+                    (roughness[i][0] - (base_pixels[2][i][0] * (1. - w) + 0.03 * w)).abs() < 1e-5
+                );
+                assert!((metallic[i][0] - base_pixels[3][i][0] * (1. - w)).abs() < 1e-5);
+                let below = base_pixels[1][i];
+                let above = std::array::from_fn(|c| {
+                    if c == 3 {
+                        1.
+                    } else {
+                        below[c] * f64::from(v.colour[c]) * (1. - depth * 0.8)
+                    }
+                });
+                near(albedo[i], mix(below, above, w));
+            }
+            assert!(albedo[0][0] < albedo[16][0]);
+        }
+
+        v.level = 0.25;
+        set(
+            &mut s,
+            node,
+            ParameterId::LiquidSurface,
+            ParameterValue::Liquid(v),
+        );
+        set(
+            &mut s,
+            node,
+            ParameterId::LayerChannels,
+            ParameterValue::LayerChannels(LayerChannels {
+                height_contrast: 0.,
+                ..Default::default()
+            }),
+        );
+        s.dispatch(CommandRequest::EditMaskItem {
+            node,
+            edit: MaskItemEdit::Add {
+                id: 1,
+                index: 0,
+                kind: MaskItemKind::Component {
+                    source: MaskComponent::Solid { value: 0.5 },
+                    op: MaskOp::Normal,
+                    opacity: 1.,
+                },
+            },
+        })
+        .unwrap();
+        set(
+            &mut s,
+            node,
+            ParameterId::LayerOpacity,
+            ParameterValue::Float(0.5),
+        );
+        s.dispatch(CommandRequest::AddMaterialSolid {
+            values: SolidValues::default(),
+        })
+        .unwrap();
+        let clipped = s.view_state().selected_layer.unwrap();
+        set(
+            &mut s,
+            clipped,
+            ParameterId::HeightBlend,
+            ParameterValue::Bool(false),
+        );
+        s.dispatch(CommandRequest::SetClip {
+            node: clipped,
+            clip: true,
+        })
+        .unwrap();
+        let graph = s.snapshot().unwrap().graph;
+        let wet = coverage_pixels(&f, gpu, &graph, node, 8);
+        assert_eq!(wet[0][0], 0.25);
+        assert_eq!(wet[16][0], 0.25);
+        assert_eq!(wet[64][0], 0.);
+        assert_eq!(coverage_pixels(&f, gpu, &graph, clipped, 9), wet);
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn procedural_noise_interpolates_channels_at_periodic_uvs() {
+    with_gpu(|gpu| {
+        let f = ramp(gpu, 64, 32);
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: f.base.clone(),
+        });
+        let mut v = NoiseSurface {
+            scale: 5,
+            octaves: 4,
+            seed: 901,
+            colour_a: [0.25, 0.05, 0.8],
+            colour_b: [0.75, 0.9, 0.2],
+            height_amount: 1.,
+            ..Default::default()
+        };
+        s.dispatch(CommandRequest::AddMaterialNoise { values: v })
+            .unwrap();
+        let node = s.view_state().selected_layer.unwrap();
+        set(
+            &mut s,
+            node,
+            ParameterId::HeightBlend,
+            ParameterValue::Bool(false),
+        );
+        // Put the first and last texel centers exactly one UV period apart.
+        set(
+            &mut s,
+            node,
+            ParameterId::LayerPlacement,
+            ParameterValue::Placement(Placement {
+                scale: [64. / 63., 1.],
+                ..Default::default()
+            }),
+        );
+        let maps = [
+            MapKind::Height,
+            MapKind::Albedo,
+            MapKind::Roughness,
+            MapKind::Metallic,
+        ];
+        for (i, kind) in [NoiseKind::Value, NoiseKind::Perlin, NoiseKind::Worley]
+            .into_iter()
+            .enumerate()
+        {
+            v.kind = kind;
+            v.metallic_b = 0.8;
+            set(
+                &mut s,
+                node,
+                ParameterId::NoiseSurface,
+                ParameterValue::Noise(v),
+            );
+            let image = full(&f, &s.snapshot().unwrap().graph, &maps, 1 + i as u64);
+            let [height, albedo, roughness, metallic] = maps.map(|kind| read(gpu, &image, kind));
+            assert!(height.iter().any(|p| (p[0] - height[0][0]).abs() > 0.05));
+            for (y, row) in height.as_chunks::<64>().0.iter().enumerate() {
+                assert!((row[0][0] - row[63][0]).abs() < 1e-5);
+                for (x, p) in row.iter().enumerate() {
+                    let j = y * 64 + x;
+                    let n = p[0];
+                    let a = v.colour_a.map(f64::from);
+                    let b = v.colour_b.map(f64::from);
+                    near(
+                        albedo[j],
+                        mix([a[0], a[1], a[2], 1.], [b[0], b[1], b[2], 1.], n),
+                    );
+                    assert!((roughness[j][0] - (0.4 + 0.4 * n)).abs() < 1e-5);
+                    assert!((metallic[j][0] - 0.8 * n).abs() < 1e-5);
+                }
+            }
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
 fn solid_height_covers_only_lower_parts_of_ramp() {
     with_gpu(|gpu| {
         let f = ramp(gpu, 64, 64);

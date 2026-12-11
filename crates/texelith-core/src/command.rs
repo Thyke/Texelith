@@ -32,6 +32,10 @@ pub enum CommandId {
     InsertGroup,
     #[serde(rename = "layer.add_material_solid")]
     AddMaterialSolid,
+    #[serde(rename = "layer.add_material_noise")]
+    AddMaterialNoise,
+    #[serde(rename = "layer.add_material_liquid")]
+    AddMaterialLiquid,
     /// Re-bake of a project-linked set: all maps and provenance, one undo step.
     #[serde(rename = "layer.update_material_set")]
     UpdateMaterialSet,
@@ -157,6 +161,8 @@ impl CommandId {
             Self::AddMaterialSet => "layer.add_material_set",
             Self::InsertGroup => "layer.insert_group",
             Self::AddMaterialSolid => "layer.add_material_solid",
+            Self::AddMaterialNoise => "layer.add_material_noise",
+            Self::AddMaterialLiquid => "layer.add_material_liquid",
             Self::UpdateMaterialSet => "layer.update_material_set",
             Self::ReplaceMaterialMap => "layer.replace_material_map",
             Self::ReplaceMaterialPhoto => "layer.replace_material_photo",
@@ -273,6 +279,8 @@ pub enum ParameterValue {
     Placement(crate::Placement),
     LayerChannels(crate::LayerChannels),
     Solid(crate::SolidValues),
+    Noise(crate::NoiseSurface),
+    Liquid(crate::LiquidSurface),
     Float(f32),
     UInt(u32),
     Bool(bool),
@@ -354,6 +362,10 @@ pub enum CommandRequest {
     },
     #[serde(rename = "layer.add_material_solid")]
     AddMaterialSolid { values: crate::SolidValues },
+    #[serde(rename = "layer.add_material_noise")]
+    AddMaterialNoise { values: crate::NoiseSurface },
+    #[serde(rename = "layer.add_material_liquid")]
+    AddMaterialLiquid { values: crate::LiquidSurface },
     /// Replace every map and the provenance of an imported layer in one step.
     #[serde(rename = "layer.update_material_set")]
     UpdateMaterialSet {
@@ -579,6 +591,8 @@ impl CommandRequest {
             Self::AddMaterialSet { .. } => CommandId::AddMaterialSet,
             Self::InsertGroup { .. } => CommandId::InsertGroup,
             Self::AddMaterialSolid { .. } => CommandId::AddMaterialSolid,
+            Self::AddMaterialNoise { .. } => CommandId::AddMaterialNoise,
+            Self::AddMaterialLiquid { .. } => CommandId::AddMaterialLiquid,
             Self::UpdateMaterialSet { .. } => CommandId::UpdateMaterialSet,
             Self::ReplaceMaterialMap { .. } => CommandId::ReplaceMaterialMap,
             Self::ReplaceMaterialPhoto { .. } => CommandId::ReplaceMaterialPhoto,
@@ -645,6 +659,8 @@ pub enum PayloadSchema {
     MaskItemEdit,
     MaterialSet,
     SolidValues,
+    NoiseSurface,
+    LiquidSurface,
     MaterialMap,
     MaskSource,
     Layer,
@@ -790,6 +806,20 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             id: C::AddMaterialSolid,
             label: "layer.add_material_solid",
             payload: P::SolidValues,
+            availability: A::StackHeight,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::AddMaterialNoise,
+            label: "layer.add_material_noise",
+            payload: P::NoiseSurface,
+            availability: A::StackHeight,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::AddMaterialLiquid,
+            label: "layer.add_material_liquid",
+            payload: P::LiquidSurface,
             availability: A::StackHeight,
             undo_policy: U::LayerDiff,
         },

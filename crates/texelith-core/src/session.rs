@@ -548,7 +548,7 @@ impl Session {
             CommandId::CommitGesture | CommandId::CancelGesture => self.gesture.is_some(),
             CommandId::AddPaintLayer | CommandId::AddDecalLayer => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.is_material()),
-            CommandId::AddMaterialLayer | CommandId::AddMaterialSet | CommandId::AddMaterialSolid | CommandId::InsertGroup => self.gesture.is_none() && self.stroke.is_none()
+            CommandId::AddMaterialLayer | CommandId::AddMaterialSet | CommandId::AddMaterialSolid | CommandId::AddMaterialNoise | CommandId::AddMaterialLiquid | CommandId::InsertGroup => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().and_then(|d| d.graph.material_outputs())
                     .is_some_and(|outputs| outputs.contains_key(&MapKind::Height)),
             CommandId::ReplaceMaterialPhoto => self.gesture.is_none() && self.stroke.is_none()
@@ -880,6 +880,16 @@ impl Session {
             CommandRequest::AddMaterialSolid { values } => {
                 self.require_surface_edit(CommandId::AddMaterialSolid)?;
                 self.insert_surface(|_| Ok(crate::SurfaceSource::Solid(values)))?;
+                true
+            }
+            CommandRequest::AddMaterialNoise { values } => {
+                self.require_surface_edit(CommandId::AddMaterialNoise)?;
+                self.insert_surface(|_| Ok(crate::SurfaceSource::Noise(values)))?;
+                true
+            }
+            CommandRequest::AddMaterialLiquid { values } => {
+                self.require_surface_edit(CommandId::AddMaterialLiquid)?;
+                self.insert_surface(|_| Ok(crate::SurfaceSource::Liquid(values)))?;
                 true
             }
             CommandRequest::ReplaceDecalImage {

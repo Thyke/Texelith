@@ -223,6 +223,8 @@ pub(crate) enum MaterialPropertiesSource {
     Photo(SourceDescriptor),
     Set(Box<SurfaceMaps<SourceDescriptor>>),
     Solid(SolidValues),
+    Noise(texelith_core::NoiseSurface),
+    Liquid(texelith_core::LiquidSurface),
 }
 
 impl MaterialPropertiesSource {
@@ -231,6 +233,8 @@ impl MaterialPropertiesSource {
             Self::Photo(_) => "material-source-photo",
             Self::Set(_) => "material-source-set",
             Self::Solid(_) => "material-source-solid",
+            Self::Noise(_) => "material-source-noise",
+            Self::Liquid(_) => "material-source-liquid",
         }
     }
 }
@@ -272,6 +276,8 @@ pub(crate) fn material_layer(
                 .unwrap(),
         )),
         SurfaceSource::Solid(values) => MaterialPropertiesSource::Solid(*values),
+        SurfaceSource::Noise(v) => MaterialPropertiesSource::Noise(*v),
+        SurfaceSource::Liquid(v) => MaterialPropertiesSource::Liquid(*v),
     };
     Some(MaterialLayer {
         placement: layer.placement,
@@ -368,7 +374,11 @@ impl<'a> LayerRow<'a> {
                 Some(Icon::Image),
             ),
             Self::Material(data) => (
-                "material-layer-name",
+                match data.source {
+                    MaterialPropertiesSource::Noise(_) => "noise-layer-name",
+                    MaterialPropertiesSource::Liquid(_) => "liquid-layer-name",
+                    _ => "material-layer-name",
+                },
                 data.ordinal,
                 data.opacity,
                 data.visible,
@@ -747,6 +757,18 @@ impl Controls {
                     .response
                 })
                 .inner;
+            for (key, entry) in super::library::PROCEDURAL_TILES {
+                if ui
+                    .add_enabled(
+                        self.material_layer_available(),
+                        egui::Button::new(label(key)),
+                    )
+                    .clicked()
+                {
+                    self.add_library_entry(entry, None);
+                    ui.close();
+                }
+            }
             let material = material.on_disabled_hover_text(self.material_layer_unavailable_hint());
             #[cfg(test)]
             {
@@ -1367,6 +1389,8 @@ impl Controls {
             }
             MaterialPropertiesSource::Set(maps) => self.material_map_properties(ui, node, maps),
             MaterialPropertiesSource::Solid(values) => self.solid_properties(ui, node, *values),
+            MaterialPropertiesSource::Noise(v) => self.noise_properties(ui, node, *v),
+            MaterialPropertiesSource::Liquid(v) => self.liquid_properties(ui, node, *v),
         }
         let mix = self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix;
         let compact = ui.clip_rect().height() < 640.0;
@@ -1386,6 +1410,15 @@ impl Controls {
         material: &MaterialLayer,
         compact: bool,
     ) {
+        if matches!(material.source, MaterialPropertiesSource::Liquid(_)) {
+            egui::CollapsingHeader::new(label("placement"))
+                .id_salt((node, "placement"))
+                .show(ui, |ui| {
+                    self.placement_properties(ui, node, material.placement);
+                });
+            self.blend_eye(ui, node);
+            return;
+        }
         let has_placement = !matches!(material.source, MaterialPropertiesSource::Solid(_));
         if has_placement && compact {
             // Share the heading row so both sections are reachable in a short inspector.
@@ -1519,6 +1552,10 @@ impl Controls {
                 );
             }
         });
+        self.blend_eye(ui, node);
+    }
+
+    fn blend_eye(&mut self, ui: &mut egui::Ui, node: NodeId) {
         // The diagnostic eye: the viewport shows this layer's blend weight (white
         // where the layer covers) until it is switched off again.
         let showing = self.blend_view == Some(node);
@@ -1827,6 +1864,102 @@ impl Controls {
         if state == Some(crate::library::SourceState::Missing) {
             ui.colored_label(ui.visuals().warn_fg_color, label("library-source-missing"));
         }
+    }
+
+    fn noise_properties(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        mut v: texelith_core::NoiseSurface,
+    ) {
+        let address = ParameterAddress {
+            node,
+            parameter: ParameterId::NoiseSurface,
+        };
+        let mut responses = Vec::new();
+        ui.horizontal(|ui| {
+            for (kind, key) in mix::NOISES {
+                responses.push(ui.selectable_value(&mut v.kind, kind, label(key)));
+            }
+        });
+        rows::uint(
+            ui,
+            &label("mask-noise-scale"),
+            &mut v.scale,
+            1..=64,
+            &mut responses,
+        );
+        rows::uint(
+            ui,
+            &label("mask-octaves"),
+            &mut v.octaves,
+            1..=8,
+            &mut responses,
+        );
+        ui.horizontal(|ui| {
+            ui.label(label("mask-seed"));
+            responses.push(rows::numeric(ui, egui::DragValue::new(&mut v.seed)));
+            if ui.small_button(label("mask-new-seed")).clicked() {
+                v.seed = v.seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                self.action(UiAction::Change {
+                    address,
+                    value: ParameterValue::Noise(v),
+                });
+            }
+        });
+        for (key, value, max) in [
+            ("channel-contrast", &mut v.contrast, 2.),
+            ("noise-height-amount", &mut v.height_amount, 1.),
+            ("noise-roughness-a", &mut v.roughness_a, 1.),
+            ("noise-roughness-b", &mut v.roughness_b, 1.),
+            ("noise-metallic-a", &mut v.metallic_a, 1.),
+            ("noise-metallic-b", &mut v.metallic_b, 1.),
+        ] {
+            rows::float(ui, &label(key), value, 0.0..=max, &mut responses);
+        }
+        self.apply_parameter_responses(ui, address, ParameterValue::Noise(v), &responses);
+        for (key, end) in [("noise-colour-a", false), ("noise-colour-b", true)] {
+            let response = ui
+                .horizontal(|ui| {
+                    ui.label(label(key));
+                    ui.color_edit_button_rgb(if end {
+                        &mut v.colour_b
+                    } else {
+                        &mut v.colour_a
+                    })
+                })
+                .inner;
+            self.apply_picker_response(ui, address, ParameterValue::Noise(v), response);
+        }
+    }
+
+    fn liquid_properties(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        mut v: texelith_core::LiquidSurface,
+    ) {
+        let address = ParameterAddress {
+            node,
+            parameter: ParameterId::LiquidSurface,
+        };
+        let tint = ui
+            .horizontal(|ui| {
+                ui.label(label("channel-tint"));
+                ui.color_edit_button_rgb(&mut v.colour)
+            })
+            .inner;
+        self.apply_picker_response(ui, address, ParameterValue::Liquid(v), tint);
+        let mut responses = Vec::new();
+        for (key, value, max) in [
+            ("liquid-level", &mut v.level, 1.),
+            ("liquid-edge-softness", &mut v.edge_softness, 0.2),
+            ("liquid-depth-darkening", &mut v.depth_darkening, 1.),
+            ("material-solid-roughness", &mut v.roughness, 1.),
+        ] {
+            rows::float(ui, &label(key), value, 0.0..=max, &mut responses);
+        }
+        self.apply_parameter_responses(ui, address, ParameterValue::Liquid(v), &responses);
     }
 
     fn solid_properties(&mut self, ui: &mut egui::Ui, node: NodeId, values: SolidValues) {

@@ -594,6 +594,8 @@ impl Controls {
                         | CommandRequest::ConfigureMaterial { .. }
                         | CommandRequest::AddPaintLayer {}
                         | CommandRequest::AddMaterialSolid { .. }
+                        | CommandRequest::AddMaterialNoise { .. }
+                        | CommandRequest::AddMaterialLiquid { .. }
                         | CommandRequest::AddMask { .. }
                         | CommandRequest::RemoveMask { .. }
                         | CommandRequest::SetMaskSource { .. }

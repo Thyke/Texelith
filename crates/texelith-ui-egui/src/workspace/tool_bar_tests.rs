@@ -289,6 +289,50 @@ fn material_solid_submenu_adds_defaults_and_drag_is_one_undo_step() {
     assert_eq!(values(&studio), texelith_core::SolidValues::default());
 }
 
+#[test]
+fn procedural_menu_and_properties_edit_each_source_in_one_step() {
+    for (key, parameter) in [
+        ("material-source-noise", ParameterId::NoiseSurface),
+        ("material-source-liquid", ParameterId::LiquidSurface),
+    ] {
+        let mut studio = Studio::new_mix([1600., 1000.], 1.);
+        studio.settle();
+        studio.click(studio.layout().add_layer.unwrap().center());
+        let menu = studio.settle();
+        studio.click(workspace_item(&menu, key));
+        let frame = studio.settle();
+        let node = studio.controls.session.view_state().selected_layer.unwrap();
+        let address = ParameterAddress { node, parameter };
+        let get = |studio: &Studio| {
+            let graph = studio.controls.session.snapshot().unwrap().graph;
+            graph
+                .material_node(node)
+                .unwrap()
+                .params
+                .parameter(parameter)
+                .unwrap()
+        };
+        let before = get(&studio);
+        let history = studio.controls.session.history().undo_entries;
+        if parameter == ParameterId::NoiseSurface {
+            studio.click(workspace_item(&frame, "mask-new-seed"));
+        } else {
+            assert!(studio.layout().height_blend.is_none());
+            let slider = studio.controls.inspector_parameter_rects(address)[0];
+            let from = slider.center();
+            let to = egui::pos2(slider.right() - 4., from.y);
+            studio.press(from, true);
+            studio.frame(vec![Event::PointerMoved(from.lerp(to, 0.5))]);
+            studio.frame(vec![Event::PointerMoved(to)]);
+            studio.press(to, false);
+        }
+        assert_ne!(get(&studio), before);
+        assert_eq!(studio.controls.session.history().undo_entries, history + 1);
+        studio.controls.action(UiAction::UndoShortcut);
+        assert_eq!(get(&studio), before);
+    }
+}
+
 fn select_test_material(studio: &mut Studio) -> texelith_core::NodeId {
     studio.start_mix();
     studio
