@@ -3,6 +3,7 @@ use crate::workspace::{
     labels::text as label,
     studio::{self, Icon},
 };
+use egui::containers::menu::{MenuButton, MenuConfig, SubMenuButton, is_in_menu};
 use egui::{Align2, AtomExt as _, Pos2, Rect, Ui};
 use texelith_core::OutputRef;
 
@@ -10,6 +11,10 @@ fn icon_atom(icon: Icon) -> egui::Atom<'static> {
     egui::Atom::paint(egui::Vec2::splat(theme::ICON), move |ui, args| {
         studio::paint_icon(ui, icon, args.rect.center(), theme::ICON, theme::TEXT);
     })
+}
+
+fn settings_menu() -> MenuConfig {
+    MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
 }
 
 // Each area owns just one pill. The canvas remains the hovered/dragged widget
@@ -194,11 +199,11 @@ impl Controls {
             Align2::RIGHT_BOTTOM,
             |ui| {
                 if compact_bottom && three_d {
-                    ui.menu_button(icon_atom(Icon::Light), |ui| {
-                        self.environment_controls(ui, three_d)
-                    })
-                    .response
-                    .on_hover_text(text("environment"));
+                    MenuButton::new(icon_atom(Icon::Light))
+                        .config(settings_menu())
+                        .ui(ui, |ui| self.environment_controls(ui, three_d))
+                        .0
+                        .on_hover_text(text("environment"));
                 } else {
                     self.environment_controls(ui, three_d);
                 }
@@ -267,20 +272,26 @@ impl Controls {
                 bounds.right_top(),
                 Align2::RIGHT_TOP,
                 |ui| {
-                    ui.menu_button(icon_atom(Icon::Settings), |ui| {
-                        self.zoom_controls(ui, three_d);
-                        self.environment_controls(ui, three_d);
-                        ui.horizontal(|ui| {
-                            ui.label(label("tiling"));
-                            self.tile_counts(ui);
-                        });
-                        if self.workspace.maps_open.unwrap_or(true) {
-                            let snapshot = self.session.snapshot();
-                            self.map_choices(ui, snapshot.as_ref(), true);
-                        }
-                    })
-                    .response
-                    .on_hover_text(label("view-settings"));
+                    MenuButton::new(icon_atom(Icon::Settings))
+                        .config(settings_menu())
+                        .ui(ui, |ui| {
+                            self.zoom_controls(ui, three_d);
+                            self.environment_controls(ui, three_d);
+                            if three_d {
+                                ui.separator();
+                                self.surface_controls(ui);
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label(label("tiling"));
+                                self.tile_counts(ui);
+                            });
+                            if self.workspace.maps_open.unwrap_or(true) {
+                                let snapshot = self.session.snapshot();
+                                self.map_choices(ui, snapshot.as_ref(), true);
+                            }
+                        })
+                        .0
+                        .on_hover_text(label("view-settings"));
                 },
             );
             if self.workspace.maps_open.unwrap_or(true)
@@ -571,6 +582,7 @@ impl Controls {
                 .viewport_buttons
                 .insert("sky", menu.response.rect);
             menu.response.on_hover_text(name);
+            let material = self.active == DocumentFamily::Material;
             let light_controls = |ui: &mut Ui| {
                 let mut light = self.session.view_state().light.clone();
                 let intensity = theme::slider(
@@ -589,16 +601,23 @@ impl Controls {
                 if changed {
                     self.action(UiAction::Request(CommandRequest::SetLight { light }));
                 }
+                if material {
+                    ui.separator();
+                    self.surface_controls(ui);
+                }
             };
-            use egui::containers::menu::{MenuButton, MenuConfig, SubMenuButton, is_in_menu};
-            let config =
-                MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            let config = settings_menu();
+            let icon = if material {
+                Icon::Settings
+            } else {
+                Icon::Light
+            };
             let (light, _) = if is_in_menu(ui) {
-                SubMenuButton::new(icon_atom(Icon::Light))
+                SubMenuButton::new(icon_atom(icon))
                     .config(config)
                     .ui(ui, light_controls)
             } else {
-                MenuButton::new(icon_atom(Icon::Light))
+                MenuButton::new(icon_atom(icon))
                     .config(config)
                     .ui(ui, light_controls)
             };
@@ -606,7 +625,11 @@ impl Controls {
                 .layout
                 .viewport_buttons
                 .insert("light", light.rect);
-            light.on_hover_text(text("light"));
+            light.on_hover_text(if material {
+                label("view-settings")
+            } else {
+                text("light")
+            });
         }
         self.viewport_compare(ui);
     }

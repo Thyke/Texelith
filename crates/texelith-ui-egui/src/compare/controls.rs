@@ -2,7 +2,7 @@ use super::*;
 use crate::compare::labels::text;
 use crate::compare::{assets::Load, orbit};
 use crate::theme;
-use texelith_core::{PreviewMesh, ViewMode};
+use texelith_core::{DisplacementQuality, PreviewMesh, ViewMode};
 
 #[path = "overlay.rs"]
 mod overlay;
@@ -261,39 +261,21 @@ impl Controls {
         }
         let view = self.session.view_state().clone();
         let material = self.active == DocumentFamily::Material;
-        ui.horizontal_wrapped(|ui| {
-            if view.mode == ViewMode::ThreeD {
-                if material {
-                    egui::ComboBox::from_id_salt("preview-mesh")
-                        .selected_text(text(match view.mesh {
-                            PreviewMesh::PreviewBall => "preview-ball",
-                            PreviewMesh::RoundedCube => "rounded-cube",
-                            PreviewMesh::Plane => "plane",
-                            PreviewMesh::Cube => "cube",
-                            PreviewMesh::Sphere => "sphere",
-                            PreviewMesh::Cylinder => "cylinder",
-                            _ => "custom",
-                        }))
-                        .show_ui(ui, |ui| self.preview_mesh_choices(ui));
-                }
-                ui.add_enabled_ui(
-                    self.session.material_intent() == texelith_core::MaterialIntent::Tileable,
-                    |ui| {
-                        let mut pom = view.pom;
-                        let changed = ui.checkbox(&mut pom.enabled, "POM").changed();
-                        ui.label(text("depth"));
-                        let scale = theme::slider(ui, egui::Slider::new(&mut pom.scale, 0.0..=0.2))
-                            .changed();
-                        if changed || scale {
-                            self.action(UiAction::Request(CommandRequest::SetPom { pom }));
-                        }
-                    },
-                )
-                .response
-                .on_disabled_hover_text(crate::input_locale::labels::text("uv-pixels"));
-            }
-        });
         if view.mode == ViewMode::ThreeD {
+            if material {
+                egui::ComboBox::from_id_salt("preview-mesh")
+                    .selected_text(text(match view.mesh {
+                        PreviewMesh::PreviewBall => "preview-ball",
+                        PreviewMesh::RoundedCube => "rounded-cube",
+                        PreviewMesh::Plane => "plane",
+                        PreviewMesh::Cube => "cube",
+                        PreviewMesh::Sphere => "sphere",
+                        PreviewMesh::Cylinder => "cylinder",
+                        _ => "custom",
+                    }))
+                    .show_ui(ui, |ui| self.preview_mesh_choices(ui));
+            }
+            self.surface_controls(ui);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().slider_width = 100.;
                 ui.label(text("exposure"));
@@ -419,6 +401,89 @@ impl Controls {
             });
         }
     }
+
+    fn surface_controls(&mut self, ui: &mut egui::Ui) {
+        let mut displacement = self.session.view_state().displacement;
+        let original = displacement;
+        let toggle = ui.checkbox(&mut displacement.enabled, text("displacement"));
+        self.workspace
+            .layout
+            .viewport_buttons
+            .insert("displacement-toggle", toggle.rect);
+        if displacement.enabled {
+            ui.horizontal(|ui| {
+                let label = ui.label(text("displacement-strength"));
+                ui.spacing_mut().slider_width = 90.;
+                let strength = theme::slider(
+                    ui,
+                    egui::Slider::new(&mut displacement.strength, 0.0..=0.5).fixed_decimals(2),
+                )
+                .labelled_by(label.id);
+                self.workspace
+                    .layout
+                    .viewport_buttons
+                    .insert("displacement-strength", strength.rect);
+            });
+            ui.horizontal(|ui| {
+                use DisplacementQuality::*;
+                let choices = [
+                    (Low, "displacement-low"),
+                    (Medium, "displacement-medium"),
+                    (High, "displacement-high"),
+                    (Ultra, "displacement-ultra"),
+                ];
+                let current = choices
+                    .iter()
+                    .find(|(quality, _)| *quality == displacement.quality)
+                    .expect("all displacement qualities")
+                    .1;
+                ui.label(text("displacement-quality"));
+                egui::ComboBox::from_id_salt("displacement-quality")
+                    .selected_text(text(current))
+                    .show_ui(ui, |ui| {
+                        for (quality, label) in choices {
+                            ui.selectable_value(&mut displacement.quality, quality, text(label));
+                        }
+                    });
+            });
+            ui.collapsing(text("displacement-more"), |ui| {
+                ui.horizontal(|ui| {
+                    let label = ui.label(text("displacement-midlevel"));
+                    ui.spacing_mut().slider_width = 90.;
+                    theme::slider(
+                        ui,
+                        egui::Slider::new(&mut displacement.midlevel, 0.0..=1.0).fixed_decimals(2),
+                    )
+                    .labelled_by(label.id);
+                });
+            });
+        } else {
+            ui.add_enabled_ui(
+                self.session.material_intent() == texelith_core::MaterialIntent::Tileable,
+                |ui| {
+                    let mut pom = self.session.view_state().pom;
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut pom.enabled, text("parallax"));
+                        if pom.enabled {
+                            ui.label(text("depth"));
+                            ui.spacing_mut().slider_width = 90.;
+                            theme::slider(ui, egui::Slider::new(&mut pom.scale, 0.0..=0.2));
+                        }
+                    });
+                    if pom != self.session.view_state().pom {
+                        self.action(UiAction::Request(CommandRequest::SetPom { pom }));
+                    }
+                },
+            )
+            .response
+            .on_disabled_hover_text(crate::input_locale::labels::text("uv-pixels"));
+        }
+        if displacement != original {
+            self.action(UiAction::Request(CommandRequest::SetDisplacement {
+                displacement,
+            }));
+        }
+    }
     pub(crate) fn orbit_viewport(&mut self, ui: &egui::Ui, response: &egui::Response) {
         self.orbit_viewport_input(ui, response, false);
     }
@@ -519,6 +584,56 @@ mod tests {
             mode: ViewMode::ThreeD,
         }));
         c
+    }
+    #[test]
+    fn displacement_toggle_and_strength_dispatch_view_changes() {
+        let mut c = controls();
+        let original = c.session().snapshot().unwrap();
+        let ctx = egui::Context::default();
+        let draw = |c: &mut Controls, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    c.surface_controls(ui);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let click = |pos| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                button(pos, true),
+                button(pos, false),
+            ]
+        };
+        draw(&mut c, vec![]);
+        let toggle = c.workspace.layout.viewport_buttons["displacement-toggle"];
+        draw(&mut c, click(toggle.center()));
+        let before = c.session.view_state().displacement;
+        assert!(before.enabled);
+        draw(&mut c, vec![]);
+        let slider = c.workspace.layout.viewport_buttons["displacement-strength"];
+        let start = egui::pos2(slider.left() + 25., slider.center().y);
+        let end = egui::pos2(slider.left() + 65., slider.center().y);
+        draw(
+            &mut c,
+            vec![egui::Event::PointerMoved(start), button(start, true)],
+        );
+        draw(&mut c, vec![egui::Event::PointerMoved(end)]);
+        draw(&mut c, vec![button(end, false)]);
+        assert!(c.session.view_state().displacement.strength > before.strength);
+        assert_eq!(c.session().snapshot().unwrap(), original);
+        draw(&mut c, click(toggle.center()));
+        assert!(!c.session.view_state().displacement.enabled);
     }
     #[test]
     fn turntable_is_opt_in_and_only_animates_the_3d_camera() {

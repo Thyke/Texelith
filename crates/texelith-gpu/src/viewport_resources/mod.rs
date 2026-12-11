@@ -47,6 +47,7 @@ impl PreviewRequest {
             || camera.distance <= 0.0
             || view.light.intensity < 0.0
             || view.pom.scale < 0.0
+            || !view.displacement.is_valid()
             || !(0.0..=1.0).contains(&view.split_fraction)
             || !(1..=3).contains(&view.tiles.count)
         {

@@ -694,6 +694,13 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             PayloadSchema::ViewPom,
         ),
         (
+            CommandRequest::SetDisplacement {
+                displacement: Default::default(),
+            },
+            "view.set_displacement",
+            PayloadSchema::ViewDisplacement,
+        ),
+        (
             CommandRequest::SetCamera {
                 camera: Default::default(),
             },

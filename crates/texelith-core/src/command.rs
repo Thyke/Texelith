@@ -127,6 +127,8 @@ pub enum CommandId {
     SetTiles,
     #[serde(rename = "view.set_pom")]
     SetPom,
+    #[serde(rename = "view.set_displacement")]
+    SetDisplacement,
     #[serde(rename = "view.set_camera")]
     SetCamera,
     #[serde(rename = "view.capture_a")]
@@ -218,6 +220,7 @@ impl CommandId {
             Self::SetLight => "view.set_light",
             Self::SetTiles => "view.set_tiles",
             Self::SetPom => "view.set_pom",
+            Self::SetDisplacement => "view.set_displacement",
             Self::SetCamera => "view.set_camera",
             Self::CaptureA => "view.capture_a",
             Self::CaptureB => "view.capture_b",
@@ -573,6 +576,8 @@ pub enum CommandRequest {
     SetTiles { tiles: Tiles },
     #[serde(rename = "view.set_pom")]
     SetPom { pom: Pom },
+    #[serde(rename = "view.set_displacement")]
+    SetDisplacement { displacement: Displacement },
     #[serde(rename = "view.set_camera")]
     SetCamera { camera: Camera },
     #[serde(rename = "view.capture_a")]
@@ -693,6 +698,7 @@ impl CommandRequest {
             Self::SetLight { .. } => CommandId::SetLight,
             Self::SetTiles { .. } => CommandId::SetTiles,
             Self::SetPom { .. } => CommandId::SetPom,
+            Self::SetDisplacement { .. } => CommandId::SetDisplacement,
             Self::SetCamera { .. } => CommandId::SetCamera,
             Self::CaptureA { .. } => CommandId::CaptureA,
             Self::CaptureB { .. } => CommandId::CaptureB,
@@ -761,6 +767,7 @@ pub enum PayloadSchema {
     ViewLight,
     ViewTiles,
     ViewPom,
+    ViewDisplacement,
     ViewCamera,
     ViewSplit,
     ExportSettings,
@@ -1218,6 +1225,13 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             id: C::SetPom,
             label: "view.set_pom",
             payload: P::ViewPom,
+            availability: A::Document,
+            undo_policy: U::None,
+        },
+        CommandDescriptor {
+            id: C::SetDisplacement,
+            label: "view.set_displacement",
+            payload: P::ViewDisplacement,
             availability: A::Document,
             undo_policy: U::None,
         },

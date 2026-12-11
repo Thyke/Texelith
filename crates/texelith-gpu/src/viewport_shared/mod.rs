@@ -3,7 +3,7 @@
 //!
 //! Render ABI: group 0 scene/diagnostic uniform; group 1 canonical linear albedo,
 //! signed GL normal, roughness, metallic, AO, height at bindings 0..5, then material
-//! uniform at 6; group 2 object transform. R32 maps use textureLoad, never a
+//! uniform at 6; group 2 object transform and seam welds. R32 maps use textureLoad, never a
 //! float32-filterable device requirement. The display pass has its own layout.
 use crate::NodeUniform;
 use texelith_core::{Extent, MapKind};
@@ -103,6 +103,8 @@ pub struct ViewportRenderer {
     scene_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
     object_layout: wgpu::BindGroupLayout,
+    empty_welds: wgpu::Buffer,
+    weld: std::sync::OnceLock<(wgpu::BindGroupLayout, wgpu::ComputePipeline)>,
     display_layout: wgpu::BindGroupLayout,
     ibl: std::sync::OnceLock<ibl::LightingPipeline>,
 }
@@ -132,6 +134,23 @@ fn texture_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGrou
     }
 }
 
+fn storage_entry(
+    binding: u32,
+    visibility: wgpu::ShaderStages,
+    read_only: bool,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(8),
+        },
+        count: None,
+    }
+}
+
 impl ViewportRenderer {
     /// Create the shared viewport pipelines. No texture allocation.
     pub fn new(device: &wgpu::Device) -> Self {
@@ -148,13 +167,22 @@ impl ViewportRenderer {
                 texture_entry(2, S::FRAGMENT),
                 texture_entry(3, S::FRAGMENT),
                 texture_entry(4, S::FRAGMENT),
-                texture_entry(5, S::FRAGMENT),
-                uniform_entry(6, S::FRAGMENT),
+                texture_entry(5, S::VERTEX_FRAGMENT),
+                uniform_entry(6, S::VERTEX_FRAGMENT),
             ],
         });
         let object_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("viewport object group 2"),
-            entries: &[uniform_entry(0, S::VERTEX_FRAGMENT)],
+            entries: &[
+                uniform_entry(0, S::VERTEX_FRAGMENT),
+                storage_entry(1, S::VERTEX, true),
+            ],
+        });
+        let empty_welds = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("no viewport welds"),
+            size: 8,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("viewport render ABI"),
@@ -247,6 +275,8 @@ impl ViewportRenderer {
             scene_layout,
             material_layout,
             object_layout,
+            empty_welds,
+            weld: std::sync::OnceLock::new(),
             display_layout,
             ibl,
         }
@@ -257,6 +287,15 @@ impl ViewportRenderer {
         &self,
         device: &wgpu::Device,
         bindings: ViewportBindings<'_>,
+    ) -> PreparedPreview {
+        self.prepare_with_welds(device, bindings, None)
+    }
+
+    fn prepare_with_welds(
+        &self,
+        device: &wgpu::Device,
+        bindings: ViewportBindings<'_>,
+        welds: Option<&wgpu::Buffer>,
     ) -> PreparedPreview {
         let buffer_group = |layout, buffer: &wgpu::Buffer| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -269,7 +308,29 @@ impl ViewportRenderer {
             })
         };
         let scene = buffer_group(&self.scene_layout, bindings.scene_uniform);
-        let object = buffer_group(&self.object_layout, bindings.object_uniform);
+        let seam_buffer = welds.unwrap_or(&self.empty_welds);
+        let object = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("viewport object and seam welds"),
+            layout: &self.object_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: bindings.object_uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: seam_buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let weld = welds.map(|welds| {
+            self.prepare_weld(
+                device,
+                bindings.material_uniform,
+                bindings.material[5],
+                welds,
+            )
+        });
         let mut entries: Vec<_> = bindings
             .material
             .iter()
@@ -314,6 +375,7 @@ impl ViewportRenderer {
             extent: bindings.extent,
             mesh: None,
             background: None,
+            weld,
         }
     }
 
@@ -325,10 +387,20 @@ impl ViewportRenderer {
         indices: &wgpu::Buffer,
         index_count: u32,
     ) -> PreparedPreview {
-        let mut prepared = self.prepare(device, bindings);
+        self.prepare_displaced_pbr(device, bindings, (vertices, indices, index_count), None)
+    }
+
+    pub(crate) fn prepare_displaced_pbr(
+        &self,
+        device: &wgpu::Device,
+        bindings: ViewportBindings<'_>,
+        mesh: (&wgpu::Buffer, &wgpu::Buffer, u32),
+        welds: Option<&wgpu::Buffer>,
+    ) -> PreparedPreview {
+        let mut prepared = self.prepare_with_welds(device, bindings, welds);
         prepared.render_pipeline = self.direct_pipeline(device).clone();
         prepared.display_pipeline = self.pbr_display.clone();
-        prepared.mesh = Some((vertices.clone(), indices.clone(), index_count));
+        prepared.mesh = Some((mesh.0.clone(), mesh.1.clone(), mesh.2));
         prepared
     }
 
@@ -342,6 +414,79 @@ impl ViewportRenderer {
             )
         })
     }
+
+    fn prepare_weld(
+        &self,
+        device: &wgpu::Device,
+        material: &wgpu::Buffer,
+        height: &wgpu::TextureView,
+        welds: &wgpu::Buffer,
+    ) -> WeldPass {
+        let (layout, pipeline) = self.weld.get_or_init(|| {
+            use wgpu::ShaderStages as S;
+            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("displacement seam welds"),
+                entries: &[
+                    uniform_entry(0, S::COMPUTE),
+                    texture_entry(1, S::COMPUTE),
+                    storage_entry(2, S::COMPUTE, false),
+                ],
+            });
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("displacement seam layout"),
+                bind_group_layouts: &[Some(&layout)],
+                immediate_size: 0,
+            });
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("displacement seam heights"),
+                source: wgpu::ShaderSource::Wgsl(
+                    format!(
+                        "{}\n{}",
+                        height_sampling_shader(),
+                        include_str!("../pbr/weld.wgsl"),
+                    )
+                    .into(),
+                ),
+            });
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("displacement seam heights"),
+                layout: Some(&pipeline_layout),
+                module: &shader,
+                entry_point: Some("weld"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            (layout, pipeline)
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("displacement seam heights"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: material.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(height),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: welds.as_entire_binding(),
+                },
+            ],
+        });
+        WeldPass {
+            pipeline: pipeline.clone(),
+            group,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct WeldPass {
+    pipeline: wgpu::ComputePipeline,
+    group: wgpu::BindGroup,
 }
 
 #[derive(Clone)]
@@ -357,10 +502,26 @@ pub struct PreparedPreview {
     extent: Extent,
     mesh: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
     background: Option<wgpu::RenderPipeline>,
+    weld: Option<WeldPass>,
 }
 impl PreparedPreview {
     /// Encoding does not allocate textures, submit, poll or read back.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.encode_with_welds(encoder, 0);
+    }
+
+    pub(crate) fn encode_with_welds(&self, encoder: &mut wgpu::CommandEncoder, weld_count: u32) {
+        // A recycled storage allocation can hold a different number of welds.
+        // Use the current mesh's dispatch count independently of bind-group reuse.
+        if let Some(weld) = &self.weld {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("average seam heights before vertex displacement"),
+                ..Default::default()
+            });
+            pass.set_pipeline(&weld.pipeline);
+            pass.set_bind_group(0, &weld.group, &[]);
+            pass.dispatch_workgroups(weld_count.div_ceil(64), 1, 1);
+        }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("viewport clear/ramp HDR"),
@@ -434,10 +595,18 @@ pub(crate) fn material_shader(ibl: bool) -> String {
         include_str!("../../shaders/viewport_shared/direct.wgsl").to_owned()
     };
     format!(
-        "{}\n{}\n{}\n{}",
-        crate::pom::shader_source(),
-        include_str!("../../shaders/compare/tiles.wgsl"),
+        "{}\n{}\n{}",
+        height_sampling_shader(),
         lighting,
         include_str!("../../shaders/viewport_shared/material.wgsl")
+    )
+}
+
+fn height_sampling_shader() -> String {
+    format!(
+        "{}\n{}\n{}",
+        crate::pom::shader_source(),
+        include_str!("../../shaders/compare/tiles.wgsl"),
+        include_str!("../pbr/height_sampling.wgsl"),
     )
 }

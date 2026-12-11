@@ -338,9 +338,7 @@ struct Runtime {
     preview_mips: preview_mips::State,
     // FAZ1_GPU_RUNTIME_FIELDS: T-069
     compare_proxy: Option<wgpu::ComputePipeline>,
-    compare_mesh: Option<(Arc<texelith_core::MeshData>, crate::pbr::PackedMesh)>,
-    // FAZ1_GPU_RUNTIME_FIELDS: T-065 CPU-only immutable primitive cache
-    pbr_meshes: Option<crate::pbr::Meshes>,
+    preview_meshes: pbr_runtime::MeshCache,
     // FAZ1_GPU_RUNTIME_FIELDS: T-067 begin
     ibl: Option<ibl_runtime::CachedEnvironment>,
     ibl_kernel: Option<crate::ibl::IblKernel>,
@@ -449,9 +447,8 @@ pub(super) fn run(
         preview_mips: Default::default(),
         // FAZ1_GPU_RUNTIME_INIT: T-069
         compare_proxy: None,
-        compare_mesh: None,
         // FAZ1_GPU_RUNTIME_INIT: T-065 lazy primitive cache
-        pbr_meshes: None,
+        preview_meshes: Default::default(),
         // FAZ1_GPU_RUNTIME_INIT: T-067 begin
         ibl: None,
         ibl_kernel: None,
@@ -795,6 +792,9 @@ impl Runtime {
                     continue;
                 }
                 Err(PoolError::BudgetExceeded { .. }) if self.nodes.evict_one() => {
+                    continue;
+                }
+                Err(PoolError::BudgetExceeded { .. }) if self.preview_meshes.evict_oldest() => {
                     continue;
                 }
                 Err(PoolError::BudgetExceeded { .. }) if self.ibl.take().is_some() => continue, // T-067 evictable cache

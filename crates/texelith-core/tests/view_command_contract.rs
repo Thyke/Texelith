@@ -66,6 +66,7 @@ fn registry_has_unique_ids_and_every_t070_route() {
         "view.set_light",
         "view.set_tiles",
         "view.set_pom",
+        "view.set_displacement",
         "view.set_camera",
         "view.capture_a",
         "view.capture_b",
@@ -73,6 +74,57 @@ fn registry_has_unique_ids_and_every_t070_route() {
     ] {
         assert!(ids.contains(id), "missing descriptor {id}");
     }
+}
+
+#[test]
+fn displacement_is_a_versioned_preview_setting_with_legacy_defaults() {
+    let mut s = session();
+    let legacy = serde_json::to_value(SavedView::from(s.view_state().clone())).unwrap();
+    assert!(legacy.get("displacement").is_none());
+    assert_eq!(
+        serde_json::from_value::<SavedView>(legacy)
+            .unwrap()
+            .displacement,
+        Displacement::default()
+    );
+    assert!(!s.view_state().displacement.enabled);
+
+    let displacement = Displacement {
+        enabled: true,
+        strength: 0.32,
+        midlevel: 0.38,
+        quality: DisplacementQuality::High,
+    };
+    let snapshot = s.snapshot().unwrap();
+    let request_id = s.request_id();
+    let revision = s.document_revision();
+    let command = CommandRequest::SetDisplacement { displacement };
+    let encoded = serde_json::to_value(command).unwrap();
+    assert_eq!(encoded["id"], "view.set_displacement");
+    s.dispatch(serde_json::from_value(encoded).unwrap())
+        .unwrap();
+    assert_eq!(s.view_state().displacement, displacement);
+    assert!(s.request_id() > request_id);
+    assert_eq!(s.document_revision(), revision);
+    assert_eq!(s.snapshot().unwrap(), snapshot);
+    let saved = SavedView::from(s.view_state().clone());
+    let reopened: SavedView =
+        serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+    assert_eq!(ViewState::from(reopened).displacement, displacement);
+
+    for (strength, midlevel) in [(0.51, 0.5), (0.2, f32::NAN)] {
+        assert!(
+            s.dispatch(CommandRequest::SetDisplacement {
+                displacement: Displacement {
+                    strength,
+                    midlevel,
+                    ..displacement
+                },
+            })
+            .is_err()
+        );
+    }
+    assert_eq!(s.view_state().displacement, displacement);
 }
 
 #[test]

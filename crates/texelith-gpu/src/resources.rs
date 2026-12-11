@@ -192,7 +192,7 @@ pub(crate) struct BackingResources {
     pub bindings: HashMap<BindingKey, PreparedPass>,
     pub preview_bindings: HashMap<[AllocationId; 12], crate::viewport_shared::PreparedPreview>,
     // T-065 includes admitted vertex/index buffers in the binding lifetime key.
-    pub pbr_bindings: HashMap<[AllocationId; 14], crate::viewport_shared::PreparedPreview>,
+    pub pbr_bindings: HashMap<[AllocationId; 15], crate::viewport_shared::PreparedPreview>,
     // T-067 includes every environment payload in the backing lifetime key.
-    pub ibl_bindings: HashMap<[AllocationId; 17], crate::viewport_shared::PreparedPreview>,
+    pub ibl_bindings: HashMap<[AllocationId; 18], crate::viewport_shared::PreparedPreview>,
 }

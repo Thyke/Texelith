@@ -86,9 +86,60 @@ No MikkTSpace parity promise or extra tangent dependency for this inspection vie
 POM is a fragment-space UV ray march on plane/valid tangent meshes, 8..32 steps
 depending on view angle plus 4 binary-refinement steps. Height is h-midlevel;
 guard grazing rays and zero-scale paths. All material maps use displaced UVs.
-Repeat/clamp matches material boundary. No tessellation, silhouette displacement
-or self-shadowing claim. Constant height at midlevel produces exact identity;
-grazing-angle and normal-convention fixtures verify stability.
+Repeat/clamp matches material boundary. Constant height at midlevel produces
+exact identity. Grazing-angle and normal-convention fixtures verify stability.
+
+### Geometry displacement
+
+Material and Mix offer Displacement in the viewport settings. It defaults to
+off, with Strength 0.10 scene units, Midlevel 0.50, and Medium quality. Strength
+ranges from 0 to 0.50 scene units on the normalized preview geometry. The view
+setting is saved with the project. Enabling it suspends POM until displacement
+is turned off. Export, mesh-map baking, and projected strokes continue to use
+the authored material and source model.
+
+Low, Medium, High, and Ultra produce plane grids of 64, 256, 512, and 1024
+quads per edge. Other built-ins use denser analytic patches or profiles.
+Imported triangles are split into four with edge midpoints while another full
+pass fits the corresponding plane's triangle budget. Imports already above a
+budget keep their source triangle count. Subdivision preserves the original
+surface and UV charts. The worker caches recent uploaded meshes by shape or
+decoded mesh hash and quality, under both the shared resource ledger and a
+160 MiB mesh cache limit.
+
+The vertex shader samples the canonical height texture with the viewport's
+UV, tiling, and rotation. A compute pass averages signed height samples
+across vertices with identical source positions. Those vertices share a
+normalized average displacement direction, while their individual UVs and
+tangent frames continue to drive material shading. UV Texture and bound Mix
+models use their authored UVs. Displacement changes the visible surface and
+silhouette while using the existing normal-map lighting.
+
+Cached geometry payloads in MiB include vertex, index, and seam buffers.
+The brick block is the generated OBJ used for the Mix verification.
+
+| Mesh | Low | Medium | High | Ultra |
+| --- | ---: | ---: | ---: | ---: |
+| Plane | 0.29 | 4.52 | 18.05 | 72.09 |
+| Sphere | 0.36 | 2.52 | 10.05 | 40.09 |
+| Cube | 0.14 | 1.95 | 7.64 | 30.28 |
+| Rounded cube | 0.78 | 1.95 | 7.64 | 30.28 |
+| Cylinder | 0.33 | 5.05 | 20.10 | 80.20 |
+| Preview ball | 0.60 | 3.54 | 13.49 | 52.61 |
+| Imported brick block | 0.14 | 1.95 | 7.64 | 30.28 |
+
+The displacement benchmark measured 24 warm preview requests per entry on
+an RTX 5070 Ti with DX12, a 1920×1080 render target, a 2048×2048 height map,
+and procedural environment lighting. Times are request-to-publication on
+the shared GPU worker and include waiting for the result.
+
+| Median / p95 (ms) | Low | Medium | High | Ultra |
+| --- | ---: | ---: | ---: | ---: |
+| Plane | 4.57 / 9.15 | 5.43 / 9.78 | 4.98 / 9.05 | 5.68 / 10.32 |
+| Preview ball | 5.83 / 8.64 | 5.26 / 8.37 | 8.67 / 11.04 | 8.52 / 9.50 |
+| Imported cube | 4.85 / 9.35 | 7.60 / 11.05 | 5.78 / 9.74 | 6.40 / 10.41 |
+
+### Tiling and comparison
 
 Tile inspection supports 1x, 2x2, 3x3 plus seeded random quarter-turn tiles in
 2D and on the plane. Transform normal xy with tile rotation. Random rotation

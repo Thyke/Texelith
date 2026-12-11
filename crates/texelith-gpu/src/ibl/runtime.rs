@@ -8,35 +8,39 @@ impl Runtime {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         resources: (&[Lease], &[Lease; 6], &[Lease]),
-        key: [AllocationId; 14],
+        key: [AllocationId; 15],
         extent: Extent,
-        index_count: u32,
+        mesh: &super::pbr_runtime::CachedMesh,
     ) {
         let (leases, maps, env) = resources;
-        let key: [AllocationId; 17] =
-            std::array::from_fn(|i| if i < 14 { key[i] } else { env[i - 13].0.id });
+        let key: [AllocationId; 18] =
+            std::array::from_fn(|i| if i < 15 { key[i] } else { env[i - 14].0.id });
         let mut pool = self.pool.lock().unwrap();
         pool.backing
             .ibl_bindings
             .entry(key)
             .or_insert_with(|| {
-                self.viewport.as_ref().expect("viewport").prepare_pbr_ibl(
-                    &self.device,
-                    crate::viewport_shared::ViewportBindings {
-                        hdr: leases[0].view(),
-                        depth: leases[1].view(),
-                        display: leases[2].view(),
-                        scene_uniform: leases[3].buffer(),
-                        material_uniform: leases[4].buffer(),
-                        object_uniform: leases[5].buffer(),
-                        material: std::array::from_fn(|i| maps[i].view()),
-                        extent,
-                    },
-                    (leases[6].buffer(), leases[7].buffer(), index_count),
-                    [env[1].view(), env[2].view(), env[3].view()],
-                )
+                self.viewport
+                    .as_ref()
+                    .expect("viewport")
+                    .prepare_displaced_ibl(
+                        &self.device,
+                        crate::viewport_shared::ViewportBindings {
+                            hdr: leases[0].view(),
+                            depth: leases[1].view(),
+                            display: leases[2].view(),
+                            scene_uniform: leases[3].buffer(),
+                            material_uniform: leases[4].buffer(),
+                            object_uniform: leases[5].buffer(),
+                            material: std::array::from_fn(|i| maps[i].view()),
+                            extent,
+                        },
+                        mesh.draw(),
+                        [env[1].view(), env[2].view(), env[3].view()],
+                        mesh.welds(),
+                    )
             })
-            .encode(encoder);
+            .encode_with_welds(encoder, mesh.weld_count);
     }
     pub(super) fn environment(
         &mut self,

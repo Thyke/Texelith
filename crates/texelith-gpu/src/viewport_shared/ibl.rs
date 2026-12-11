@@ -87,6 +87,17 @@ impl ViewportRenderer {
         mesh: (&wgpu::Buffer, &wgpu::Buffer, u32),
         environment: [&wgpu::TextureView; 3],
     ) -> PreparedPreview {
+        self.prepare_displaced_ibl(device, bindings, mesh, environment, None)
+    }
+
+    pub(crate) fn prepare_displaced_ibl(
+        &self,
+        device: &wgpu::Device,
+        bindings: ViewportBindings<'_>,
+        mesh: (&wgpu::Buffer, &wgpu::Buffer, u32),
+        environment: [&wgpu::TextureView; 3],
+        welds: Option<&wgpu::Buffer>,
+    ) -> PreparedPreview {
         let lighting = self.lighting_pipeline(device);
         let scene = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("T-067 lit environment"),
@@ -110,7 +121,7 @@ impl ViewportRenderer {
                 },
             ],
         });
-        let mut prepared = self.prepare(device, bindings);
+        let mut prepared = self.prepare_with_welds(device, bindings, welds);
         prepared.render_pipeline = lighting.pipeline.clone();
         prepared.display_pipeline = self.pbr_display.clone();
         prepared.mesh = Some((mesh.0.clone(), mesh.1.clone(), mesh.2));

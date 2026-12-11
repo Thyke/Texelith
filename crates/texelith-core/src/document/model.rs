@@ -37,27 +37,7 @@ impl ModelGeometry {
     pub fn content_hash(&self) -> [u8; 32] {
         let mut hash = blake3::Hasher::new();
         hash.update(b"texelith.model-geometry.v1\0");
-        for size in [
-            self.mesh.vertices.len(),
-            self.mesh.indices.len(),
-            self.triangle_parts.len(),
-        ] {
-            hash.update(&(size as u64).to_le_bytes());
-        }
-        for vertex in &self.mesh.vertices {
-            for value in vertex
-                .position
-                .into_iter()
-                .chain(vertex.normal)
-                .chain(vertex.uv)
-                .chain(vertex.tangent)
-            {
-                hash.update(&value.to_le_bytes());
-            }
-        }
-        for value in self.mesh.indices.iter().chain(&self.triangle_parts) {
-            hash.update(&value.to_le_bytes());
-        }
+        self.mesh.hash_geometry(&mut hash, &self.triangle_parts);
         *hash.finalize().as_bytes()
     }
 }

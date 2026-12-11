@@ -1,5 +1,6 @@
 //! Direct, neutral metallic/roughness inspection shading (ADR 0008).
 //! All GPU payloads are supplied by the shared worker's admission ledger.
+pub(crate) mod displacement;
 mod mesh;
 mod renderer;
 pub use mesh::primitive;
@@ -177,39 +178,25 @@ pub fn direct_brdf(
 pub(crate) struct PackedMesh {
     pub vertices: Vec<[f32; 12]>,
     pub indices: Vec<u32>,
+    pub seams: Vec<[u32; 2]>,
 }
-pub(crate) struct Meshes(pub [PackedMesh; 6]);
-impl Default for Meshes {
-    fn default() -> Self {
-        use texelith_core::PreviewMesh::*;
-        Self(
-            [Plane, Cube, Sphere, Cylinder, PreviewBall, RoundedCube].map(|kind| {
-                let mesh = primitive(&kind).expect("built-in primitive");
-                PackedMesh {
-                    vertices: mesh
-                        .vertices
-                        .into_iter()
-                        .map(|v| {
-                            [
-                                v.position[0],
-                                v.position[1],
-                                v.position[2],
-                                v.normal[0],
-                                v.normal[1],
-                                v.normal[2],
-                                v.uv[0],
-                                v.uv[1],
-                                v.tangent[0],
-                                v.tangent[1],
-                                v.tangent[2],
-                                v.tangent[3],
-                            ]
-                        })
-                        .collect(),
-                    indices: mesh.indices,
-                }
-            }),
-        )
+impl PackedMesh {
+    fn new(mesh: texelith_core::MeshData, seams: Vec<[u32; 2]>) -> Self {
+        Self {
+            vertices: mesh
+                .vertices
+                .into_iter()
+                .map(|v| {
+                    let [x, y, z] = v.position;
+                    let [nx, ny, nz] = v.normal;
+                    let [u, w] = v.uv;
+                    let [tx, ty, tz, sign] = v.tangent;
+                    [x, y, z, nx, ny, nz, u, w, tx, ty, tz, sign]
+                })
+                .collect(),
+            indices: mesh.indices,
+            seams,
+        }
     }
 }
 pub(crate) fn mesh_index(mesh: &texelith_core::PreviewMesh) -> Result<usize, crate::GpuError> {

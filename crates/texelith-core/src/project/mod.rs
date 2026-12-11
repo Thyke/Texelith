@@ -1,7 +1,7 @@
 use crate::{
-    Camera, CoreError, ExportPlan, Graph, GraphDto, InputInterpretation, Light, MapKind, MapView,
-    MaterialGraphDto, Pom, PreviewMesh, Tiles, ViewMode, ViewState, WorkspaceMode,
-    validate_export_for_graph,
+    Camera, CoreError, Displacement, ExportPlan, Graph, GraphDto, InputInterpretation, Light,
+    MapKind, MapView, MaterialGraphDto, Pom, PreviewMesh, Tiles, ViewMode, ViewState,
+    WorkspaceMode, validate_export_for_graph,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +29,8 @@ pub struct SavedView {
     pub light: Light,
     pub tiles: Tiles,
     pub pom: Pom,
+    #[serde(skip_serializing_if = "Displacement::is_default")]
+    pub displacement: Displacement,
     pub camera: Camera,
     pub maps: BTreeMap<MapKind, MapView>,
     pub split_fraction: f32,
@@ -43,6 +45,7 @@ impl From<ViewState> for SavedView {
             light: v.light,
             tiles: v.tiles,
             pom: v.pom,
+            displacement: v.displacement,
             camera: v.camera,
             maps: v.maps,
             split_fraction: v.split_fraction,
@@ -58,6 +61,7 @@ impl From<SavedView> for ViewState {
             light: v.light,
             tiles: v.tiles,
             pom: v.pom,
+            displacement: v.displacement,
             camera: v.camera,
             maps: v.maps,
             split_fraction: v.split_fraction,
@@ -298,6 +302,7 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
         || !(1..=3).contains(&v.tiles.count)
         || !v.pom.scale.is_finite()
         || v.pom.scale < 0.0
+        || !v.displacement.is_valid()
         || !v.camera.yaw.is_finite()
         || !v.camera.pitch.is_finite()
         || !v.camera.distance.is_finite()

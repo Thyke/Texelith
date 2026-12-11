@@ -1,5 +1,4 @@
 struct Scene { camera: vec4<f32>, focus: vec4<f32>, light: vec4<f32>, reserved: vec4<f32> }
-struct Material { color_roughness: vec4<f32>, metal_normal: vec4<f32>, reserved0: vec4<f32>, reserved1: vec4<f32> }
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(1) @binding(0) var albedo_map: texture_2d<f32>;
 @group(1) @binding(1) var normal_map: texture_2d<f32>;
@@ -9,6 +8,7 @@ struct Material { color_roughness: vec4<f32>, metal_normal: vec4<f32>, reserved0
 @group(1) @binding(5) var height_map: texture_2d<f32>;
 @group(1) @binding(6) var<uniform> material: Material;
 @group(2) @binding(0) var<uniform> object: mat4x4<f32>;
+@group(2) @binding(1) var<storage, read> seams: array<vec2<u32>>;
 struct VertexInput { @location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) tangent: vec4<f32> }
 struct Surface { @builtin(position) clip: vec4<f32>, @location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) tangent: vec4<f32> }
 fn unit(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
@@ -17,12 +17,26 @@ fn unit(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 fn camera_back() -> vec3<f32> {
     return vec3(sin(scene.camera.x)*cos(scene.camera.y), sin(scene.camera.y), cos(scene.camera.x)*cos(scene.camera.y));
 }
-@vertex fn vertex(v: VertexInput) -> Surface {
+fn displaced_position(v: VertexInput, index: u32) -> vec3<f32> {
+    let strength = material.metal_normal.z;
+    if strength == 0.0 { return v.position; }
+    if seams[0].x != 0u {
+        let weld = seams[1u + index].x;
+        if weld != 0u {
+            let normal = bitcast<vec3<f32>>(vec3(seams[weld + 1u], seams[weld + 2u].x));
+            let height = bitcast<f32>(seams[weld].y);
+            return v.position + normal * (height * strength);
+        }
+    }
+    let height = vertex_height(v.uv) - material.metal_normal.w;
+    return v.position + unit(v.normal, vec3(0.0, 0.0, 1.0)) * (height * strength);
+}
+@vertex fn vertex(v: VertexInput, @builtin(vertex_index) index: u32) -> Surface {
     let back = camera_back();
     let right = unit(cross(vec3(0.0,1.0,0.0),back),vec3(1.0,0.0,0.0));
     let up = cross(back,right);
     let eye = scene.focus.xyz + back*scene.camera.z;
-    let p = (object*vec4(v.position,1.0)).xyz;
+    let p = (object*vec4(displaced_position(v,index),1.0)).xyz;
     let view = p-eye;
     let z = -dot(view,back);
     // Right-handed camera, wgpu depth [0,1], 45 degree vertical field of view.
@@ -39,20 +53,6 @@ fn camera_back() -> vec3<f32> {
     out.tangent = vec4(unit(rotation*v.tangent.xyz,vec3(1.0,0.0,0.0)),v.tangent.w*sign(det));
     out.uv = v.uv;
     return out;
-}
-// All canonical maps share one boundary policy and displaced coordinate.
-fn sample_level(map: texture_2d<f32>, uv: vec2<f32>, level: i32) -> vec4<f32> {
-    let size = vec2<i32>(textureDimensions(map, level));
-    let repeat = material.reserved0.z > 0.5;
-    let coords = select(clamp(uv, vec2(0.0), vec2(1.0)), fract(uv), repeat);
-    let p = coords * vec2<f32>(size) - 0.5;
-    let lo = vec2<i32>(floor(p));
-    let f = fract(p);
-    let a = textureLoad(map,address(lo,size,repeat),level);
-    let b = textureLoad(map,address(lo+vec2(1,0),size,repeat),level);
-    let c = textureLoad(map,address(lo+vec2(0,1),size,repeat),level);
-    let d = textureLoad(map,address(lo+vec2(1,1),size,repeat),level);
-    return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
 }
 fn sample_map(map: texture_2d<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let size = vec2<f32>(textureDimensions(map));

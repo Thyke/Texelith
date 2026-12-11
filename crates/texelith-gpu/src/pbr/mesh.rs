@@ -4,21 +4,30 @@ use texelith_core::{MeshData, PreviewMesh, Vertex};
 /// Unit-radius bounds; hard edges, UV seams and cap vertices remain split.
 /// UV v increases down the image, while tangent-space +Y points up.
 pub fn primitive(kind: &PreviewMesh) -> Result<MeshData, crate::GpuError> {
+    primitive_with_grid(kind, None)
+}
+
+pub(super) fn primitive_with_grid(
+    kind: &PreviewMesh,
+    grid: Option<u32>,
+) -> Result<MeshData, crate::GpuError> {
     let mut mesh = MeshData {
         vertices: Vec::new(),
         indices: Vec::new(),
     };
     match kind {
-        PreviewMesh::PreviewBall => preview_ball(&mut mesh),
-        PreviewMesh::RoundedCube => rounded_cube(&mut mesh),
-        PreviewMesh::Plane => face(
-            &mut mesh,
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            0.0,
-            1.0 / 2.0f32.sqrt(),
-        ),
+        PreviewMesh::PreviewBall => preview_ball(&mut mesh, grid),
+        PreviewMesh::RoundedCube => rounded_cube(&mut mesh, grid.map_or(32, |n| (n / 4).max(40))),
+        PreviewMesh::Plane => {
+            let s = 1.0 / 2.0f32.sqrt();
+            let steps = grid.unwrap_or(1);
+            patch(&mut mesh, steps, |[u, v]| Vertex {
+                position: [s * (2. * u - 1.), s * (2. * v - 1.), 0.],
+                normal: [0., 0., 1.],
+                uv: [u, 1. - v],
+                tangent: [1., 0., 0., 1.],
+            });
+        }
         PreviewMesh::Cube => {
             let s = 1.0 / 3.0f32.sqrt();
             for (n, t, b) in [
@@ -29,16 +38,25 @@ pub fn primitive(kind: &PreviewMesh) -> Result<MeshData, crate::GpuError> {
                 ([0., 1., 0.], [1., 0., 0.], [0., 0., -1.]),
                 ([0., -1., 0.], [1., 0., 0.], [0., 0., 1.]),
             ] {
-                face(&mut mesh, n, t, b, s, s);
+                patch(&mut mesh, grid.map_or(1, |n| n / 4), |[u, v]| Vertex {
+                    position: std::array::from_fn(|i| {
+                        n[i] * s + s * ((2. * u - 1.) * t[i] + (2. * v - 1.) * b[i])
+                    }),
+                    normal: n,
+                    uv: [u, 1. - v],
+                    tangent: [t[0], t[1], t[2], 1.],
+                });
             }
         }
         PreviewMesh::Sphere => {
-            let (slices, stacks) = (64, 32);
+            let slices = grid.map_or(64, |n| n.max(96));
+            let stacks = slices / 2;
             for j in 0..=stacks {
                 let phi = PI * j as f32 / stacks as f32;
                 for i in 0..=slices {
-                    let theta = TAU * i as f32 / slices as f32;
-                    let n = [phi.sin() * theta.sin(), phi.cos(), phi.sin() * theta.cos()];
+                    let theta = TAU * (i % slices) as f32 / slices as f32;
+                    let radius = if j == 0 || j == stacks { 0. } else { phi.sin() };
+                    let n = [radius * theta.sin(), phi.cos(), radius * theta.cos()];
                     mesh.vertices.push(Vertex {
                         position: n,
                         normal: n,
@@ -62,27 +80,32 @@ pub fn primitive(kind: &PreviewMesh) -> Result<MeshData, crate::GpuError> {
         }
         PreviewMesh::Cylinder => {
             let r = 1.0 / 2.0f32.sqrt();
-            let slices = 64;
-            for j in 0..=1 {
+            let slices = grid.unwrap_or(64);
+            let stacks = grid.map_or(1, |n| n / 2);
+            for j in 0..=stacks {
+                let v = j as f32 / stacks as f32;
                 for i in 0..=slices {
-                    let theta = TAU * i as f32 / slices as f32;
+                    let theta = TAU * (i % slices) as f32 / slices as f32;
                     mesh.vertices.push(Vertex {
-                        position: [r * theta.sin(), r * (1. - 2. * j as f32), r * theta.cos()],
+                        position: [r * theta.sin(), r * (1. - 2. * v), r * theta.cos()],
                         normal: [theta.sin(), 0., theta.cos()],
-                        uv: [i as f32 / slices as f32, j as f32],
+                        uv: [i as f32 / slices as f32, v],
                         tangent: [theta.cos(), 0., -theta.sin(), 1.],
                     });
                 }
             }
-            for i in 0..slices {
-                mesh.indices.extend([
-                    i,
-                    i + slices + 1,
-                    i + 1,
-                    i + 1,
-                    i + slices + 1,
-                    i + slices + 2,
-                ]);
+            for j in 0..stacks {
+                for i in 0..slices {
+                    let a = j * (slices + 1) + i;
+                    mesh.indices.extend([
+                        a,
+                        a + slices + 1,
+                        a + 1,
+                        a + 1,
+                        a + slices + 1,
+                        a + slices + 2,
+                    ]);
+                }
             }
             for sign in [-1.0, 1.0] {
                 let start = mesh.vertices.len() as u32;
@@ -92,23 +115,35 @@ pub fn primitive(kind: &PreviewMesh) -> Result<MeshData, crate::GpuError> {
                     uv: [0.5, 0.5],
                     tangent: [1., 0., 0., 1.],
                 });
-                for i in 0..=slices {
-                    let theta = TAU * i as f32 / slices as f32;
-                    let (x, z) = (theta.sin(), theta.cos());
-                    mesh.vertices.push(Vertex {
-                        position: [x * r, sign * r, z * r],
-                        normal: [0., sign, 0.],
-                        uv: [0.5 + 0.5 * x, 0.5 + 0.5 * sign * z],
-                        tangent: [1., 0., 0., 1.],
-                    });
-                }
-                for i in 0..slices {
-                    let (a, b) = (start + 1 + i, start + 2 + i);
-                    mesh.indices.extend(if sign > 0. {
-                        [start, a, b]
-                    } else {
-                        [start, b, a]
-                    });
+                let rings = grid.map_or(1, |n| n / 4);
+                for ring in 0..rings {
+                    let radius = (ring + 1) as f32 / rings as f32;
+                    for i in 0..=slices {
+                        let theta = TAU * (i % slices) as f32 / slices as f32;
+                        let (x, z) = (radius * theta.sin(), radius * theta.cos());
+                        mesh.vertices.push(Vertex {
+                            position: [x * r, sign * r, z * r],
+                            normal: [0., sign, 0.],
+                            uv: [0.5 + 0.5 * x, 0.5 + 0.5 * sign * z],
+                            tangent: [1., 0., 0., 1.],
+                        });
+                    }
+                    for i in 0..slices {
+                        let a = start + 1 + ring * (slices + 1) + i;
+                        let mut triangle = |mut indices: [u32; 3]| {
+                            if sign < 0. {
+                                indices.swap(1, 2);
+                            }
+                            mesh.indices.extend(indices);
+                        };
+                        if ring == 0 {
+                            triangle([start, a, a + 1]);
+                        } else {
+                            let inner = a - slices - 1;
+                            triangle([inner, a, a + 1]);
+                            triangle([inner, a + 1, inner + 1]);
+                        }
+                    }
                 }
             }
         }
@@ -120,23 +155,21 @@ pub fn primitive(kind: &PreviewMesh) -> Result<MeshData, crate::GpuError> {
     }
     Ok(mesh)
 }
-fn face(mesh: &mut MeshData, n: [f32; 3], t: [f32; 3], b: [f32; 3], offset: f32, s: f32) {
+fn patch(mesh: &mut MeshData, steps: u32, vertex: impl Fn([f32; 2]) -> Vertex) {
     let start = mesh.vertices.len() as u32;
-    for (x, y, u, v) in [
-        (-1., -1., 0., 1.),
-        (1., -1., 1., 1.),
-        (1., 1., 1., 0.),
-        (-1., 1., 0., 0.),
-    ] {
-        mesh.vertices.push(Vertex {
-            position: std::array::from_fn(|i| n[i] * offset + s * (x * t[i] + y * b[i])),
-            normal: n,
-            uv: [u, v],
-            tangent: [t[0], t[1], t[2], 1.],
-        });
+    for j in 0..=steps {
+        for i in 0..=steps {
+            mesh.vertices
+                .push(vertex([i as f32 / steps as f32, j as f32 / steps as f32]));
+        }
     }
-    mesh.indices
-        .extend([start, start + 1, start + 2, start, start + 2, start + 3]);
+    for j in 0..steps {
+        for i in 0..steps {
+            let a = start + j * (steps + 1) + i;
+            mesh.indices
+                .extend([a, a + 1, a + steps + 2, a, a + steps + 2, a + steps + 1]);
+        }
+    }
 }
 
 fn normalize(v: [f32; 3]) -> [f32; 3] {
@@ -146,8 +179,8 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
 
 /// Lathed sphere and pedestal. The only longitude seam faces -Z; arc-length V
 /// gives the groove and base the same density as the sphere's equator.
-fn preview_ball(mesh: &mut MeshData) {
-    let slices = 96u32;
+fn preview_ball(mesh: &mut MeshData, grid: Option<u32>) {
+    let slices = grid.map_or(96, |n| n.max(112));
     let mut profile = Vec::new();
     for j in 0..=48 {
         let phi = 2.25 * j as f32 / 48.;
@@ -180,6 +213,20 @@ fn preview_ball(mesh: &mut MeshData) {
         .iter()
         .map(|[r, y]| (r * r + y * y).sqrt())
         .fold(0.0f32, f32::max);
+    if let Some(grid) = grid.filter(|&grid| grid > 64) {
+        let mut dense = vec![profile[0]];
+        for pair in profile.windows(2) {
+            let [a, b] = [pair[0], pair[1]];
+            let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let steps = (length * grid as f32 / 5.).ceil() as u32;
+            for step in 1..steps {
+                let t = step as f32 / steps as f32;
+                dense.push(std::array::from_fn(|i| a[i] + t * (b[i] - a[i])));
+            }
+            dense.push(b);
+        }
+        profile = dense;
+    }
     let mut arc = 0.;
     for (j, &[r, y]) in profile.iter().enumerate() {
         let previous = profile[j.saturating_sub(1)];
@@ -193,7 +240,7 @@ fn preview_ball(mesh: &mut MeshData) {
             normalize([previous[1] - next[1], next[0] - previous[0], 0.])
         };
         for i in 0..=slices {
-            let theta = PI + TAU * i as f32 / slices as f32;
+            let theta = PI + TAU * (i % slices) as f32 / slices as f32;
             mesh.vertices.push(Vertex {
                 position: [
                     r * theta.sin() / radius,
@@ -221,8 +268,7 @@ fn preview_ball(mesh: &mut MeshData) {
 
 /// Six tessellated rounded-box patches. Flat face UVs remain undistorted;
 /// normals and analytic UV tangents continue smoothly around the bevels.
-fn rounded_cube(mesh: &mut MeshData) {
-    let steps = 32u32;
+fn rounded_cube(mesh: &mut MeshData, steps: u32) {
     let half = 0.58;
     let inner = 0.38;
     for (n, t, b) in [
@@ -236,11 +282,19 @@ fn rounded_cube(mesh: &mut MeshData) {
         let start = mesh.vertices.len() as u32;
         for j in 0..=steps {
             for i in 0..=steps {
-                let x = half * (2. * i as f32 / steps as f32 - 1.);
-                let y = half * (2. * j as f32 / steps as f32 - 1.);
+                let x = half * ((2 * i as i32 - steps as i32) as f32 / steps as f32);
+                let y = half * ((2 * j as i32 - steps as i32) as f32 / steps as f32);
                 let p: [f32; 3] = std::array::from_fn(|k| n[k] * half + t[k] * x + b[k] * y);
                 let q = p.map(|v| v.clamp(-inner, inner));
-                let normal = normalize(std::array::from_fn(|k| p[k] - q[k]));
+                let delta: [f32; 3] = std::array::from_fn(|k| p[k] - q[k]);
+                // The same bevel edge is generated by two faces. A wider sum
+                // keeps its normal identical when the face axes are permuted.
+                let length = delta
+                    .map(|v| f64::from(v).powi(2))
+                    .iter()
+                    .sum::<f64>()
+                    .sqrt() as f32;
+                let normal = delta.map(|v| v / length);
                 let tangent = if x.abs() <= inner {
                     t
                 } else {

@@ -9,6 +9,36 @@ pub struct MeshData {
     pub indices: Vec<u32>,
 }
 
+impl MeshData {
+    /// Identifies geometry and its shading/UV attributes, independent of asset path.
+    pub fn content_hash(&self) -> [u8; 32] {
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"texelith.preview-mesh.v1\0");
+        self.hash_geometry(&mut hash, &[]);
+        *hash.finalize().as_bytes()
+    }
+
+    pub(crate) fn hash_geometry(&self, hash: &mut blake3::Hasher, parts: &[u32]) {
+        for size in [self.vertices.len(), self.indices.len(), parts.len()] {
+            hash.update(&(size as u64).to_le_bytes());
+        }
+        for vertex in &self.vertices {
+            for value in vertex
+                .position
+                .into_iter()
+                .chain(vertex.normal)
+                .chain(vertex.uv)
+                .chain(vertex.tangent)
+            {
+                hash.update(&value.to_le_bytes());
+            }
+        }
+        for value in self.indices.iter().chain(parts) {
+            hash.update(&value.to_le_bytes());
+        }
+    }
+}
+
 /// Vertex attributes, including tangent handedness in the fourth component.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Vertex {
@@ -108,6 +138,46 @@ impl Default for Pom {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DisplacementQuality {
+    Low,
+    #[default]
+    Medium,
+    High,
+    Ultra,
+}
+
+/// Geometry displacement in the 3D preview.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Displacement {
+    pub enabled: bool,
+    pub strength: f32,
+    pub midlevel: f32,
+    pub quality: DisplacementQuality,
+}
+
+impl Default for Displacement {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            strength: 0.1,
+            midlevel: 0.5,
+            quality: DisplacementQuality::default(),
+        }
+    }
+}
+
+impl Displacement {
+    pub fn is_valid(self) -> bool {
+        (0.0..=0.5).contains(&self.strength) && (0.0..=1.0).contains(&self.midlevel)
+    }
+
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapView {
     pub visible: bool,
@@ -138,6 +208,8 @@ pub struct ViewState {
     pub light: Light,
     pub tiles: Tiles,
     pub pom: Pom,
+    #[serde(default, skip_serializing_if = "Displacement::is_default")]
+    pub displacement: Displacement,
     pub camera: Camera,
     pub maps: BTreeMap<MapKind, MapView>,
     pub capture_a: Option<CaptureIdentity>,
@@ -154,6 +226,7 @@ impl Default for ViewState {
             light: Light::default(),
             tiles: Tiles::default(),
             pom: Pom::default(),
+            displacement: Displacement::default(),
             camera: Camera::default(),
             maps: BTreeMap::new(),
             capture_a: None,

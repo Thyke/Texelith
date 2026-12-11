@@ -97,6 +97,7 @@ command-view-set-mesh = Önizleme modelini ayarla
 command-view-set-light = Aydınlatmayı ayarla
 command-view-set-tiles = Döşemeyi ayarla
 command-view-set-pom = Paralaksı ayarla
+command-view-set-displacement = Yüzey kabartmayı ayarla
 command-view-set-camera = Kamerayı ayarla
 command-view-capture-a = A görüntüsünü yakala
 command-view-capture-b = B görüntüsünü yakala

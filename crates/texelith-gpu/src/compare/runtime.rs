@@ -1,46 +1,5 @@
 use super::*;
 impl Runtime {
-    pub(super) fn prepare_compare_mesh(
-        &mut self,
-        content: &crate::viewport_shared::PreviewContent,
-    ) -> bool {
-        let crate::viewport_shared::PreviewContent::Mesh { mesh, .. } = content else {
-            return false;
-        };
-        if self
-            .compare_mesh
-            .as_ref()
-            .is_none_or(|(source, _)| !Arc::ptr_eq(source, mesh))
-        {
-            self.compare_mesh = Some((
-                mesh.clone(),
-                crate::pbr::PackedMesh {
-                    vertices: mesh
-                        .vertices
-                        .iter()
-                        .map(|v| {
-                            [
-                                v.position[0],
-                                v.position[1],
-                                v.position[2],
-                                v.normal[0],
-                                v.normal[1],
-                                v.normal[2],
-                                v.uv[0],
-                                v.uv[1],
-                                v.tangent[0],
-                                v.tangent[1],
-                                v.tangent[2],
-                                v.tangent[3],
-                            ]
-                        })
-                        .collect(),
-                    indices: mesh.indices.clone(),
-                },
-            ));
-        }
-        true
-    }
     pub(super) fn compare_color_proxy(
         &mut self,
         work: &Work,

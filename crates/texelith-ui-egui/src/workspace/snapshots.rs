@@ -83,6 +83,7 @@ enum ScenarioKind {
     PanelCleanup,
     SendToMix,
     Model,
+    Displacement,
     UvTexture,
     Flatten,
     Atlas,
@@ -106,6 +107,7 @@ impl Scenario {
         const FLAGS: &[ScenarioFlag] = &[
             (|c| c.panel_cleanup_snapshots, PanelCleanup, 6), // --panel-cleanup-snapshots
             (|c| c.send_snapshots, SendToMix, 2),             // --send-to-mix-snapshots
+            (|c| c.snapshot_displacement.is_some(), Displacement, 8), // --snapshot-displacement
             (
                 |c| c.snapshot_model.is_some() && c.input.is_some(),
                 Model,
@@ -285,29 +287,29 @@ impl Driver {
             return true;
         };
         use ScenarioKind::*;
+        if matches!(kind, Model | Displacement)
+            && self.stage == 0
+            && let Some([width, height]) = config.studio_snapshot_size
+        {
+            let desired = egui::vec2(width as f32, height as f32) / ctx.pixels_per_point();
+            if (ctx.content_rect().size() - desired).abs().max_elem() > 1. {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
+                return false;
+            }
+        }
         let result = match kind {
             Studio => self.studio(ctx, c, settled, config, captures),
             PanelCleanup => self.panel_cleanup(ctx, c, settled, config, captures),
             SendToMix => self.send_to_mix(ctx, c, settled, captures),
-            Model => {
-                if self.stage == 0
-                    && let Some([width, height]) = config.studio_snapshot_size
-                {
-                    let desired = egui::vec2(width as f32, height as f32) / ctx.pixels_per_point();
-                    if (ctx.content_rect().size() - desired).abs().max_elem() > 1. {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
-                        return false;
-                    }
-                }
-                self.model(
-                    ctx,
-                    c,
-                    settled,
-                    config.snapshot_model.as_deref().unwrap(),
-                    config.input.as_deref().unwrap(),
-                    captures,
-                )
-            }
+            Displacement => self.displacement(ctx, c, settled, config, captures),
+            Model => self.model(
+                ctx,
+                c,
+                settled,
+                config.snapshot_model.as_deref().unwrap(),
+                config.input.as_deref().unwrap(),
+                captures,
+            ),
             UvTexture => self.uv_texture(
                 ctx,
                 c,
@@ -1034,6 +1036,163 @@ impl Driver {
             _ => {}
         }
         StepResult::Pending
+    }
+
+    fn displacement(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        config: &Config,
+        captures: &Captures,
+    ) -> StepResult {
+        use crate::controls::DocumentFamily;
+
+        match self.stage {
+            4 => {
+                c.action(UiAction::Request(CommandRequest::SetWorkspace {
+                    mode: WorkspaceMode::Mix,
+                }));
+                c.drop_paths(vec![config.snapshot_displacement.clone().unwrap()]);
+                return StepResult::Advance;
+            }
+            5 => {
+                if matches!(
+                    c.workspace.mix.model.bake_status,
+                    Some(texelith_gpu::mesh_maps::ModelBakeStatus::Ready { .. })
+                ) {
+                    c.request_layer_photo(
+                        LayerPhotoKind::Material,
+                        config.input.clone().unwrap(),
+                        None,
+                    );
+                    return StepResult::Advance;
+                }
+                return StepResult::Pending;
+            }
+            _ => {}
+        }
+        let (name, mesh, camera) = match self.stage {
+            0 | 1 => (
+                if self.stage == 0 {
+                    "plane-off"
+                } else {
+                    "plane-on"
+                },
+                Some(PreviewMesh::Plane),
+                Camera {
+                    yaw: 1.11,
+                    pitch: 0.26,
+                    distance: 2.5,
+                    ..Default::default()
+                },
+            ),
+            2 | 3 => (
+                if self.stage == 2 {
+                    "preview-ball-off"
+                } else {
+                    "preview-ball-on"
+                },
+                Some(PreviewMesh::PreviewBall),
+                Camera {
+                    yaw: 0.62,
+                    pitch: 0.16,
+                    distance: 3.25,
+                    ..Default::default()
+                },
+            ),
+            6 | 7 => (
+                if self.stage == 6 {
+                    "mix-model-off"
+                } else {
+                    "mix-model-on"
+                },
+                None,
+                Camera {
+                    yaw: 0.72,
+                    pitch: 0.23,
+                    distance: 3.35,
+                    ..Default::default()
+                },
+            ),
+            _ => unreachable!(),
+        };
+        if self.step.started.is_none() {
+            if !settled
+                || c.document_busy()
+                || !c.session.has_document()
+                || (mesh.is_none() && (c.active != DocumentFamily::Mix || !c.viewing_bound_model()))
+            {
+                return StepResult::Pending;
+            }
+            c.preview.split_view = false;
+            c.preview.fit_pending = false;
+            c.workspace.inspector_open = Some(false);
+            c.workspace.library_open = Some(false);
+            if let Some(mesh) = mesh {
+                c.action(UiAction::Request(CommandRequest::SetMesh { mesh }));
+            }
+            if matches!(self.stage, 0 | 6) {
+                // Light mortar in the fixture should sit below the brick faces.
+                let band_node = c.session.snapshot().and_then(|snapshot| {
+                    snapshot.graph.material_nodes().iter().find_map(|node| {
+                        matches!(node.params, MaterialNodeParams::HeightFromAlbedo { .. })
+                            .then_some(node.id)
+                    })
+                });
+                if let Some(node) = band_node {
+                    for (parameter, value) in [
+                        (
+                            ParameterId::BandWeights,
+                            ParameterValue::FloatVector(vec![0., -0.5, -1.]),
+                        ),
+                        (ParameterId::CoarseWeight, ParameterValue::Float(-1.)),
+                    ] {
+                        c.action(UiAction::Change {
+                            address: ParameterAddress { node, parameter },
+                            value,
+                        });
+                    }
+                }
+                if self.stage == 6
+                    && let Some(node) = c.session.view_state().selected_layer
+                {
+                    c.action(UiAction::Change {
+                        address: ParameterAddress {
+                            node,
+                            parameter: ParameterId::HeightBlend,
+                        },
+                        value: ParameterValue::Bool(false),
+                    });
+                }
+            }
+            for command in [
+                CommandRequest::SetMode {
+                    mode: ViewMode::ThreeD,
+                },
+                CommandRequest::SetCamera { camera },
+                CommandRequest::SetDisplacement {
+                    displacement: texelith_core::Displacement {
+                        enabled: self.stage % 2 == 1,
+                        strength: 0.15,
+                        ..Default::default()
+                    },
+                },
+            ] {
+                c.action(UiAction::Request(command));
+            }
+            self.step.started = Some(Instant::now());
+            return StepResult::Pending;
+        }
+        if self.capture_when(ctx, captures, name, settled) {
+            if self.stage == 7 {
+                StepResult::Complete
+            } else {
+                StepResult::Advance
+            }
+        } else {
+            StepResult::Pending
+        }
     }
 
     fn uv_texture(

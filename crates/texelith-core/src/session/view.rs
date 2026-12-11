@@ -126,6 +126,15 @@ impl Session {
                 self.view.pom = pom;
                 false
             }
+            CommandRequest::SetDisplacement { displacement } => {
+                self.require_document()?;
+                if !displacement.is_valid() {
+                    return Err(CoreError::InvalidMaterial("invalid displacement settings").into());
+                }
+                state.preview_changed = self.view.displacement != displacement;
+                self.view.displacement = displacement;
+                false
+            }
             CommandRequest::SetCamera { camera } => {
                 self.require_document()?;
                 if !camera.yaw.is_finite()
