@@ -3,6 +3,39 @@ use crate::inspectors::PaintPhase;
 use texelith_core::WorkspaceMode;
 
 #[test]
+fn shared_tabs_keep_their_document_and_close_reviews_both() {
+    use crate::controls::DocumentFamily;
+    let mut studio = Studio::new([1280., 800.], 1.);
+    let c = &mut studio.controls;
+    c.start_mix(crate::library::SOLIDS[0].1, 2048);
+    for (family, tab) in [
+        (DocumentFamily::Mix, WorkspaceMode::Mix),
+        (DocumentFamily::Material, WorkspaceMode::Generate),
+    ] {
+        c.action(UiAction::Request(CommandRequest::SetWorkspace {
+            mode: tab,
+        }));
+        for mode in [WorkspaceMode::Paint, WorkspaceMode::Export] {
+            c.action(UiAction::Request(CommandRequest::SetWorkspace { mode }));
+            assert_eq!(c.family, family);
+            assert_eq!(
+                c.session.layer_document().unwrap().base_solid().is_some(),
+                family == DocumentFamily::Mix
+            );
+        }
+    }
+    c.request_window_close();
+    c.review_window_close();
+    assert!(c.workspace.close_document && !c.close_approved);
+    assert_eq!(c.family, DocumentFamily::Material);
+    c.discard_for_window_close();
+    assert!(c.workspace.close_document && !c.close_approved);
+    assert_eq!(c.family, DocumentFamily::Mix);
+    c.discard_for_window_close();
+    assert!(c.close_approved);
+}
+
+#[test]
 fn tabs_route_panels_and_keep_export_reachable_at_each_density() {
     for size in [[960., 600.], [1920., 1080.]] {
         for scale in [1., 1.5, 2.] {

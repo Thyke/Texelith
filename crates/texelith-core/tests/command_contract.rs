@@ -237,6 +237,11 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
     };
     let requests = [
         (
+            CommandRequest::SendToMix {},
+            "document.send_to_mix",
+            PayloadSchema::Empty,
+        ),
+        (
             CommandRequest::NewMix {
                 base: Default::default(),
                 extent: 2048,

@@ -17,6 +17,17 @@ struct Studio {
 }
 
 impl Studio {
+    fn new_mix(size: [f32; 2], scale: f32) -> Self {
+        let mut studio = Self::new(size, scale);
+        studio.start_mix();
+        studio
+    }
+
+    fn start_mix(&mut self) {
+        self.controls.start_mix(crate::library::SOLIDS[0].1, 2048);
+        self.settle();
+    }
+
     fn new(size: [f32; 2], scale: f32) -> Self {
         let mut controls = Controls::new_material();
         controls.open_image("fixture.png".into());
@@ -501,7 +512,9 @@ fn assert_title_bar_fits() {
             }
             for pair in controls.windows(2) {
                 assert!(
-                    pair[0].right() <= pair[1].left(),
+                    pair[0].right() <= pair[1].left()
+                        || pair[0].bottom() <= pair[1].top()
+                        || pair[1].bottom() <= pair[0].top(),
                     "{size:?} / {scale}: {pair:?}"
                 );
             }

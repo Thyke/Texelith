@@ -551,8 +551,15 @@ mod layer_photo_tests {
         reopened.preview.split_view = false;
         let gpu = fresh_gpu();
         let mut runtime = MaterialIntegration::new(gpu.clone(), device, queue).unwrap();
+        reopened.start_mix(crate::library::SOLIDS[0].1, 1024);
+        let parked_mix = reopened.session().snapshot().unwrap();
         reopened.open_project_path(path);
-        until(&mut runtime, &mut reopened, |r, _| r.publications > 0);
+        until(&mut runtime, &mut reopened, |r, c| {
+            c.family == crate::controls::DocumentFamily::Material
+                && !c.project_busy()
+                && c.session().has_document()
+                && r.publications > 0
+        });
         let opened = reopened.session().snapshot().unwrap();
         assert_eq!(opened.graph, snapshot.graph);
         assert_eq!(reopened.session().project_assets(), saved.assets.as_slice());
@@ -568,6 +575,8 @@ mod layer_photo_tests {
         .unwrap();
         assert!(capture.sources.contains(&input_source));
         assert!(capture.sources.contains(&photo_source));
+        reopened.activate_document(crate::controls::DocumentFamily::Mix);
+        assert_eq!(reopened.session().snapshot(), Some(parked_mix));
         drop(runtime);
         gpu.close();
         gpu.join().unwrap();

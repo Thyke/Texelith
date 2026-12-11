@@ -14,6 +14,7 @@ pub enum InputAction {
     Request(CommandRequest),
     Palette,
     NewMix,
+    NewMaterial,
     OpenProject,
     SaveProject {
         save_as: bool,
@@ -62,6 +63,10 @@ pub(crate) fn shortcut_with_physical_key(
     if command {
         return match key {
             Key::N if modifiers.shift && !editing && !palette => Some(InputAction::NewMix),
+            Key::N if !editing && !palette => Some(InputAction::NewMaterial),
+            Key::M if modifiers.shift && !editing && !palette => {
+                Some(InputAction::Request(CommandRequest::SendToMix {}))
+            }
             Key::K if !modifiers.shift => Some(InputAction::Palette),
             Key::O if !modifiers.shift && !palette => Some(InputAction::OpenProject),
             Key::S if !palette => Some(InputAction::SaveProject {

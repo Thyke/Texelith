@@ -509,6 +509,7 @@ impl Session {
     fn enabled(&self, id: CommandId) -> bool {
         let changed = self.gesture.as_ref().is_some_and(Gesture::changed) || self.stroke.is_some();
         match id {
+            CommandId::SendToMix => self.material.is_some() && matches!(self.view.workspace, crate::WorkspaceMode::Generate | crate::WorkspaceMode::Tile),
             CommandId::BatchStart => self.batch.as_ref().is_some_and(crate::BatchJob::can_start),
             CommandId::BatchCancel => self.batch.as_ref().is_some_and(crate::BatchJob::can_cancel),
             CommandId::BatchRetryFailed => self.batch.as_ref().is_some_and(crate::BatchJob::can_retry_failed) && self.last_batch_id != Some(u64::MAX),
@@ -590,6 +591,13 @@ impl Session {
             CommandRequest::OpenProject { token, source } => {
                 self.begin_project_open(token)?;
                 effects.push(Effect::OpenProject { token, source });
+                false
+            }
+            CommandRequest::SendToMix {} => {
+                if !self.enabled(CommandId::SendToMix) {
+                    return Err(CommandError::Disabled(CommandId::SendToMix));
+                }
+                effects.push(Effect::SendToMix);
                 false
             }
             CommandRequest::NewMix { base, extent } => {
@@ -1162,7 +1170,9 @@ impl Session {
             CommandRequest::SetWorkspace { mode } => {
                 if !matches!(
                     mode,
-                    crate::WorkspaceMode::Generate | crate::WorkspaceMode::Mix
+                    crate::WorkspaceMode::Generate
+                        | crate::WorkspaceMode::Tile
+                        | crate::WorkspaceMode::Mix
                 ) {
                     self.require_document()?;
                 }
@@ -1535,6 +1545,16 @@ impl Session {
         token: ImportToken,
         maps: crate::SurfaceMaps<SourceDescriptor>,
     ) -> Result<CommandOutcome, CommandError> {
+        self.install_material_set_import(token, maps, false)
+    }
+
+    /// Insert the sent surface at full coverage in the same undo entry as its maps.
+    pub fn install_material_set_import(
+        &mut self,
+        token: ImportToken,
+        maps: crate::SurfaceMaps<SourceDescriptor>,
+        full_coverage: bool,
+    ) -> Result<CommandOutcome, CommandError> {
         let ImportPurpose::Set {
             channels,
             convention,
@@ -1572,7 +1592,14 @@ impl Session {
         }
         self.match_import(token, set_purpose(&maps)?)?;
         self.require_surface_edit(CommandId::AddMaterialSet)?;
-        self.insert_surface(|id| crate::document::imported_surface(id, &maps))?;
+        let doc = self.material.as_ref().ok_or(CommandError::NoDocument)?;
+        let mut layer = crate::document::new_surface(doc, &self.require_document()?.graph, |id| {
+            crate::document::imported_surface(id, &maps)
+        })?;
+        if full_coverage && let LayerKind::Material { height_blend, .. } = &mut layer.kind {
+            height_blend.enabled = false;
+        }
+        self.insert_above_selection(layer)?;
         Ok(self.finish_surface_import(true))
     }
 

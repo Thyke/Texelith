@@ -187,10 +187,14 @@ impl Controls {
                 .show(root, |ui| self.viewport_settings(ui));
             self.workspace.view_settings = open;
         }
-        if self.workspace.close_document {
-            if self.session.has_unsaved_project() {
+        if self.workspace.close_document && !self.projects.save_picker && !self.projects.saving {
+            if self.document_dirty(false) {
                 egui::Modal::new(egui::Id::unique("close-document")).show(root.ctx(), |ui| {
-                    ui.heading(crate::input_locale::labels::text("dirty-title"));
+                    ui.heading(format!(
+                        "{} · {}",
+                        self.family_label(),
+                        crate::input_locale::labels::text("dirty-title")
+                    ));
                     ui.label(crate::input_locale::labels::text("dirty-message"));
                     ui.horizontal(|ui| {
                         if ui.button(text("save")).clicked() {
@@ -200,13 +204,20 @@ impl Controls {
                             .button(crate::input_locale::labels::text("discard"))
                             .clicked()
                         {
-                            self.close_studio_document();
+                            if self.closing_window {
+                                self.discard_for_window_close();
+                            } else {
+                                self.close_studio_document();
+                            }
                         }
                         if ui.button(text("cancel")).clicked() {
                             self.workspace.close_document = false;
+                            self.closing_window = false;
                         }
                     });
                 });
+            } else if self.closing_window {
+                self.workspace.close_document = false;
             } else {
                 self.close_studio_document();
             }
@@ -216,10 +227,18 @@ impl Controls {
     fn close_studio_document(&mut self) {
         self.action(UiAction::FocusLost);
         self.session = Session::new();
+        if self.family == crate::controls::DocumentFamily::Mix {
+            let _ = self.session.dispatch(CommandRequest::SetWorkspace {
+                mode: WorkspaceMode::Mix,
+            });
+        }
         self.adapter.sync(&self.session);
         self.workspace.clear_thumbnails();
         self.workspace.close_document = false;
-        self.projects.path = None;
+        self.new_project_document();
+        self.projects.source_paths.clear();
+        self.reset_mask_view();
+        self.inspectors = Default::default();
         self.path.clear();
         self.preview.pan = egui::Vec2::ZERO;
         self.preview.zoom = 100.;

@@ -544,7 +544,6 @@ impl Controls {
                     continue;
                 }
                 match index {
-                    0 if empty => self.browse_mix_photo(),
                     0 => self.browse_layer_photo(LayerPhotoKind::Material, None),
                     1 => self.browse_material_set(),
                     _ if empty => self.workspace.library_filter = LibraryFilter::Solids,

@@ -63,6 +63,8 @@ pub enum CommandId {
     InspectSeams,
     #[serde(rename = "document.new_mix")]
     NewMix,
+    #[serde(rename = "document.send_to_mix")]
+    SendToMix,
     #[serde(rename = "material.set_base_solid")]
     SetBaseSolid,
     #[serde(rename = "document.new_from_image")]
@@ -168,6 +170,7 @@ impl CommandId {
             Self::ConfigureMaterial => "material.configure",
             Self::InspectSeams => "view.inspect_seams",
             Self::NewMix => "document.new_mix",
+            Self::SendToMix => "document.send_to_mix",
             Self::SetBaseSolid => "material.set_base_solid",
             Self::NewFromImage => "document.new_from_image",
             Self::SetParameter => "node.set_parameter",
@@ -414,6 +417,8 @@ pub enum CommandRequest {
         token: crate::ProjectOpenToken,
         source: OpaqueLocator,
     },
+    #[serde(rename = "document.send_to_mix")]
+    SendToMix {},
     #[serde(rename = "document.new_mix")]
     NewMix {
         base: crate::SolidValues,
@@ -579,6 +584,7 @@ impl CommandRequest {
             Self::ConfigureMaterial { .. } => CommandId::ConfigureMaterial,
             Self::InspectSeams { .. } => CommandId::InspectSeams,
             Self::NewMix { .. } => CommandId::NewMix,
+            Self::SendToMix { .. } => CommandId::SendToMix,
             Self::SetBaseSolid { .. } => CommandId::SetBaseSolid,
             Self::NewFromImage { .. } => CommandId::NewFromImage,
             Self::SetParameter { .. } => CommandId::SetParameter,
@@ -881,6 +887,13 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             undo_policy: U::None,
         },
         CommandDescriptor {
+            id: C::SendToMix,
+            label: "document.send_to_mix",
+            payload: P::Empty,
+            availability: A::Document,
+            undo_policy: U::None,
+        },
+        CommandDescriptor {
             id: C::NewMix,
             label: "document.new_mix",
             payload: P::NewMix,
@@ -1163,6 +1176,7 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
 /// consumer never reads the live Session to reconstruct an accepted job.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Effect {
+    SendToMix,
     LoadGroupAssets {
         token: ImportToken,
         files: std::collections::BTreeMap<crate::AssetId, GroupAssetFile>,

@@ -1009,6 +1009,14 @@ impl Controls {
             .copied()
             .unwrap_or_default();
         self.layer_row(ui, None, state.visible, mix, None);
+        if mix
+            && self
+                .session
+                .layer_document()
+                .is_some_and(|doc| doc.base_solid().is_none())
+        {
+            ui.weak(label("mix-base-hint"));
+        }
     }
 
     fn layer_level_rows(
@@ -1127,6 +1135,14 @@ impl Controls {
         };
         let snapshot = self.layer_rows_snapshot(ui, snapshot, false);
         theme::separator(ui);
+        if self.family == crate::controls::DocumentFamily::Material
+            && self.session.view_state().selected_layer.is_some()
+        {
+            self.inspectors.parameter_rects.clear();
+            self.layer_properties_or_mask(ui, &snapshot.graph);
+            self.sync_mask_paint();
+            return true;
+        }
         theme::section_label(ui, label("paint-properties"));
         if !self.message.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.message);

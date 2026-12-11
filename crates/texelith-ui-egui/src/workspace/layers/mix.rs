@@ -136,7 +136,7 @@ impl Controls {
                             );
                         }
                         if ui.button(label("mix-from-photo")).clicked() {
-                            self.browse_mix_photo();
+                            self.browse_layer_photo(LayerPhotoKind::Material, None);
                         }
                     });
                     ui.add_space(theme::XS);
@@ -145,9 +145,12 @@ impl Controls {
         });
     }
 
-    pub(crate) fn browse_mix_photo(&mut self) {
-        self.import_kind = crate::material_ui::ImportKind::Photo;
-        self.browse_image();
+    pub(crate) fn layer_properties_available(&self) -> bool {
+        use texelith_core::WorkspaceMode;
+        let mode = self.session.view_state().workspace;
+        mode == WorkspaceMode::Mix
+            || (mode == WorkspaceMode::Paint
+                && self.family == crate::controls::DocumentFamily::Material)
     }
 
     pub(in crate::workspace) fn mix_panel(&mut self, ui: &mut egui::Ui) {
@@ -171,11 +174,7 @@ impl Controls {
         self.smart_name_field(ui);
         self.sync_mask_view(&snapshot.graph);
         theme::separator(ui);
-        if self.workspace.mix_mask_view.is_some() {
-            self.mix_mask_panel(ui, &snapshot.graph);
-        } else {
-            self.mix_properties(ui, &snapshot.graph);
-        }
+        self.layer_properties_or_mask(ui, &snapshot.graph);
         // A row opened or closed this frame retargets the brush right away.
         self.sync_mask_paint();
     }
@@ -216,8 +215,7 @@ impl Controls {
     pub(crate) fn mask_paint_target(&self) -> Option<(NodeId, u64)> {
         let view = self.session.view_state();
         let node = self.workspace.mix_mask_view?;
-        if view.workspace != texelith_core::WorkspaceMode::Mix || view.selected_layer != Some(node)
-        {
+        if !self.layer_properties_available() || view.selected_layer != Some(node) {
             return None;
         }
         let item = self.workspace.mix_mask_item?;
@@ -267,7 +265,7 @@ impl Controls {
     /// The selected layer, in Mix, when it can carry a mask.
     pub(crate) fn paint_mask_layer(&self) -> Option<NodeId> {
         let view = self.session.view_state();
-        if view.workspace != texelith_core::WorkspaceMode::Mix {
+        if !self.layer_properties_available() {
             return None;
         }
         let node = view.selected_layer?;
@@ -282,7 +280,7 @@ impl Controls {
     /// N and Alt+N: add a white or black Paint component to the selected
     /// layer's mask (creating the mask), open it and pick the brush.
     pub(crate) fn add_paint_mask(&mut self, white: bool) {
-        if self.session.view_state().workspace != texelith_core::WorkspaceMode::Mix {
+        if !self.layer_properties_available() {
             return;
         }
         let Some(node) = self.paint_mask_layer() else {
@@ -358,7 +356,12 @@ impl Controls {
         }
     }
 
-    fn mix_properties(&mut self, ui: &mut egui::Ui, graph: &Graph) {
+    pub(super) fn layer_properties_or_mask(&mut self, ui: &mut egui::Ui, graph: &Graph) {
+        self.sync_mask_view(graph);
+        if self.workspace.mix_mask_view.is_some() {
+            self.mix_mask_panel(ui, graph);
+            return;
+        }
         theme::section_label(ui, label("paint-properties"));
         if !self.message.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.message);
@@ -409,7 +412,6 @@ impl Controls {
         }
     }
 
-    /// A solid is editable here. Generated bases link to their generator.
     fn base_properties(&mut self, ui: &mut egui::Ui) {
         if let Some((node, values)) = self
             .session
@@ -417,13 +419,6 @@ impl Controls {
             .and_then(|doc| doc.base_solid())
         {
             self.solid_properties(ui, node, values);
-            return;
-        }
-        ui.weak(label("mix-base-hint"));
-        if ui.button(label("mix-open-generate")).clicked() {
-            self.action(UiAction::Request(CommandRequest::SetWorkspace {
-                mode: texelith_core::WorkspaceMode::Generate,
-            }));
         }
     }
 

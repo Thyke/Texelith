@@ -103,9 +103,16 @@ impl Item {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BakePurpose {
     /// A new layer above `above` (the selected layer when queued).
-    Add { above: Option<NodeId> },
+    Add {
+        above: Option<NodeId>,
+    },
+    Send {
+        above: Option<NodeId>,
+    },
     /// New maps for an existing project-linked layer.
-    Update { node: NodeId },
+    Update {
+        node: NodeId,
+    },
     /// Only the cache folder, for a library thumbnail.
     Thumbnail,
 }
@@ -677,13 +684,23 @@ impl Controls {
                 .insert(path_key(&job.source), provenance.digest);
         }
         match job.purpose {
-            BakePurpose::Add { above } => {
+            BakePurpose::Add { above } | BakePurpose::Send { above } => {
                 if let Some(above) = above {
                     self.select_layer_if_present(above);
+                } else if matches!(job.purpose, BakePurpose::Send { .. }) {
+                    self.action(UiAction::Request(CommandRequest::SelectLayer {
+                        node: None,
+                    }));
                 }
                 self.request_material_set(baked.maps);
+                if matches!(job.purpose, BakePurpose::Send { .. }) {
+                    self.projects.covering_import = self.batch_interactive_import;
+                }
             }
-            BakePurpose::Update { node } => self.request_material_update(node, baked.maps),
+            BakePurpose::Update { node } => {
+                self.request_material_update(node, baked.maps);
+                self.projects.updated_import = self.batch_interactive_import;
+            }
             BakePurpose::Thumbnail => {}
         }
         self.write_cached_thumbnail(&job.source, &baked.folder);
@@ -814,6 +831,72 @@ impl Controls {
     /// "Save to library": a copy of the document in the library folder; the
     /// open document keeps its own file.
     pub(crate) fn save_to_library(&mut self) -> Result<(), String> {
+        let target = self.library_copy_path()?;
+        self.save_project_copy_to(target)
+    }
+
+    pub(crate) fn can_send_to_mix(&self) -> bool {
+        use texelith_core::WorkspaceMode::{Generate, Tile};
+        self.material_mode
+            && self.family == crate::controls::DocumentFamily::Material
+            && matches!(self.session.view_state().workspace, Generate | Tile)
+            && self.session.has_document()
+            && !self.document_busy()
+    }
+
+    pub(crate) fn send_to_mix(&mut self) {
+        self.action(UiAction::Request(CommandRequest::SendToMix {}));
+    }
+
+    pub(crate) fn save_mix_copy(&mut self) {
+        if !self.can_send_to_mix() {
+            return;
+        }
+        let target = self
+            .projects
+            .send_copy
+            .clone()
+            .map_or_else(|| self.library_copy_path(), Ok);
+        match target.and_then(|path| {
+            self.save_project_copy_to(path.clone())?;
+            self.projects.send_copy = Some(path);
+            Ok(())
+        }) {
+            Ok(()) => self.projects.sending_copy = true,
+            Err(error) => self.message = error,
+        }
+    }
+
+    /// Called only after the Material worker commits the reserved project copy.
+    pub(crate) fn send_saved_copy(&mut self, path: PathBuf) {
+        self.activate_document(crate::controls::DocumentFamily::Mix);
+        if self.session.has_document() {
+            self.action(UiAction::Request(CommandRequest::SetWorkspace {
+                mode: texelith_core::WorkspaceMode::Mix,
+            }));
+        } else {
+            self.start_mix(SOLIDS[0].1, 2048);
+        }
+        let linked = self.session.layer_document().and_then(|doc| {
+            doc.layers.walk().find_map(|layer| {
+                let source = self.resolve_provenance(layer.provenance()?)?;
+                same_path(&source, &path).then_some(layer.id.node())
+            })
+        });
+        if let Some(node) = linked {
+            self.select_layer_if_present(node);
+            self.update_layer_from_project(node);
+        } else {
+            self.queue_bake(BakeJob {
+                source: path,
+                purpose: BakePurpose::Send {
+                    above: self.session.view_state().selected_layer,
+                },
+            });
+        }
+    }
+
+    fn library_copy_path(&self) -> Result<PathBuf, String> {
         let folder = self
             .library
             .default_folder
@@ -838,6 +921,6 @@ impl Controls {
             target = folder.join(format!("{name} {n}{PROJECT_SUFFIX}"));
             n += 1;
         }
-        self.save_project_copy_to(target)
+        Ok(target)
     }
 }

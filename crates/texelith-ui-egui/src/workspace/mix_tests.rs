@@ -7,7 +7,12 @@ use texelith_core::{
 };
 
 fn mix_studio(size: [f32; 2], scale: f32) -> Studio {
-    let mut studio = Studio::new(size, scale);
+    Studio::new_mix(size, scale)
+}
+
+#[test]
+fn from_photo_creates_a_generated_layer_on_a_neutral_base() {
+    let mut studio = Studio::new([1280., 800.], 1.);
     studio.click(
         studio
             .layout()
@@ -15,8 +20,21 @@ fn mix_studio(size: [f32; 2], scale: f32) -> Studio {
             .unwrap()
             .center(),
     );
-    studio.settle();
-    studio
+    let frame = studio.settle();
+    studio.controls.workspace.layer_photo_picker_path = Some("brick.jpg".into());
+    studio.click(workspace_item(&frame, "mix-from-photo"));
+    let layer = complete_test_material(&mut studio, 31);
+    let doc = studio.controls.session.layer_document().unwrap();
+    assert_eq!(doc.base_solid().unwrap().1, crate::library::SOLIDS[0].1);
+    assert_eq!(stack(&studio), [layer]);
+    assert!(matches!(
+        layers::material_layer(&studio.controls.session, layer)
+            .unwrap()
+            .source,
+        layers::MaterialPropertiesSource::Photo(_)
+    ));
+    studio.controls.action(UiAction::UndoShortcut);
+    assert!(stack(&studio).is_empty());
 }
 
 #[test]
@@ -56,32 +74,36 @@ fn empty_mix_starts_from_card_or_builtin_smart_material() {
         }
         for mode in [WorkspaceMode::Generate, WorkspaceMode::Tile] {
             studio.click(studio.layout().workspace_tab(mode).unwrap().center());
-            let frame = studio.settle();
-            workspace_item(&frame, "mix-solid-empty");
-            workspace_item(&frame, "mix-replace-photo");
+            studio.settle();
+            assert!(studio.controls.session.snapshot().is_none());
+            assert_eq!(studio.controls.session.view_state().workspace, mode);
         }
     }
 }
 
 #[test]
-fn new_mix_shortcut_guards_dirty_work_and_photo_import_keeps_mix_open() {
+fn replacing_material_preserves_the_mix_and_its_history() {
     use crate::input_locale::{DirtyChoice, DropIntent};
     let mut studio = Studio::new([1280., 800.], 1.);
     let original = studio.controls.session.snapshot();
+    studio.key(Key::N, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(studio.controls.pending_replacement().is_none());
+    add_solid(&mut studio);
+    let mix = studio.controls.session.snapshot();
+    let undo = undo_entries(&studio);
     studio.key(Key::N, Modifiers::CTRL | Modifiers::SHIFT);
     assert_eq!(
         studio.controls.pending_replacement(),
         Some(&DropIntent::NewMix)
     );
     studio.controls.resolve_dirty(DirtyChoice::Cancel);
-    assert_eq!(studio.controls.session.snapshot(), original);
-    studio.key(Key::N, Modifiers::CTRL | Modifiers::SHIFT);
-    studio.controls.resolve_dirty(DirtyChoice::Discard);
+    assert_eq!(studio.controls.session.snapshot(), mix);
     let c = &mut studio.controls;
     assert!(c.session.layer_document().unwrap().base_solid().is_some());
 
     let photo = std::path::PathBuf::from("replacement.png");
     c.request_image(photo.clone());
+    assert_eq!(c.session.snapshot(), original);
     assert_eq!(c.pending_replacement(), Some(&DropIntent::Image(photo)));
     c.resolve_dirty(DirtyChoice::Discard);
     let [Effect::LoadImage { token, .. }]: [Effect; 1] = c.take_effects().try_into().unwrap()
@@ -97,8 +119,13 @@ fn new_mix_shortcut_guards_dirty_work_and_photo_import_keeps_mix_open() {
         },
     )
     .unwrap();
-    assert_eq!(c.session.view_state().workspace, WorkspaceMode::Mix);
+    assert_eq!(c.session.view_state().workspace, WorkspaceMode::Generate);
     assert!(c.session.layer_document().unwrap().base_solid().is_none());
+    c.action(UiAction::Request(CommandRequest::SetWorkspace {
+        mode: WorkspaceMode::Mix,
+    }));
+    assert_eq!(c.session.snapshot(), mix);
+    assert_eq!(c.session.history().undo_entries, undo);
 }
 
 #[test]
@@ -147,12 +174,29 @@ fn drop_swatch_on_empty_canvas_then_save_and_reopen_without_uploads() {
     };
     finish(c);
     assert!(path.is_file(), "{}", c.project_feedback());
-    let mut reopened = Controls::new_material();
-    reopened.open_project_path(path);
+    let mut reopened = Studio::new([1280., 800.], 1.).controls;
+    let material = reopened.session.snapshot().unwrap();
+    reopened.open_project_path(path.clone());
     finish(&mut reopened);
     assert_eq!(reopened.session.snapshot().unwrap().graph, graph);
     assert_eq!(reopened.session.view_state().workspace, WorkspaceMode::Mix);
     assert!(reopened.take_project_upload().is_none());
+    reopened.add_material_solid();
+    let edited_mix = reopened.session.snapshot();
+    reopened.action(UiAction::Request(CommandRequest::SetWorkspace {
+        mode: WorkspaceMode::Generate,
+    }));
+    assert_eq!(reopened.session.snapshot().unwrap(), material);
+    reopened.open_project_path(path.clone());
+    finish(&mut reopened);
+    assert_eq!(
+        reopened.pending_replacement(),
+        Some(&crate::input_locale::DropIntent::Project(
+            path.canonicalize().unwrap()
+        ))
+    );
+    reopened.resolve_dirty(crate::input_locale::DirtyChoice::Cancel);
+    assert_eq!(reopened.session.snapshot(), edited_mix);
 }
 
 fn add_solid(studio: &mut Studio) -> NodeId {
@@ -480,7 +524,7 @@ fn mix_tab_switches_mode_and_the_project_view_keeps_it() {
     studio.settle();
     let view = studio.controls.session.view_state().clone();
     assert_eq!(view.workspace, WorkspaceMode::Mix);
-    assert!(studio.layout().library.is_some() && studio.layout().mix_panel.is_some());
+    assert!(studio.layout().library.is_some() && studio.controls.empty_mix());
     assert!(studio.layout().layer_list_area.is_none());
     let saved = SavedView::from(view);
     assert_eq!(saved.workspace, WorkspaceMode::Mix);
@@ -522,6 +566,13 @@ fn l_and_the_chevron_toggle_the_library_and_the_viewport_grows() {
     studio.key(Key::L, Modifiers::NONE);
     studio.settle();
     assert!(studio.layout().library.is_none());
+    studio.click(
+        studio
+            .layout()
+            .workspace_tab(WorkspaceMode::Mix)
+            .unwrap()
+            .center(),
+    );
     assert_eq!(studio.controls.workspace.library_open, Some(true));
 }
 
@@ -1013,8 +1064,8 @@ fn mix_tool_rail_appears_only_for_paint_and_decal_layers() {
 }
 
 #[test]
-fn paint_mode_points_material_layers_to_mix() {
-    let mut studio = Studio::new([1920., 1080.], 1.);
+fn paint_from_mix_keeps_the_edit_in_mix_link_and_selection() {
+    let mut studio = Studio::new_mix([1920., 1080.], 1.);
     studio.click(
         studio
             .layout()
@@ -1041,7 +1092,7 @@ fn paint_mode_points_material_layers_to_mix() {
 }
 
 #[test]
-fn paint_mode_points_decal_masks_to_mix_but_keeps_the_decal_transform() {
+fn material_paint_edits_decal_properties_and_mask_in_place() {
     let mut studio = Studio::new([1920., 1080.], 1.);
     studio.click(
         studio
@@ -1058,10 +1109,9 @@ fn paint_mode_points_decal_masks_to_mix_but_keeps_the_decal_transform() {
     studio.settle();
     assert_eq!(selected(&studio), Some(decal));
     let layout = studio.layout();
-    // The mask editor is gone from Paint, replaced by one pointer to Mix.
     assert!(layout.mask_rows.is_empty() && layout.mask_add == [None; 2]);
-    let link = layout.edit_in_mix.expect("Edit in Mix for the decal mask");
-    assert!(layout.layer_list_area.unwrap().contains_rect(link));
+    assert!(layout.edit_in_mix.is_none());
+    let mask = layout.mask_button.unwrap();
     // The transform and channel values stay in Paint.
     assert_eq!(
         studio.controls.active_paint_tool(),
@@ -1069,14 +1119,14 @@ fn paint_mode_points_decal_masks_to_mix_but_keeps_the_decal_transform() {
     );
     assert!(layout.replace_layer_photo.is_some());
     assert!(!layout.decal_options.is_empty());
-    studio.click(link.center());
+    studio.click(mask.center());
     studio.settle();
     assert_eq!(
         studio.controls.session.view_state().workspace,
-        WorkspaceMode::Mix
+        WorkspaceMode::Paint
     );
     assert_eq!(selected(&studio), Some(decal));
-    assert!(studio.layout().mask_button.is_some());
+    assert!(studio.layout().mask_add.iter().all(Option::is_some));
 }
 
 fn paint_strokes(studio: &Studio, node: NodeId, item: u64) -> Vec<texelith_core::BrushStroke> {
@@ -1171,7 +1221,9 @@ fn n_and_alt_n_add_paint_components_and_pick_the_brush() {
 
 #[test]
 fn a_paint_row_targets_the_brush_and_mask_view_and_leaving_it_restores_both() {
-    let mut studio = mix_studio([1920., 1080.], 1.);
+    let mut studio = Studio::new([1920., 1080.], 1.);
+    let material_output = viewport_output(&studio);
+    studio.start_mix();
     let node = masked_solid(&mut studio);
     let before = viewport_output(&studio);
     assert!(!shows_mask(&studio, node));
@@ -1228,7 +1280,7 @@ fn a_paint_row_targets_the_brush_and_mask_view_and_leaving_it_restores_both() {
     );
     studio.settle();
     assert_eq!(studio.controls.workspace.mask_paint, None);
-    assert_eq!(viewport_output(&studio), before);
+    assert_eq!(viewport_output(&studio), material_output);
 }
 
 #[test]
@@ -1408,6 +1460,74 @@ mod library {
     };
     use std::{fs, path::Path, path::PathBuf, time::Instant};
     use texelith_core::OutputPort;
+
+    #[test]
+    fn sending_edits_overwrites_one_copy_and_updates_one_layer() {
+        let mut studio = Studio::new([1280., 800.], 1.);
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/evidence/F-15")
+            .join(std::process::id().to_string());
+        fs::create_dir_all(&folder).unwrap();
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/smart/edge-wear.png");
+        let descriptor = crate::material_ui::decode_source(
+            &source,
+            crate::material_ui::ImportKind::Photo,
+            NormalConvention::OpenGl,
+            false,
+        )
+        .unwrap()
+        .descriptor;
+        studio.controls.open_image(source);
+        let Effect::LoadImage { token, .. } = studio.controls.take_effects().remove(0) else {
+            panic!("expected photo load")
+        };
+        studio.controls.complete_import(token, descriptor).unwrap();
+        studio.controls.library.default_folder = Some(folder);
+        let send = |studio: &mut Studio| {
+            studio.key(Key::M, Modifiers::CTRL | Modifiers::SHIFT);
+            let started = Instant::now();
+            while studio.controls.project_busy() {
+                assert!(started.elapsed().as_secs() < 10);
+                studio.controls.poll_project_io();
+                std::thread::yield_now();
+            }
+            studio
+                .controls
+                .library
+                .queue
+                .pop_front()
+                .expect("committed copy queues a bake")
+        };
+        let add = send(&mut studio);
+        assert_eq!(add.purpose, BakePurpose::Send { above: None });
+        let copy = add.source.clone();
+        assert!(copy.is_file());
+        let history = undo_entries(&studio);
+        let node = finish_bake(&mut studio, add, 31);
+        assert_eq!(stack(&studio), [node]);
+        assert_eq!(undo_entries(&studio), history + 1);
+        studio.controls.action(UiAction::UndoShortcut);
+        assert!(stack(&studio).is_empty());
+        studio
+            .controls
+            .action(UiAction::Request(CommandRequest::Redo));
+        studio
+            .controls
+            .action(UiAction::Request(CommandRequest::SetWorkspace {
+                mode: WorkspaceMode::Tile,
+            }));
+        studio.controls.add_paint_layer();
+        let update = send(&mut studio);
+        assert_eq!(update.purpose, BakePurpose::Update { node });
+        assert!(same_path(&update.source, &copy));
+        assert_eq!(finish_bake(&mut studio, update, 42), node);
+        assert_eq!(stack(&studio), [node]);
+        assert_eq!(undo_entries(&studio), history + 2);
+        assert_eq!(
+            studio.controls.native_files.toast.as_ref().unwrap().0,
+            labels::text("send-updated")
+        );
+    }
 
     fn wait_for_scan(studio: &mut Studio) {
         let deadline = Instant::now() + std::time::Duration::from_secs(20);
@@ -1771,10 +1891,27 @@ mod library {
     }
 
     #[test]
-    fn the_mix_base_row_shows_the_project_name() {
+    fn legacy_photo_base_shows_its_name_and_editing_note() {
         let mut studio = mix_studio([1920., 1080.], 1.);
+        // Simulate a legacy saved Mix with a photo base.
+        studio.controls.open_image("fixture.png".into());
+        let Effect::LoadImage { token, .. } = studio.controls.take_effects().remove(0) else {
+            panic!("expected legacy photo base");
+        };
+        studio
+            .controls
+            .complete_import(
+                token,
+                SourceDescriptor {
+                    content_hash: [11; 32],
+                    extent: Extent::new(64, 64).unwrap(),
+                    interpretation: InputInterpretation::SrgbPhoto,
+                },
+            )
+            .unwrap();
         let frame = studio.settle();
         item(&frame, "fixture");
+        workspace_item(&frame, "mix-base-hint");
         studio.controls.projects.path = Some("work/Cobblestone.texelith.json".into());
         let frame = studio.settle();
         item(&frame, "Cobblestone");

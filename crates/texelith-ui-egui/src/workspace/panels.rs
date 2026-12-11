@@ -47,6 +47,7 @@ impl Controls {
                             matches!(
                                 entry.id,
                                 CommandId::NewMix
+                                    | CommandId::SendToMix
                                     | CommandId::NewFromImage
                                     | CommandId::OpenProject
                                     | CommandId::SetParameter
@@ -66,7 +67,11 @@ impl Controls {
                             .to_lowercase()
                             .contains(&self.search.to_lowercase())
                             && ui
-                                .add_enabled(e.enabled, egui::Button::new(e.label))
+                                .add_enabled(
+                                    e.enabled
+                                        && (e.id != CommandId::SendToMix || self.can_send_to_mix()),
+                                    egui::Button::new(e.label),
+                                )
                                 .clicked()
                         {
                             self.invoke(e.id, ActionOrigin::Palette);

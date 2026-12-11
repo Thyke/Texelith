@@ -313,6 +313,9 @@ impl Drop for Worker {
 }
 
 pub(crate) struct MaterialIntegration {
+    slot_revision: u64,
+    family: crate::controls::DocumentFamily,
+    parked_viewport: Option<Box<crate::compare::Viewport>>,
     pub(crate) viewport: crate::compare::Viewport,
     inspectors: inspector_runtime::Auxiliary,
     gpu: Arc<GpuWorker>,
@@ -372,6 +375,9 @@ impl MaterialIntegration {
         let worker = Worker::new(device, queue, generation.clone())?;
         Ok(Self {
             viewport: crate::compare::Viewport::new(gpu.clone()),
+            slot_revision: 0,
+            family: crate::controls::DocumentFamily::Material,
+            parked_viewport: None,
             inspectors,
             gpu,
             worker,
@@ -413,6 +419,33 @@ impl MaterialIntegration {
         })
     }
     pub fn tick(&mut self, c: &mut Controls) {
+        if self.slot_revision != c.slot_revision {
+            self.slot_revision = c.slot_revision;
+            if self.family != c.family {
+                self.family = c.family;
+                let parked = self.parked_viewport.get_or_insert_with(|| {
+                    Box::new(crate::compare::Viewport::new(self.gpu.clone()))
+                });
+                self.viewport.swap_document(parked);
+            }
+            self.gpu
+                .pin_sources(ImportToken(u64::MAX), c.parked_sources());
+            self.inspectors.document_switched();
+            self.source_hash = None;
+            self.ready = c.session.has_document();
+            self.seen_output = None;
+            self.heatmap = c.heatmap;
+            self.seen = 0;
+            self.active = None;
+            self.error = None;
+            self.image = None;
+            self.texture = None;
+            self.displayed = None;
+            self.metrics = None;
+            self.save_status.clear();
+            self.status.clear();
+            self.solid_document_id = None;
+        }
         if self.solid_document_id != Some(c.projects.document_id)
             && c.session()
                 .layer_document()
@@ -537,7 +570,8 @@ impl MaterialIntegration {
                 Effect::OpenProject { .. } => {
                     self.clear_import();
                 }
-                Effect::CancelExport { .. }
+                Effect::SendToMix
+                | Effect::CancelExport { .. }
                 | Effect::SaveExportPreset { .. }
                 | Effect::SaveProject { .. } => {}
                 Effect::Export { .. } => {

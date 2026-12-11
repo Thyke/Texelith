@@ -326,7 +326,6 @@ impl Controls {
             crate::material_ui::ImportKind::Normal => dialog.add_filter("PNG", &["png"]),
         };
         if let Some(path) = dialog.pick_file() {
-            self.path = path.to_string_lossy().into_owned();
             self.request_image(path);
         }
     }

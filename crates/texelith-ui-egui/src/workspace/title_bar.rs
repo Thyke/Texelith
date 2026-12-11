@@ -50,7 +50,15 @@ impl Controls {
                 });
                 self.title_bar_drag(ui, bounds, maximized);
             });
-        self.workspace.layout.title_bar = Some(bar.response.rect);
+        let mut bounds = bar.response.rect;
+        if self.workspace.layout.document_name.is_none() {
+            let caption = egui::Panel::top("studio-document-caption")
+                .exact_size(20.)
+                .resizable(false)
+                .show(root, |ui| self.title_bar_document(ui, ui.available_width()));
+            bounds = bounds.union(caption.response.rect);
+        }
+        self.workspace.layout.title_bar = Some(bounds);
     }
 
     fn document_and_workspace_tabs(&mut self, ui: &mut Ui, bounds: Rect, icon_export: bool) {
@@ -145,13 +153,19 @@ impl Controls {
             }
             let response = tabs
                 .add_enabled(
-                    enabled || matches!(mode, WorkspaceMode::Mix | WorkspaceMode::Generate),
+                    enabled
+                        || matches!(
+                            mode,
+                            WorkspaceMode::Mix | WorkspaceMode::Generate | WorkspaceMode::Tile
+                        ),
                     button,
                 )
                 .on_hover_text(text(tooltip));
             self.workspace.layout.workspace_tabs[Layout::tab_slot(mode)] = Some(response.rect);
             if response.clicked() {
-                self.workspace.inspector_open = Some(true);
+                if selected {
+                    self.workspace.inspector_open = Some(true);
+                }
                 self.action(crate::command_adapter::UiAction::Request(
                     CommandRequest::SetWorkspace { mode },
                 ));
@@ -266,7 +280,7 @@ impl Controls {
 
     fn title_bar_document(&mut self, ui: &mut Ui, name_width: f32) {
         let path = self.title_document_path();
-        let name = self.title_document_name();
+        let name = format!("{} · {}", self.family_label(), self.title_document_name());
         let dirty = self.session.has_unsaved_project();
         let document = ui.allocate_ui_with_layout(
             vec2(name_width, ui.available_height()),

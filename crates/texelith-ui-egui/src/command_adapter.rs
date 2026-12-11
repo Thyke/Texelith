@@ -168,6 +168,10 @@ impl CommandAdapter {
             } => vec![CommandRequest::RequestExport {}],
             UiAction::Request(request) => vec![request],
             UiAction::Invoke {
+                id: CommandId::SendToMix,
+                ..
+            } => vec![CommandRequest::SendToMix {}],
+            UiAction::Invoke {
                 id: CommandId::BatchStart,
                 ..
             } => vec![CommandRequest::BatchStart {}],

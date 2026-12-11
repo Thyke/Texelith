@@ -192,9 +192,6 @@ fn dirty_replacement_cancel_save_pending_and_discard_preserve_the_right_state() 
         revision,
         "dispatch does not replace before successful decode"
     );
-    c.drop_paths(vec!["project.texelith.json".into()]);
-    c.resolve_dirty(DirtyChoice::Cancel);
-    assert!(c.take_effects().is_empty());
 }
 
 #[test]
@@ -212,15 +209,19 @@ fn drop_handlers_report_progress_without_replacing_document() {
         assert!(c.take_effects().is_empty());
         assert_eq!(c.session().document_revision(), revision);
     }
-    c.drop_paths(vec!["project.texelith.json".into()]);
-    assert!(
-        c.pending_replacement().is_some(),
-        "new imports are unsaved documents"
-    );
-    c.resolve_dirty(DirtyChoice::Discard);
+    c.drop_paths(vec!["nonexistent-project.texelith.json".into()]);
+    assert!(c.pending_replacement().is_none());
     let effects = c.take_effects();
     assert!(matches!(effects.as_slice(), [Effect::OpenProject { .. }]));
     assert_eq!(c.input_feedback_key(), Some("project-open-pending"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while c.project_busy() {
+        assert!(std::time::Instant::now() < deadline);
+        c.poll_project_io();
+        std::thread::yield_now();
+    }
+    assert!(!c.project_feedback().is_empty());
+    assert!(c.pending_replacement().is_none());
     assert_eq!(c.session().document_revision(), revision);
 }
 

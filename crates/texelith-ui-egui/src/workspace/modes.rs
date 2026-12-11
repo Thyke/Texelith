@@ -11,22 +11,22 @@ impl Controls {
     ) {
         let mode = self.session.view_state().workspace;
         self.inspectors.parameter_rects.clear();
-        if matches!(mode, WorkspaceMode::Generate | WorkspaceMode::Tile)
-            && self
-                .session
-                .layer_document()
-                .and_then(|doc| doc.base_solid())
-                .is_some()
-        {
-            ui.label(text("mix-solid-empty"));
-            if ui.button(text("mix-replace-photo")).clicked() {
-                self.browse_mix_photo();
-            }
-            return;
-        }
         if mode == WorkspaceMode::Export {
             self.export_panel(ui, export);
             return;
+        }
+        if matches!(mode, WorkspaceMode::Generate | WorkspaceMode::Tile)
+            && self.session.has_document()
+            && ui
+                .add_enabled(
+                    self.can_send_to_mix(),
+                    egui::Button::new(crate::input_locale::labels::command(
+                        texelith_core::CommandId::SendToMix,
+                    )),
+                )
+                .clicked()
+        {
+            self.send_to_mix();
         }
         let scroll = egui::ScrollArea::vertical()
             .id_salt(("mode-panel", mode as u8))

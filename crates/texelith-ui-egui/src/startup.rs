@@ -123,6 +123,7 @@ pub struct Config {
     pub snapshot_material: Option<PathBuf>,
     pub snapshot_smart: Option<usize>,
     pub mix_snapshots: bool,
+    pub send_snapshots: bool,
     pub snapshot_mask: bool,
     pub snapshot_mask_image: Option<PathBuf>,
     pub snapshot_mask_source: Option<MaskSource>,
@@ -172,6 +173,7 @@ impl Default for Config {
             snapshot_material: None,
             snapshot_smart: None,
             mix_snapshots: false,
+            send_snapshots: false,
             snapshot_mask: false,
             snapshot_mask_image: None,
             snapshot_mask_source: None,
@@ -310,6 +312,11 @@ impl Config {
                         Some(args.next().ok_or("missing --ui-snapshot directory")?.into())
                 }
                 "--studio-snapshots" => config.studio_snapshots = true,
+                "--send-to-mix-snapshots" => {
+                    config.send_snapshots = true;
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1280, 800]);
+                }
                 "--mix-snapshots" => {
                     config.studio_snapshots = true;
                     config.mix_snapshots = true;
@@ -418,6 +425,9 @@ impl Config {
             config.backend = backend;
         }
         config.backends()?;
+        if config.send_snapshots && (config.input.is_none() || config.ui_snapshot.is_none()) {
+            return Err("--send-to-mix-snapshots requires --input and --ui-snapshot".into());
+        }
         if config.mix_snapshots && (config.input.is_some() || config.readme_snapshots) {
             return Err("--mix-snapshots requires an empty starting workspace".into());
         }

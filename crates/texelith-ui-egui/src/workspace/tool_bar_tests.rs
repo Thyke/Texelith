@@ -87,14 +87,7 @@ pub(super) fn complete_test_material(studio: &mut Studio, hash: u8) -> texelith_
 
 #[test]
 fn material_layer_menu_adds_above_paint_and_replace_keeps_the_layer_selected() {
-    let mut studio = Studio::new([1920., 1080.], 1.);
-    studio.click(
-        studio
-            .layout()
-            .workspace_tab(WorkspaceMode::Mix)
-            .unwrap()
-            .center(),
-    );
+    let mut studio = Studio::new_mix([1920., 1080.], 1.);
     studio.controls.add_paint_layer();
     let paint = studio.controls.session.view_state().selected_layer.unwrap();
     assert_eq!(studio.controls.active_paint_tool(), Some(PaintTool::Brush));
@@ -189,14 +182,7 @@ fn material_layer_menu_disables_import_without_height() {
 fn material_set_submenu_confirms_corrected_mapping_and_replaces_a_channel() {
     use texelith_core::{NormalConvention, OutputPort};
 
-    let mut studio = Studio::new([1920., 1080.], 1.);
-    studio.click(
-        studio
-            .layout()
-            .workspace_tab(WorkspaceMode::Mix)
-            .unwrap()
-            .center(),
-    );
+    let mut studio = Studio::new_mix([1920., 1080.], 1.);
     studio.settle();
     studio.controls.native_files.set_picker_paths =
         vec!["rock_nor_dx_2k.png".into(), "detail.png".into()];
@@ -269,14 +255,7 @@ fn material_set_submenu_confirms_corrected_mapping_and_replaces_a_channel() {
 
 #[test]
 fn material_solid_submenu_adds_defaults_and_drag_is_one_undo_step() {
-    let mut studio = Studio::new([960., 600.], 1.);
-    studio.click(
-        studio
-            .layout()
-            .workspace_tab(WorkspaceMode::Mix)
-            .unwrap()
-            .center(),
-    );
+    let mut studio = Studio::new_mix([960., 600.], 1.);
     studio.settle();
     studio.click(studio.layout().add_layer.unwrap().center());
     let menu = studio.settle();
@@ -311,13 +290,7 @@ fn material_solid_submenu_adds_defaults_and_drag_is_one_undo_step() {
 }
 
 fn select_test_material(studio: &mut Studio) -> texelith_core::NodeId {
-    studio.click(
-        studio
-            .layout()
-            .workspace_tab(WorkspaceMode::Mix)
-            .unwrap()
-            .center(),
-    );
+    studio.start_mix();
     studio
         .controls
         .request_layer_photo(LayerPhotoKind::Material, "rock.jpg".into(), None);
@@ -451,23 +424,17 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
     crate::material_ui::labels::set_turkish(false);
 }
 
-/// Adds the layer's mask from Mix ("+ Mask"), which also opens its stack.
+/// Open the selected layer's mask stack in its owning document.
 fn add_smart_mask(studio: &mut Studio, layer: NodeId) -> OutputRef {
-    if studio.controls.session.view_state().workspace != WorkspaceMode::Mix {
-        studio.click(
-            studio
-                .layout()
-                .workspace_tab(WorkspaceMode::Mix)
-                .unwrap()
-                .center(),
-        );
-    }
     let history = studio.controls.session.history().undo_entries;
     let mut frame = studio.settle();
     // At compact sizes the Properties list is taller than its area: bring "+ Mask" into view.
     let (panel, button) = {
         let layout = studio.layout();
-        (layout.mix_panel, layout.mask_button)
+        (
+            layout.mix_panel.or(layout.layer_list_area),
+            layout.mask_button,
+        )
     };
     if let (Some(panel), Some(button)) = (panel, button)
         && !panel.contains_rect(button)

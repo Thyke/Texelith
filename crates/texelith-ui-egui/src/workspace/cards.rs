@@ -109,6 +109,10 @@ impl Controls {
                         self.message.clone()
                     } else if let Some(status) = &bake {
                         status.clone()
+                    } else if let Some((status, started)) = &self.native_files.toast
+                        && started.elapsed() < std::time::Duration::from_secs(8)
+                    {
+                        status.clone()
                     } else if let Some(status) = self.paint_status() {
                         status
                     } else if busy {

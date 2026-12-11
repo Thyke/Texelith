@@ -88,6 +88,7 @@ impl Controls {
                 self.input.palette_focus = true;
             }
             InputAction::NewMix => self.request_intent(DropIntent::NewMix),
+            InputAction::NewMaterial => self.browse_image(),
             InputAction::OpenProject => self.input.project_picker = true,
             InputAction::SaveProject { save_as } => self.project_save_intent(save_as),
             InputAction::SelectPaintTool(tool) => self.select_paint_tool_shortcut(tool),
@@ -141,18 +142,34 @@ impl Controls {
     }
 
     fn request_captured(&mut self, captured: crate::input_locale::CapturedIntent) {
-        if self.input.pending.is_some() {
+        if self.input.pending.is_some() || self.projects.sending_copy {
             self.input.feedback = Some("drop-busy");
             return;
         }
+        let target = match captured.intent {
+            DropIntent::Image(_) => Some(DocumentFamily::Material),
+            DropIntent::NewMix => Some(DocumentFamily::Mix),
+            _ => None,
+        };
+        if let Some(target) = target
+            && self.material_mode
+            && self.family != target
+        {
+            if self.document_busy() {
+                self.input.feedback = Some("project-busy");
+                return;
+            }
+            self.activate_document(target);
+        }
         // The legacy four-node diagnostic has no project workflow; preserve its
         // immediate import contract. The shipped Simple workspace guards images.
-        if matches!(captured.intent, DropIntent::Project(_) | DropIntent::NewMix)
+        if matches!(captured.intent, DropIntent::NewMix)
+            || (!self.material_mode && matches!(captured.intent, DropIntent::Project(_)))
             || (self.material_mode && matches!(captured.intent, DropIntent::Image(_)))
         {
             // Commit the focused gesture before assessing dirty state.
             self.action(UiAction::FocusLost);
-            if self.session.has_unsaved_project() {
+            if self.document_dirty(false) {
                 self.input.pending = Some(captured);
                 self.input.feedback = None;
                 return;
@@ -164,6 +181,9 @@ impl Controls {
     pub fn resolve_dirty(&mut self, choice: DirtyChoice) {
         match choice {
             DirtyChoice::Cancel => {
+                if matches!(self.pending_replacement(), Some(DropIntent::Project(_))) {
+                    self.cancel_project_open();
+                }
                 self.input.pending = None;
                 self.input.feedback = None;
             }
@@ -172,6 +192,11 @@ impl Controls {
             }
             DirtyChoice::Discard => {
                 if let Some(intent) = self.input.pending.take() {
+                    if matches!(intent.intent, DropIntent::Project(_))
+                        && self.accept_guarded_project()
+                    {
+                        return;
+                    }
                     self.execute_intent(intent);
                 }
             }
@@ -354,7 +379,7 @@ impl Controls {
         if self.input.pending.is_some() {
             egui::Modal::new(egui::Id::unique("dirty-replacement")).show(&ctx, |ui| {
                 ui.set_max_width(420.0);
-                ui.heading(text("dirty-title"));
+                ui.heading(format!("{} · {}", self.family_label(), text("dirty-title")));
                 ui.label(text("dirty-message"));
                 if let Some(key) = self.input.feedback {
                     ui.label(text(key));

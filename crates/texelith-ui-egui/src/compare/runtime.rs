@@ -186,6 +186,11 @@ impl Viewport {
         self.ready = None;
         self.candidates.begin(self.identity);
     }
+    pub(crate) fn swap_document(&mut self, parked: &mut Self) {
+        self.suspended();
+        parked.next = self.next;
+        std::mem::swap(self, parked);
+    }
     pub fn tick_assets(&mut self, c: &mut Controls) {
         if let Some(load) = c.preview.pending.take() {
             let id = self.asset_id + 1;

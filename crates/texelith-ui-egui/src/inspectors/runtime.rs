@@ -18,6 +18,7 @@ pub(super) struct Auxiliary {
     thread: Option<std::thread::JoinHandle<()>>,
     pending: Option<(u64, Job)>,
     reading: bool,
+    obsolete_read: bool,
     failed_thumbnails: std::collections::BTreeSet<(u64, MapKind)>,
 }
 impl Auxiliary {
@@ -50,12 +51,22 @@ impl Auxiliary {
             thread: Some(thread),
             pending: None,
             reading: false,
+            obsolete_read: false,
             failed_thumbnails: Default::default(),
         })
     }
+    pub fn document_switched(&mut self) {
+        self.obsolete_read = self.reading;
+        self.pending = None;
+        self.failed_thumbnails.clear();
+    }
+
     pub fn poll(&mut self, c: &mut Controls) {
         while let Ok(event) = self.recv.try_recv() {
             self.reading = false;
+            if std::mem::take(&mut self.obsolete_read) {
+                continue;
+            }
             match event {
                 ResultEvent::Pick(request, Ok(color)) => {
                     c.complete_color_pick(&request, color);
@@ -350,6 +361,7 @@ mod tests {
                 },
             )),
             reading: false,
+            obsolete_read: false,
             failed_thumbnails: Default::default(),
         };
         assert_eq!(auxiliary.cancel_stale(current), Some(42));

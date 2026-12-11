@@ -210,10 +210,7 @@ pub fn run(config: &Config) -> Result<(), String> {
         }
         let revision = c.session().document_revision();
         c.drop_paths(vec![parent.join("not-present.texelith.json")]);
-        if c.pending_replacement().is_none() {
-            return Err("project drop did not guard unsaved material".into());
-        }
-        c.resolve_dirty(super::DirtyChoice::Discard);
+        // The project worker identifies the destination before prompting to replace it.
         runtime.tick(&mut c);
         if c.input_feedback_key() != Some("project-open-pending")
             || c.session().document_revision() != revision

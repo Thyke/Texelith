@@ -61,6 +61,12 @@ pub(crate) struct Opened {
 }
 #[derive(Default)]
 pub(crate) struct State {
+    guarded_open: Option<Box<Opened>>,
+    approved_open: Option<ProjectOpenToken>,
+    pub(crate) send_copy: Option<PathBuf>,
+    pub(crate) sending_copy: bool,
+    pub(crate) covering_import: Option<ImportToken>,
+    pub(crate) updated_import: Option<ImportToken>,
     worker: Option<worker::Worker>,
     pending: VecDeque<worker::Task>,
     inflight: usize,
@@ -91,6 +97,12 @@ pub(crate) struct State {
     pub(crate) document_id: u64,
     saved_document_id: u64,
 }
+impl State {
+    pub(crate) fn source_hashes(&self) -> Vec<[u8; 32]> {
+        self.source_paths.keys().map(|(hash, _)| *hash).collect()
+    }
+}
+
 impl Controls {
     pub fn resolve_batch_restart(&mut self, choice: RestartChoice) -> Result<(), String> {
         let job = self.session.batch().ok_or("No recovered batch")?;
@@ -132,6 +144,9 @@ impl Controls {
         source: &SourceDescriptor,
         new_document: bool,
     ) {
+        if new_document {
+            self.projects.source_paths.clear();
+        }
         if self
             .projects
             .pending_source
@@ -147,6 +162,8 @@ impl Controls {
     }
 
     pub(crate) fn new_project_document(&mut self) {
+        self.projects.send_copy = None;
+        self.projects.sending_copy = false;
         self.projects.path = None;
         self.projects.pending_source = None;
         self.projects.document_id += 1;
@@ -212,6 +229,8 @@ impl Controls {
         }));
     }
     pub fn cancel_project_open(&mut self) {
+        self.projects.guarded_open = None;
+        self.projects.approved_open = None;
         if let Some(token) = self.projects.latest.take() {
             let _ = self.session.fail_project_open(token);
         }
@@ -264,7 +283,7 @@ impl Controls {
                 .path
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Material.texelith.json".into());
+                .unwrap_or_else(|| format!("{}.texelith.json", self.family_label()));
         }
     }
     pub(crate) fn route_project_effect(&mut self, effect: Effect) -> Option<Effect> {
@@ -302,6 +321,8 @@ impl Controls {
                     .ok_or_else(|| text("export-no-material"))?;
                 // A schema-1 document of the compiled graph; validation on save
                 // migrates it to schema 2 (base material + layer document).
+                let mut view = SavedView::from(self.session.view_state().clone());
+                view.mix_document = self.family == crate::controls::DocumentFamily::Mix;
                 let document = ProjectFile {
                     format: "texelith.project".into(),
                     schema_version: 1,
@@ -313,7 +334,7 @@ impl Controls {
                         .export_settings()
                         .cloned()
                         .ok_or_else(|| text("export-no-material"))?,
-                    view: self.session.view_state().clone().into(),
+                    view,
                 };
                 // The schema-1 graph cannot carry the provenance of baked
                 // sets; the worker puts it back after migration.
@@ -372,14 +393,7 @@ impl Controls {
             match reply {
                 worker::Reply::Opened(token, result) if self.projects.latest == Some(token) => {
                     match result {
-                        Ok(opened) => {
-                            self.projects.feedback.clear();
-                            if opened.issues.is_empty() && opened.uploads.is_empty() {
-                                self.finish_project_open(*opened);
-                            } else {
-                                self.projects.opened = Some(*opened);
-                            }
-                        }
+                        Ok(opened) => self.route_opened_project(opened),
                         Err(error) => {
                             let _ = self.session.fail_project_open(token);
                             self.projects.latest = None;
@@ -391,6 +405,8 @@ impl Controls {
                 worker::Reply::Opened(..) => {}
                 worker::Reply::Saved(result) => {
                     self.projects.saving = false;
+                    let send = std::mem::take(&mut self.projects.sending_copy)
+                        && self.projects.saved_document_id == self.projects.document_id;
                     let copy = std::mem::take(&mut self.projects.saving_copy);
                     match result {
                         Ok(saved) if copy => {
@@ -398,6 +414,9 @@ impl Controls {
                             self.projects.feedback = saved
                                 .warning
                                 .unwrap_or_else(|| crate::workspace::labels::text("library-saved"));
+                            if send {
+                                self.send_saved_copy(saved.path);
+                            }
                         }
                         Ok(saved) => {
                             if self.projects.saved_document_id != self.projects.document_id {
@@ -426,6 +445,63 @@ impl Controls {
             }
         }
     }
+    fn route_opened_project(&mut self, mut opened: Box<Opened>) {
+        use crate::controls::DocumentFamily;
+        let target = if opened.document.is_mix_document() {
+            DocumentFamily::Mix
+        } else {
+            DocumentFamily::Material
+        };
+        if self.material_mode && self.family != target {
+            self.cancel_project_open();
+            self.activate_document(target);
+            self.projects.latest = Some(opened.token);
+            self.session
+                .begin_project_open(opened.token)
+                .expect("validated open token");
+        }
+        if target == DocumentFamily::Mix
+            && matches!(
+                opened.document.view.workspace,
+                WorkspaceMode::Generate | WorkspaceMode::Tile
+            )
+        {
+            opened.document.view.workspace = WorkspaceMode::Mix;
+        }
+        self.projects.feedback.clear();
+        if self.material_mode
+            && self.document_dirty(false)
+            && self.projects.approved_open != Some(opened.token)
+        {
+            self.input.pending = Some(crate::input_locale::CapturedIntent {
+                intent: crate::input_locale::DropIntent::Project(opened.path.clone()),
+                import_kind: self.import_kind,
+                convention: self.normal_convention,
+                linear_height: false,
+            });
+            self.projects.guarded_open = Some(opened);
+        } else {
+            self.accept_opened_project(*opened);
+        }
+    }
+
+    pub(crate) fn accept_guarded_project(&mut self) -> bool {
+        let Some(opened) = self.projects.guarded_open.take() else {
+            return false;
+        };
+        self.projects.approved_open = Some(opened.token);
+        self.accept_opened_project(*opened);
+        true
+    }
+
+    fn accept_opened_project(&mut self, opened: Opened) {
+        if opened.issues.is_empty() && opened.uploads.is_empty() {
+            self.finish_project_open(opened);
+        } else {
+            self.projects.opened = Some(opened);
+        }
+    }
+
     pub fn take_project_upload(&mut self) -> Option<TypedSourceUpload> {
         if self.projects.uploading.is_some() {
             return None;
@@ -529,8 +605,9 @@ impl Controls {
                 self.reset_mask_view();
                 self.remember_recent_project(&opened.path);
                 self.projects.path = Some(opened.path);
-                self.projects.source_paths.extend(source_paths);
+                self.projects.source_paths = source_paths.into_iter().collect();
                 self.projects.latest = None;
+                self.projects.send_copy = None;
                 self.projects.document_id += 1;
                 self.input.feedback = None;
                 if opened.changed {

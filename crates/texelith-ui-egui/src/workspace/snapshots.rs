@@ -165,6 +165,9 @@ impl Driver {
         config: &crate::startup::Config,
         captures: &Captures,
     ) -> bool {
+        if config.send_snapshots {
+            return self.send_to_mix(ctx, c, settled, captures);
+        }
         if let Some(path) = &config.snapshot_mask_image {
             return self.linked_masks(ctx, c, settled, path, captures);
         }
@@ -230,6 +233,18 @@ impl Driver {
         let mix_stage = mix_default || mix_collapsed || mix_mask_view || mix_blend;
         let mask_stage = mask_properties || mask_view || mix_stage;
         let layer_photo = decal.is_some() || material_photo.is_some();
+        // Set up the Mix with the same source image as a generated layer.
+        if (smart.is_some() || (config.snapshot_mask && material_photo.is_some()))
+            && c.family == crate::controls::DocumentFamily::Material
+            && let Some(base) = &config.input
+        {
+            c.activate_document(crate::controls::DocumentFamily::Mix);
+            c.request_layer_photo(LayerPhotoKind::Material, base.clone(), None);
+            return false;
+        }
+        if c.batch_interactive_import.is_some() && self.started.is_none() {
+            return false;
+        }
         let review = config.readme_snapshots
             && state >= map_states + 4
             && !layer_photo
@@ -529,13 +544,47 @@ impl Driver {
             }
         } else if (decal.is_none() || c.selected_decal())
             && (material_photo.is_none() || c.selected_material_layer())
-            && (!(material || (config.mix_snapshots && state > 0))
+            && (!(material || (config.mix_snapshots && state == 1))
                 || (settled && c.map_thumbnails_current()))
             && self.started.unwrap().elapsed() > Duration::from_millis(800)
         {
             let captures = captures.clone();
             ctx.request_screenshot(move |image| {
                 captures.lock().unwrap().insert(name, image);
+            });
+            self.requested = true;
+        }
+        false
+    }
+
+    fn send_to_mix(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        captures: &Captures,
+    ) -> bool {
+        let name = if self.stage == 0 { "generate" } else { "mix" };
+        if self.requested && captures.lock().unwrap().contains_key(name) {
+            if self.stage == 1 {
+                return true;
+            }
+            self.last_capture_at = Some(Instant::now());
+            self.stage += 1;
+            self.requested = false;
+            c.send_to_mix();
+        } else if !self.requested
+            && settled
+            && !c.document_busy()
+            && c.session.has_document()
+            && (self.stage == 0
+                || c.family == crate::controls::DocumentFamily::Mix
+                    && c.session.view_state().selected_layer.is_some())
+        {
+            c.workspace.inspector_open = Some(true);
+            let captures = captures.clone();
+            ctx.request_screenshot(move |image| {
+                captures.lock().unwrap().insert(name.into(), image);
             });
             self.requested = true;
         }

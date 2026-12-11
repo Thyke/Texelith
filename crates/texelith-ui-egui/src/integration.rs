@@ -181,6 +181,7 @@ impl Integration {
         }
     }
     pub fn tick(&mut self, controls: &mut Controls) {
+        controls.resume_document_switch();
         controls.pump_smart_io(&self.io);
         controls.projects.source_quota = Some(self.gpu.source_quota());
         controls.release_project_upload_pins(&self.gpu);
@@ -226,7 +227,7 @@ impl Integration {
                 | Effect::SaveProject { .. }
                 | Effect::CancelExport { .. }
                 | Effect::SaveExportPreset { .. } => {}
-                Effect::InspectSeams { .. } => {}
+                Effect::SendToMix | Effect::InspectSeams { .. } => {}
                 Effect::OpenProject { .. } => {
                     self.latest_import = None;
                     self.pending_load = None;

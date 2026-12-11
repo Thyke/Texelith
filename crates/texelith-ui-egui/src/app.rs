@@ -283,11 +283,33 @@ impl eframe::App for Shell {
         if let Some(integration) = &mut self.integration {
             integration.poll_exports(&mut self.controls);
         }
-        if ctx.input(|i| i.viewport().close_requested()) && self.controls.export_busy() {
+        let close = ctx.input(|i| i.viewport().close_requested());
+        if close && self.controls.export_busy() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.export_close_prompt = !self.export_close_after;
         }
         if self.export_close_after && !self.controls.export_busy() {
+            self.export_close_after = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if close
+            && self.controls.material_mode
+            && !self.controls.export_busy()
+            && !self.controls.close_approved
+            && self.config.ui_snapshot.is_none()
+            && !self.controls.scripted
+        {
+            self.controls.request_window_close();
+            self.controls.review_window_close();
+            if !self.controls.close_approved {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+        } else if self.controls.closing_window {
+            self.controls.review_window_close();
+            if self.controls.close_approved {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        } else if self.controls.close_approved {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if self.controls.export_busy() {
@@ -914,11 +936,29 @@ fn run_inner(
             }
             controls.workspace.debug_layers = app_config.debug_layers;
             controls.enable_native_dialogs();
+            if app_config.send_snapshots {
+                controls.library.settings_path = None;
+                controls.library.settings = Default::default();
+                controls.library.default_folder = Some(
+                    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../target/verify/send-library")
+                        .join(std::process::id().to_string()),
+                );
+            }
             if app_config.ui_snapshot.is_some() && !app_config.studio_snapshots {
                 controls.set_inspector_advanced(true);
             }
             if let Some(path) = &app_config.input {
-                controls.open_image(path.clone());
+                if app_config.snapshot_mask_image.is_some() {
+                    controls.activate_document(crate::controls::DocumentFamily::Mix);
+                    controls.request_layer_photo(
+                        crate::controls::LayerPhotoKind::Material,
+                        path.clone(),
+                        None,
+                    );
+                } else {
+                    controls.open_image(path.clone());
+                }
             } else if app_config.perf_scenario {
                 controls.open_image("generated-faz0-fixture".into());
             }

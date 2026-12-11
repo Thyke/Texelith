@@ -23,6 +23,9 @@ pub struct AssetRef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedView {
+    /// Identifies a Mix saved from the shared Paint or Export workspace.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mix_document: bool,
     #[serde(default)]
     pub workspace: WorkspaceMode,
     pub mode: ViewMode,
@@ -43,6 +46,7 @@ pub struct SavedView {
 impl From<ViewState> for SavedView {
     fn from(v: ViewState) -> Self {
         Self {
+            mix_document: v.workspace == WorkspaceMode::Mix,
             workspace: v.workspace,
             mode: v.mode,
             mesh: v.mesh,
@@ -98,6 +102,17 @@ pub struct ProjectFile {
 pub struct ValidatedProject {
     pub(crate) dto: ProjectFile,
     pub(crate) graph: Graph,
+}
+impl ProjectFile {
+    pub fn is_mix_document(&self) -> bool {
+        self.view.mix_document
+            || self.view.workspace == WorkspaceMode::Mix
+            || self
+                .graph
+                .graph
+                .iter()
+                .any(|node| matches!(node.params, crate::MaterialNodeParams::SolidSource { .. }))
+    }
 }
 impl ValidatedProject {
     /// The canonical schema-2 document.
