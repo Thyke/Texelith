@@ -3,6 +3,54 @@ use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 use texelith_core::ModelGeometry;
 
+/// Labels are stable across extents and duplicated vertices with matching UVs.
+pub(super) fn islands(mesh: &texelith_core::MeshData) -> Vec<u32> {
+    let vertices: Vec<_> = mesh
+        .vertices
+        .iter()
+        .map(|v| {
+            let bits = |x: f32| if x == 0. { 0 } else { x.to_bits() };
+            [
+                v.position[0],
+                v.position[1],
+                v.position[2],
+                v.uv[0],
+                v.uv[1],
+            ]
+            .map(bits)
+        })
+        .collect();
+    let triangles = mesh.indices.as_chunks::<3>().0;
+    let mut parents: Vec<_> = (0..triangles.len()).collect();
+    fn root(parents: &mut [usize], mut i: usize) -> usize {
+        while parents[i] != i {
+            parents[i] = parents[parents[i]];
+            i = parents[i];
+        }
+        i
+    }
+    let mut edges = HashMap::new();
+    for (triangle, indices) in triangles.iter().enumerate() {
+        for i in 0..3 {
+            let mut edge = [
+                vertices[indices[i] as usize],
+                vertices[indices[(i + 1) % 3] as usize],
+            ];
+            edge.sort_unstable();
+            if edge[0] == edge[1] {
+                continue;
+            }
+            let owner = *edges.entry(edge).or_insert(triangle);
+            let a = root(&mut parents, owner);
+            let b = root(&mut parents, triangle);
+            parents[a.max(b)] = a.min(b);
+        }
+    }
+    (0..triangles.len())
+        .map(|i| root(&mut parents, i) as u32 + 1)
+        .collect()
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct Triangle {
@@ -83,6 +131,7 @@ pub(super) fn triangles(geometry: &ModelGeometry) -> Result<Vec<Triangle>, GpuEr
         .collect();
 
     let mut data = Vec::with_capacity(indices.len());
+    let island_ids = islands(mesh);
     let mut adjacent = HashMap::<_, [(usize, usize); 2]>::new();
     let mut faces = Vec::with_capacity(indices.len());
     for (i, index) in indices.iter().enumerate() {
@@ -108,7 +157,7 @@ pub(super) fn triangles(geometry: &ModelGeometry) -> Result<Vec<Triangle>, GpuEr
                 })
                 .or_insert([(i, j), (usize::MAX, 0)]);
             let altitude = area / length(sub(p[b], p[a])).max(f32::MIN_POSITIVE);
-            [v[j].uv[0], v[j].uv[1], altitude, 0.]
+            [v[j].uv[0], v[j].uv[1], altitude, island_ids[i] as f32]
         });
         data.push(Triangle {
             position: p.map(|p| vec4(p, 1.0)),

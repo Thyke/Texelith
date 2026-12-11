@@ -866,6 +866,7 @@ fn graph_wide_vector_budgets_are_separate() {
         id: StrokeId(1),
         brush: brush(),
         points: vec![sample(0.25); count],
+        projected: None,
     };
     assert!(geometry(MAX_BRUSH_POINTS + 1).validate().is_err());
     let mask = dto

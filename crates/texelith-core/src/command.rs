@@ -440,6 +440,16 @@ pub enum CommandRequest {
         clone: Option<crate::CloneSource>,
         sample: BrushSample,
     },
+    #[serde(rename = "model.begin_projected_stroke")]
+    BeginProjectedStroke {
+        node: NodeId,
+        item: Option<u64>,
+        stroke_id: StrokeId,
+        brush: Brush,
+        paint: crate::PaintValues,
+        erase: bool,
+        footprint: Box<crate::ProjectedFootprint>,
+    },
     #[serde(rename = "project.save")]
     SaveProject { destination: OpaqueLocator },
     #[serde(rename = "project.save_as")]
@@ -628,6 +638,13 @@ impl CommandRequest {
             Self::SetLayerTag { .. } => CommandId::SetLayerTag,
             Self::SelectLayer { .. } => CommandId::SelectLayer,
             Self::BeginPaintStroke { .. } => CommandId::BeginPaintStroke,
+            Self::BeginProjectedStroke { item, .. } => {
+                if item.is_some() {
+                    CommandId::BeginMaskStroke
+                } else {
+                    CommandId::BeginPaintStroke
+                }
+            }
             Self::ConfigureMaterial { .. } => CommandId::ConfigureMaterial,
             Self::SetMaterialIntent { .. } => CommandId::SetMaterialIntent,
             Self::InspectSeams { .. } => CommandId::InspectSeams,

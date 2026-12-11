@@ -42,11 +42,15 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let normal = textureLoad(normals, q, 0);
     let part = textureLoad(id_curvature, q, 0);
     textureStore(maps, p, 0, vec4(point.xyz, 1.));
-    textureStore(maps, p, 1, normal);
+    textureStore(maps, p, 1, vec4(normal.xyz, 1.));
     textureStore(maps, p, 2, textureLoad(tangents, q, 0));
     textureStore(maps, p, 3, vec4(max(part.w, 0.), max(-part.w, 0.), 0., 1.));
     textureStore(maps, p, 4, vec4(vec3(visibility(point.xyz, normal.xyz)), 1.));
     textureStore(maps, p, 5, vec4(part.xyz, 1.));
-    textureStore(maps, p, 6, vec4(vec3(textureLoad(position, p, 0).w), 1.));
-    textureStore(maps, p, 7, normal);
+    let occupied = textureLoad(position, p, 0).w;
+    textureStore(maps, p, 6, vec4(vec3(f32(occupied > 0.)), 1.));
+    textureStore(maps, p, 7, vec4(normal.xyz, 1.));
+    if occupied > 0. {
+        textureStore(maps, p, 8, vec4(occupied, textureLoad(normals, p, 0).w, 0., 0.));
+    }
 }

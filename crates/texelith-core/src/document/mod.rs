@@ -45,7 +45,9 @@ pub use surface::{
 
 pub use compile::compile;
 pub(crate) use compile::node_limit;
-pub(crate) use compile::{compile_with_model, model_map_key};
+pub(crate) use compile::{
+    compile_with_model, mask_document_for_mesh, model_map_key, restrict_projected_strokes,
+};
 pub use decompile::decompile;
 pub(crate) use edit::*;
 
@@ -1656,7 +1658,7 @@ impl Layer {
                 std::mem::size_of_val(strokes.as_slice())
                     + strokes
                         .iter()
-                        .map(|s| std::mem::size_of_val(s.stroke.points.as_slice()))
+                        .map(|s| s.stroke.owned_bytes())
                         .sum::<usize>()
             }
             _ => 0,
@@ -1698,7 +1700,7 @@ fn private_node_bytes(node: &PrivateNode) -> usize {
                 std::mem::size_of_val(strokes.as_slice())
                     + strokes
                         .iter()
-                        .map(|s| std::mem::size_of_val(s.points.as_slice()))
+                        .map(crate::BrushStroke::owned_bytes)
                         .sum::<usize>()
             }
             _ => 0,

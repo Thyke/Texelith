@@ -74,7 +74,7 @@ impl Controls {
         use crate::workspace::studio::{self, Icon};
         // Follow selection, row and workspace changes made since the last frame.
         self.sync_mask_paint();
-        if !self.in_model_workspace() {
+        if !self.in_model_workspace() || self.active_paint_tool().is_some() {
             self.tool_options_bar(root);
         }
         self.workspace.layout.update_from_project = None;

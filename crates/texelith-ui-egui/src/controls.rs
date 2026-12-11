@@ -628,6 +628,7 @@ impl Controls {
                         | CommandRequest::UngroupLayer { .. }
                         | CommandRequest::SetClip { .. }
                         | CommandRequest::BeginPaintStroke { .. }
+                        | CommandRequest::BeginProjectedStroke { .. }
                         | CommandRequest::BeginStroke { .. }
                         | CommandRequest::AppendStroke { .. }
                         | CommandRequest::CommitStroke { .. }

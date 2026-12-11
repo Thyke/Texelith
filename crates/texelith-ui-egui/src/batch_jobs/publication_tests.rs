@@ -5,10 +5,10 @@ fn a_manifest_created_after_preflight_cannot_be_replaced() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/evidence/T-087")
         .join(format!("publication-race-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let destination = root.join("job.json");
     let staged = root.join("staged.json");
-    // Different process IDs keep repeated test runs independent.
     tx::preflight(&root, &["job.json"]).unwrap();
     std::fs::write(&staged, b"new complete record").unwrap();
     std::fs::write(&destination, b"concurrently created unrelated record").unwrap();

@@ -38,6 +38,101 @@ pub struct BrushStroke {
     pub brush: Brush,
     /// Replay in this order; no raster data is retained by core or history.
     pub points: Vec<BrushSample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projected: Option<Box<ProjectedStroke>>,
+}
+
+/// Camera used by the model preview. Matrix rows transform object positions to
+/// WebGPU clip space, with top-left screen coordinates and depth in [0, 1].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectionCamera {
+    pub clip_rows: [[f32; 4]; 4],
+    pub eye: [f32; 3],
+    pub viewport: crate::Extent,
+}
+
+/// Brush depth is rerendered from the referenced mesh and stored camera.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectedStroke {
+    pub mesh_hash: [u8; 32],
+    pub footprint: ProjectedFootprint,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ProjectedFootprint {
+    Stamps {
+        camera: ProjectionCamera,
+        /// Samples use normalized viewport coordinates. Brush radius is in
+        /// units of the longest viewport dimension.
+        stamps: Vec<BrushSample>,
+        facing: bool,
+    },
+    /// Lowest triangle index in the UV island, plus one. Zero is background.
+    Fill { island: u32 },
+}
+
+impl ProjectedStroke {
+    fn point_count(&self) -> usize {
+        match &self.footprint {
+            ProjectedFootprint::Stamps { stamps, .. } => stamps.len(),
+            ProjectedFootprint::Fill { .. } => 1,
+        }
+    }
+
+    fn validate(&self) -> Result<(), CoreError> {
+        match &self.footprint {
+            ProjectedFootprint::Stamps { camera, stamps, .. } => {
+                camera.viewport.validate()?;
+                if !camera
+                    .clip_rows
+                    .iter()
+                    .flatten()
+                    .chain(&camera.eye)
+                    .all(|v| v.is_finite())
+                {
+                    return Err(invalid("projection camera must be finite"));
+                }
+                for stamp in stamps {
+                    stamp.validate()?;
+                }
+            }
+            ProjectedFootprint::Fill { island: 0 } => return Err(invalid("invalid UV island ID")),
+            ProjectedFootprint::Fill { .. } => {}
+        }
+        Ok(())
+    }
+
+    fn hash(&self, hash: &mut blake3::Hasher) {
+        hash.update(&self.mesh_hash);
+        match &self.footprint {
+            ProjectedFootprint::Stamps {
+                camera,
+                stamps,
+                facing,
+            } => {
+                hash.update(&[0, u8::from(*facing)]);
+                hash.update(&camera.viewport.width.to_le_bytes());
+                hash.update(&camera.viewport.height.to_le_bytes());
+                hash_floats(
+                    hash,
+                    camera
+                        .clip_rows
+                        .iter()
+                        .flatten()
+                        .chain(&camera.eye)
+                        .copied(),
+                );
+                hash_samples(hash, stamps);
+            }
+            ProjectedFootprint::Fill { island } => {
+                hash.update(&[1]);
+                hash.update(&island.to_le_bytes());
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -141,6 +236,9 @@ pub struct PaintStroke {
 
 impl PaintStroke {
     pub fn validate(&self) -> Result<(), CoreError> {
+        if self.clone.is_some() && self.stroke.projected.is_some() {
+            return Err(invalid("clone strokes require UV coordinates"));
+        }
         self.paint.validate_for_stroke(self.erase, self.clone)?;
         self.stroke.validate_with_limit(MAX_PAINT_LAYER_POINTS)
     }
@@ -194,16 +292,36 @@ impl BrushSample {
 }
 
 impl BrushStroke {
+    pub fn point_count(&self) -> usize {
+        self.projected
+            .as_ref()
+            .map_or(self.points.len(), |s| s.point_count())
+    }
+
+    pub(crate) fn owned_bytes(&self) -> usize {
+        self.point_count() * size_of::<BrushSample>()
+            + self
+                .projected
+                .as_ref()
+                .map_or(0, |_| size_of::<ProjectedStroke>())
+    }
+
     pub fn validate(&self) -> Result<(), CoreError> {
         self.validate_with_limit(MAX_BRUSH_POINTS)
     }
 
     fn validate_with_limit(&self, limit: usize) -> Result<(), CoreError> {
         self.brush.validate()?;
-        if self.points.is_empty() || self.points.len() > limit {
+        if self.point_count() == 0 || self.point_count() > limit {
             return Err(invalid(
                 "stroke point count outside permitted range; finish and restart",
             ));
+        }
+        if let Some(projected) = &self.projected {
+            if !self.points.is_empty() {
+                return Err(invalid("projected stroke cannot contain UV points"));
+            }
+            return projected.validate();
         }
         for point in &self.points {
             point.validate()?;
@@ -231,7 +349,7 @@ pub fn stroke_digest(strokes: &[BrushStroke]) -> Result<[u8; 32], CoreError> {
     for stroke in strokes {
         stroke.validate()?;
         total = total
-            .checked_add(stroke.points.len())
+            .checked_add(stroke.point_count())
             .ok_or_else(|| invalid("brush point limit exceeded"))?;
         if total > MAX_BRUSH_POINTS {
             return Err(invalid("brush point limit exceeded; finish and restart"));
@@ -254,11 +372,24 @@ pub(crate) fn hash_geometry(hash: &mut blake3::Hasher, stroke: &BrushStroke) {
         MaskMode::Add => 1,
         MaskMode::Subtract => 2,
     }]);
-    hash.update(&(stroke.points.len() as u64).to_le_bytes());
-    for point in &stroke.points {
-        for value in [point.uv[0], point.uv[1], point.pressure] {
-            hash.update(&zero(value).to_bits().to_le_bytes());
-        }
+    hash_samples(hash, &stroke.points);
+    // A zero-point geometry is reserved for projection. Legacy UV digests
+    // retain their byte layout.
+    if let Some(projected) = &stroke.projected {
+        projected.hash(hash);
+    }
+}
+
+fn hash_floats(hash: &mut blake3::Hasher, values: impl Iterator<Item = f32>) {
+    for value in values {
+        hash.update(&zero(value).to_bits().to_le_bytes());
+    }
+}
+
+fn hash_samples(hash: &mut blake3::Hasher, points: &[BrushSample]) {
+    hash.update(&(points.len() as u64).to_le_bytes());
+    for point in points {
+        hash_floats(hash, [point.uv[0], point.uv[1], point.pressure].into_iter());
     }
 }
 
@@ -273,7 +404,7 @@ pub fn paint_stroke_digest(strokes: &[PaintStroke]) -> Result<[u8; 32], CoreErro
     let mut remaining = MAX_PAINT_LAYER_POINTS;
     for stroke in strokes {
         remaining = remaining
-            .checked_sub(stroke.stroke.points.len())
+            .checked_sub(stroke.stroke.point_count())
             .ok_or_else(|| invalid("paint layer point limit exceeded"))?;
         stroke.validate()?;
         hash_geometry(&mut hash, &stroke.stroke);
@@ -377,6 +508,27 @@ impl FixedSample {
 }
 
 impl StrokeBuilder {
+    pub(crate) fn projected(
+        id: StrokeId,
+        brush: Brush,
+        projected: ProjectedStroke,
+        point_limit: usize,
+    ) -> Result<Self, CoreError> {
+        let mut builder = Self::new(
+            id,
+            brush,
+            BrushSample {
+                uv: [0.; 2],
+                pressure: 0.,
+            },
+            point_limit,
+        )?;
+        builder.stroke.points.clear();
+        builder.stroke.projected = Some(Box::new(projected));
+        builder.stroke.validate_with_limit(point_limit)?;
+        Ok(builder)
+    }
+
     pub(crate) fn new(
         id: StrokeId,
         brush: Brush,
@@ -391,6 +543,7 @@ impl StrokeBuilder {
                 id,
                 brush: brush.canonical(),
                 points: vec![sample.replay()],
+                projected: None,
             },
             start: sample,
             last: sample,
@@ -402,6 +555,21 @@ impl StrokeBuilder {
     }
 
     pub(crate) fn append(&mut self, samples: &[BrushSample]) -> Result<(), CoreError> {
+        if let Some(projected) = &mut self.stroke.projected {
+            let ProjectedFootprint::Stamps { stamps, .. } = &mut projected.footprint else {
+                return Err(invalid("fill cannot be extended"));
+            };
+            if samples.len() > self.point_limit - stamps.len() {
+                return Err(invalid("stroke input limit exceeded; finish and restart"));
+            }
+            for sample in samples {
+                sample.validate()?;
+                if stamps.last() != Some(sample) {
+                    stamps.push(*sample);
+                }
+            }
+            return Ok(());
+        }
         if samples.len() > self.point_limit - self.input_count {
             return Err(invalid("stroke input limit exceeded; finish and restart"));
         }
@@ -460,15 +628,17 @@ impl StrokeBuilder {
 
     pub(crate) fn preview(&self) -> Result<BrushStroke, CoreError> {
         let mut stroke = self.stroke.clone();
-        let last = self.last.replay();
-        if stroke.points.last() != Some(&last) {
-            stroke.points.push(last);
+        if stroke.projected.is_none() {
+            let last = self.last.replay();
+            if stroke.points.last() != Some(&last) {
+                stroke.points.push(last);
+            }
         }
         stroke.validate_with_limit(self.point_limit)?;
         Ok(stroke)
     }
 
     pub(crate) fn byte_count(&self) -> usize {
-        size_of::<Self>() + self.stroke.points.len() * size_of::<BrushSample>()
+        size_of::<Self>() + self.stroke.owned_bytes()
     }
 }

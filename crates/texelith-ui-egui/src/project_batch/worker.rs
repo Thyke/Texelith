@@ -56,7 +56,7 @@ pub(super) struct Saved {
     pub warning: Option<String>,
 }
 pub(super) enum Reply {
-    NewModel(OpaqueLocator, Extent, Result<LoadedModel, String>),
+    NewModel(OpaqueLocator, Extent, Result<Box<LoadedModel>, String>),
     MeshMap(usize, Result<(PathBuf, MeshMapImage), String>),
     Opened(ProjectOpenToken, Result<Box<Opened>, String>),
     Saved(Result<Saved, String>),
@@ -74,6 +74,7 @@ pub(crate) struct LoadedModel {
     pub(crate) geometry: std::sync::Arc<ModelGeometry>,
     pub(crate) imports: std::sync::Arc<texelith_gpu::mesh_maps::ImportedMeshMaps>,
     pub(crate) uv_wire: egui::ColorImage,
+    pub(crate) islands: Vec<u32>,
 }
 
 impl LoadedModel {
@@ -95,6 +96,7 @@ fn load_model(path: PathBuf) -> Result<LoadedModel, String> {
             maps: Default::default(),
         },
         uv_wire: crate::workspace::model::uv_wire(&geometry.mesh),
+        islands: texelith_gpu::mesh_maps::island_ids(&geometry.mesh),
         geometry: std::sync::Arc::new(geometry),
         imports: Default::default(),
     })
@@ -113,7 +115,7 @@ impl Worker {
             let task = select! { recv(stopped) -> _ => break, recv(receive) -> r => match r { Ok(t) => t, Err(_) => break } };
             let _reservation = crate::batch_jobs::memory::reserve();
             let result = match task {
-                Task::NewModel { mesh, extent, path } => Reply::NewModel(mesh, extent, load_model(path)),
+                Task::NewModel { mesh, extent, path } => Reply::NewModel(mesh, extent, load_model(path).map(Box::new)),
                 Task::ImportMeshMap { slot, extent, path } => Reply::MeshMap(slot, (|| {
                     let path = path.canonicalize().map_err(err)?;
                     let image = texelith_io::mesh::decode_mesh_map_path(&path, extent).map_err(err)?;
@@ -576,6 +578,7 @@ mod tests {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/evidence/M-1a")
             .join(std::process::id().to_string());
+        let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let root = root.canonicalize().unwrap();
         let mesh = root.join("mesh.obj");
@@ -683,6 +686,7 @@ mod tests {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/evidence/F-4a")
             .join(std::process::id().to_string());
+        let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let extent = Extent::new(16, 16).unwrap();
         let mut paths = SourcePaths::new();

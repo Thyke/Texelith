@@ -445,7 +445,7 @@ impl Controls {
                             } else if path_changed && revision == self.session.document_revision() {
                                 self.session.mark_project_modified();
                             }
-                            self.projects.model = Some(model);
+                            self.projects.model = Some(*model);
                             self.workspace.model.refresh_geometry();
                             self.reset_mask_view();
                             self.workspace.clear_thumbnails();

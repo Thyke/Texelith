@@ -51,6 +51,161 @@ fn project(session: &Session) -> ProjectFile {
 }
 
 #[test]
+fn projected_paint_round_trips_and_uses_one_history_entry_per_stroke() {
+    let mut session = start_model();
+    session.dispatch(CommandRequest::AddPaintLayer {}).unwrap();
+    let node = session.view_state().selected_layer.unwrap();
+    let stroke_id = StrokeId(1);
+    let before = session.history().undo_entries;
+    let sample = BrushSample {
+        uv: [0.5, 0.5],
+        pressure: 1.,
+    };
+    session
+        .dispatch(CommandRequest::BeginProjectedStroke {
+            node,
+            item: None,
+            stroke_id,
+            brush: Brush {
+                radius: 0.1,
+                hardness: 0.5,
+                opacity: 1.,
+                mode: MaskMode::Replace,
+            },
+            paint: PaintValues {
+                color: Some([1., 0., 0.]),
+                ..Default::default()
+            },
+            erase: false,
+            footprint: Box::new(ProjectedFootprint::Stamps {
+                camera: ProjectionCamera {
+                    viewport: Extent::new(640, 480).unwrap(),
+                    clip_rows: [
+                        [1., 0., 0., 0.],
+                        [0., 1., 0., 0.],
+                        [0., 0., 1., 0.],
+                        [0., 0., 0., 1.],
+                    ],
+                    eye: [0., 0., 3.],
+                },
+                stamps: vec![sample],
+                facing: true,
+            }),
+        })
+        .unwrap();
+    session
+        .dispatch(CommandRequest::AppendStroke {
+            stroke_id,
+            samples: vec![BrushSample {
+                uv: [0.58, 0.51],
+                pressure: 0.4,
+            }],
+        })
+        .unwrap();
+    assert_eq!(session.history().undo_entries, before);
+    session
+        .dispatch(CommandRequest::CommitStroke { stroke_id })
+        .unwrap();
+    assert_eq!(session.history().undo_entries, before + 1);
+    let painted = session.snapshot().unwrap().graph;
+    session.dispatch(CommandRequest::Undo).unwrap();
+    assert_ne!(session.snapshot().unwrap().graph, painted);
+    session.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(session.snapshot().unwrap().graph, painted);
+
+    let file = serde_json::to_vec(&project(&session)).unwrap();
+    let opened = validate_project(serde_json::from_slice(&file).unwrap()).unwrap();
+    assert_eq!(opened.graph(), &painted);
+    let authored = session.layer_document().unwrap();
+    assert_eq!(opened.document().layers, authored.layers);
+    assert_eq!(opened.document().model, authored.model);
+
+    let original = authored.model.clone().unwrap();
+    let mut replacement = original.clone();
+    replacement.mesh.content_hash = [8; 32];
+    session.update_model_binding(replacement).unwrap();
+    let replacement_graph = session.snapshot().unwrap().graph;
+    assert!(matches!(
+        &replacement_graph.material_node(node).unwrap().params,
+        MaterialNodeParams::PaintLayer { strokes, .. } if strokes.is_empty()
+    ));
+    assert_eq!(
+        session.layer_document().unwrap().layers,
+        opened.document().layers
+    );
+    session.dispatch(CommandRequest::Undo).unwrap();
+    session.dispatch(CommandRequest::Redo).unwrap();
+    session.update_model_binding(original).unwrap();
+    assert_eq!(session.snapshot().unwrap().graph, painted);
+}
+
+#[test]
+fn projected_mask_fill_survives_replacing_and_restoring_the_mesh() {
+    let mut session = start_model();
+    session
+        .dispatch(CommandRequest::AddMaterialSolid {
+            values: SolidValues::default(),
+        })
+        .unwrap();
+    let node = session.view_state().selected_layer.unwrap();
+    session
+        .dispatch(CommandRequest::EditMaskItem {
+            node,
+            edit: MaskItemEdit::Add {
+                id: 1,
+                index: 0,
+                kind: MaskItemKind::Component {
+                    source: MaskComponent::Paint { white: true },
+                    op: MaskOp::Normal,
+                    opacity: 1.,
+                },
+            },
+        })
+        .unwrap();
+    let stroke_id = StrokeId(1);
+    session
+        .dispatch(CommandRequest::BeginProjectedStroke {
+            node,
+            item: Some(1),
+            stroke_id,
+            brush: Brush {
+                radius: 0.1,
+                hardness: 0.5,
+                opacity: 0.2,
+                mode: MaskMode::Add,
+            },
+            paint: PaintValues::default(),
+            erase: true,
+            footprint: Box::new(ProjectedFootprint::Fill { island: 9 }),
+        })
+        .unwrap();
+    session
+        .dispatch(CommandRequest::CommitStroke { stroke_id })
+        .unwrap();
+    let authored_graph = session.snapshot().unwrap().graph;
+    let original = session.model_binding().unwrap().clone();
+    let mut replacement = original.clone();
+    replacement.mesh.content_hash = [8; 32];
+    session.update_model_binding(replacement).unwrap();
+    let replacement_graph = session.snapshot().unwrap().graph;
+    assert!(
+        !replacement_graph
+            .material_nodes()
+            .iter()
+            .any(|n| n.params.has_projected_strokes(original.mesh.content_hash))
+    );
+    let file = serde_json::to_vec(&project(&session)).unwrap();
+    let reopened = validate_project(serde_json::from_slice(&file).unwrap()).unwrap();
+    assert_eq!(reopened.graph(), &replacement_graph);
+    assert_eq!(
+        reopened.document().layers,
+        session.layer_document().unwrap().layers
+    );
+    session.update_model_binding(original).unwrap();
+    assert_eq!(session.snapshot().unwrap().graph, authored_graph);
+}
+
+#[test]
 fn model_command_installs_a_rectangular_uv_document_and_round_trips() {
     let mut session = start_model();
     let binding = session.model_binding().unwrap().clone();

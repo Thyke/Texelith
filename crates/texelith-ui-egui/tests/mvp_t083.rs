@@ -161,9 +161,9 @@ fn versioned_custom_presets_survive_a_new_session_and_rebind_node_ids() {
     let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("evidence/T-083")
         .join(format!("presets-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let path = root.join("presets.json");
-    let _ = std::fs::remove_file(&path);
     let mut c = material();
     c.start_preset_io(Some(path.clone())).unwrap();
     settle(&mut c);
@@ -362,6 +362,7 @@ fn malformed_storage_keeps_loaded_presets_and_can_be_reloaded_after_repair() {
     let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("evidence/T-083")
         .join(format!("reload-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let path = root.join("presets.json");
     let original = serde_json::json!({"version":PRESET_LIBRARY_VERSION, "presets":[]});

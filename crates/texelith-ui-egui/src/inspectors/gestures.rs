@@ -18,6 +18,7 @@ impl Controls {
             WorkspaceMode::Paint => true,
             // Mix only offers tools while a paint or decal layer is selected.
             WorkspaceMode::Mix => self.mix_tools_available(),
+            WorkspaceMode::Model => self.session.model_binding().is_some(),
             _ => false,
         };
         place && self.paint_tool_hint(tool).is_none()
@@ -36,12 +37,25 @@ impl Controls {
     }
 
     pub(crate) fn paint_tool_hint(&self, tool: PaintTool) -> Option<&'static str> {
+        if self.in_model_workspace() {
+            if matches!(tool, PaintTool::Clone | PaintTool::Transform) {
+                return Some("model-paint-unsupported");
+            }
+            if tool == PaintTool::Fill && self.model_uv_visible() {
+                return Some("model-paint-needs-3d");
+            }
+            if self.mask_paint_target().is_some() {
+                return None;
+            }
+            return (!self.model_paint_layer_selected() || self.mask_view_active())
+                .then_some("model-paint-needs-layer");
+        }
         let selected = self.session.view_state().selected_layer.is_some();
         let decal = selected && self.selected_decal();
         if self.mask_paint_target().is_some() {
             return match tool {
                 PaintTool::Brush | PaintTool::Eraser => None,
-                PaintTool::Clone => Some("mask-paint-brush-only"),
+                PaintTool::Clone | PaintTool::Fill => Some("mask-paint-brush-only"),
                 PaintTool::Transform => (!decal).then_some("transform-needs-decal"),
             };
         }
@@ -54,6 +68,7 @@ impl Controls {
             PaintTool::Eraser => (!selected).then_some("eraser-needs-paint-layer"),
             PaintTool::Clone => (!selected).then_some("clone-needs-paint-layer"),
             PaintTool::Brush => None,
+            PaintTool::Fill => Some("model-paint-needs-3d"),
         }
     }
 
@@ -80,6 +95,7 @@ impl Controls {
         }
         match self.session.view_state().workspace {
             WorkspaceMode::Paint => {}
+            WorkspaceMode::Model => self.workspace.model.projection_tool = false,
             WorkspaceMode::Mix if self.mix_tools_available() => {}
             WorkspaceMode::Mix => {
                 // Stay in Mix: the tools belong to paint and decal layers there.
@@ -97,7 +113,10 @@ impl Controls {
     }
 
     pub(crate) fn adjust_brush(&mut self, increase: bool, hardness: bool) {
-        if matches!(self.active_paint_tool(), None | Some(PaintTool::Transform)) {
+        if matches!(
+            self.active_paint_tool(),
+            None | Some(PaintTool::Transform | PaintTool::Fill)
+        ) {
             return;
         }
         if hardness {
@@ -121,6 +140,12 @@ impl Controls {
     }
 
     pub(crate) fn brush_extent(&self) -> Option<texelith_core::Extent> {
+        if self.in_model_workspace()
+            && !self.model_uv_visible()
+            && let Some(extent) = self.workspace.model.paint_viewport
+        {
+            return Some(extent);
+        }
         let snapshot = self.session.snapshot()?;
         self.session
             .view_state()
@@ -193,7 +218,7 @@ impl Controls {
         let Some(tool) = self.active_paint_tool() else {
             return;
         };
-        if tool == PaintTool::Transform {
+        if matches!(tool, PaintTool::Transform | PaintTool::Fill) {
             return;
         }
         if selected.is_none() && self.selected_locked() {
@@ -226,12 +251,7 @@ impl Controls {
                         .and_then(|document| document.layers.layer(LayerId(node.0)))
                         .and_then(|layer| layer.mask.as_ref())
                         .and_then(|stack| stack.paint_node(item))
-                        .and_then(|(paint, _)| match &paint.params {
-                            MaterialNodeParams::PaintMask { strokes, .. } => {
-                                strokes.iter().map(|s| s.id.0).max()
-                            }
-                            _ => None,
-                        });
+                        .and_then(|(paint, _)| paint.params.maximum_stroke_id());
                     CommandRequest::BeginMaskStroke {
                         node,
                         item,
@@ -254,7 +274,9 @@ impl Controls {
                         self.message = crate::workspace::labels::text("choose-paint-channel");
                         return;
                     }
-                    let existing = layer.strokes.iter().map(|s| s.stroke.id.0).max();
+                    let existing = self
+                        .authored_paint_id(node)
+                        .or_else(|| layer.strokes.iter().map(|s| s.stroke.id.0).max());
                     CommandRequest::BeginPaintStroke {
                         node,
                         stroke_id: self.next_stroke_id(existing),
@@ -272,16 +294,10 @@ impl Controls {
                     else {
                         return;
                     };
-                    let existing =
-                        snapshot
-                            .graph
-                            .material_node(mask.node)
-                            .and_then(|n| match &n.params {
-                                MaterialNodeParams::PaintMask { strokes, .. } => {
-                                    strokes.iter().map(|s| s.id.0).max()
-                                }
-                                _ => None,
-                            });
+                    let existing = snapshot
+                        .graph
+                        .material_node(mask.node)
+                        .and_then(|n| n.params.maximum_stroke_id());
                     CommandRequest::BeginStroke {
                         node: mask.node,
                         stroke_id: self.next_stroke_id(existing),
@@ -317,7 +333,7 @@ impl Controls {
         }
         self.inspectors.last_uv = Some(uv);
     }
-    fn next_stroke_id(&mut self, existing: Option<u64>) -> StrokeId {
+    pub(crate) fn next_stroke_id(&mut self, existing: Option<u64>) -> StrokeId {
         self.inspectors.next_stroke = self
             .inspectors
             .next_stroke

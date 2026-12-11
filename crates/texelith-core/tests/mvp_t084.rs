@@ -153,6 +153,7 @@ fn oversized_assets_nodes_and_total_brush_points_are_rejected() {
             mode: MaskMode::Add,
         },
         points: vec![point; count],
+        projected: None,
     };
     for (id, count) in [(1001, 50_001), (1002, 50_000)] {
         let strokes = vec![stroke(id, count)];
@@ -178,6 +179,7 @@ fn vector_strokes_roundtrip_with_the_graph() {
     let mut dto = project(project_value());
     let strokes = vec![BrushStroke {
         id: StrokeId(9),
+        projected: None,
         brush: Brush {
             radius: 0.2,
             hardness: 0.4,

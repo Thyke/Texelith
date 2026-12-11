@@ -421,6 +421,9 @@ fn compile_level(
         {
             *box_maps = maps;
         }
+        if let Some(key) = maps {
+            restrict_projected_strokes(&mut params, key)?;
+        }
         dto.graph.push(MaterialNode {
             id: layer.id.node(),
             inputs,
@@ -439,6 +442,61 @@ fn private(node: &PrivateNode, inputs: Vec<InputEdge>) -> MaterialNode {
         inputs,
         params: node.params.clone(),
     }
+}
+
+pub(crate) fn restrict_projected_strokes(
+    params: &mut P,
+    key: crate::MeshMapKey,
+) -> Result<(), CoreError> {
+    let matches = |stroke: &crate::BrushStroke| {
+        stroke
+            .projected
+            .as_ref()
+            .is_none_or(|p| p.mesh_hash == key.mesh_hash)
+    };
+    match params {
+        P::PaintLayer {
+            strokes,
+            stroke_digest,
+            ..
+        } if strokes.iter().any(|stroke| !matches(&stroke.stroke)) => {
+            if crate::paint_stroke_digest(strokes)? != *stroke_digest {
+                return Err(CoreError::InvalidMaterial(
+                    "paint layer stroke digest mismatch",
+                ));
+            }
+            strokes.retain(|stroke| matches(&stroke.stroke));
+            *stroke_digest = crate::paint_stroke_digest(strokes)?;
+        }
+        P::PaintMask {
+            strokes,
+            stroke_digest,
+            ..
+        } if strokes.iter().any(|stroke| !matches(stroke)) => {
+            if crate::stroke_digest(strokes)? != *stroke_digest {
+                return Err(CoreError::InvalidMaterial(
+                    "paint mask stroke digest mismatch",
+                ));
+            }
+            strokes.retain(matches);
+            *stroke_digest = crate::stroke_digest(strokes)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(crate) fn mask_document_for_mesh(
+    stack: &MaskStack,
+    maps: Option<crate::MeshMapKey>,
+) -> Result<Box<MaskStack>, CoreError> {
+    let mut compiled = Box::new(stack.clone());
+    if let Some(key) = maps {
+        for node in compiled.items.iter_mut().flat_map(|item| &mut item.derived) {
+            restrict_projected_strokes(&mut node.params, key)?;
+        }
+    }
+    Ok(compiled)
 }
 
 /// Push the generator chain and return the layer's private channel edges.
@@ -612,7 +670,11 @@ fn compile_mask(
                         let [paint] = item.derived.as_slice() else {
                             return Err(invalid_mask());
                         };
-                        graph.push(private(paint, Vec::new()));
+                        let mut node = private(paint, Vec::new());
+                        if let Some(key) = entering.maps {
+                            restrict_projected_strokes(&mut node.params, key)?;
+                        }
+                        graph.push(node);
                         vec![edge(InputPort::Mask, paint.id, OutputPort::Mask)]
                     }
                     _ => Vec::new(),
@@ -658,7 +720,7 @@ fn compile_mask(
     let P::MaskStage { document, .. } = &mut tail.params else {
         unreachable!("mask tail")
     };
-    *document = Some(Box::new(stack.clone()));
+    *document = Some(mask_document_for_mesh(stack, entering.maps)?);
     tail.id = stack.output.id;
     Ok(tail.id)
 }

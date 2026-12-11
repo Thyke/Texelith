@@ -1,5 +1,7 @@
 //! UV0 rasterization, directional visibility, and island padding.
 mod geometry;
+pub(crate) mod projection;
+pub use projection::{island_ids, pick_island, projection_camera};
 
 use crate::GpuError;
 use bytemuck::{Pod, Zeroable};
@@ -10,7 +12,7 @@ use wgpu::*;
 
 const FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
-const LAYERS: u32 = 8;
+const LAYERS: u32 = 9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MeshMap {
@@ -22,6 +24,8 @@ pub enum MeshMap {
     Id,
     Coverage,
     GeometricNormal,
+    /// Original coverage only. R stores low 10 bits plus one, G the high bits.
+    Island,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +52,8 @@ pub(crate) struct BakeRequest {
 
 pub struct BakedMeshMaps {
     texture: Texture,
+    triangles: Buffer,
+    count: u32,
 }
 
 impl BakedMeshMaps {
@@ -66,6 +72,11 @@ pub struct MeshBakeCache {
 }
 
 impl MeshBakeCache {
+    pub(crate) fn paint_mesh(&self, hash: [u8; 32]) -> Option<Arc<BakedMeshMaps>> {
+        let (key, maps) = self.entry.as_ref()?;
+        (key.mesh_hash == hash).then(|| maps.clone())
+    }
+
     pub fn get(&self, key: MeshMapKey) -> Option<Arc<BakedMeshMaps>> {
         let (cached, maps) = self.entry.as_ref()?;
         (*cached == key).then(|| Arc::clone(maps))
@@ -174,8 +185,9 @@ pub fn bake_bytes(key: MeshMapKey, triangles: usize) -> u64 {
         + 32 * 1024
 }
 
-pub(crate) fn retained_bytes(extent: Extent) -> u64 {
+pub(crate) fn retained_bytes(extent: Extent, triangles: usize) -> u64 {
     u64::from(extent.width) * u64::from(extent.height) * 8 * u64::from(LAYERS)
+        + triangles as u64 * std::mem::size_of::<geometry::Triangle>() as u64
 }
 
 fn size(extent: Extent, depth_or_array_layers: u32) -> Extent3d {
@@ -237,7 +249,8 @@ fn shader(device: &Device, source: &'static str) -> ShaderModule {
     })
 }
 
-fn render_pipeline(device: &Device, shader: &ShaderModule, uv: bool) -> RenderPipeline {
+fn render_pipeline(device: &Device, shader: &ShaderModule, entry: &'static str) -> RenderPipeline {
+    let uv = entry == "uv_vertex";
     let targets = [const {
         Some(ColorTargetState {
             format: FORMAT,
@@ -254,7 +267,7 @@ fn render_pipeline(device: &Device, shader: &ShaderModule, uv: bool) -> RenderPi
         layout: None,
         vertex: VertexState {
             module: shader,
-            entry_point: Some(if uv { "uv_vertex" } else { "depth_vertex" }),
+            entry_point: Some(entry),
             buffers: &[],
             compilation_options: Default::default(),
         },
@@ -264,7 +277,10 @@ fn render_pipeline(device: &Device, shader: &ShaderModule, uv: bool) -> RenderPi
             targets: &targets,
             compilation_options: Default::default(),
         }),
-        primitive: Default::default(),
+        primitive: PrimitiveState {
+            cull_mode: (entry == "projection_vertex").then_some(Face::Back),
+            ..Default::default()
+        },
         depth_stencil: Some(DepthStencilState {
             format: DEPTH,
             depth_write_enabled: Some(true),
@@ -395,24 +411,14 @@ fn directions(samples: u32) -> Vec<Camera> {
         .collect()
 }
 
-fn bake(
+fn encode_uv(
     device: &Device,
-    queue: &Queue,
-    key: MeshMapKey,
-    geometry: &ModelGeometry,
-    imports: &ImportedMeshMaps,
-    progress: &mut impl FnMut(BakeProgress) -> bool,
-) -> Result<BakedMeshMaps, GpuError> {
-    let extent = key.extent;
-    let settings = key.settings;
-    let total = settings.ao_samples + 2;
-    report(progress, 0, total)?;
-    let triangles = geometry::triangles(geometry)?;
-    let count = triangles.len() as u32;
-    let triangles = buffer(device, &triangles, BufferUsages::STORAGE);
-    let raster = shader(device, include_str!("raster.wgsl"));
-    let uv_pipeline = render_pipeline(device, &raster, true);
-    let shadow_pipeline = render_pipeline(device, &raster, false);
+    encoder: &mut CommandEncoder,
+    uv_pipeline: &RenderPipeline,
+    triangles: &Buffer,
+    count: u32,
+    extent: Extent,
+) -> [TextureView; 4] {
     let target: [Texture; 4] = std::array::from_fn(|_| {
         texture(
             device,
@@ -456,17 +462,45 @@ fn bake(
             },
         })
     });
-    let mut encoder = device.create_command_encoder(&Default::default());
     draw(
-        &mut encoder,
-        &uv_pipeline,
+        encoder,
+        uv_pipeline,
         &uv_bindings,
         &attachments,
         &uv_depth.create_view(&Default::default()),
         count * 6,
     );
+    target
+}
+
+fn bake(
+    device: &Device,
+    queue: &Queue,
+    key: MeshMapKey,
+    geometry: &ModelGeometry,
+    imports: &ImportedMeshMaps,
+    progress: &mut impl FnMut(BakeProgress) -> bool,
+) -> Result<BakedMeshMaps, GpuError> {
+    let extent = key.extent;
+    let settings = key.settings;
+    let total = settings.ao_samples + 2;
+    report(progress, 0, total)?;
+    let triangles = geometry::triangles(geometry)?;
+    let count = triangles.len() as u32;
+    let triangles = buffer(device, &triangles, BufferUsages::STORAGE);
+    let raster = shader(device, include_str!("raster.wgsl"));
+    let uv_pipeline = render_pipeline(device, &raster, "uv_vertex");
+    let shadow_pipeline = render_pipeline(device, &raster, "depth_vertex");
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let target = encode_uv(
+        device,
+        &mut encoder,
+        &uv_pipeline,
+        &triangles,
+        count,
+        extent,
+    );
     submit(device, queue, encoder)?;
-    drop(uv_depth);
     report(progress, 1, total)?;
 
     let cameras = directions(settings.ao_samples);
@@ -545,7 +579,11 @@ fn bake(
         }
     }
     report(progress, total, total)?;
-    Ok(BakedMeshMaps { texture: maps })
+    Ok(BakedMeshMaps {
+        texture: maps,
+        triangles,
+        count,
+    })
 }
 
 fn padding(

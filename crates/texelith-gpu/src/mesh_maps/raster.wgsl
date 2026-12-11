@@ -86,8 +86,10 @@ fn uv_fragment(vertex: UvVertex) -> UvPixel {
     let convex = max(0., max(soften.x, max(soften.y, soften.z)));
     let concave = min(0., min(sharpen.x, min(sharpen.y, sharpen.z)));
     let signed_curvature = clamp(convex + concave, -1., 1.);
-    return UvPixel(vec4(world_position * 0.5 + 0.5, 1.),
-                   vec4(n, 1.), vec4(normalize(tangent.xyz - n * dot(tangent.xyz, n)), sign(tangent.w)),
+    let island = u32(t.uv[0].w);
+    // Two exact 10-bit lanes fit the existing half-float attachments.
+    return UvPixel(vec4(world_position * 0.5 + 0.5, f32((island & 1023u) + 1u)),
+                   vec4(n, f32(island >> 10u)), vec4(normalize(tangent.xyz - n * dot(tangent.xyz, n)), sign(tangent.w)),
                    vec4(t.id.xyz, signed_curvature),
                    select(0.65, 0.25, all(weight >= vec3(0.))));
 }
@@ -96,4 +98,13 @@ fn uv_fragment(vertex: UvVertex) -> UvPixel {
 fn depth_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     let p = triangles[index / 3u].position[index % 3u];
     return vec4(dot(camera.right, p), dot(camera.up, p), dot(camera.forward, p), 1.);
+}
+
+@group(0) @binding(2) var<uniform> projection: array<vec4<f32>, 4>;
+
+@vertex
+fn projection_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let p = triangles[index / 3u].position[index % 3u];
+    return vec4(dot(projection[0], p), dot(projection[1], p),
+                dot(projection[2], p), dot(projection[3], p));
 }

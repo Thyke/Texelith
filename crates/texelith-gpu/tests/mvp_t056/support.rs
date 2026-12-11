@@ -17,6 +17,7 @@ pub const NODE: NodeId = NodeId(56);
 pub fn dot(id: u64, uv: [f32; 2], radius: f32, opacity: f32, mode: MaskMode) -> BrushStroke {
     BrushStroke {
         id: StrokeId(id),
+        projected: None,
         brush: Brush {
             radius,
             opacity,

@@ -635,6 +635,26 @@ impl SeamlessMethod {
 }
 
 impl MaterialNodeParams {
+    pub fn maximum_stroke_id(&self) -> Option<u64> {
+        match self {
+            Self::PaintMask { strokes, .. } => strokes.iter().map(|s| s.id.0).max(),
+            Self::PaintLayer { strokes, .. } => strokes.iter().map(|s| s.stroke.id.0).max(),
+            _ => None,
+        }
+    }
+
+    pub fn has_projected_strokes(&self, mesh_hash: [u8; 32]) -> bool {
+        let uses_mesh = |s: &crate::BrushStroke| {
+            s.projected
+                .as_ref()
+                .is_some_and(|p| p.mesh_hash == mesh_hash)
+        };
+        match self {
+            Self::PaintMask { strokes, .. } => strokes.iter().any(uses_mesh),
+            Self::PaintLayer { strokes, .. } => strokes.iter().any(|s| uses_mesh(&s.stroke)),
+            _ => false,
+        }
+    }
     /// K25 always has Levels. A fused authored stack can omit the operation.
     pub fn bypass_mask_levels(&self) -> bool {
         matches!(self, Self::SmartMask { document: Some(stack), .. } if !stack.evaluated().any(|i|
@@ -1522,7 +1542,10 @@ impl MaterialGraphDto {
             }
             node.validate()?;
             if let MaterialNodeParams::PaintLayer { strokes, .. } = &node.params {
-                paint_points += strokes.iter().map(|s| s.stroke.points.len()).sum::<usize>();
+                paint_points += strokes
+                    .iter()
+                    .map(|s| s.stroke.point_count())
+                    .sum::<usize>();
                 if paint_points > crate::MAX_PAINT_LAYER_POINTS {
                     return Err(invalid("graph paint layer point limit exceeded"));
                 }
@@ -1530,7 +1553,7 @@ impl MaterialGraphDto {
             if let MaterialNodeParams::PaintMask { strokes, .. } = &node.params {
                 brush_points += strokes
                     .iter()
-                    .map(|stroke| stroke.points.len())
+                    .map(crate::BrushStroke::point_count)
                     .sum::<usize>();
                 if brush_points > crate::MAX_BRUSH_POINTS {
                     return Err(invalid("graph brush point limit exceeded"));

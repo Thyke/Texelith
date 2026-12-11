@@ -52,3 +52,23 @@ geometric normal and tangent frame. Imported normals can drive mesh masks.
 The evidence strip shows Position, Normal, Curvature, AO, and ID from left
 to right. The preview uses the same stepped mesh with a synthetic brick
 texture projected in object space.
+
+## Painting on the model
+
+Add or select a Paint layer, then choose Brush or Eraser in the Model viewport
+and drag across the mesh. Paint flows across visible UV seams. Occluded surfaces
+stay untouched, and the brush applies less paint at grazing angles. Toggle
+**Fade at grazing angles** in the tool options to change this behavior. Use
+`[` and `]` or drag horizontally with the right mouse button to resize the brush.
+Drag with the middle mouse button to orbit while a paint tool is active.
+
+To paint a mask, open the target layer's mask and select a Paint component.
+The 3D preview shows the resulting material as you paint. Fill applies to the
+UV island under the cursor. In a mask, click to reveal the island or Alt-click
+to hide it. Switch to **UV view** to check the islands or paint with the usual
+2D brush and eraser.
+
+Undo or redo each stroke or fill as one edit. Projects save the brush samples
+and camera or the filled island ID. The mesh supplies the data needed to replay
+the edit at the evaluation resolution. Replacing the model with different
+geometry hides the projected edits until their original mesh is restored.

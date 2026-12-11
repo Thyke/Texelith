@@ -405,13 +405,22 @@ impl Controls {
         }
     }
     pub(crate) fn orbit_viewport(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        self.orbit_viewport_input(ui, response, false);
+    }
+
+    pub(crate) fn orbit_viewport_input(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        painting: bool,
+    ) {
         if self.session.view_state().mode != ViewMode::ThreeD {
             return;
         }
         if response.clicked() || response.drag_started() {
             response.request_focus();
         }
-        if response.double_clicked()
+        if (!painting && response.double_clicked())
             || ((response.has_focus()
                 || (response.hovered() && !ui.ctx().egui_wants_keyboard_input()))
                 && ui.input(|i| i.key_pressed(egui::Key::F)))
@@ -430,7 +439,12 @@ impl Controls {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
-        let delta = if response.dragged() {
+        let dragging = if painting {
+            response.dragged_by(egui::PointerButton::Middle)
+        } else {
+            response.dragged()
+        };
+        let delta = if dragging {
             ui.input(|i| i.pointer.delta())
         } else {
             egui::Vec2::ZERO

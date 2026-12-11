@@ -360,6 +360,310 @@ fn face_uv(face: usize) -> (f32, f32) {
     )
 }
 
+fn project_point(camera: ProjectionCamera, point: [f32; 3]) -> [f32; 2] {
+    let p = [point[0], point[1], point[2], 1.];
+    let clip = camera
+        .clip_rows
+        .map(|row| row.into_iter().zip(p).map(|(a, b)| a * b).sum::<f32>());
+    [0.5 + clip[0] / clip[3] * 0.5, 0.5 - clip[1] / clip[3] * 0.5]
+}
+
+fn projected_stamps(
+    camera: ProjectionCamera,
+    points: &[[f32; 2]],
+    facing: bool,
+) -> ProjectedFootprint {
+    ProjectedFootprint::Stamps {
+        camera,
+        stamps: points
+            .iter()
+            .map(|&uv| BrushSample { uv, pressure: 1. })
+            .collect(),
+        facing,
+    }
+}
+
+fn begin_projected(
+    session: &mut Session,
+    item: Option<u64>,
+    footprint: ProjectedFootprint,
+    radius: f32,
+    color: [f32; 3],
+    erase: bool,
+) {
+    let node = session.view_state().selected_layer.unwrap();
+    let stroke_id = StrokeId(1);
+    session
+        .dispatch(CommandRequest::BeginProjectedStroke {
+            node,
+            item,
+            stroke_id,
+            footprint: Box::new(footprint),
+            erase,
+            paint: if item.is_none() && !erase {
+                PaintValues {
+                    color: Some(color),
+                    ..Default::default()
+                }
+            } else {
+                PaintValues::default()
+            },
+            brush: Brush {
+                radius,
+                hardness: 0.65,
+                opacity: 1.,
+                mode: MaskMode::Replace,
+            },
+        })
+        .unwrap();
+    session
+        .dispatch(CommandRequest::CommitStroke { stroke_id })
+        .unwrap();
+}
+
+#[test]
+fn projected_brush_visibility_radius_and_grazing_replay_at_1k_and_2k() {
+    gpu::with_gpu(|gpu| {
+        let mesh = Arc::new(cube(1));
+        let extent = Extent::new(2048, 2048).unwrap();
+        let mut binding = binding(&mesh, extent);
+        binding.mesh_maps.settings.ao_samples = 1;
+        let worker = model_worker(gpu, &binding, &mesh);
+        let mut session = model_session(&binding);
+        session.dispatch(CommandRequest::AddPaintLayer {}).unwrap();
+        let viewport = Extent::new(800, 600).unwrap();
+        let view = Camera {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 5.,
+            target: [0.; 3],
+        };
+        let front = projection_camera(view, viewport);
+        begin_projected(
+            &mut session,
+            None,
+            projected_stamps(front, &[[0.5; 2]], true),
+            0.052,
+            [1., 0., 0.],
+            false,
+        );
+        let material = evaluate(&worker, &session, 1, &[MapKind::Albedo]);
+        let full = gpu.read(material.outputs[&MapKind::Albedo].texture());
+        let snapshot = session.snapshot().unwrap();
+        let small = proxy_extent(extent).unwrap();
+        worker
+            .request_material(MaterialRequest {
+                job_id: JobId(2),
+                request_id: 2,
+                outputs: [(
+                    MapKind::Albedo,
+                    snapshot.graph.material_outputs().unwrap()[&MapKind::Albedo],
+                )]
+                .into(),
+                snapshot: Arc::new(snapshot),
+                extent: small,
+                quality: Quality::Proxy,
+            })
+            .unwrap();
+        let proxy = wait(|| {
+            if let Some(event) = worker.try_event() {
+                panic!("material worker: {event:?}");
+            }
+            worker.try_latest_material()
+        });
+        let low = gpu.read(proxy.outputs[&MapKind::Albedo].texture());
+        let (u, v) = face_uv(4);
+        assert!(at(&full, extent, u, v)[1] < 0.02);
+        for face in [0, 1, 2, 3, 5] {
+            let (u, v) = face_uv(face);
+            assert!(at(&full, extent, u, v)[1] > 0.79, "hidden face {face}");
+        }
+        assert!(at(&full, extent, u + 0.09, v)[1] > 0.79);
+        for offset in [-0.075, -0.044, -0.026, 0., 0.026, 0.044, 0.075] {
+            let a = at(&full, extent, u + offset, v)[1];
+            let b = at(&low, small, u + offset, v)[1];
+            assert!((a - b).abs() < 0.03, "at {offset}: {a} vs {b}");
+        }
+        drop((material, proxy, full, low));
+
+        session.dispatch(CommandRequest::Undo).unwrap();
+        let side = projection_camera(Camera { yaw: 0.55, ..view }, viewport);
+        let uv = project_point(side, [1., 0., 0.]);
+        let (u, v) = face_uv(0);
+        let mut values = Vec::new();
+        for (i, facing) in [false, true].into_iter().enumerate() {
+            begin_projected(
+                &mut session,
+                None,
+                projected_stamps(side, &[uv], facing),
+                0.052,
+                [1., 0., 0.],
+                false,
+            );
+            let material = evaluate(&worker, &session, i as u64 + 3, &[MapKind::Albedo]);
+            values.push(
+                at(
+                    &gpu.read(material.outputs[&MapKind::Albedo].texture()),
+                    extent,
+                    u,
+                    v,
+                )[1],
+            );
+            session.dispatch(CommandRequest::Undo).unwrap();
+        }
+        assert!(
+            values[0] < 0.02 && values[1] > 0.4 && values[1] < 0.78,
+            "{values:?}"
+        );
+        let mut timings = Vec::new();
+        for i in 0..6 {
+            let uv = [0.512 + i as f32 * 0.012, 0.5];
+            begin_projected(
+                &mut session,
+                None,
+                projected_stamps(front, &[uv], true),
+                0.052,
+                [1., 0., 0.],
+                false,
+            );
+            let start = Instant::now();
+            drop(evaluate(&worker, &session, i + 5, &[MapKind::Albedo]));
+            timings.push(start.elapsed().as_secs_f64() * 1000.);
+            session.dispatch(CommandRequest::Undo).unwrap();
+        }
+        timings.sort_by(f64::total_cmp);
+        eprintln!(
+            "Warm 2K projected albedo stamp: median {:.1} ms, max {:.1} ms",
+            timings[3], timings[5]
+        );
+    });
+}
+
+#[test]
+fn uv_island_ids_join_duplicate_vertices_only_across_uv_continuous_edges() {
+    let mut mesh = new_mesh();
+    for (x, u) in [(-0.5, 0.1), (0., 0.3), (0.5, 0.7)] {
+        quad(
+            &mut mesh,
+            [x, 0., 0.],
+            [0.25, 0., 0.],
+            [0., 0.5, 0.],
+            [u, 0.1, 0.2, 0.6],
+            0,
+            1,
+        );
+    }
+    // Use the same UV value at the shared edge, without sharing vertex indices.
+    let edge = mesh.mesh.vertices[1].uv[0];
+    mesh.mesh.vertices[4].uv[0] = edge;
+    mesh.mesh.vertices[6].uv[0] = edge;
+    assert_eq!(island_ids(&mesh.mesh), [1, 1, 1, 1, 5, 5]);
+}
+
+fn add_black_paint_mask(session: &mut Session) {
+    let node = session.view_state().selected_layer.unwrap();
+    set(
+        session,
+        node,
+        ParameterId::HeightBlend,
+        ParameterValue::Bool(false),
+    );
+    session
+        .dispatch(CommandRequest::EditMaskItem {
+            node,
+            edit: MaskItemEdit::Add {
+                id: 1,
+                index: 0,
+                kind: MaskItemKind::Component {
+                    source: MaskComponent::Paint { white: false },
+                    op: MaskOp::Normal,
+                    opacity: 1.,
+                },
+            },
+        })
+        .unwrap();
+}
+
+#[test]
+fn projected_mask_fill_matches_baked_island_coverage_and_alt_clears() {
+    gpu::with_gpu(|gpu| {
+        let mesh = Arc::new(cube(2));
+        let extent = Extent::new(128, 128).unwrap();
+        let binding = binding(&mesh, extent);
+        let maps = bake(gpu, &mut MeshBakeCache::default(), binding.map_key(), &mesh);
+        let ids = read_map(gpu, &maps, MeshMap::Island);
+        let labels = island_ids(&mesh.mesh);
+        let camera = projection_camera(
+            Camera {
+                distance: 5.,
+                ..Default::default()
+            },
+            extent,
+        );
+        let front = pick_island(&mesh.mesh, &labels, camera, [0.5; 2]).unwrap();
+        assert_eq!(front, labels[4 * 8]);
+        assert_eq!(labels[4 * 8], labels[4 * 8 + 7]);
+        assert_ne!(front, labels[5 * 8]);
+
+        let worker = model_worker(gpu, &binding, &mesh);
+        let mut session = model_session(&binding);
+        session
+            .dispatch(CommandRequest::AddMaterialSolid {
+                values: SolidValues {
+                    albedo: [1., 0., 0.],
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        add_black_paint_mask(&mut session);
+        begin_projected(
+            &mut session,
+            Some(1),
+            ProjectedFootprint::Fill { island: front },
+            0.1,
+            [0.; 3],
+            false,
+        );
+        let material = evaluate(&worker, &session, 1, &[MapKind::Albedo]);
+        let data = gpu.read(material.outputs[&MapKind::Albedo].texture());
+        let mut filled = 0;
+        for (label, pixel) in ids.into_iter().zip(data) {
+            let expected =
+                label[0] > 0. && label[0] as u32 - 1 + ((label[1] as u32) << 10) == front;
+            assert_eq!(pixel[1] == 0., expected);
+            filled += usize::from(expected);
+        }
+        assert!(filled > 1000);
+        let node = session.view_state().selected_layer.unwrap();
+        let stroke_id = StrokeId(2);
+        session
+            .dispatch(CommandRequest::BeginProjectedStroke {
+                node,
+                item: Some(1),
+                stroke_id,
+                brush: Brush {
+                    radius: 0.1,
+                    hardness: 0.,
+                    opacity: 0.2,
+                    mode: MaskMode::Replace,
+                },
+                paint: PaintValues::default(),
+                erase: true,
+                footprint: Box::new(ProjectedFootprint::Fill { island: front }),
+            })
+            .unwrap();
+        session
+            .dispatch(CommandRequest::CommitStroke { stroke_id })
+            .unwrap();
+        let final_material = evaluate(&worker, &session, 2, &[MapKind::Albedo]);
+        assert!(
+            gpu.read(final_material.outputs[&MapKind::Albedo].texture())
+                .iter()
+                .all(|p| p[1] > 0.79)
+        );
+    });
+}
+
 #[test]
 fn box_projection_matches_each_cube_face_and_blends_between_axes() {
     gpu::with_gpu(|gpu| {
@@ -550,6 +854,139 @@ fn read_preview(gpu: &gpu::Gpu, texture: &wgpu::Texture) -> Vec<u8> {
         })
         .copied()
         .collect()
+}
+
+#[test]
+#[ignore = "writes projected painting evidence when TEXELITH_MODEL_EVIDENCE is set"]
+fn projected_evidence_snapshots() {
+    let folder = std::path::PathBuf::from(
+        std::env::var_os("TEXELITH_MODEL_EVIDENCE").expect("set evidence directory"),
+    );
+    std::fs::create_dir_all(&folder).unwrap();
+    gpu::with_gpu(|gpu| {
+        let mesh = Arc::new(stepped_mesh());
+        let uv_extent = Extent::new(512, 512).unwrap();
+        let binding = binding(&mesh, uv_extent);
+        let worker = model_worker(gpu, &binding, &mesh);
+        let extent = Extent::new(960, 720).unwrap();
+        let view = Camera {
+            yaw: 0.57,
+            pitch: 0.32,
+            distance: 5.0,
+            target: [0.; 3],
+        };
+        let camera = projection_camera(view, extent);
+        let render = |id, material: Arc<CompletedMaterial>, session: &Session, name| {
+            let mut render_view = session.view_state().clone();
+            render_view.camera = view;
+            worker
+                .request_preview(PreviewRequest {
+                    job_id: material.job_id,
+                    generation: material.generation,
+                    request_id: id,
+                    material,
+                    extent,
+                    view: render_view,
+                    content: viewport_shared::PreviewContent::Mesh {
+                        settings: pbr::PbrSettings::default(),
+                        mesh: Arc::new(mesh.mesh.clone()),
+                        environment: Some(Arc::new(ibl::Environment::procedural())),
+                        exposure: 0.,
+                    },
+                })
+                .unwrap();
+            let frame = wait(|| {
+                if let Some(event) = worker.try_event() {
+                    panic!("preview worker: {event:?}");
+                }
+                worker.try_latest_preview()
+            });
+            write_png(
+                &folder,
+                name,
+                extent,
+                &read_preview(gpu, frame.lease.texture()),
+            );
+        };
+        let mut session = model_session(&binding);
+        session
+            .dispatch(CommandRequest::SetBaseSolid {
+                values: SolidValues {
+                    albedo: [0.25, 0.30, 0.35],
+                    roughness: 0.42,
+                    metallic: 0.45,
+                    height: 0.5,
+                },
+                gesture: None,
+            })
+            .unwrap();
+        session.dispatch(CommandRequest::AddPaintLayer {}).unwrap();
+        let path = [[0.15, -0.49, 0.75], [1., -0.46, 0.75], [1., -0.55, -0.17]]
+            .map(|p| project_point(camera, p));
+        begin_projected(
+            &mut session,
+            None,
+            projected_stamps(camera, &path, true),
+            0.029,
+            [0.008, 0.54, 0.38],
+            false,
+        );
+        let material = evaluate(
+            &worker,
+            &session,
+            1,
+            viewport_shared::MATERIAL_MAPS.as_slice(),
+        );
+        let texels = gpu.read(material.outputs[&MapKind::Albedo].texture());
+        let maps = bake(gpu, &mut MeshBakeCache::default(), binding.map_key(), &mesh);
+        let coverage = read_map(gpu, &maps, MeshMap::Coverage);
+        let rgb = texels
+            .into_iter()
+            .zip(coverage)
+            .flat_map(|(texel, hit)| {
+                if hit[0] == 0. {
+                    return [24, 27, 32];
+                }
+                [texel[0], texel[1], texel[2]]
+                    .map(|value| (255. * pbr::linear_to_srgb(value as f32)).round() as u8)
+            })
+            .collect::<Vec<_>>();
+        write_png(&folder, "uv-painted.png", uv_extent, &rgb);
+        render(1, material, &session, "model-painted.png");
+
+        session.dispatch(CommandRequest::Undo).unwrap();
+        let rust = |x: u32, y: u32| {
+            let grain = |x: u32, y: u32| {
+                ((x.wrapping_mul(181_081) ^ y.wrapping_mul(69_697)).wrapping_mul(42_493) >> 23) % 65
+            };
+            let p = grain(x / 8, y / 8) + grain(x, y) / 3;
+            [(94 + p) as u8, (34 + p / 2) as u8, (18 + p / 5) as u8, 255]
+        };
+        add_box_surface(&worker, &mut session, uv_extent, None, rust);
+        add_black_paint_mask(&mut session);
+        let points = [
+            [-0.83, 0.57, 0.75],
+            [-0.53, 0.31, 0.75],
+            [-0.27, 0.12, 0.75],
+            [0.07, -0.12, 0.75],
+        ]
+        .map(|p| project_point(camera, p));
+        begin_projected(
+            &mut session,
+            Some(1),
+            projected_stamps(camera, &points, true),
+            0.105,
+            [0.; 3],
+            false,
+        );
+        let material = evaluate(
+            &worker,
+            &session,
+            2,
+            viewport_shared::MATERIAL_MAPS.as_slice(),
+        );
+        render(2, material, &session, "model-mask.png");
+    });
 }
 
 #[test]

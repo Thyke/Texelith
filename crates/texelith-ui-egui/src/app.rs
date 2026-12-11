@@ -950,10 +950,14 @@ fn run_inner(
             if app_config.send_snapshots || app_config.snapshot_flatten {
                 controls.library.settings_path = None;
                 controls.library.settings = Default::default();
+                let nonce = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .expect("valid snapshot clock")
+                    .as_nanos();
                 controls.library.default_folder = Some(
                     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                         .join("../../target/verify/send-library")
-                        .join(std::process::id().to_string()),
+                        .join(format!("{}-{nonce}", std::process::id())),
                 );
             }
             if app_config.ui_snapshot.is_some() && !app_config.studio_snapshots {

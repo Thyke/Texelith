@@ -157,6 +157,7 @@ fn drop_swatch_on_empty_canvas_then_save_and_reopen_without_uploads() {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/evidence/F-13")
         .join(std::process::id().to_string());
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("Clay.texelith.json");
     c.save_project_to(path.clone(), true).unwrap();
@@ -1733,6 +1734,7 @@ mod library {
         let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/evidence/F-15")
             .join(std::process::id().to_string());
+        let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/smart/edge-wear.png");
         let descriptor = crate::material_ui::decode_source(

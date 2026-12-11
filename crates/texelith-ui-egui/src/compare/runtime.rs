@@ -110,6 +110,9 @@ pub(crate) struct Viewport {
     candidates: PairCache<CompletedPreview>,
     ready: Option<(CompletedPreview, Option<CompletedPreview>)>,
     shown: Option<(Arc<NativePreview>, Option<NativePreview>)>,
+    ready_projection: Option<([u8; 32], ProjectionCamera)>,
+    shown_projection: Option<([u8; 32], ProjectionCamera)>,
+    pending_model_hash: Option<[u8; 32]>,
     recipes: Vec<(Side, EvaluationSnapshot)>,
     view: ViewState,
     map: MapKind,
@@ -155,6 +158,9 @@ impl Viewport {
             candidates: PairCache::default(),
             ready: None,
             shown: None,
+            ready_projection: None,
+            shown_projection: None,
+            pending_model_hash: None,
             recipes: Vec::new(),
             view: ViewState::default(),
             map: MapKind::Normal,
@@ -291,18 +297,20 @@ impl Viewport {
             self.identity += 1;
             self.pending = None;
             self.ready = None;
+            self.ready_projection = None;
             self.candidates.begin(self.identity);
             self.recipes.clear();
             self.error = None;
-            self.blend_layer = c.blend_view.filter(|_| c.mask_view_active());
+            let flat_mask = flat_mask_view(c);
+            self.blend_layer = c.blend_view.filter(|_| flat_mask);
             self.map = if self.blend_layer.is_some() {
                 MapKind::Mask
-            } else if c.in_model_workspace() && !c.mask_view_active() {
+            } else if c.in_model_workspace() && !flat_mask {
                 MapKind::Albedo
             } else {
                 snapshot.graph.selected_output_ref().port.map_kind()
             };
-            self.mask_view = c.mask_view_active();
+            self.mask_view = flat_mask;
             self.view = view;
             self.split_view = !c.in_model_workspace()
                 && c.preview.split_view
@@ -375,6 +383,16 @@ impl Viewport {
                     self.ready = Some((a, Some(b)));
                 }
             } else {
+                self.ready_projection = self
+                    .pending_model_hash
+                    .take()
+                    .filter(|_| self.view.mode == ViewMode::ThreeD && !self.mask_view)
+                    .map(|hash| {
+                        (
+                            hash,
+                            mesh_maps::projection_camera(self.view.camera, frame.extent),
+                        )
+                    });
                 self.ready = Some((frame, None));
             }
             if self.ready.is_some() {
@@ -500,6 +518,9 @@ impl Viewport {
         if self.split_view && side == Side::A {
             view.mode = ViewMode::TwoD;
         }
+        self.pending_model_hash = matches!(content, PreviewContent::Mesh { .. })
+            .then_some(self.bound_model)
+            .flatten();
         let request = PreviewRequest {
             job_id: bundle.job_id,
             generation: bundle.generation,
@@ -530,6 +551,7 @@ impl Viewport {
             c.preview.revision,
             c.preview.split_view,
             c.blend_view,
+            flat_mask_view(c),
             self.extent,
             c.preview.exposure,
             (
@@ -571,6 +593,7 @@ impl Viewport {
     pub fn show(&mut self, ui: &mut egui::Ui, c: &mut Controls, state: &egui_wgpu::RenderState) {
         self.repaint = Some(ui.ctx().clone());
         if let Some((a, b)) = self.ready.take() {
+            self.shown_projection = self.ready_projection.take();
             let a = Arc::new(NativePreview::new(state.clone(), a));
             if c.in_model_workspace()
                 && self.view.mode == ViewMode::ThreeD
@@ -597,7 +620,7 @@ impl Viewport {
         let model = c.in_model_workspace();
         let split =
             !model && c.preview.split_view && c.session().view_state().mode == ViewMode::ThreeD;
-        let flat = c.mask_view_active() || c.session().view_state().mode == ViewMode::TwoD;
+        let flat = flat_mask_view(c) || c.session().view_state().mode == ViewMode::TwoD;
         if flat
             && !split
             && let Some(snapshot) = c.session().snapshot()
@@ -625,6 +648,9 @@ impl Viewport {
             width: pixels.x.max(1.) as u32,
             height: pixels.y.max(1.) as u32,
         };
+        if model && !flat {
+            c.workspace.model.paint_viewport = Some(extent);
+        }
         if extent != self.extent {
             self.extent = extent;
         }
@@ -749,7 +775,23 @@ impl Viewport {
             );
             c.orbit_viewport(ui, &response);
         } else if !split {
-            c.orbit_viewport(ui, &response);
+            if model {
+                let camera = self
+                    .shown_projection
+                    .filter(|(hash, _)| {
+                        c.session()
+                            .model_binding()
+                            .is_some_and(|m| m.mesh.content_hash == *hash)
+                    })
+                    .map(|(_, camera)| camera)
+                    .filter(|_| !c.model_preview_waits_for_bake());
+                c.model_paint_gestures(ui, &response, camera);
+                if c.session().history().active_stroke.is_none() {
+                    c.orbit_viewport_input(ui, &response, c.active_paint_tool().is_some());
+                }
+            } else {
+                c.orbit_viewport(ui, &response);
+            }
         }
         if model {
             c.model_overlays(ui, allocated);
@@ -771,6 +813,11 @@ impl Viewport {
     pub(crate) fn cached_materials(&self) -> impl Iterator<Item = &CompletedMaterial> {
         self.materials.iter().map(|(_, material)| material.as_ref())
     }
+}
+
+fn flat_mask_view(c: &Controls) -> bool {
+    c.mask_view_active()
+        && (!c.in_model_workspace() || c.model_uv_visible() || c.mask_paint_target().is_none())
 }
 
 fn requested_view(c: &Controls) -> ViewState {

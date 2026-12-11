@@ -322,6 +322,7 @@ struct Runtime {
     wake: Receiver<()>,
     cache: EvaluationCache<Lease>,
     model_maps: crate::mesh_maps::MeshBakeCache,
+    projection_kernels: Option<crate::mesh_maps::projection::Kernels>,
     model_reservation: Option<Lease>,
     sources: Vec<(
         SourceDescriptor,
@@ -436,6 +437,7 @@ pub(super) fn run(
         wake,
         cache: EvaluationCache::default(),
         model_maps: Default::default(),
+        projection_kernels: None,
         model_reservation: None,
         sources: Vec::new(),
         viewport_reservation: None,
@@ -683,6 +685,28 @@ fn drive_future<T>(device: &wgpu::Device, future: impl Future<Output = T>) -> T 
 }
 
 impl Runtime {
+    fn projection_replay<'a>(
+        &mut self,
+        mut strokes: impl Iterator<Item = &'a texelith_core::BrushStroke>,
+        extent: Extent,
+    ) -> Result<Option<crate::mesh_maps::projection::Replay>> {
+        let Some(projected) = strokes.find_map(|stroke| stroke.projected.as_deref()) else {
+            return Ok(None);
+        };
+        let hash = projected.mesh_hash;
+        let mesh = self
+            .model_maps
+            .paint_mesh(hash)
+            .ok_or_else(|| GpuError("Mesh maps are not ready for projected paint".into()))?;
+        let kernels = self
+            .projection_kernels
+            .get_or_insert_with(|| crate::mesh_maps::projection::Kernels::new(&self.device))
+            .clone();
+        Ok(Some(crate::mesh_maps::projection::Replay::new(
+            kernels, extent, mesh, hash,
+        )))
+    }
+
     fn bake_model(&mut self, request: crate::mesh_maps::BakeRequest) {
         use crate::mesh_maps::{ModelBakeStatus as Status, bake_bytes, retained_bytes};
         let start = Instant::now();
@@ -726,7 +750,10 @@ impl Runtime {
             }
             if !hit {
                 match self.allocate(&[AllocationDesc::Staging {
-                    bytes: retained_bytes(request.key.extent),
+                    bytes: retained_bytes(
+                        request.key.extent,
+                        request.geometry.triangle_parts.len(),
+                    ),
                 }]) {
                     Ok(mut lease) => self.model_reservation = lease.pop(),
                     Err(error) => {

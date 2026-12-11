@@ -10,6 +10,7 @@ use crate::{
     PaintStroke, PaintValues, ParameterAddress, ParameterDiff, ParameterValue, SourceDescriptor,
     StrokeId, ViewState, command_descriptors, validate_export_for_graph,
 };
+use std::borrow::Cow;
 
 #[derive(Clone, Debug)]
 struct StrokeDiff<T> {
@@ -103,10 +104,8 @@ impl HistoryDiff {
                 Self::Parameter(diff) => diff.byte_count() - size_of::<ParameterDiff>(),
                 Self::Parameters(diffs) => diffs.iter().map(ParameterDiff::byte_count).sum(),
                 Self::LayerImage { .. } => 0,
-                Self::Stroke(diff) => diff.stroke.points.len() * size_of::<BrushSample>(),
-                Self::PaintStroke(diff) => {
-                    diff.stroke.stroke.points.len() * size_of::<BrushSample>()
-                }
+                Self::Stroke(diff) => diff.stroke.owned_bytes(),
+                Self::PaintStroke(diff) => diff.stroke.stroke.owned_bytes(),
                 Self::Map { .. } => 0,
                 Self::ExportSettings { before, after } => before
                     .iter()
@@ -150,6 +149,11 @@ struct StrokePaint {
     values: PaintValues,
     erase: bool,
     clone: Option<crate::CloneSource>,
+}
+
+enum StrokeStart {
+    Uv(BrushSample),
+    Projected(crate::ProjectedStroke),
 }
 
 #[derive(Debug)]
@@ -1156,7 +1160,7 @@ impl Session {
                 node,
                 stroke_id,
                 brush,
-                sample,
+                StrokeStart::Uv(sample),
                 Some(StrokePaint {
                     values: paint,
                     erase,
@@ -1168,7 +1172,7 @@ impl Session {
                 stroke_id,
                 brush,
                 sample,
-            } => self.begin_stroke(node, stroke_id, brush, sample, None)?,
+            } => self.begin_stroke(node, stroke_id, brush, StrokeStart::Uv(sample), None)?,
             CommandRequest::BeginMaskStroke {
                 node,
                 item,
@@ -1176,22 +1180,54 @@ impl Session {
                 brush,
                 erase,
                 sample,
+            } => self.begin_mask_stroke(
+                node,
+                item,
+                stroke_id,
+                brush,
+                erase,
+                StrokeStart::Uv(sample),
+            )?,
+            CommandRequest::BeginProjectedStroke {
+                node,
+                item,
+                stroke_id,
+                brush,
+                paint,
+                erase,
+                footprint,
             } => {
-                let (paint, white) = self
-                    .material
-                    .as_ref()
-                    .and_then(|m| m.layers.layer(LayerId(node.0)))
-                    .and_then(|layer| layer.mask.as_ref())
-                    .and_then(|stack| stack.paint_node(item))
-                    .map(|(paint, white)| (paint.id, white))
-                    .ok_or(CoreError::InvalidMaterial("not a paint mask item"))?;
-                // The raster holds the distance from the component's start.
-                let mode = if erase == white {
-                    crate::MaskMode::Add
+                let binding = self.model_binding().ok_or(CoreError::InvalidMaterial(
+                    "projected paint requires a model",
+                ))?;
+                let fill = matches!(*footprint, crate::ProjectedFootprint::Fill { .. });
+                let start = StrokeStart::Projected(crate::ProjectedStroke {
+                    mesh_hash: binding.mesh.content_hash,
+                    footprint: *footprint,
+                });
+                let brush = if fill {
+                    Brush {
+                        opacity: 1.0,
+                        ..brush
+                    }
                 } else {
-                    crate::MaskMode::Subtract
+                    brush
                 };
-                self.begin_stroke(paint, stroke_id, Brush { mode, ..brush }, sample, None)?
+                if let Some(item) = item {
+                    self.begin_mask_stroke(node, item, stroke_id, brush, erase, start)?
+                } else {
+                    self.begin_stroke(
+                        node,
+                        stroke_id,
+                        brush,
+                        start,
+                        Some(StrokePaint {
+                            values: paint,
+                            erase,
+                            clone: None,
+                        }),
+                    )?
+                }
             }
             CommandRequest::AppendStroke { stroke_id, samples } => {
                 self.append_stroke(stroke_id, &samples)?
@@ -2911,23 +2947,38 @@ impl Session {
 
     /// A stroke target's parameters. A mask paint node is read from the
     /// document: it is not compiled while its item is disabled.
-    fn stroke_params(&self, node: NodeId) -> Result<&MaterialNodeParams, CommandError> {
+    fn stroke_params(&self, node: NodeId) -> Result<Cow<'_, MaterialNodeParams>, CommandError> {
         if let Some((_, params)) = self.mask_paint(node) {
-            return Ok(params);
+            return Ok(Cow::Borrowed(params));
         }
-        Ok(&self
-            .require_document()?
-            .graph
-            .material_node(node)
-            .ok_or(CoreError::MissingNode(node))?
-            .params)
+        if let Some(layer) = self
+            .material
+            .as_ref()
+            .and_then(|doc| doc.layers.layer(LayerId(node.0)))
+            && matches!(layer.kind, LayerKind::Paint { .. })
+            && self.model_binding().is_some()
+        {
+            return Ok(Cow::Owned(layer.node_params()));
+        }
+        Ok(Cow::Borrowed(
+            &self
+                .require_document()?
+                .graph
+                .material_node(node)
+                .ok_or(CoreError::MissingNode(node))?
+                .params,
+        ))
     }
 
     fn stroke_diff(&self, gesture: &StrokeGesture) -> HistoryDiff {
         let node = gesture.node;
         let index = gesture.index;
         let before_digest = gesture.before_digest;
-        match self.stroke_params(node).expect("active stroke node") {
+        match self
+            .stroke_params(node)
+            .expect("active stroke node")
+            .as_ref()
+        {
             MaterialNodeParams::PaintLayer {
                 strokes,
                 stroke_digest,
@@ -2961,19 +3012,46 @@ impl Session {
         }
     }
 
+    fn begin_mask_stroke(
+        &mut self,
+        node: NodeId,
+        item: u64,
+        id: StrokeId,
+        brush: Brush,
+        erase: bool,
+        start: StrokeStart,
+    ) -> Result<bool, CommandError> {
+        let (paint, white) = self
+            .material
+            .as_ref()
+            .and_then(|m| m.layers.layer(LayerId(node.0)))
+            .and_then(|layer| layer.mask.as_ref())
+            .and_then(|stack| stack.paint_node(item))
+            .map(|(paint, white)| (paint.id, white))
+            .ok_or(CoreError::InvalidMaterial("not a paint mask item"))?;
+        // The raster stores distance from the component's start value.
+        let mode = if erase == white {
+            crate::MaskMode::Add
+        } else {
+            crate::MaskMode::Subtract
+        };
+        self.begin_stroke(paint, id, Brush { mode, ..brush }, start, None)
+    }
+
     fn begin_stroke(
         &mut self,
         node: NodeId,
         id: StrokeId,
         brush: Brush,
-        sample: BrushSample,
+        start: StrokeStart,
         paint: Option<StrokePaint>,
     ) -> Result<bool, CommandError> {
         if self.gesture.is_some() || self.stroke.is_some() {
             return Err(CommandError::GestureAlreadyActive);
         }
         let graph = &self.require_document()?.graph;
-        let (index, before_digest, duplicate, limit) = match (self.stroke_params(node)?, paint) {
+        let params = self.stroke_params(node)?;
+        let (index, before_digest, duplicate, limit) = match (params.as_ref(), paint) {
             (
                 MaterialNodeParams::PaintLayer {
                     strokes,
@@ -3033,7 +3111,12 @@ impl Session {
         if duplicate {
             return Err(CoreError::InvalidMaterial("stroke ID already exists").into());
         }
-        let builder = StrokeBuilder::new(id, brush, sample, limit)?;
+        let builder = match start {
+            StrokeStart::Uv(sample) => StrokeBuilder::new(id, brush, sample, limit)?,
+            StrokeStart::Projected(projected) => {
+                StrokeBuilder::projected(id, brush, projected, limit)?
+            }
+        };
         let changed = self.change_stroke(
             node,
             index,
@@ -3317,8 +3400,7 @@ impl Session {
         edit: StrokeEdit,
         expected_digest: Option<[u8; 32]>,
     ) -> Result<bool, CommandError> {
-        let graph = &self.require_document()?.graph;
-        let mut params = self.stroke_params(node)?.clone();
+        let mut params = self.stroke_params(node)?.into_owned();
         let mask_owner = self.mask_paint(node).map(|(index, _)| index);
         let (digest, limit) = match (&mut params, paint) {
             (
@@ -3370,21 +3452,31 @@ impl Session {
             if n == node { &params } else { p },
             paint,
         ) {
-            (MaterialNodeParams::PaintLayer { strokes, .. }, Some(_)) => {
-                strokes.iter().map(|s| s.stroke.points.len()).sum::<usize>()
-            }
+            (MaterialNodeParams::PaintLayer { strokes, .. }, Some(_)) => strokes
+                .iter()
+                .map(|s| s.stroke.point_count())
+                .sum::<usize>(),
             (MaterialNodeParams::PaintMask { strokes, .. }, None) => {
-                strokes.iter().map(|s| s.points.len()).sum::<usize>()
+                strokes.iter().map(BrushStroke::point_count).sum::<usize>()
             }
             _ => 0,
         };
         // Brush masks share one budget, including the paint nodes of disabled
         // mask items, which the graph does not hold.
         let points = if paint.is_some() {
-            graph
-                .material_nodes()
-                .iter()
-                .map(|n| count(n.id, &n.params))
+            material
+                .layers
+                .walk()
+                .filter_map(|l| match &l.kind {
+                    LayerKind::Paint { strokes, .. } if l.id.node() != node => Some(
+                        strokes
+                            .iter()
+                            .map(|s| s.stroke.point_count())
+                            .sum::<usize>(),
+                    ),
+                    LayerKind::Paint { .. } => Some(count(node, &params)),
+                    _ => None,
+                })
                 .sum::<usize>()
         } else {
             let masks = material
@@ -3407,9 +3499,14 @@ impl Session {
             )
             .into());
         }
+        let authored = params.clone();
+        let maps = self.model_binding().map(crate::ModelBinding::map_key);
+        if let Some(key) = maps {
+            crate::document::restrict_projected_strokes(&mut params, key)?;
+        }
         let generation = self.next_generation()?;
         let material = self.material.as_mut().expect("material stroke target");
-        crate::document::write(material, node, params.clone())?;
+        crate::document::write(material, node, authored)?;
         let document = self.document.as_mut().expect("validated stroke target");
         if let Some(index) = mask_owner {
             // The same graph a recompile gives: the paint node compiles
@@ -3440,7 +3537,7 @@ impl Session {
                     document: Some(recorded),
                     ..
                 } => {
-                    **recorded = stack.clone();
+                    *recorded = crate::document::mask_document_for_mesh(stack, maps)?;
                     document.graph.set_material_params(output, tail)?;
                 }
                 _ => document.graph = Graph::try_from(material.compile()?)?,

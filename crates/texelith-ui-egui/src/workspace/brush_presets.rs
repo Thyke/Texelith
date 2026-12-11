@@ -191,10 +191,11 @@ mod tests {
     use super::*;
     #[test]
     fn f20_brush_file_round_trip_rename_and_delete() {
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/verify/test-brush-presets")
-            .join(std::process::id().to_string())
-            .join("brushes-v1.json");
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&root);
+        let path = root.join("brushes-v1.json");
         let mut library = Library::default();
         let brush = Brush {
             radius: 0.375,

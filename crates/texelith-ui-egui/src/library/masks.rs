@@ -335,6 +335,7 @@ mod tests {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/verify/test-mask-presets")
             .join(format!("{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let path = root.join("mask.png");
         use texelith_io::encoders::*;

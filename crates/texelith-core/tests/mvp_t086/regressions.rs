@@ -409,6 +409,7 @@ fn mixed_resolution_substitution_preserves_painted_roughness_and_metallic_recipe
     let visible = session.snapshot().unwrap();
     let strokes = vec![BrushStroke {
         id: StrokeId(7),
+        projected: None,
         brush: Brush {
             radius: 0.2,
             hardness: 0.6,

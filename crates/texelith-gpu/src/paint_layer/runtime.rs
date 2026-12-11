@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     MaterialError, NodeUniform, PaintKernel,
+    mesh_maps::projection,
     paint_layer::{Blend, Kernels, prefix_hit, rasterized},
     paint_mask::UPLOAD_BYTES,
 };
@@ -147,7 +148,18 @@ pub(super) fn scratch(
             .ok_or(MaterialError::Overflow)?;
         peak = peak.max(raster).max(composite);
     }
-    Ok(peak)
+    peak.checked_add(projection_bytes(strokes, extent, *original))
+        .ok_or(MaterialError::Overflow)
+}
+
+fn projection_bytes(strokes: &[PaintStroke], extent: Extent, original: Extent) -> u64 {
+    projection::scratch(
+        strokes
+            .iter()
+            .filter_map(|s| s.stroke.projected.as_ref())
+            .map(|p| projection::camera_extent(&p.footprint)),
+        (extent != original).then_some(extent),
+    )
 }
 
 pub(super) fn current(runtime: &Runtime, work: &Work) -> Result<()> {
@@ -292,12 +304,21 @@ fn accumulate(
     mut previous: Option<Lease>,
 ) -> Result<(Option<Lease>, Lease)> {
     let extent = context.extent;
+    let MaterialNodeParams::PaintLayer {
+        extent: original, ..
+    } = context.node.params
+    else {
+        unreachable!("registered layer")
+    };
     let coverage_bytes = u64::from(extent.width) * u64::from(extent.height) * 8;
     let mut scratch = runtime.allocate(&[
         texture_desc(Extent::new(1, 1)?, wgpu::TextureFormat::R32Float),
         AllocationDesc::Buffer { bytes: 64 },
         AllocationDesc::Staging {
-            bytes: coverage_bytes + 2 * UPLOAD_BYTES + 64,
+            bytes: coverage_bytes
+                + 2 * UPLOAD_BYTES
+                + 64
+                + projection_bytes(strokes, extent, original),
         },
     ])?;
     let kernel = runtime
@@ -318,6 +339,7 @@ fn accumulate(
         .blend
         .get_or_insert_with(|| Kernels::new(&runtime.device));
     let sampled = sample_input(runtime, context, base, &scratch[1], strokes)?;
+    let mut projected = runtime.projection_replay(strokes.iter().map(|s| &s.stroke), extent)?;
     let mut lows = BTreeMap::new();
     for (i, stroke) in strokes.iter().enumerate() {
         current(runtime, context.work)?;
@@ -327,16 +349,27 @@ fn accumulate(
             if offset == 0 {
                 coverage.initialize(&runtime.queue, &mut encoder, false);
             }
-            offset = coverage.batch_with_mode(
-                &runtime.queue,
-                &mut encoder,
-                &stroke.stroke,
-                boundary,
-                offset,
-                MaskMode::Replace,
-            );
+            offset = if stroke.stroke.projected.is_some() {
+                projected.as_mut().expect("projected strokes").batch(
+                    &runtime.device,
+                    &mut encoder,
+                    coverage.coverage_buffer(),
+                    &stroke.stroke,
+                    MaskMode::Replace,
+                    offset,
+                )?
+            } else {
+                coverage.batch_with_mode(
+                    &runtime.queue,
+                    &mut encoder,
+                    &stroke.stroke,
+                    boundary,
+                    offset,
+                    MaskMode::Replace,
+                )
+            };
             submit(runtime, context.work, encoder, &scratch)?;
-            if offset == stroke.stroke.points.len() {
+            if offset == stroke.stroke.point_count() {
                 break;
             }
         }

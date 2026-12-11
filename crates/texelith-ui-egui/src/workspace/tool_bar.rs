@@ -42,7 +42,9 @@ impl Controls {
                                 (width / 16.).clamp(theme::XL, theme::XL * 4.);
                             match self.session.view_state().workspace {
                                 WorkspaceMode::Paint => self.paint_options(ui, width),
-                                WorkspaceMode::Mix if self.active_paint_tool().is_some() => {
+                                WorkspaceMode::Mix | WorkspaceMode::Model
+                                    if self.active_paint_tool().is_some() =>
+                                {
                                     self.paint_options(ui, width)
                                 }
                                 // Mix has no map to name here: the bar stays empty
@@ -262,6 +264,14 @@ impl Controls {
         let Some(tool) = self.active_paint_tool() else {
             return;
         };
+        if tool == PaintTool::Fill {
+            if self.mask_paint_target().is_some() {
+                ui.weak(text("model-fill-mask-hint"));
+            } else {
+                self.channel_chips(ui);
+            }
+            return;
+        }
         let Some(extent) = self.brush_extent() else {
             return;
         };
@@ -316,6 +326,13 @@ impl Controls {
             ui.label(text(key));
             let response = theme::slider(ui, egui::Slider::new(value, 0.0..=1.0).fixed_decimals(2));
             self.workspace.layout.brush_sliders[index + 1] = Some(response.rect);
+        }
+        if self.in_model_workspace() && !self.model_uv_visible() {
+            theme::separator(ui);
+            ui.checkbox(
+                &mut self.workspace.model.paint_facing,
+                text("model-paint-facing"),
+            );
         }
         if self.mask_paint_target().is_some() {
             // A mask takes no channels: the brush reveals, the eraser hides.

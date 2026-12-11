@@ -72,6 +72,7 @@ impl PaintSettings {
 pub enum PaintTool {
     Brush,
     Eraser,
+    Fill,
     Clone,
     Transform,
 }

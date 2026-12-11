@@ -175,6 +175,7 @@ pub fn color(id: u64, uv: [f32; 2], rgb: [f32; 3]) -> PaintStroke {
     PaintStroke {
         stroke: BrushStroke {
             id: StrokeId(id),
+            projected: None,
             brush: Brush {
                 radius: 0.193,
                 opacity: 0.75,

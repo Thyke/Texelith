@@ -676,6 +676,7 @@ mod tests {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
+        let _ = fs::remove_dir_all(&base);
         fs::create_dir(&base).unwrap();
         let source = base.join("source");
         let dest = base.join("dest");

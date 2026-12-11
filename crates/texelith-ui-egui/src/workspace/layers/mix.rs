@@ -291,7 +291,7 @@ impl Controls {
         let Some((node, _)) = target else {
             if matches!(
                 self.inspectors.paint_tool,
-                Some(PaintTool::Brush | PaintTool::Eraser)
+                Some(PaintTool::Brush | PaintTool::Eraser | PaintTool::Fill)
             ) {
                 self.set_paint_tool(None);
             }
@@ -307,7 +307,7 @@ impl Controls {
         }
         if !matches!(
             self.active_paint_tool(),
-            Some(PaintTool::Brush | PaintTool::Eraser)
+            Some(PaintTool::Brush | PaintTool::Eraser | PaintTool::Fill)
         ) {
             self.set_paint_tool(Some(PaintTool::Brush));
         }

@@ -5,8 +5,9 @@ use std::{
 
 use egui::{Align2, Color32, Rect, Ui, Vec2};
 use texelith_core::{
-    CommandRequest, LayerKind, MapKind, MeshBakeSettings, MeshData, MeshMapOrigin, NodeId,
-    ParameterAddress, ParameterId, ParameterValue, Placement, Projection, ViewMode, WorkspaceMode,
+    BrushSample, CommandRequest, LayerId, LayerKind, MapKind, MeshBakeSettings, MeshData,
+    MeshMapOrigin, NodeId, ParameterAddress, ParameterId, ParameterValue, Placement,
+    ProjectedFootprint, Projection, ProjectionCamera, StrokeId, ViewMode, WorkspaceMode,
 };
 use texelith_gpu::mesh_maps::ModelBakeStatus;
 
@@ -14,7 +15,10 @@ use super::{
     labels::text,
     studio::{Icon, small_button},
 };
-use crate::{command_adapter::UiAction, controls::Controls, display::NativePreview, theme};
+use crate::{
+    command_adapter::UiAction, controls::Controls, display::NativePreview, inspectors::PaintTool,
+    theme,
+};
 
 const MAPS: [(usize, &str); 4] = [
     (1, "model-map-curvature"),
@@ -47,6 +51,10 @@ pub(crate) struct State {
     import_open: bool,
     pub projection_tool: bool,
     pub smart_applied: bool,
+    pub paint_facing: bool,
+    pub paint_viewport: Option<texelith_core::Extent>,
+    paint_stroke: Option<StrokeId>,
+    resize_brush: bool,
     tour_completed: Option<Instant>,
 }
 
@@ -63,6 +71,10 @@ impl Default for State {
             import_open: false,
             projection_tool: false,
             smart_applied: false,
+            paint_facing: true,
+            paint_viewport: None,
+            paint_stroke: None,
+            resize_brush: false,
             tour_completed: None,
         }
     }
@@ -83,18 +95,29 @@ impl Controls {
     }
 
     pub(crate) fn model_preview_waits_for_bake(&self) -> bool {
-        self.session.model_binding().is_some()
-            && !matches!(
+        let Some(binding) = self.session.model_binding() else {
+            return false;
+        };
+        let hash = binding.mesh.content_hash;
+        !matches!(
                 self.workspace.model.bake_status,
                 Some(ModelBakeStatus::Ready { .. })
             )
             && self.session.layer_document().is_some_and(|document| {
                 document.layers.walk().any(|layer| {
                     !layer.placement.projection.is_uv()
+                    || matches!(&layer.kind, LayerKind::Paint { strokes, .. } if strokes.iter().any(|s| {
+                        s.stroke.projected.as_ref().is_some_and(|p| p.mesh_hash == hash)
+                    }))
                     || layer.mask.iter().flat_map(|mask| &mask.items).any(|item| {
                         matches!(&item.kind, texelith_core::MaskItemKind::Component { source, .. }
                                 if item.enabled && source.is_mesh_component())
                     })
+                    || layer.mask.iter().any(|mask| mask.items.iter().any(|item| {
+                        item.enabled && mask.paint_node(item.id).is_some_and(|(paint, _)| {
+                            paint.params.has_projected_strokes(hash)
+                        })
+                    }))
                 })
             })
     }
@@ -341,6 +364,205 @@ impl Controls {
         self.session.view_state().mode == ViewMode::TwoD
     }
 
+    pub(crate) fn model_paint_layer_selected(&self) -> bool {
+        let Some(node) = self.session.view_state().selected_layer else {
+            return false;
+        };
+        self.session
+            .layer_document()
+            .and_then(|doc| doc.layers.layer(LayerId(node.0)))
+            .is_some_and(|layer| matches!(layer.kind, LayerKind::Paint { .. }))
+    }
+
+    pub(crate) fn authored_paint_id(&self, node: NodeId) -> Option<u64> {
+        let layer = self
+            .session
+            .layer_document()?
+            .layers
+            .layer(LayerId(node.0))?;
+        let LayerKind::Paint { strokes, .. } = &layer.kind else {
+            return None;
+        };
+        strokes.iter().map(|s| s.stroke.id.0).max()
+    }
+
+    pub(crate) fn begin_model_paint(
+        &mut self,
+        tool: PaintTool,
+        footprint: ProjectedFootprint,
+        alt: bool,
+    ) {
+        let Some(node) = self.session.view_state().selected_layer else {
+            return;
+        };
+        let item = self.mask_paint_target().map(|(_, id)| id);
+        let erase = tool == PaintTool::Eraser || (tool == PaintTool::Fill && item.is_some() && alt);
+        let values = self.inspectors.paint.values();
+        if item.is_none() && !erase && values == Default::default() {
+            self.message = text("choose-paint-channel");
+            return;
+        }
+        let existing = if let Some(id) = item {
+            self.session
+                .layer_document()
+                .and_then(|doc| doc.layers.layer(LayerId(node.0)))
+                .and_then(|l| l.mask.as_ref())
+                .and_then(|m| m.paint_node(id))
+                .and_then(|(p, _)| p.params.maximum_stroke_id())
+        } else {
+            self.authored_paint_id(node)
+        };
+        let stroke_id = self.next_stroke_id(existing);
+        self.action(UiAction::Request(CommandRequest::BeginProjectedStroke {
+            node,
+            item,
+            stroke_id,
+            brush: self.inspectors.brush,
+            paint: if erase || item.is_some() {
+                Default::default()
+            } else {
+                values
+            },
+            erase,
+            footprint: Box::new(footprint),
+        }));
+        if self.session.history().active_stroke == Some(stroke_id) {
+            if tool == PaintTool::Fill {
+                self.action(UiAction::Request(CommandRequest::CommitStroke {
+                    stroke_id,
+                }));
+            } else {
+                self.workspace.model.paint_stroke = Some(stroke_id);
+                self.preview.turntable = false;
+            }
+        }
+    }
+
+    pub(crate) fn model_paint_gestures(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        camera: Option<ProjectionCamera>,
+    ) {
+        if self.scripted {
+            return;
+        }
+        let tool = self.active_paint_tool();
+        let rect = response.rect;
+        let (focused, escape, pos, pressed, released, right_pressed, right_down, alt, delta) = ui
+            .input(|i| {
+                (
+                    i.focused,
+                    i.key_pressed(egui::Key::Escape),
+                    i.pointer.interact_pos(),
+                    i.pointer.primary_pressed(),
+                    i.pointer.primary_released(),
+                    i.pointer.button_pressed(egui::PointerButton::Secondary),
+                    i.pointer.secondary_down(),
+                    i.modifiers.alt,
+                    i.pointer.delta(),
+                )
+            });
+        let active = self
+            .workspace
+            .model
+            .paint_stroke
+            .filter(|id| self.session.history().active_stroke == Some(*id));
+        self.workspace.model.paint_stroke = active;
+        if !focused || escape {
+            if let Some(stroke_id) = active {
+                self.action(UiAction::Request(CommandRequest::CancelStroke {
+                    stroke_id,
+                }));
+            }
+            self.workspace.model.paint_stroke = None;
+            self.workspace.model.resize_brush = false;
+            return;
+        }
+        let hover = response.hovered();
+        let brush = matches!(tool, Some(PaintTool::Brush | PaintTool::Eraser));
+        let long = rect.width().max(rect.height()).max(1.);
+        if right_pressed {
+            self.workspace.model.resize_brush = hover && brush && active.is_none();
+        }
+        if right_down && self.workspace.model.resize_brush {
+            let radius = &mut self.inspectors.brush.radius;
+            *radius = (*radius + delta.x / long).clamp(0.5 / long, 0.5);
+        }
+        if !right_down {
+            self.workspace.model.resize_brush = false;
+        }
+        let uv = pos.map(|p| {
+            [
+                ((p.x - rect.left()) / rect.width().max(1.)).clamp(0., 1.),
+                ((p.y - rect.top()) / rect.height().max(1.)).clamp(0., 1.),
+            ]
+        });
+        if hover
+            && brush
+            && let Some(p) = pos
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+            ui.painter().with_clip_rect(rect).circle_stroke(
+                p,
+                self.inspectors.brush.radius * long,
+                egui::Stroke::new(1.5, theme::TEXT),
+            );
+        }
+        if let Some(stroke_id) = active {
+            if let Some(uv) = uv
+                && self.inspectors.last_uv != Some(uv)
+            {
+                self.action(UiAction::Request(CommandRequest::AppendStroke {
+                    stroke_id,
+                    samples: vec![BrushSample { uv, pressure: 1. }],
+                }));
+                self.inspectors.last_uv = Some(uv);
+            }
+            if released || !self.message.is_empty() {
+                let message = self.message.clone();
+                self.action(UiAction::Request(CommandRequest::CommitStroke {
+                    stroke_id,
+                }));
+                if !message.is_empty() {
+                    self.message = message;
+                }
+                self.workspace.model.paint_stroke = None;
+                self.inspectors.last_uv = None;
+            }
+        } else if pressed
+            && hover
+            && !right_down
+            && let (Some(tool), Some(uv), Some(camera)) = (tool, uv, camera)
+        {
+            response.request_focus();
+            let footprint = if tool == PaintTool::Fill {
+                let Some(model) = &self.projects.model else {
+                    return;
+                };
+                let Some(island) = texelith_gpu::mesh_maps::pick_island(
+                    &model.geometry.mesh,
+                    &model.islands,
+                    camera,
+                    uv,
+                ) else {
+                    return;
+                };
+                ProjectedFootprint::Fill { island }
+            } else {
+                ProjectedFootprint::Stamps {
+                    camera,
+                    stamps: vec![BrushSample { uv, pressure: 1. }],
+                    facing: self.workspace.model.paint_facing,
+                }
+            };
+            self.begin_model_paint(tool, footprint, alt);
+            if self.workspace.model.paint_stroke.is_some() {
+                self.inspectors.last_uv = Some(uv);
+            }
+        }
+    }
+
     pub(crate) fn toggle_model_uv(&mut self) {
         self.preview.split_view = false;
         let fit_pending = self.preview.fit_pending;
@@ -455,20 +677,33 @@ impl Controls {
                     ui,
                     Icon::Select,
                     &text("model-select"),
-                    !self.workspace.model.projection_tool,
+                    !self.workspace.model.projection_tool && self.active_paint_tool().is_none(),
                 )
                 .clicked()
                 {
                     self.workspace.model.projection_tool = false;
+                    self.set_paint_tool(None);
                 }
-                for (icon, key) in [
-                    (Icon::Brush, "tool-brush"),
-                    (Icon::Eraser, "tool-eraser"),
-                    (Icon::Fill, "model-fill"),
+                for (icon, tool, key) in [
+                    (Icon::Brush, PaintTool::Brush, "tool-brush"),
+                    (Icon::Eraser, PaintTool::Eraser, "tool-eraser"),
+                    (Icon::Fill, PaintTool::Fill, "model-fill"),
                 ] {
-                    ui.add_enabled_ui(false, |ui| small_button(ui, icon, &text(key), false))
-                        .inner
-                        .on_disabled_hover_text(text("model-paint-later"));
+                    let active = self.active_paint_tool() == Some(tool);
+                    let response = ui
+                        .add_enabled_ui(self.paint_tool_enabled(tool), |ui| {
+                            small_button(ui, icon, &text(key), active)
+                        })
+                        .inner;
+                    let response = if let Some(hint) = self.paint_tool_hint(tool) {
+                        response.on_disabled_hover_text(text(hint))
+                    } else {
+                        response
+                    };
+                    if response.clicked() {
+                        self.workspace.model.projection_tool = false;
+                        self.set_paint_tool((!active).then_some(tool));
+                    }
                 }
                 let enabled = self.selected_model_placement().is_some();
                 if ui
@@ -485,6 +720,7 @@ impl Controls {
                     .clicked()
                 {
                     self.workspace.model.projection_tool = true;
+                    self.set_paint_tool(None);
                     self.workspace.inspector_open = Some(true);
                     self.workspace.mix_mask_view = None;
                     self.workspace.mix_mask_item = None;
@@ -793,6 +1029,118 @@ mod tests {
             mode: WorkspaceMode::Model,
         }));
         assert!(c.session.model_binding().is_some());
+    }
+
+    #[test]
+    fn model_drag_commits_one_projected_stroke_and_fill_uses_the_clicked_island() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/verify")
+            .join(format!("model-paint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("quad.obj");
+        std::fs::write(&path, b"v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3\nf 1/1 3/3 4/4\n").unwrap();
+
+        let mut c = Controls::new_material();
+        let mesh = c.locator(path);
+        let extent = Extent::new(800, 600).unwrap();
+        c.action(UiAction::Request(CommandRequest::NewModel { mesh, extent }));
+        let start = Instant::now();
+        while c.projects.model.is_none() {
+            c.poll_project_io();
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{}",
+                c.project_feedback()
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        c.action(UiAction::Request(CommandRequest::AddPaintLayer {}));
+        assert!(c.paint_tool_enabled(PaintTool::Brush));
+        c.select_paint_tool_shortcut(PaintTool::Brush);
+        let undo = c.session.history().undo_entries;
+        let ctx = egui::Context::default();
+        let camera = texelith_gpu::mesh_maps::projection_camera(Default::default(), extent);
+        let event = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let model_frame = |c: &mut Controls, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    focused: true,
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(900., 700.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let (_, response) = ui
+                        .allocate_exact_size(Vec2::new(800., 600.), egui::Sense::click_and_drag());
+                    c.model_paint_gestures(ui, &response, Some(camera));
+                },
+            );
+            output.textures_delta.clear();
+        };
+        let center = egui::pos2(410., 310.);
+        let end = center + Vec2::new(40., 10.);
+        model_frame(&mut c, vec![egui::Event::PointerMoved(center)]);
+        model_frame(&mut c, vec![event(center, true)]);
+        model_frame(&mut c, vec![egui::Event::PointerMoved(end)]);
+        assert_eq!(c.session.history().undo_entries, undo);
+        model_frame(&mut c, vec![event(end, false)]);
+        assert_eq!(c.session.history().undo_entries, undo + 1);
+
+        c.set_paint_tool(Some(PaintTool::Fill));
+        model_frame(
+            &mut c,
+            vec![egui::Event::PointerMoved(center), event(center, true)],
+        );
+        model_frame(&mut c, vec![event(center, false)]);
+        assert_eq!(c.session.history().undo_entries, undo + 2);
+        let layer = c
+            .session
+            .layer_document()
+            .unwrap()
+            .layers
+            .layers
+            .last()
+            .unwrap();
+        let LayerKind::Paint { strokes, .. } = &layer.kind else {
+            panic!("expected paint layer")
+        };
+        assert_eq!(strokes.len(), 2);
+        let ProjectedFootprint::Stamps { stamps, .. } =
+            &strokes[0].stroke.projected.as_ref().unwrap().footprint
+        else {
+            panic!("expected projected brush")
+        };
+        assert_eq!(stamps.len(), 2);
+        assert_eq!(
+            strokes[1].stroke.projected.as_ref().unwrap().footprint,
+            ProjectedFootprint::Fill { island: 1 }
+        );
+        c.action(UiAction::UndoShortcut);
+        assert_eq!(c.session.history().undo_entries, undo + 1);
+        c.toggle_model_uv();
+        c.set_paint_tool(Some(PaintTool::Brush));
+        c.paint_at([0.2, 0.3], crate::inspectors::PaintPhase::Begin);
+        c.paint_at([0.2, 0.3], crate::inspectors::PaintPhase::End);
+        let last = c
+            .session
+            .layer_document()
+            .unwrap()
+            .layers
+            .layers
+            .last()
+            .unwrap();
+        let LayerKind::Paint { strokes, .. } = &last.kind else {
+            panic!("expected paint layer");
+        };
+        assert!(strokes[0].stroke.projected.is_some());
+        assert!(strokes[1].stroke.projected.is_none());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
