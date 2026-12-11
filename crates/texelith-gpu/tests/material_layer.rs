@@ -76,6 +76,146 @@ fn ramp(gpu: &Gpu, width: u32, height: u32) -> Fixture {
     )
 }
 
+#[test]
+fn flatten_group_and_all_preserve_1k_composite_and_undo() {
+    with_gpu(|gpu| {
+        let f = ramp(gpu, 1024, 1024);
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: f.base.clone(),
+        });
+        s.dispatch(CommandRequest::AddMaterialSolid {
+            values: SolidValues {
+                albedo: [0.12, 0.23, 0.31],
+                height: 0.72,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        let child = s.view_state().selected_layer.unwrap();
+        s.dispatch(CommandRequest::GroupLayers { nodes: vec![child] })
+            .unwrap();
+        let group = s.layer_document().unwrap().layers.layers[0].id.node();
+        s.dispatch(CommandRequest::SelectLayer { node: Some(group) })
+            .unwrap();
+        s.dispatch(CommandRequest::AddMaterialSolid {
+            values: SolidValues {
+                albedo: [0.27, 0.15, 0.19],
+                height: 0.3,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        let above = s.view_state().selected_layer.unwrap();
+        set(
+            &mut s,
+            above,
+            ParameterId::HeightBlend,
+            ParameterValue::Bool(false),
+        );
+        s.dispatch(CommandRequest::SetClip {
+            node: above,
+            clip: true,
+        })
+        .unwrap();
+        let doc = s.layer_document().unwrap().clone();
+        let graph = s.snapshot().unwrap().graph;
+        let channels = [MapKind::Albedo, MapKind::Height];
+        let baseline = full(&f, &graph, &channels, 1);
+        let expected = channels.map(|k| read(gpu, &baseline, k));
+        drop(baseline);
+        let mut id = 1;
+        for target in [Some(group), None] {
+            id += 1;
+            let node = target.unwrap_or(above);
+            let mut request = f.request(&graph, &channels, id, Quality::Full);
+            for (map, port) in [
+                (MapKind::Albedo, OutputPort::Albedo),
+                (MapKind::Height, OutputPort::Height),
+                (MapKind::Mask, OutputPort::BlendMask),
+            ] {
+                request.outputs.insert(map, OutputRef { node, port });
+            }
+            let result = f.evaluate(request);
+            let upload = |pixels: TypedSourcePixels| {
+                let descriptor = pixels.descriptor(f.extent).unwrap();
+                f.worker
+                    .install_typed_source(TypedSourceUpload {
+                        descriptor: descriptor.clone(),
+                        pixels,
+                    })
+                    .unwrap();
+                assert!(matches!(
+                    wait(|| f.worker.try_event()),
+                    WorkerEvent::SourceReady { .. }
+                ));
+                descriptor
+            };
+            let srgb = |v: f64| {
+                let v = if v <= 0.0031308 {
+                    12.92 * v
+                } else {
+                    1.055 * v.powf(1. / 2.4) - 0.055
+                };
+                (v * 255.).round() as u8
+            };
+            let rgb = read(gpu, &result, MapKind::Albedo)
+                .into_iter()
+                .flat_map(|[r, g, b, _]| [srgb(r), srgb(g), srgb(b), 255])
+                .collect::<Vec<_>>();
+            let scalar = |k| {
+                upload(TypedSourcePixels::HeightF32(
+                    read(gpu, &result, k)
+                        .into_iter()
+                        .map(|p| p[0] as f32)
+                        .collect::<Vec<_>>()
+                        .into(),
+                ))
+            };
+            let maps = SurfaceMaps {
+                albedo: Some(upload(TypedSourcePixels::Rgba8 {
+                    pixels: rgb.into(),
+                    interpretation: InputInterpretation::SrgbPhoto,
+                })),
+                height: Some(scalar(MapKind::Height)),
+                coverage: target.map(|_| scalar(MapKind::Mask)),
+                ..Default::default()
+            };
+            let token = ImportToken(id);
+            s.dispatch(CommandRequest::AddMaterialSet {
+                token,
+                files: maps
+                    .try_map(|_, _| Ok::<_, ()>(OpaqueLocator("baked".into())))
+                    .unwrap(),
+            })
+            .unwrap();
+            let revision = s.document_revision();
+            let count = s.history().undo_entries;
+            s.install_flattened_surface(token, revision, target, maps)
+                .unwrap();
+            assert_eq!(s.history().undo_entries, count + 1);
+            id += 1;
+            let actual = full(&f, &s.snapshot().unwrap().graph, &channels, id);
+            for (i, k) in channels.into_iter().enumerate() {
+                let tolerance = if k == MapKind::Height {
+                    0.001
+                } else {
+                    1. / 255.
+                };
+                for (a, b) in read(gpu, &actual, k).iter().zip(&expected[i]) {
+                    assert!(
+                        a.iter().zip(b).all(|(a, b)| (a - b).abs() <= tolerance),
+                        "{k:?}: {a:?} {b:?}"
+                    );
+                }
+            }
+            s.dispatch(CommandRequest::Undo).unwrap();
+            assert_eq!(s.layer_document(), Some(&doc));
+        }
+        f.worker.join().unwrap();
+    });
+}
+
 fn install(
     f: &Fixture,
     width: u32,
@@ -198,6 +338,7 @@ fn imported_six_maps_share_coverage_and_resample_across_tile_boundary() {
             metallic: Some("m"),
             normal: Some(("n", convention)),
             ao: Some("ao"),
+            coverage: None,
             provenance: None,
         };
         let maps = SurfaceMaps {
@@ -213,6 +354,7 @@ fn imported_six_maps_share_coverage_and_resample_across_tile_boundary() {
                 convention,
             )),
             ao: Some(scalar([0.2, 0.8])),
+            coverage: None,
             provenance: None,
         };
         let mut s = Session::from_snapshot(EvaluationSnapshot {

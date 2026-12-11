@@ -38,6 +38,14 @@ impl ExportCapture {
                 .flat_map(|n| &n.inputs)
                 .filter(|e| e.source.port == OutputPort::BlendMask)
                 .map(|e| e.source.node)
+                .chain(plan.outputs.iter().flat_map(|o| &o.channels).filter_map(
+                    |c| match c.source {
+                        crate::ChannelSource::Map(r, _) if r.port == OutputPort::BlendMask => {
+                            Some(r.node)
+                        }
+                        _ => None,
+                    },
+                ))
                 .collect();
             for node in graph.topological_material_nodes() {
                 match &node.params {

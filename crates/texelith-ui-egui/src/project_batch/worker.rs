@@ -304,9 +304,11 @@ fn restore_metadata(
             && let Some(saved) = &saved.provenance
         {
             let mut saved = saved.clone();
-            let source =
-                std::fs::canonicalize(&saved.path).unwrap_or_else(|_| PathBuf::from(&saved.path));
-            saved.relative_path = relative(folder, &source).ok();
+            if saved.flattened_from.is_none() {
+                let source = std::fs::canonicalize(&saved.path)
+                    .unwrap_or_else(|_| PathBuf::from(&saved.path));
+                saved.relative_path = relative(folder, &source).ok();
+            }
             maps.provenance = Some(Box::new(saved));
         }
     });
@@ -469,8 +471,10 @@ mod tests {
                 gl,
             )),
             ao: Some(image("ao.png", scalar(4000), ImportKind::Height, gl)),
+            coverage: None,
             // A set baked from a library project keeps its link on save.
             provenance: Some(Box::new(SurfaceProvenance {
+                flattened_from: None,
                 path: root
                     .join("library/Brick.texelith.json")
                     .to_string_lossy()

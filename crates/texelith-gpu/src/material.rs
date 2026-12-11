@@ -153,6 +153,9 @@ pub(crate) fn reads_input(
     output: OutputPort,
     edge: &texelith_core::InputEdge,
 ) -> bool {
+    if edge.port == InputPort::LayerChannel(OutputPort::BlendMask) {
+        return output == OutputPort::BlendMask;
+    }
     if let MaterialNodeParams::MaterialLayer { channels, .. } = node.params
         && !channels.contributes(output)
         && node

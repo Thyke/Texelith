@@ -229,6 +229,75 @@ fn mask_items(studio: &Studio, node: NodeId) -> Vec<MaskItem> {
         .unwrap_or_default()
 }
 
+#[test]
+fn f20_mixer_menus_confirm_flatten_and_identify_external_mask_user() {
+    let mut studio = mix_studio([1280., 800.], 1.);
+    studio.controls.library.default_folder = Some("target/verify/test-library".into());
+    let child = add_solid(&mut studio);
+    studio
+        .controls
+        .action(UiAction::Request(CommandRequest::GroupLayers {
+            nodes: vec![child],
+        }));
+    let group = studio
+        .controls
+        .session
+        .layer_document()
+        .unwrap()
+        .layers
+        .layers[0]
+        .id
+        .node();
+    studio.settle();
+    let grip = studio.layout().layer_grips[&group];
+    studio.click(egui::pos2(
+        grip.left() - crate::theme::XS - 11.,
+        grip.center().y,
+    ));
+    workspace_item(&studio.settle(), "flatten-group");
+    studio.key(Key::Escape, Modifiers::NONE);
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "layer-actions"));
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "flatten-all"));
+    let frame = studio.settle();
+    workspace_item(&frame, "flatten-confirm");
+    studio.click(workspace_item(&frame, "library-bake-cancel"));
+    studio.settle();
+    assert!(studio.controls.library.flatten.confirm.is_none());
+    studio
+        .controls
+        .action(UiAction::Request(CommandRequest::SelectLayer {
+            node: Some(group),
+        }));
+    let user = add_solid(&mut studio);
+    studio
+        .controls
+        .action(UiAction::Request(CommandRequest::EditMaskItem {
+            node: user,
+            edit: texelith_core::MaskItemEdit::Add {
+                id: 1,
+                index: 0,
+                kind: MaskItemKind::Component {
+                    source: MaskComponent::Layer {
+                        layer: LayerId(child.0),
+                        channel: texelith_core::LayerMaskChannel::Coverage,
+                    },
+                    op: MaskOp::Normal,
+                    opacity: 1.,
+                },
+            },
+        }));
+    let reason = studio.controls.flatten_disabled(Some(group)).unwrap();
+    assert!(reason.contains(&studio.controls.flatten_layer_name(user)));
+    studio.controls.open_mask_view(user);
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "mask-presets"));
+    let frame = studio.settle();
+    workspace_item(&frame, "mask-preset-save");
+    workspace_item(&frame, "mask-preset-load");
+}
+
 fn undo_entries(studio: &Studio) -> usize {
     studio.controls.session.history().undo_entries
 }

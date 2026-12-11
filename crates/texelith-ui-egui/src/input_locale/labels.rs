@@ -116,7 +116,10 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
                     args.set("filename", "rock_rough.png");
                 }
                 "material-import-failed" => args.set("error", "Invalid image"),
-                "library-baking" | "library-source-project" => args.set("name", "Brick"),
+                "library-baking"
+                | "library-source-project"
+                | "flattened-from"
+                | "flatten-dependant" => args.set("name", "Brick"),
                 "library-baking-progress" => {
                     args.set("name", "Brick");
                     args.set("done", 2);

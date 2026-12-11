@@ -168,6 +168,20 @@ impl LayerDoc {
         self.mask_targets(consumer).any(|layer| layer.id == target)
     }
 
+    /// First surviving layer whose mask would lose a target during flatten.
+    pub fn flatten_dependant(&self, group: LayerId) -> Option<&Layer> {
+        let group = self.layer(group)?;
+        self.walk()
+            .filter(|l| !group.contains_layer(l.id))
+            .find(|l| {
+                l.mask
+                    .iter()
+                    .flat_map(|s| &s.items)
+                    .filter_map(|i| i.kind.layer_target())
+                    .any(|target| target != group.id && group.contains_layer(target))
+            })
+    }
+
     pub(crate) fn at(&self, index: usize) -> &Layer {
         self.walk().nth(index).expect("known layer position")
     }
@@ -847,7 +861,7 @@ impl<'de> Deserialize<'de> for MaskStack {
 }
 
 impl MaskStack {
-    pub(crate) fn images(&self) -> impl Iterator<Item = &ImageSource> {
+    pub fn images(&self) -> impl Iterator<Item = &ImageSource> {
         self.items.iter().filter_map(|item| match &item.kind {
             MaskItemKind::Component {
                 source: MaskComponent::TextureMap { image, .. },
@@ -879,7 +893,7 @@ impl MaskStack {
             Self::from_smart(self.output.clone(), i.derived.clone()).as_ref() == Ok(self)
         })
     }
-    pub(crate) fn validate(&self) -> Result<(), CoreError> {
+    pub fn validate(&self) -> Result<(), CoreError> {
         use crate::MaskKernel;
         if !matches!(self.output.params, P::SmartMask { document: None, .. }) {
             return Err(CoreError::InvalidMaterial("invalid mask stack"));
@@ -1168,6 +1182,57 @@ impl MaskStack {
         std::iter::once(&mut self.output).chain(self.items.iter_mut().flat_map(|i| &mut i.derived))
     }
 
+    /// Layer references cannot travel between documents.
+    pub fn detach_layer_targets(&mut self) {
+        self.unbind_targets(LayerId(0));
+    }
+
+    fn unbind_targets(&mut self, unbound: LayerId) {
+        for item in &mut self.items {
+            if let MaskItemKind::Component {
+                source: MaskComponent::Layer { layer, .. },
+                ..
+            } = &mut item.kind
+            {
+                item.enabled = false;
+                *layer = unbound;
+            }
+        }
+    }
+
+    pub(crate) fn prepare_preset(
+        &mut self,
+        doc: &MaterialDocument,
+        extent: Extent,
+    ) -> Result<(), CoreError> {
+        self.validate()?;
+        let mut last = doc.max_id();
+        let mut allocate = || {
+            last = last
+                .checked_add(1)
+                .ok_or(CoreError::InvalidMaterial("mask node IDs exhausted"))?;
+            Ok::<_, CoreError>(NodeId(last))
+        };
+        for image in self.images_mut() {
+            image.node = allocate()?;
+        }
+        if self.items.iter().any(|i| i.kind.layer_target().is_some()) {
+            self.unbind_targets(LayerId(allocate()?.0));
+        }
+        for node in self.nodes_mut() {
+            node.id = allocate()?;
+            if let P::PaintMask {
+                extent: paint_extent,
+                ..
+            } = &mut node.params
+            {
+                *paint_extent = extent;
+            }
+        }
+        self.sync_detail();
+        Ok(())
+    }
+
     /// Re-derive the private settings that follow the mask's Detail control.
     pub(crate) fn sync_detail(&mut self) {
         for item in &mut self.items {
@@ -1186,7 +1251,7 @@ impl MaskStack {
 }
 
 impl Layer {
-    fn contains_layer(&self, id: LayerId) -> bool {
+    pub fn contains_layer(&self, id: LayerId) -> bool {
         self.id == id || self.children().iter().any(|l| l.contains_layer(id))
     }
 

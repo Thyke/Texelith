@@ -455,10 +455,10 @@ fn encode(
         }
         let reads_channel = |port: OutputPort| {
             if output == OutputPort::BlendMask {
-                // The diagnostic weight reads only the layer's own height.
-                *height_blend && port == OutputPort::Height
+                // A baked group contributes original coverage in addition to its blend weight.
+                port == OutputPort::BlendMask || (*height_blend && port == OutputPort::Height)
             } else {
-                *height_blend || port == output
+                port != OutputPort::BlendMask && (*height_blend || port == output)
             }
         };
         for (edge, key) in node.inputs.iter().zip(inputs) {

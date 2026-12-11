@@ -70,6 +70,13 @@ impl Controls {
     }
     pub(crate) fn set_export_status(&mut self, status: Option<JobStatus>, busy: bool) {
         self.session.set_export_active(busy);
+        if status
+            .as_ref()
+            .is_some_and(|s| Some(s.job_id) == self.library.flatten.export_id)
+        {
+            self.export_busy = busy;
+            return;
+        }
         if let Some(failed) = &status
             && failed.stage == texelith_gpu::ExportStage::Failed
             && self

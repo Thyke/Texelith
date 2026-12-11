@@ -1,4 +1,5 @@
 //! Simple workspace diagnostics.
+pub(crate) mod brush_presets;
 pub(crate) mod labels;
 #[cfg(test)]
 mod layer_tests;

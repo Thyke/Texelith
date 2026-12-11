@@ -133,6 +133,7 @@ pub struct Config {
     pub snapshot_mask: bool,
     pub snapshot_mask_image: Option<PathBuf>,
     pub snapshot_weathering: bool,
+    pub snapshot_flatten: bool,
     pub snapshot_surface: Option<SnapshotSurface>,
     pub snapshot_placement: Option<PathBuf>,
     pub snapshot_channels: Option<PathBuf>,
@@ -187,6 +188,7 @@ impl Default for Config {
             snapshot_mask: false,
             snapshot_mask_image: None,
             snapshot_weathering: false,
+            snapshot_flatten: false,
             snapshot_surface: None,
             snapshot_placement: None,
             snapshot_channels: None,
@@ -378,6 +380,11 @@ impl Config {
                 }
                 "--snapshot-weathering" => {
                     config.snapshot_weathering = true;
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1280, 800]);
+                }
+                "--snapshot-flatten" => {
+                    config.snapshot_flatten = true;
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1280, 800]);
                 }

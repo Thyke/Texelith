@@ -1313,6 +1313,7 @@ fn linked_maps(digest: u8, albedo: u8) -> SurfaceMaps<SourceDescriptor> {
             ..photo(3)
         }),
         provenance: Some(Box::new(SurfaceProvenance {
+            flattened_from: None,
             path: "/library/Brick.texelith.json".into(),
             relative_path: Some("../library/Brick.texelith.json".into()),
             digest: [digest; 32],
@@ -1390,6 +1391,30 @@ fn baked_set_provenance_is_compiled_out_and_survives_validation() {
         .filter_map(Layer::provenance)
         .collect();
     assert_eq!(kept, [&provenance]);
+
+    let mut flattened = saved.clone();
+    let coverage_id = NodeId(g.material_nodes().iter().map(|n| n.id.0).max().unwrap() + 1);
+    let LayerKind::Material {
+        source: SurfaceSource::Imported(maps),
+        height_blend,
+    } = &mut flattened.layers.layers[0].kind
+    else {
+        unreachable!()
+    };
+    height_blend.enabled = false;
+    maps.coverage = Some(ImageSource {
+        node: coverage_id,
+        source: maps.height.as_ref().unwrap().source.clone(),
+    });
+    maps.provenance = Some(Box::new(SurfaceProvenance {
+        flattened_from: Some("Group 1".into()),
+        path: String::new(),
+        relative_path: None,
+        digest: [0; 32],
+    }));
+    let bytes = serde_json::to_vec(&flattened).unwrap();
+    let restored = validate_project(serde_json::from_slice(&bytes).unwrap()).unwrap();
+    assert_eq!(restored.document(), &flattened);
 
     // A provenance path that is not a portable relative path is refused.
     for layer in &mut saved.layers.layers {

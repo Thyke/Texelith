@@ -34,6 +34,7 @@ pub(crate) struct ScannedItem {
 
 pub(crate) struct ScanResult {
     pub items: Vec<ScannedItem>,
+    pub masks: Vec<PathBuf>,
     pub hashes: FileHashes,
 }
 
@@ -91,6 +92,9 @@ fn walk(
         {
             smart.push(path);
         } else if path.is_dir() {
+            if path.file_name().is_some_and(|s| s == super::masks::FOLDER) {
+                continue;
+            }
             if depth == 0 && path.file_name().is_some_and(|s| s == super::smart::FOLDER) {
                 walk(&path, recursive, depth + 1, projects, sets, smart);
                 continue;
@@ -171,6 +175,12 @@ pub(crate) fn scan(mut request: ScanRequest) -> ScanResult {
         });
     }
     ScanResult {
+        masks: request
+            .folders
+            .iter()
+            .flat_map(|folder| entries(&folder.join(super::masks::FOLDER)))
+            .filter(|p| p.extension().is_some_and(|e| e == "texelith-mask") && p.is_dir())
+            .collect(),
         items,
         hashes: request.hashes,
     }

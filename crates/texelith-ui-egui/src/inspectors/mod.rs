@@ -27,8 +27,10 @@ pub struct PickRequest {
 }
 
 /// Tool state retains each value when the artist switches its channel off.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PaintSettings {
     pub color: [f32; 3],
+    #[serde(skip)]
     pub hex: String,
     pub roughness: f32,
     pub metallic: f32,
@@ -121,6 +123,7 @@ pub(crate) struct InspectorState {
     pub paint_tool: Option<PaintTool>,
     pub decal_drag: Option<decal_gizmo::Drag>,
     pub brush: Brush,
+    pub presets: crate::workspace::brush_presets::State,
     pub paint: PaintSettings,
     pub clone: CloneSettings,
     pub next_stroke: u64,
@@ -140,6 +143,7 @@ impl Default for InspectorState {
             paint_tool: None,
             decal_drag: None,
             paint: PaintSettings::default(),
+            presets: Default::default(),
             clone: CloneSettings {
                 mode: CloneMode::Clone,
                 aligned: true,

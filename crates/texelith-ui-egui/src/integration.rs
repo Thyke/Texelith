@@ -166,6 +166,12 @@ impl Integration {
         }
         controls.poll_preset_io();
         if let Some(exports) = &mut self.exports {
+            controls.poll_flatten(exports);
+            if controls.library.flatten.busy() {
+                // Consume this bake's terminal status before another export can replace it.
+                controls.set_export_status(exports.status(), exports.busy());
+                return;
+            }
             if let Some(batch) = &mut self.batch
                 && !controls.project_has_uploads()
                 && self.pending_layer_photo.is_none()

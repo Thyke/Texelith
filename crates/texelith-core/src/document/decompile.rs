@@ -305,6 +305,7 @@ fn layer(index: &Index, node: &MaterialNode) -> Result<Layer, CoreError> {
                         let source = match (&index.get(&id).ok_or_else(stack_error)?.params, p) {
                             (P::ColorSource(s), O::Albedo)
                             | (P::HeightSource(s), O::Height)
+                            | (P::HeightSource(s), O::BlendMask)
                             | (P::NormalSource { source: s, .. }, O::Normal) => s,
                             (P::ScalarSource { source, channel }, p) if *channel == p => source,
                             _ => return Err(stack_error()),
@@ -327,6 +328,7 @@ fn layer(index: &Index, node: &MaterialNode) -> Result<Layer, CoreError> {
                         .transpose()?;
                     super::SurfaceSource::Imported(Box::new(super::SurfaceMaps {
                         albedo: map(O::Albedo)?,
+                        coverage: map(O::BlendMask)?,
                         height: map(O::Height)?,
                         roughness: map(O::Roughness)?,
                         metallic: map(O::Metallic)?,

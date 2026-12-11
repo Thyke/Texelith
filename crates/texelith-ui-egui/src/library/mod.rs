@@ -9,6 +9,8 @@
 //! another is deliberately avoided: evaluation cost stays flat and the set
 //! reuses the asset, relink, save and GPU pinning paths of imported sets.
 mod bake;
+pub(crate) mod flatten;
+pub(crate) mod masks;
 mod scan;
 pub(crate) mod smart;
 #[cfg(test)]
@@ -148,6 +150,7 @@ pub(crate) enum SourceState {
 }
 
 pub(crate) struct State {
+    pub(crate) flatten: flatten::State,
     pub(crate) smart: smart::State,
     /// `None` (tests, headless hosts) keeps settings in memory only.
     pub settings_path: Option<PathBuf>,
@@ -155,6 +158,7 @@ pub(crate) struct State {
     pub default_folder: Option<PathBuf>,
     pub settings: Settings,
     pub items: Vec<Item>,
+    pub masks: Vec<PathBuf>,
     pub scanned: bool,
     scanning: Option<crossbeam_channel::Receiver<scan::ScanResult>>,
     rescan: bool,
@@ -177,12 +181,14 @@ impl State {
     pub(crate) fn new() -> Self {
         smart::initialize_builtins();
         Self {
+            flatten: Default::default(),
             smart: smart::State::default(),
             settings_path: None,
             default_folder: (!cfg!(test))
                 .then(|| crate::controls::default_export_folder("Library")),
             settings: Settings::default(),
             items: Vec::new(),
+            masks: Vec::new(),
             scanned: false,
             scanning: None,
             rescan: false,
@@ -440,6 +446,9 @@ impl Controls {
     /// The status bar line while a requested bake runs; background
     /// thumbnail bakes stay silent.
     pub(crate) fn library_status(&self) -> Option<String> {
+        if self.library.flatten.busy() {
+            return Some(text("flatten-progress"));
+        }
         let (_, progress) = self.library.running.as_ref()?;
         if progress.background {
             return None;
@@ -481,6 +490,7 @@ impl Controls {
     }
 
     pub(crate) fn apply_library_scan(&mut self, result: scan::ScanResult) {
+        self.library.masks = result.masks;
         self.library.hashes = result.hashes;
         for item in &result.items {
             if let ItemKind::Project {
@@ -765,6 +775,9 @@ impl Controls {
     /// The source project of a provenance on this machine: next to the open
     /// project by its relative path first, then by the recorded path.
     pub(crate) fn resolve_provenance(&self, provenance: &SurfaceProvenance) -> Option<PathBuf> {
+        if provenance.flattened_from.is_some() {
+            return None;
+        }
         let relative = provenance
             .relative_path
             .as_ref()
@@ -785,6 +798,9 @@ impl Controls {
 
     pub(crate) fn layer_source_state(&self, node: NodeId) -> Option<SourceState> {
         let provenance = self.layer_provenance(node)?;
+        if provenance.flattened_from.is_some() {
+            return None;
+        }
         let Some(path) = self.resolve_provenance(provenance) else {
             return Some(SourceState::Missing);
         };
@@ -810,8 +826,16 @@ impl Controls {
 
     /// The source project's name for a project-linked layer row.
     pub(crate) fn layer_source_name(&self, node: NodeId) -> Option<String> {
-        self.layer_provenance(node)
-            .map(|p| project_name(Path::new(&p.path)))
+        self.layer_provenance(node).map(|p| {
+            p.flattened_from.as_ref().map_or_else(
+                || project_name(Path::new(&p.path)),
+                |name| {
+                    let mut args = fluent_bundle::FluentArgs::new();
+                    args.set("name", name.as_str());
+                    crate::workspace::labels::format("flattened-from", Some(&args))
+                },
+            )
+        })
     }
 
     /// Write `<name>.texelith.thumb.png` next to a saved project from the

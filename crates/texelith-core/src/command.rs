@@ -362,6 +362,13 @@ pub enum CommandRequest {
     },
     #[serde(rename = "layer.add_material_solid")]
     AddMaterialSolid { values: crate::SolidValues },
+    #[serde(rename = "mask.load_preset")]
+    LoadMaskPreset {
+        node: NodeId,
+        token: ImportToken,
+        mask: Box<crate::MaskStack>,
+        files: std::collections::BTreeMap<crate::AssetId, GroupAssetFile>,
+    },
     #[serde(rename = "layer.add_material_noise")]
     AddMaterialNoise { values: crate::NoiseSurface },
     #[serde(rename = "layer.add_material_liquid")]
@@ -590,6 +597,7 @@ impl CommandRequest {
             Self::AddMaterialLayer { .. } => CommandId::AddMaterialLayer,
             Self::AddMaterialSet { .. } => CommandId::AddMaterialSet,
             Self::InsertGroup { .. } => CommandId::InsertGroup,
+            Self::LoadMaskPreset { .. } => CommandId::EditMaskItem,
             Self::AddMaterialSolid { .. } => CommandId::AddMaterialSolid,
             Self::AddMaterialNoise { .. } => CommandId::AddMaterialNoise,
             Self::AddMaterialLiquid { .. } => CommandId::AddMaterialLiquid,

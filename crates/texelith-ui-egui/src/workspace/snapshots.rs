@@ -168,6 +168,9 @@ impl Driver {
         if config.send_snapshots {
             return self.send_to_mix(ctx, c, settled, captures);
         }
+        if config.snapshot_flatten {
+            return self.flatten(ctx, c, settled, captures);
+        }
         if let Some(path) = &config.snapshot_mask_image {
             return self.linked_masks(ctx, c, settled, path, captures);
         }
@@ -1006,6 +1009,104 @@ impl Driver {
             && self
                 .started
                 .is_some_and(|started| started.elapsed() > Duration::from_millis(800))
+        {
+            let captures = captures.clone();
+            ctx.request_screenshot(move |image| {
+                captures.lock().unwrap().insert(name.into(), image);
+            });
+            self.requested = true;
+        }
+        false
+    }
+
+    fn flatten(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        captures: &Captures,
+    ) -> bool {
+        let Some(&name) = [
+            "flatten-group-before",
+            "flatten-group-after",
+            "mask-preset-menu",
+        ]
+        .get(self.stage) else {
+            return true;
+        };
+        if self.requested && captures.lock().unwrap().contains_key(name) {
+            self.stage += 1;
+            self.started = None;
+            self.requested = false;
+            return false;
+        }
+        if self.started.is_none() {
+            match self.stage {
+                0 => {
+                    c.close_palette();
+                    c.start_mix(Default::default(), 1024);
+                    c.workspace.library_open = Some(false);
+                    c.workspace.inspector_open = Some(true);
+                    c.action(UiAction::Request(CommandRequest::AddMaterialNoise {
+                        values: Default::default(),
+                    }));
+                    let noise = c.session().view_state().selected_layer.unwrap();
+                    c.action(UiAction::Change {
+                        address: ParameterAddress {
+                            node: noise,
+                            parameter: ParameterId::HeightBlend,
+                        },
+                        value: ParameterValue::Bool(false),
+                    });
+                    c.action(UiAction::Request(CommandRequest::GroupLayers {
+                        nodes: vec![noise],
+                    }));
+                    let group = c.session.layer_document().unwrap().layers.layers[0]
+                        .id
+                        .node();
+                    c.action(UiAction::Request(CommandRequest::SelectLayer {
+                        node: Some(group),
+                    }));
+                    c.action(UiAction::Request(CommandRequest::SetMode {
+                        mode: ViewMode::TwoD,
+                    }));
+                    c.action(UiAction::Request(CommandRequest::SelectMap {
+                        map: MapKind::Albedo,
+                    }));
+                }
+                1 => {
+                    let group = c.session.layer_document().unwrap().layers.layers[0]
+                        .id
+                        .node();
+                    if c.document_busy() {
+                        return false;
+                    }
+                    c.request_flatten(Some(group), c.flatten_layer_name(group));
+                }
+                _ => {
+                    let node = c.session().view_state().selected_layer.unwrap();
+                    c.add_mask_and_open(node);
+                    egui::Popup::open_id(ctx, egui::Id::unique("mask-preset-menu"));
+                }
+            }
+            self.started = Some(Instant::now());
+            return false;
+        }
+        if self.stage == 1
+            && !c
+                .session
+                .layer_document()
+                .is_some_and(|d| d.layers.layers[0].provenance().is_some())
+        {
+            if !c.document_busy() && !c.message.is_empty() {
+                panic!("flatten snapshot failed: {}", c.message);
+            }
+            return false;
+        }
+        if !self.requested
+            && settled
+            && !c.document_busy()
+            && self.started.unwrap().elapsed() > Duration::from_secs(1)
         {
             let captures = captures.clone();
             ctx.request_screenshot(move |image| {

@@ -224,6 +224,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         textureStore(output, p, vec4<f32>(value * weight));
     } else if u.flags.w == 3u {
+        if flag(2u) { weight *= textureLoad(layer, p, 0).r; }
         textureStore(output, p, vec4<f32>(weight, 0.0, 0.0, 1.0));
     } else if u.flags.w == 1u {
         let base_h = textureLoad(base_height, p, 0).r;

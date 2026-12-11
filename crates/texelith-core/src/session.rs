@@ -213,6 +213,12 @@ fn restore_address(mut address: ParameterAddress, value: &ParameterValue) -> Par
 
 #[derive(Clone, Debug, PartialEq)]
 enum ImportPurpose {
+    MaskPreset {
+        node: NodeId,
+        mask: Box<crate::MaskStack>,
+        revision: u64,
+        expected: std::collections::BTreeMap<crate::AssetId, SourceDescriptor>,
+    },
     MaskImage {
         node: NodeId,
         replace: Option<u64>,
@@ -261,7 +267,7 @@ fn set_purpose<T>(maps: &crate::SurfaceMaps<T>) -> Result<ImportPurpose, CoreErr
         return Err(CoreError::InvalidMaterial("empty imported surface"));
     }
     Ok(ImportPurpose::Set {
-        channels,
+        channels: channels | (u8::from(maps.coverage.is_some()) << 6),
         convention: maps.normal.as_ref().map(|(_, c)| *c),
     })
 }
@@ -818,6 +824,47 @@ impl Session {
                         token,
                         files: imports,
                     });
+                    false
+                }
+            }
+            CommandRequest::LoadMaskPreset {
+                node,
+                token,
+                mask,
+                files,
+            } => {
+                self.require_surface_edit(CommandId::EditMaskItem)?;
+                mask.validate()?;
+                if files.len() > 64
+                    || mask
+                        .images()
+                        .any(|i| !files.values().any(|f| f.expected == i.source))
+                    || files
+                        .values()
+                        .any(|f| !mask.images().any(|i| i.source == f.expected))
+                {
+                    return Err(CoreError::InvalidMaterial("incorrect mask preset assets").into());
+                }
+                self.pending_import = None;
+                self.pending_project_open = None;
+                if files.is_empty() {
+                    self.install_mask_preset(node, *mask)?;
+                    true
+                } else {
+                    let expected = files
+                        .iter()
+                        .map(|(id, f)| (*id, f.expected.clone()))
+                        .collect();
+                    self.pending_import = Some((
+                        token,
+                        ImportPurpose::MaskPreset {
+                            node,
+                            mask,
+                            revision: self.document_revision,
+                            expected,
+                        },
+                    ));
+                    effects.push(Effect::LoadGroupAssets { token, files });
                     false
                 }
             }
@@ -1514,12 +1561,54 @@ impl Session {
         Ok(())
     }
 
+    fn install_mask_preset(
+        &mut self,
+        node: NodeId,
+        mut mask: crate::MaskStack,
+    ) -> Result<(), CommandError> {
+        let doc = self.material.as_ref().ok_or(CommandError::NoDocument)?;
+        let index = doc
+            .layers
+            .position(LayerId(node.0))
+            .ok_or(CoreError::MissingNode(node))?;
+        let layer = doc.layers.at(index);
+        if !layer.supports_mask() {
+            return Err(CoreError::InvalidMaterial("layer cannot own a mask").into());
+        }
+        mask.prepare_preset(doc, layer.extent)?;
+        let mut changed = layer.clone();
+        changed.mask = Some(mask);
+        self.edit_layer(LayerDiff {
+            from: Some(index),
+            to: Some(index),
+            layer: layer.clone(),
+            changed: Some(Box::new(changed)),
+        })?;
+        Ok(())
+    }
+
     /// Commit only after the host retained every verified source.
     pub fn complete_group_import(
         &mut self,
         token: ImportToken,
         decoded: &std::collections::BTreeMap<crate::AssetId, SourceDescriptor>,
     ) -> Result<CommandOutcome, CommandError> {
+        if let Some((
+            pending,
+            ImportPurpose::MaskPreset {
+                node,
+                mask,
+                revision,
+                expected,
+            },
+        )) = &self.pending_import
+        {
+            if *pending != token || self.document_revision != *revision || expected != decoded {
+                return Err(CommandError::StaleImport(token));
+            }
+            self.install_mask_preset(*node, (**mask).clone())?;
+            return Ok(self.finish_surface_import(true));
+        }
         let Some((
             pending,
             ImportPurpose::Group {
@@ -1636,6 +1725,51 @@ impl Session {
             height_blend.enabled = false;
         }
         self.insert_above_selection(layer)?;
+        Ok(self.finish_surface_import(true))
+    }
+
+    /// Install a bake over the same entering stack and keep its group output address.
+    pub fn install_flattened_surface(
+        &mut self,
+        token: ImportToken,
+        revision: u64,
+        group: Option<NodeId>,
+        maps: crate::SurfaceMaps<SourceDescriptor>,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.match_import(token, set_purpose(&maps)?)?;
+        self.require_surface_edit(CommandId::AddMaterialSet)?;
+        if self.document_revision != revision || group.is_some() != maps.coverage.is_some() {
+            return Err(CommandError::StaleImport(token));
+        }
+        let doc = self.material.as_ref().ok_or(CommandError::NoDocument)?;
+        let mut layer = crate::document::new_surface(doc, &self.require_document()?.graph, |id| {
+            crate::document::imported_surface(id, &maps)
+        })?;
+        let LayerKind::Material { height_blend, .. } = &mut layer.kind else {
+            unreachable!()
+        };
+        height_blend.enabled = false;
+        let mut next = doc.layers.clone();
+        let selected = if let Some(node) = group {
+            let target = next
+                .layer(LayerId(node.0))
+                .ok_or(CoreError::MissingNode(node))?;
+            if !matches!(target.kind, LayerKind::Group { .. })
+                || target.clip_to_below
+                || next.flatten_dependant(target.id).is_some()
+            {
+                return Err(CoreError::InvalidMaterial("group cannot be flattened").into());
+            }
+            layer.id = target.id;
+            layer.tag = target.tag;
+            *next.layer_mut(LayerId(node.0)).unwrap() = layer;
+            node
+        } else {
+            let selected = layer.id.node();
+            next.layers = vec![layer];
+            selected
+        };
+        self.record_arrangement(next, Some(selected))?;
         Ok(self.finish_surface_import(true))
     }
 

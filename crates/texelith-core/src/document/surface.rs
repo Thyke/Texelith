@@ -12,6 +12,9 @@ pub struct SurfaceMaps<T> {
     pub roughness: Option<T>,
     pub metallic: Option<T>,
     pub ao: Option<T>,
+    /// Original group coverage, exposed independently of the surface blend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<T>,
     /// The saved project these maps were baked from. Host metadata only: it
     /// never reaches the compiled graph, so it has no evaluation effect.
     /// Boxed so command values carrying a set stay small.
@@ -28,6 +31,7 @@ impl<T> Default for SurfaceMaps<T> {
             roughness: None,
             metallic: None,
             ao: None,
+            coverage: None,
             provenance: None,
         }
     }
@@ -38,6 +42,8 @@ impl<T> Default for SurfaceMaps<T> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SurfaceProvenance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flattened_from: Option<String>,
     /// The source project file as last resolved on this machine.
     pub path: String,
     /// The source project relative to the saving project's folder, with `/`
@@ -62,6 +68,13 @@ impl SurfaceProvenance {
     }
 
     pub(crate) fn is_valid(&self) -> bool {
+        if let Some(name) = &self.flattened_from {
+            return self.path.is_empty()
+                && self.relative_path.is_none()
+                && !name.is_empty()
+                && name.len() <= 256
+                && !name.chars().any(char::is_control);
+        }
         !self.path.is_empty()
             && self.path.len() <= 4096
             && !self.path.chars().any(char::is_control)
@@ -82,6 +95,7 @@ impl<T> SurfaceMaps<T> {
             (Metallic, self.metallic.as_ref()),
             (Normal, self.normal.as_ref().map(|(v, _)| v)),
             (Ao, self.ao.as_ref()),
+            (BlendMask, self.coverage.as_ref()),
         ]
         .into_iter()
         .filter_map(|(p, v)| Some((p, v?)))
@@ -95,6 +109,7 @@ impl<T> SurfaceMaps<T> {
             self.metallic.as_mut(),
             self.normal.as_mut().map(|(v, _)| v),
             self.ao.as_mut(),
+            self.coverage.as_mut(),
         ]
         .into_iter()
         .flatten()
@@ -120,6 +135,11 @@ impl<T> SurfaceMaps<T> {
                 None => None,
             },
             ao: self.ao.as_ref().map(|v| f(Ao, v)).transpose()?,
+            coverage: self
+                .coverage
+                .as_ref()
+                .map(|v| f(BlendMask, v))
+                .transpose()?,
             provenance: self.provenance.clone(),
         })
     }

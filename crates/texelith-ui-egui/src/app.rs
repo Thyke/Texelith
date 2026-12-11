@@ -936,7 +936,7 @@ fn run_inner(
             }
             controls.workspace.debug_layers = app_config.debug_layers;
             controls.enable_native_dialogs();
-            if app_config.send_snapshots {
+            if app_config.send_snapshots || app_config.snapshot_flatten {
                 controls.library.settings_path = None;
                 controls.library.settings = Default::default();
                 controls.library.default_folder = Some(

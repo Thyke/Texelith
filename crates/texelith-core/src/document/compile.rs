@@ -251,7 +251,9 @@ fn compile_level(
                             let source = image.source.clone();
                             let params = match port {
                                 OutputPort::Albedo => P::ColorSource(source),
-                                OutputPort::Height => P::HeightSource(source),
+                                OutputPort::Height | OutputPort::BlendMask => {
+                                    P::HeightSource(source)
+                                }
                                 OutputPort::Normal => P::NormalSource {
                                     source,
                                     convention: maps.normal.as_ref().unwrap().1,
@@ -279,7 +281,16 @@ fn compile_level(
                                     port,
                                 });
                             }
-                            inputs.push(edge(InputPort::LayerChannel(port), image.node, port));
+                            let source_port = if port == OutputPort::BlendMask {
+                                OutputPort::Height
+                            } else {
+                                port
+                            };
+                            inputs.push(edge(
+                                InputPort::LayerChannel(port),
+                                image.node,
+                                source_port,
+                            ));
                         }
                     }
                 }

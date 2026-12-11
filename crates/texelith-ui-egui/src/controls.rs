@@ -426,6 +426,7 @@ impl Controls {
         self.project_busy()
             || self.batch_interactive_import.is_some()
             || self.library.busy()
+            || self.library.flatten.busy()
             || self.library.smart.busy()
             || self.export_busy()
             || self.batch_status.busy
@@ -579,6 +580,7 @@ impl Controls {
             );
             let new_mix = matches!(request, CommandRequest::NewMix { .. });
             let render = new_mix
+                || matches!(&request, CommandRequest::LoadMaskPreset { files, .. } if files.is_empty())
                 || matches!(&request, CommandRequest::InsertGroup { assets, .. } if assets.is_empty())
                 || matches!(
                     request,
@@ -994,12 +996,22 @@ impl Controls {
                     .map(|image| (image.id, image.item.1.clone()))
                     .collect(),
             ),
-            SurfaceImport::Set(maps) => self.session.install_material_set_import(
-                token,
-                maps.try_map(|_, (_, source)| Ok::<_, std::convert::Infallible>(source.clone()))
-                    .unwrap(),
-                self.projects.covering_import == Some(token),
-            ),
+            SurfaceImport::Set(maps) => {
+                let maps = maps
+                    .try_map(|_, (_, source)| Ok::<_, std::convert::Infallible>(source.clone()))
+                    .unwrap();
+                if let Some(install) = self.library.flatten.import.take_if(|i| i.token == token) {
+                    self.session
+                        .install_flattened_surface(token, install.revision, install.group, maps)
+                        .inspect(|_| install.committed())
+                } else {
+                    self.session.install_material_set_import(
+                        token,
+                        maps,
+                        self.projects.covering_import == Some(token),
+                    )
+                }
+            }
             SurfaceImport::Map {
                 item: (_, source), ..
             } => self
@@ -1035,6 +1047,7 @@ impl Controls {
         Ok(())
     }
     pub fn fail_import(&mut self, token: ImportToken) -> bool {
+        self.library.flatten.import.take_if(|i| i.token == token);
         let failed = self.session.fail_import(token).is_ok();
         self.discard_project_source(token);
         if self.batch_interactive_import == Some(token) {

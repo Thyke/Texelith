@@ -519,17 +519,18 @@ fn releasing_a_layer_drag_dispatches_one_move_and_base_is_inert() {
 }
 
 #[test]
-fn brush_preset_menu_changes_only_hardness() {
+fn brush_preset_menu_applies_the_four_defaults_without_document_history() {
     let mut studio = Studio::new();
     studio.key(Key::B, Modifiers::NONE);
     studio.settle();
     let original = studio.controls.inspectors.brush;
     let revision = studio.controls.session.document_revision();
     let history = studio.controls.session.history();
-    for (preset, hardness) in [
-        ("brush-preset-soft", 0.2),
-        ("brush-preset-medium", 0.6),
-        ("brush-preset-hard", 1.0),
+    for (preset, radius, hardness) in [
+        ("brush-preset-soft", 0.04, 0.2),
+        ("brush-preset-hard", 0.04, 1.0),
+        ("brush-preset-fine", 0.003, 0.95),
+        ("brush-preset-large", 0.12, 0.1),
     ] {
         let button = studio.controls.workspace.layout.brush_presets.unwrap();
         studio.click(button.center());
@@ -538,6 +539,7 @@ fn brush_preset_menu_changes_only_hardness() {
         assert_eq!(
             studio.controls.inspectors.brush,
             texelith_core::Brush {
+                radius,
                 hardness,
                 ..original
             },

@@ -115,7 +115,7 @@ pub(super) fn package_file(root: &Path, relative: &str) -> Result<PathBuf, Strin
     Ok(path)
 }
 
-fn verify(
+pub(super) fn verify(
     path: &Path,
     source: &SourceDescriptor,
     convention: NormalConvention,
@@ -223,13 +223,7 @@ impl Save {
     }
 
     fn publish(&mut self, stage: &Path) -> Result<String, String> {
-        fs::create_dir(stage.join("assets")).map_err(err)?;
-        for (asset, source) in self.manifest.assets.iter().zip(&self.sources) {
-            let destination = stage.join(&asset.relative_path);
-            if !destination.exists() {
-                fs::copy(source, destination).map_err(err)?;
-            }
-        }
+        copy_assets(stage, &self.manifest.assets, &self.sources)?;
         let mut tile = shaded_tile(&self.albedo, self.height.as_ref());
         let [w, h] = tile.size;
         if w.max(h) < super::THUMB_SIZE {
@@ -271,12 +265,31 @@ impl Save {
     }
 }
 
+pub(super) fn copy_assets(
+    stage: &Path,
+    assets: &[AssetRef],
+    sources: &[PathBuf],
+) -> Result<(), String> {
+    fs::create_dir(stage.join("assets")).map_err(err)?;
+    for (asset, source) in assets.iter().zip(sources) {
+        let destination = stage.join(&asset.relative_path);
+        if !destination.exists() {
+            fs::copy(source, destination).map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) enum Job {
+    MaskSave(Box<super::masks::Save>),
+    MaskOpen(PathBuf, NodeId, u64, ImportToken),
     Save(Box<Save>),
     Open(PathBuf),
 }
 
 pub(crate) enum Reply {
+    MaskSaved,
+    MaskOpened(Box<super::masks::Loaded>, NodeId, u64, ImportToken),
     Saved(String),
     Opened(Box<Loaded>),
 }
@@ -284,6 +297,9 @@ pub(crate) enum Reply {
 impl Job {
     pub(crate) fn run(self) -> Result<Reply, String> {
         match self {
+            Self::MaskSave(save) => save.write().map(|()| Reply::MaskSaved),
+            Self::MaskOpen(path, node, revision, token) => super::masks::load(&path)
+                .map(|loaded| Reply::MaskOpened(Box::new(loaded), node, revision, token)),
             Self::Save(save) => save.write().map(Reply::Saved),
             Self::Open(path) => load(&path).map(|package| Reply::Opened(Box::new(package))),
         }
@@ -312,7 +328,7 @@ impl State {
         self.result.is_some()
     }
 
-    fn queue(&mut self, job: Job) -> Result<(), String> {
+    pub(super) fn queue(&mut self, job: Job) -> Result<(), String> {
         if self.busy() {
             return Err(text("smart-busy"));
         }
@@ -518,6 +534,17 @@ impl Controls {
         self.library.smart.result = None;
         let apply = self.library.smart.apply.take();
         match result {
+            Ok(Reply::MaskSaved) => {
+                self.message.clear();
+                self.refresh_library();
+            }
+            Ok(Reply::MaskOpened(loaded, node, revision, token)) => {
+                if self.session.document_revision() == revision && self.next_import == token.0 {
+                    self.apply_loaded_mask(node, token, *loaded);
+                } else {
+                    self.message = text("preset-changed");
+                }
+            }
             Ok(Reply::Saved(name)) => {
                 self.library.feedback.clear();
                 self.library.smart.saved = Some(format!("{}: {name}", text("smart-saved")));
@@ -549,6 +576,7 @@ impl Controls {
                         warning: Some(error.clone()),
                     };
                 }
+                self.message.clone_from(&error);
                 self.library.feedback = error;
             }
         }

@@ -358,18 +358,7 @@ impl Controls {
             self.workspace.layout.brush_presets = Some(presets.rect);
         }
         egui::Popup::menu(&presets).show(|ui| {
-            let current = &mut self.inspectors.brush.hardness;
-            for (key, hardness) in [
-                ("brush-preset-soft", 0.2),
-                ("brush-preset-medium", 0.6),
-                ("brush-preset-hard", 1.0),
-            ] {
-                let mut checked = (*current - hardness).abs() <= 1e-6;
-                if ui.checkbox(&mut checked, text(key)).clicked() {
-                    *current = hardness;
-                    ui.close();
-                }
-            }
+            self.brush_preset_choices(ui);
         });
     }
 

@@ -89,19 +89,27 @@ pub(crate) fn bake_preset(graph: &Graph) -> ExportPreset {
 
 /// The maps of a finished bake folder, with the provenance of `source`.
 pub(crate) fn baked_maps(folder: &Path, source: &Path, digest: [u8; 32]) -> SurfaceMaps<PathBuf> {
+    let mut maps = baked_files(folder);
+    maps.provenance = Some(Box::new(SurfaceProvenance {
+        flattened_from: None,
+        path: normal_path(source).to_string_lossy().into_owned(),
+        relative_path: None,
+        digest,
+    }));
+    maps
+}
+
+pub(super) fn baked_files(folder: &Path) -> SurfaceMaps<PathBuf> {
     let file = |name: &str| Some(folder.join(format!("{name}.png"))).filter(|p| p.is_file());
     SurfaceMaps {
+        coverage: None,
         albedo: file("albedo"),
         normal: file("normal").map(|p| (p, NormalConvention::OpenGl)),
         height: file("height"),
         roughness: file("roughness"),
         metallic: file("metallic"),
         ao: file("ao"),
-        provenance: Some(Box::new(SurfaceProvenance {
-            path: normal_path(source).to_string_lossy().into_owned(),
-            relative_path: None,
-            digest,
-        })),
+        provenance: None,
     }
 }
 

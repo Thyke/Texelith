@@ -236,6 +236,7 @@ fn provenance_resolves_relative_first_and_reports_a_missing_source() {
     let mut c = Controls::new_material();
     c.projects.path = Some(root.join("Scene.texelith.json"));
     let linked = SurfaceProvenance {
+        flattened_from: None,
         path: root
             .join("moved/Brick.texelith.json")
             .to_string_lossy()

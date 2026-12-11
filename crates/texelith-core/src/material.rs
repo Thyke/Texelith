@@ -1178,6 +1178,12 @@ impl MaterialNode {
                         return Err(invalid("incorrect generated layer channels"));
                     }
                 }
+                if matches!(surface, crate::SurfaceBinding::Imported { .. }) {
+                    private.next_if(|e| {
+                        e.port == InputPort::LayerChannel(OutputPort::BlendMask)
+                            && e.source.port == OutputPort::Height
+                    });
+                }
                 if channels.next().is_some()
                     || private.next().is_some()
                     || (matches!(

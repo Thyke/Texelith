@@ -1,0 +1,392 @@
+[
+  {
+    "items": [
+      {
+        "id": 1,
+        "enabled": true,
+        "kind": {
+          "Component": {
+            "source": {
+              "Curvature": {
+                "mode": "Edges",
+                "detail": 0.19
+              }
+            },
+            "op": "Normal",
+            "opacity": 1
+          }
+        },
+        "derived": [
+          {
+            "id": 11,
+            "params": {
+              "Curvature": {
+                "edge_scale": 0.0593809411,
+                "cavity_scale": 0.0511109456,
+                "boundary": "Repeat"
+              }
+            }
+          },
+          {
+            "id": 12,
+            "params": {
+              "NormalFromHeight": {
+                "strength": 0.015,
+                "filter": "Sobel",
+                "scale_weights": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0.949999809,
+                  0.0500001907
+                ],
+                "boundary": "Repeat",
+                "convention": "OpenGl"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "enabled": true,
+        "kind": {
+          "Modifier": {
+            "Levels": {
+              "low": 0.75,
+              "high": 0.99
+            }
+          }
+        }
+      },
+      {
+        "id": 3,
+        "enabled": true,
+        "kind": {
+          "Component": {
+            "source": {
+              "Noise": {
+                "kind": "Perlin",
+                "scale": 25,
+                "octaves": 3,
+                "seed": 173
+              }
+            },
+            "op": "Multiply",
+            "opacity": 0.08
+          }
+        }
+      }
+    ],
+    "output": {
+      "id": 10,
+      "params": {
+        "SmartMask": {
+          "source": "Edges",
+          "invert": false,
+          "low": 0.15,
+          "high": 0.65,
+          "breakup": 0,
+          "noise_scale": 8,
+          "seed": 1
+        }
+      }
+    }
+  },
+  {
+    "items": [
+      {
+        "id": 1,
+        "enabled": true,
+        "kind": {
+          "Component": {
+            "source": {
+              "AmbientOcclusion": {
+                "detail": 0.54
+              }
+            },
+            "op": "Normal",
+            "opacity": 1
+          }
+        },
+        "derived": [
+          {
+            "id": 11,
+            "params": {
+              "HorizonAo": {
+                "directions": 8,
+                "steps": 8,
+                "radius_source_px": 28.6408005,
+                "bias": 0.01,
+                "boundary": "Repeat"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "enabled": true,
+        "kind": {
+          "Component": {
+            "source": {
+              "Curvature": {
+                "mode": "Cavities",
+                "detail": 0.5
+              }
+            },
+            "op": "Multiply",
+            "opacity": 0.88
+          }
+        },
+        "derived": [
+          {
+            "id": 12,
+            "params": {
+              "Curvature": {
+                "edge_scale": 0.113137081,
+                "cavity_scale": 0.104355164,
+                "boundary": "Repeat"
+              }
+            }
+          },
+          {
+            "id": 13,
+            "params": {
+              "NormalFromHeight": {
+                "strength": 0.015,
+                "filter": "Sobel",
+                "scale_weights": [
+                  0,
+                  0,
+                  0.5,
+                  0.5
+                ],
+                "boundary": "Repeat",
+                "convention": "OpenGl"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "enabled": true,
+        "kind": {
+          "Modifier": {
+            "Levels": {
+              "low": 0.48,
+              "high": 0.85
+            }
+          }
+        }
+      },
+      {
+        "id": 4,
+        "enabled": true,
+        "kind": {
+          "Component": {
+            "source": {
+              "Noise": {
+                "kind": "Perlin",
+                "scale": 38,
+                "octaves": 3,
+                "seed": 212
+              }
+            },
+            "op": "Multiply",
+            "opacity": 0.18
+          }
+        }
+      }
+    ],
+    "output": {
+      "id": 10,
+      "params": {
+        "SmartMask": {
+          "source": "Cavities",
+          "invert": false,
+          "low": 0.15,
+          "high": 0.65,
+          "breakup": 0,
+          "noise_scale": 8,
+          "seed": 1
+        }
+      }
+    }
+  },
+  {
+    "items": [
+      {
+        "id": 10,
+        "enabled": true,
+        "kind": {
+          "Component": {
+            "source": {
+              "PositionGradient": {
+                "angle": 90,
+                "offset": 0,
+                "softness": 0.7,
+                "mirror": false
+              }
+            },
+            "op": "Normal",
+            "opacity": 1
+          }
+        }
+      },
+      {
+        "id": 1,
+        "enabled": true,
+        "kind": {
+          "Component": {
+            "source": {
+              "Noise": {
+                "kind": "Perlin",
+                "scale": 5,
+                "octaves": 2,
+                "seed": 257
+              }
+            },
+            "op": "Multiply",
+            "opacity": 1
+          }
+        }
+      },
+      {
+        "id": 2,
+        "enabled": true,
+        "kind": {
+          "Modifier": {
+            "Levels": {
+              "low": 0.39,
+              "high": 0.64
+            }
+          }
+        }
+      },
+      {
+        "id": 3,
+        "enabled": true,
+        "kind": {
+          "Component": {
+            "source": {
+              "AmbientOcclusion": {
+                "detail": 0.39
+              }
+            },
+            "op": "Multiply",
+            "opacity": 0.85
+          }
+        },
+        "derived": [
+          {
+            "id": 11,
+            "params": {
+              "HorizonAo": {
+                "directions": 8,
+                "steps": 8,
+                "radius_source_px": 43.4113388,
+                "bias": 0.01,
+                "boundary": "Repeat"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "enabled": true,
+        "kind": {
+          "Modifier": {
+            "Levels": {
+              "low": 0.12,
+              "high": 0.62
+            }
+          }
+        }
+      },
+      {
+        "id": 5,
+        "enabled": true,
+        "kind": {
+          "Modifier": {
+            "Blur": {
+              "radius_px": 4
+            }
+          }
+        }
+      }
+    ],
+    "output": {
+      "id": 10,
+      "params": {
+        "SmartMask": {
+          "source": "Noise",
+          "invert": false,
+          "low": 0.15,
+          "high": 0.65,
+          "breakup": 0,
+          "noise_scale": 8,
+          "seed": 1
+        }
+      }
+    }
+  },
+  {
+    "items": [
+      {
+        "id": 1,
+        "enabled": true,
+        "kind": {
+          "Component": {
+            "source": {
+              "Noise": {
+                "kind": "Worley",
+                "scale": 4,
+                "octaves": 3,
+                "seed": 41
+              }
+            },
+            "op": "Normal",
+            "opacity": 1
+          }
+        }
+      },
+      {
+        "id": 2,
+        "enabled": true,
+        "kind": {
+          "Modifier": "Invert"
+        }
+      },
+      {
+        "id": 3,
+        "enabled": true,
+        "kind": {
+          "Modifier": {
+            "Levels": {
+              "low": 0.43,
+              "high": 0.86
+            }
+          }
+        }
+      }
+    ],
+    "output": {
+      "id": 10,
+      "params": {
+        "SmartMask": {
+          "source": "Noise",
+          "invert": false,
+          "low": 0.15,
+          "high": 0.65,
+          "breakup": 0,
+          "noise_scale": 8,
+          "seed": 1
+        }
+      }
+    }
+  }
+]

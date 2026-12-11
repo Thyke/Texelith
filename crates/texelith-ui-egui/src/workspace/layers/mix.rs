@@ -179,12 +179,44 @@ impl Controls {
             return;
         };
         self.sync_mask_view(&snapshot.graph);
-        theme::section_label(ui, label("layers"));
+        ui.horizontal(|ui| {
+            theme::section_label(ui, label("layers"));
+            ui.menu_button(label("layer-actions"), |ui| {
+                let reason = self.flatten_disabled(None);
+                let button =
+                    ui.add_enabled(reason.is_none(), egui::Button::new(label("flatten-all")));
+                if let Some(reason) = reason {
+                    button.on_disabled_hover_text(reason);
+                } else if button.clicked() {
+                    self.library.flatten.confirm = Some(self.session.document_revision());
+                    ui.close();
+                }
+            });
+        });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = theme::XS;
             self.add_layer_menu(ui);
             self.layer_selection_tools(ui, snapshot.graph.material_nodes().len());
         });
+        if let Some(revision) = self.library.flatten.confirm {
+            if revision != self.session.document_revision() {
+                self.library.flatten.confirm = None;
+            } else {
+                egui::Modal::new(egui::Id::unique("flatten-all-confirm")).show(ui.ctx(), |ui| {
+                    ui.heading(label("flatten-all"));
+                    ui.label(label("flatten-confirm"));
+                    ui.horizontal(|ui| {
+                        if ui.button(label("library-bake-cancel")).clicked() {
+                            self.library.flatten.confirm = None;
+                        }
+                        if ui.button(label("flatten-all")).clicked() {
+                            self.library.flatten.confirm = None;
+                            self.request_flatten(None, label("layers"));
+                        }
+                    });
+                });
+            }
+        }
         let snapshot = if self.session.document_revision() != revision {
             self.session.snapshot().unwrap_or(snapshot)
         } else {
@@ -448,6 +480,7 @@ impl Controls {
         let has_mask = layer_mask(graph, node).is_some();
         ui.horizontal(|ui| {
             theme::section_label(ui, label("mask-section"));
+            self.mask_preset_menu(ui, node, has_mask);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let button = ui.button(label(if has_mask {
                     "mix-mask-edit"
@@ -498,6 +531,7 @@ impl Controls {
                 self.workspace.mix_mask_view = None;
             }
             theme::section_label(ui, label("mask-section"));
+            self.mask_preset_menu(ui, node, true);
         });
         if self.workspace.mix_mask_view.is_none() {
             return;

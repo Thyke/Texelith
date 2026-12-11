@@ -1008,6 +1008,20 @@ impl Controls {
         }
     }
 
+    pub(crate) fn flatten_layer_name(&self, node: NodeId) -> String {
+        if let Some(name) = self.layer_source_name(node) {
+            return name;
+        }
+        self.session
+            .snapshot()
+            .and_then(|s| {
+                let row = LayerRow::read(&s.graph, &self.session, node)?;
+                let (key, ordinal, ..) = row.metadata();
+                Some(layer_name(ordinal, key))
+            })
+            .unwrap_or_default()
+    }
+
     fn layer_more_menu(
         &mut self,
         ui: &mut egui::Ui,
@@ -1016,6 +1030,19 @@ impl Controls {
         let node = position.entry().node;
         let more = studio::small_button(ui, Icon::More, &label("more-layer"), false);
         egui::Popup::menu(&more).show(|ui| {
+            if position.children().is_some()
+                && self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix
+            {
+                let reason = self.flatten_disabled(Some(node));
+                let button =
+                    ui.add_enabled(reason.is_none(), egui::Button::new(label("flatten-group")));
+                if let Some(reason) = reason {
+                    button.on_disabled_hover_text(reason);
+                } else if button.clicked() {
+                    self.request_flatten(Some(node), self.flatten_layer_name(node));
+                    ui.close();
+                }
+            }
             if self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix
                 && position.children().is_some()
                 && ui.button(label("smart-save-as")).clicked()
@@ -1786,6 +1813,14 @@ impl Controls {
         }
         ui.weak(label("material-source-set"));
         for (channel, source) in maps.iter() {
+            if channel == OutputPort::BlendMask {
+                ui.weak(format!(
+                    "{} · {}",
+                    label("flatten-coverage"),
+                    self.source_filename(source)
+                ));
+                continue;
+            }
             let channel_name =
                 material_ui::labels::text(material_ui::map_label(channel.map_kind()));
             let filename = self.source_filename(source);
@@ -1824,6 +1859,13 @@ impl Controls {
             return;
         };
         let state = self.layer_source_state(node);
+        if self
+            .layer_provenance(node)
+            .is_some_and(|p| p.flattened_from.is_some())
+        {
+            ui.label(name);
+            return;
+        }
         let updating =
             self.library.running.as_ref().is_some_and(|(job, _)| {
                 job.purpose == crate::library::BakePurpose::Update { node }
@@ -2767,7 +2809,7 @@ pub(super) fn paint_color(ui: &mut egui::Ui, paint: &mut PaintSettings) -> egui:
     color_swatch(ui, &mut paint.color, &mut paint.hex)
 }
 
-fn color_hex(rgb: [f32; 3]) -> String {
+pub(super) fn color_hex(rgb: [f32; 3]) -> String {
     let [r, g, b] = rgb.map(egui::ecolor::gamma_u8_from_linear_f32);
     format!("#{r:02x}{g:02x}{b:02x}")
 }
