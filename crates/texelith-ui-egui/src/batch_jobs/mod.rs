@@ -43,7 +43,7 @@ pub(crate) fn export_phase_reservation(
     let bytes = match format {
         ExportFormat::Png16 => png_scratch(width, height, bpp, 3)?,
         ExportFormat::Png8 => png_scratch(width, height, bpp, 0)?,
-        ExportFormat::Exr32 | ExportFormat::DdsBc5 => u64::from(width)
+        _ => u64::from(width)
             .checked_mul(u64::from(height))
             .and_then(|n| n.checked_mul(bpp))
             .and_then(|n| n.checked_mul(3))

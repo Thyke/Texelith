@@ -401,25 +401,9 @@ pub(super) fn destinations(
     name: &str,
 ) -> Result<Vec<OpaqueLocator>, String> {
     let mut outputs = Vec::new();
-    for (index, output) in plan.outputs.iter().enumerate() {
-        let stem = tx::expand_name(
-            &plan.naming,
-            &tx::NameContext {
-                name,
-                map: &output.name,
-                preset: &plan.profile.id,
-                index: index as u32,
-            },
-        )
-        .map_err(err)?;
-        let extension = match output.format {
-            ExportFormat::Png8 | ExportFormat::Png16 => "png",
-            ExportFormat::Exr32 => "exr",
-            ExportFormat::DdsBc5 => "dds",
-        };
-        outputs.push(OpaqueLocator(portable(
-            &destination.join(format!("{stem}.{extension}")),
-        )?));
+    for index in 0..plan.outputs.len() {
+        let file_name = tx::output_file_name(plan, index, name).map_err(err)?;
+        outputs.push(OpaqueLocator(portable(&destination.join(file_name))?));
     }
     outputs.push(OpaqueLocator(portable(
         &destination.join("assignment.json"),

@@ -57,7 +57,7 @@ fn tabs_route_panels_and_keep_export_reachable_at_each_density() {
             {
                 studio.click(studio.layout().workspace_tabs[index].unwrap().center());
                 studio.settle();
-                let layout = studio.layout();
+                let layout = studio.layout().clone();
                 assert_eq!(studio.controls.session().view_state().workspace, mode);
                 let title = layout.title_bar.unwrap();
                 for tab in layout.workspace_tabs {
@@ -74,11 +74,12 @@ fn tabs_route_panels_and_keep_export_reachable_at_each_density() {
                     mode == WorkspaceMode::Paint
                 );
                 assert_eq!(layout.export.is_some(), mode == WorkspaceMode::Export);
-                assert_eq!(
-                    layout.naming_template.is_some(),
-                    mode == WorkspaceMode::Export
-                );
+                assert!(layout.naming_template.is_none());
                 if mode == WorkspaceMode::Export {
+                    assert!(studio.controls.packing_layout().channel_sources.is_empty());
+                    studio.click(layout.export_advanced.unwrap().center());
+                    studio.settle();
+                    assert!(studio.layout().naming_template.is_some());
                     assert!(!studio.controls.packing_layout().channel_sources.is_empty());
                     assert_eq!(studio.controls.export_options().preset, initial_preset);
                 }

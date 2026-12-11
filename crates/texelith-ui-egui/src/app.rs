@@ -461,11 +461,12 @@ impl eframe::App for Shell {
                             &mut self.controls,
                             &self.progress.material_captures,
                         )
-                    } else if self.config.packing_snapshots {
+                    } else if self.config.packing_snapshots || self.config.export_snapshots {
                         self.packing_snapshots.tick(
                             &ctx,
                             &mut self.controls,
                             &self.progress.material_captures,
+                            self.config.export_snapshots,
                         )
                     } else if self.config.input_snapshots {
                         self.input_snapshots.tick(
@@ -1172,6 +1173,10 @@ fn run_inner(
     }
     if let Some(dir) = &config.ui_snapshot {
         std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    }
+    if let Some(dir) = &config.ui_snapshot
+        && !config.export_snapshots
+    {
         for (name, captured) in [
             ("controls", &progress.screenshot),
             ("palette", &progress.resized_screenshot),

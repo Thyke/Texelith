@@ -135,10 +135,16 @@ fn verify(destination: &Path, plan: &ExportPlan, size: u32) -> Result<serde_json
                     return Err(format!("Invalid DDS {file}"));
                 }
             }
-            ExportFormat::Exr32 => {
+            ExportFormat::Exr32 | ExportFormat::Exr32Float => {
                 if !bytes.starts_with(&[0x76, 0x2f, 0x31, 0x01]) {
                     return Err(format!("Invalid EXR {file}"));
                 }
+            }
+            _ => {
+                return Err(format!(
+                    "Unexpected benchmark export format {:?}",
+                    output.format
+                ));
             }
         }
         files.push(serde_json::json!({"file":file,"bytes":bytes.len(),"format":output.format}));

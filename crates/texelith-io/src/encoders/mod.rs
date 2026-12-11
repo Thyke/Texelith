@@ -119,27 +119,108 @@ pub fn encode_png16(
 
 /// Encodes finite linear displacement as one lossless float32 Y channel.
 pub fn encode_exr32(width: u32, height: u32, values: &[f32]) -> Result<Vec<u8>, IoError> {
-    if pixels(width, height, 1)? != values.len() || values.iter().any(|v| !v.is_finite()) {
+    encode_exr_float(width, height, PngChannels::Scalar, values)
+}
+
+/// Write stored samples as lossless float32 Y, RGB or RGBA.
+pub fn encode_exr_float(
+    width: u32,
+    height: u32,
+    layout: PngChannels,
+    values: &[f32],
+) -> Result<Vec<u8>, IoError> {
+    let count = layout.count();
+    if pixels(width, height, count)? != values.len() || values.iter().any(|v| !v.is_finite()) {
         return Err(IoError::InvalidPixels);
     }
-    let channels = SpecificChannels::build()
-        .with_channel("Y")
-        .with_pixel_fn(|p: Vec2<usize>| (values[p.y() * width as usize + p.x()],));
-    let layer = Layer::new(
-        (width as usize, height as usize),
-        LayerAttributes::default(),
-        Encoding::FAST_LOSSLESS,
-        channels,
-    );
-    let image = Image::from_layer(layer);
+    let offset = |p: Vec2<usize>| (p.y() * width as usize + p.x()) * count;
     let mut out = Cursor::new(Vec::new());
-    image
-        .write()
-        .non_parallel()
-        .to_buffered(&mut out)
-        .map_err(|e| IoError::Io(std::io::Error::other(e.to_string())))?;
+    macro_rules! write_channels {
+        ($($name:literal => $component:literal),+) => {{
+            let channels = SpecificChannels::build()
+                $(.with_channel($name))+
+                .with_pixel_fn(|p| {
+                    let start = offset(p);
+                    ($(values[start + $component],)+)
+                });
+            let layer = Layer::new(
+                (width as usize, height as usize),
+                LayerAttributes::default(),
+                Encoding::FAST_LOSSLESS,
+                channels,
+            );
+            Image::from_layer(layer).write().non_parallel().to_buffered(&mut out)
+        }};
+    }
+    match layout {
+        PngChannels::Scalar => write_channels!("Y" => 0),
+        PngChannels::Rgb => write_channels!("R" => 0, "G" => 1, "B" => 2),
+        PngChannels::Rgba => write_channels!("R" => 0, "G" => 1, "B" => 2, "A" => 3),
+    }
+    .map_err(codec_error)?;
     Ok(out.into_inner())
 }
+
+fn codec_error(error: impl ToString) -> IoError {
+    IoError::Io(std::io::Error::other(error.to_string()))
+}
+
+/// Write 8-bit grayscale or 8-bit-per-channel RGB(A) TGA.
+pub fn encode_tga8(
+    width: u32,
+    height: u32,
+    channels: PngChannels,
+    values: &[u8],
+) -> Result<Vec<u8>, IoError> {
+    if pixels(width, height, channels.count())? != values.len() {
+        return Err(IoError::InvalidPixels);
+    }
+    let mut out = Vec::new();
+    image::codecs::tga::TgaEncoder::new(&mut out)
+        .disable_rle()
+        .write_image(values, width, height, channels.color(false))?;
+    Ok(out)
+}
+
+macro_rules! tiff_encoder {
+    ($name:ident, $sample:ty, $gray:ident, $rgb:ident) => {
+        pub fn $name(
+            width: u32,
+            height: u32,
+            channels: PngChannels,
+            values: &[$sample],
+        ) -> Result<Vec<u8>, IoError> {
+            use tiff::{
+                encoder::{TiffEncoder, colortype::*},
+                tags::ExtraSamples,
+            };
+            if pixels(width, height, channels.count())? != values.len() {
+                return Err(IoError::InvalidPixels);
+            }
+            let mut out = Cursor::new(Vec::new());
+            let mut encoder = TiffEncoder::new(&mut out).map_err(codec_error)?;
+            match channels {
+                PngChannels::Scalar => encoder.write_image::<$gray>(width, height, values),
+                PngChannels::Rgb => encoder.write_image::<$rgb>(width, height, values),
+                PngChannels::Rgba => {
+                    let mut image = encoder
+                        .new_image::<$rgb>(width, height)
+                        .map_err(codec_error)?;
+                    image
+                        .extra_samples(&[ExtraSamples::UnassociatedAlpha])
+                        .map_err(codec_error)?;
+                    image.write_data(values)
+                }
+            }
+            .map_err(codec_error)?;
+            Ok(out.into_inner())
+        }
+    };
+}
+
+tiff_encoder!(encode_tiff8, u8, Gray8, RGB8);
+tiff_encoder!(encode_tiff16, u16, Gray16, RGB16);
+tiff_encoder!(encode_tiff32, f32, Gray32Float, RGB32Float);
 
 /// Wraps preencoded BC5 blocks in a DX10 DDS texture with a contiguous mip chain.
 pub fn encode_dds_bc5(width: u32, height: u32, mips: &[&[u8]]) -> Result<Vec<u8>, IoError> {

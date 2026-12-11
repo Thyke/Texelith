@@ -695,12 +695,23 @@ mod tests {
                 3 | 4 => Some(crate::compare::labels::text("assets")),
                 _ => None,
             };
-            if let Some(header) = header {
-                let pos = first
-                    .shapes
-                    .iter()
-                    .find_map(|s| text_position(&s.shape, &header))
-                    .expect("path section rendered");
+            let disclosure = if field == 1 {
+                Some(
+                    c.workspace_layout()
+                        .export_advanced
+                        .expect("Advanced disclosure rendered")
+                        .center(),
+                )
+            } else {
+                header.map(|header| {
+                    first
+                        .shapes
+                        .iter()
+                        .find_map(|s| text_position(&s.shape, &header))
+                        .expect("path section rendered")
+                })
+            };
+            if let Some(pos) = disclosure {
                 for pressed in [true, false] {
                     path_frame(
                         &mut c,

@@ -101,6 +101,7 @@ pub struct PresetChannelSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PresetOutput {
+    /// Map identifier with an optional `|` followed by a filename template.
     pub name: String,
     pub format: ExportFormat,
     pub channels: Vec<PresetChannelSpec>,

@@ -61,6 +61,9 @@ impl Controls {
             self.workspace.interface_hidden = false;
             self.workspace.inspector_open = Some(true);
             self.reveal_export_field = Some(field);
+            if !matches!(field, ExportField::Folder) {
+                self.packing.advanced = true;
+            }
             if self.session.view_state().workspace != texelith_core::WorkspaceMode::Export {
                 self.action(UiAction::Request(CommandRequest::SetWorkspace {
                     mode: texelith_core::WorkspaceMode::Export,
@@ -217,6 +220,15 @@ impl Controls {
                     }
                 }
             });
+        let disclosure = if self.packing.advanced { "▾" } else { "▸" };
+        let advanced = ui.selectable_label(
+            self.packing.advanced,
+            format!("{disclosure} {}", text("export-advanced")),
+        );
+        self.workspace.layout.export_advanced = Some(advanced.rect);
+        if advanced.clicked() {
+            self.packing.advanced = !self.packing.advanced;
+        }
         let scroll = egui::ScrollArea::vertical()
             .id_salt("export-mode-fields")
             .show(ui, |ui| self.show_export_fields(ui));
@@ -281,28 +293,6 @@ impl Controls {
                     }
                 });
                 ui.end_row();
-                ui.label(label("file-name"));
-                let old_name = self.export_options.material_name.clone();
-                let name = ui.add(
-                    egui::TextEdit::singleline(&mut self.export_options.material_name)
-                        .desired_width(ui.available_width()),
-                );
-                if matches!(reveal, Some(ExportField::Name)) {
-                    name.scroll_to_me(None);
-                }
-                if name.changed() {
-                    let base = self.native_files.folder_base.clone().unwrap_or_else(|| {
-                        super::default_export_folder(&old_name)
-                            .parent()
-                            .unwrap()
-                            .to_owned()
-                    });
-                    if self.export_options.destination == base.join(&old_name) {
-                        self.export_options.destination =
-                            base.join(&self.export_options.material_name);
-                    }
-                }
-                ui.end_row();
             });
         if previous_preset != self.export_options.preset {
             let selected = self.export_options.preset.clone();
@@ -311,6 +301,49 @@ impl Controls {
             }
             self.workspace.export_maps = None;
         }
+        if self.packing.advanced {
+            self.show_advanced_export_fields(ui, reveal);
+        } else {
+            self.packing.layout = Default::default();
+        }
+        if let Some(status) = self.export_status.clone() {
+            ui.label(text(if status.cancel_requested && !status.terminal() {
+                "export-cancelling"
+            } else {
+                stage_key(status.stage)
+            }));
+            if !status.terminal() {
+                ui.label(format!(
+                    "{}/{} {}",
+                    status.completed_items, status.total_items, status.output_name
+                ));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(30));
+            }
+        }
+    }
+
+    fn show_advanced_export_fields(&mut self, ui: &mut egui::Ui, reveal: Option<ExportField>) {
+        use crate::workspace::labels::text as label;
+        ui.horizontal(|ui| {
+            ui.label(label("file-name"));
+            let old_name = self.export_options.material_name.clone();
+            let name = ui.text_edit_singleline(&mut self.export_options.material_name);
+            if matches!(reveal, Some(ExportField::Name)) {
+                name.scroll_to_me(None);
+            }
+            if name.changed() {
+                let base = self.native_files.folder_base.clone().unwrap_or_else(|| {
+                    super::default_export_folder(&old_name)
+                        .parent()
+                        .unwrap()
+                        .to_owned()
+                });
+                if self.export_options.destination == base.join(&old_name) {
+                    self.export_options.destination = base.join(&self.export_options.material_name);
+                }
+            }
+        });
         ui.add_space(theme::XS);
         let maps_header = ui.label(label("maps-to-export"));
         if matches!(reveal, Some(ExportField::Maps)) {
@@ -318,11 +351,21 @@ impl Controls {
         }
         let mut maps = self.selected_export_maps();
         let mut changed = false;
+        let named_mask = self.session.snapshot().is_some_and(|snapshot| {
+            snapshot
+                .graph
+                .material_outputs()
+                .is_some_and(|outputs| outputs.contains_key(&MapKind::Mask))
+        });
         egui::Grid::new("export-map-selection")
             .num_columns(3)
             .spacing([theme::SM, theme::XS])
             .show(ui, |ui| {
-                for (i, map) in crate::material_ui::MAPS.into_iter().enumerate() {
+                for (i, map) in crate::material_ui::MAPS
+                    .into_iter()
+                    .chain(named_mask.then_some(MapKind::Mask))
+                    .enumerate()
+                {
                     let mut checked = maps.contains(&map);
                     let checkbox = ui.checkbox(
                         &mut checked,
@@ -357,21 +400,6 @@ impl Controls {
         }
         self.show_png_export(ui);
         self.show_packing_editor(ui);
-        if let Some(status) = self.export_status.clone() {
-            ui.label(text(if status.cancel_requested && !status.terminal() {
-                "export-cancelling"
-            } else {
-                stage_key(status.stage)
-            }));
-            if !status.terminal() {
-                ui.label(format!(
-                    "{}/{} {}",
-                    status.completed_items, status.total_items, status.output_name
-                ));
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(30));
-            }
-        }
     }
 
     pub(crate) fn primary_export_button(
@@ -422,8 +450,7 @@ impl Controls {
         ui.horizontal_wrapped(|ui| {
             let uv = self.session.material_intent() == texelith_core::MaterialIntent::UvTexture;
             if uv {
-                ui.label(text("export-source-size"))
-                    .on_hover_text(text("uv-pixels"));
+                self.show_uv_export_size(ui);
             } else {
                 let size_label = match self.export_options.size {
                     SizePolicy::Keep => text("export-source-size"),
@@ -465,9 +492,9 @@ impl Controls {
                 if let SizePolicy::Resize { width, height } | SizePolicy::Pad { width, height } =
                     &mut self.export_options.size
                 {
-                    ui.add(egui::DragValue::new(width).range(1..=8192));
+                    ui.add(egui::DragValue::new(width).range(1..=texelith_core::MAX_DIMENSION));
                     ui.label("×");
-                    ui.add(egui::DragValue::new(height).range(1..=8192));
+                    ui.add(egui::DragValue::new(height).range(1..=texelith_core::MAX_DIMENSION));
                 }
             }
             egui::ComboBox::from_id_salt("export-format")
@@ -503,6 +530,44 @@ impl Controls {
         });
         ui.small(text("packing-tokens"));
         ui.small(text("export-no-overwrite"));
+    }
+
+    fn show_uv_export_size(&mut self, ui: &mut egui::Ui) {
+        let Some(snapshot) = self.session.snapshot() else {
+            return;
+        };
+        let graph = &snapshot.graph;
+        let Ok(source) = graph.material_output_extent(graph.selected_output_ref()) else {
+            return;
+        };
+        let choice = texelith_core::uv_export_size(source, self.export_options.size);
+        let mut resize = matches!(choice, SizePolicy::Resize { .. });
+        let changed = ui.checkbox(&mut resize, text("packing-resize")).changed();
+        if resize {
+            let mut longest = match choice {
+                SizePolicy::Resize { width, height } => width.max(height),
+                _ => source.width.max(source.height),
+            };
+            ui.label(text("export-longest-edge"));
+            if ui
+                .add(egui::DragValue::new(&mut longest).range(1..=texelith_core::MAX_DIMENSION))
+                .changed()
+                || changed
+            {
+                self.export_options.size =
+                    texelith_core::uv_export_long_edge(source, longest).unwrap_or(SizePolicy::Keep);
+            }
+        } else {
+            if changed {
+                self.export_options.size = SizePolicy::Keep;
+            }
+            ui.label(format!("{} × {}", source.width, source.height));
+        }
+        if let SizePolicy::Resize { width, height } =
+            texelith_core::uv_export_size(source, self.export_options.size)
+        {
+            ui.label(format!("{width} × {height}"));
+        }
     }
 }
 fn preset_name(id: &str) -> String {

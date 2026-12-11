@@ -2599,6 +2599,7 @@ dependencies = [
  "image",
  "serde_json",
  "texelith-core",
+ "tiff",
  "tobj",
  "ufbx",
 ]

@@ -229,6 +229,18 @@ fn reach_export_control(
     );
 }
 
+fn open_advanced(controls: &mut Controls, ctx: &egui::Context, size: [f32; 2]) {
+    let advanced = controls.workspace_layout().export_advanced.unwrap();
+    click(controls, ctx, size, advanced);
+    for _ in 0..3 {
+        frame(controls, ctx, size, vec![]);
+    }
+    assert!(
+        controls.workspace_layout().naming_template.is_some(),
+        "Advanced opens at {size:?}: {advanced:?}"
+    );
+}
+
 #[test]
 fn export_and_center_stay_inside_the_window_at_all_required_scales() {
     for physical in [[960.0, 600.0], [1280.0, 720.0], [1600.0, 1000.0]] {
@@ -258,6 +270,7 @@ fn export_and_center_stay_inside_the_window_at_all_required_scales() {
                 frame(&mut controls, &ctx, size, vec![]);
             }
             visible(controls.workspace_layout().export_material.unwrap());
+            open_advanced(&mut controls, &ctx, size);
             let save = reach_export_control(&mut controls, &ctx, size, |l| l.save_png);
             let layout = controls.workspace_layout();
             let export = layout.export.unwrap();
@@ -299,6 +312,7 @@ fn export_section_lives_in_the_right_layer_panel_at_1600_by_1000() {
     for _ in 0..30 {
         frame(&mut controls, &ctx, [1600.0, 1000.0], vec![]);
     }
+    open_advanced(&mut controls, &ctx, [1600.0, 1000.0]);
     let layout = controls.workspace_layout();
     assert!(
         layout
@@ -461,6 +475,7 @@ fn export_bar_routes_png_button_and_pending_set_export_has_no_effect() {
         "Export dispatches the material-set effect"
     );
     assert!(controls.workspace_layout().destination.is_some());
+    open_advanced(&mut controls, &ctx, size);
     let destination = controls.workspace_layout().png_destination.unwrap();
     click(&mut controls, &ctx, size, destination);
     frame(
@@ -521,6 +536,9 @@ fn inspector_exposes_key_controls_without_opening_advanced() {
     assert!(!text.contains("Preset formats"));
     let options = controls.workspace_layout().workspace_tabs[3].unwrap();
     click(&mut controls, &ctx, [1280.0, 800.0], options);
+    let output = frame(&mut controls, &ctx, [1280.0, 800.0], vec![]);
+    assert!(!visible_text(&output.shapes).contains("Preset formats"));
+    open_advanced(&mut controls, &ctx, [1280.0, 800.0]);
     let output = frame(&mut controls, &ctx, [1280.0, 800.0], vec![]);
     assert!(visible_text(&output.shapes).contains("Preset formats"));
 }
@@ -628,6 +646,7 @@ fn compact_map_menu_and_export_checkboxes_change_captured_channels() {
     for _ in 0..5 {
         frame(&mut c, &ctx, [1600., 1000.], vec![]);
     }
+    open_advanced(&mut c, &ctx, [1600., 1000.]);
     for map in [MapKind::Albedo, MapKind::Edge] {
         let checkbox = c.workspace_layout().export_channels[&map];
         click(&mut c, &ctx, [1600., 1000.], checkbox);

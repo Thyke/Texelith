@@ -178,9 +178,15 @@ pub(crate) fn source_boundary(
 
 pub fn validate_format(format: ExportFormat) -> Result<(), GpuError> {
     match format {
-        ExportFormat::Png8 | ExportFormat::Png16 | ExportFormat::Exr32 | ExportFormat::DdsBc5 => {
-            Ok(())
-        }
+        ExportFormat::Png8
+        | ExportFormat::Png16
+        | ExportFormat::Exr32
+        | ExportFormat::DdsBc5
+        | ExportFormat::Tga8
+        | ExportFormat::Tiff8
+        | ExportFormat::Tiff16
+        | ExportFormat::Tiff32
+        | ExportFormat::Exr32Float => Ok(()),
     }
 }
 pub fn plane_layout(plan: &ExportPlan, item: usize) -> Result<PlaneLayout, GpuError> {

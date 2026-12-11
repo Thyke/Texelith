@@ -40,9 +40,15 @@ pub(super) fn encode(plane: &ExportPlane) -> Result<Vec<u8>, String> {
                 ExportFormat::Png8 => {
                     encode_png8(extent.width, extent.height, channels, intent, &plane.pixels)
                 }
-                ExportFormat::Png16 => {
+                ExportFormat::Tga8 => {
+                    encode_tga8(extent.width, extent.height, channels, &plane.pixels)
+                }
+                ExportFormat::Tiff8 => {
+                    encode_tiff8(extent.width, extent.height, channels, &plane.pixels)
+                }
+                ExportFormat::Png16 | ExportFormat::Tiff16 => {
                     if !plane.pixels.len().is_multiple_of(2) {
-                        return Err("Invalid PNG16 plane length".into());
+                        return Err("Invalid 16-bit plane length".into());
                     }
                     let values: Vec<_> = plane
                         .pixels
@@ -51,11 +57,15 @@ pub(super) fn encode(plane: &ExportPlane) -> Result<Vec<u8>, String> {
                         .iter()
                         .map(|v| u16::from_be_bytes(*v))
                         .collect();
-                    encode_png16(extent.width, extent.height, channels, intent, &values)
+                    if plane.format == ExportFormat::Png16 {
+                        encode_png16(extent.width, extent.height, channels, intent, &values)
+                    } else {
+                        encode_tiff16(extent.width, extent.height, channels, &values)
+                    }
                 }
-                ExportFormat::Exr32 => {
+                ExportFormat::Exr32 | ExportFormat::Exr32Float | ExportFormat::Tiff32 => {
                     if !plane.pixels.len().is_multiple_of(4) {
-                        return Err("Invalid EXR plane length".into());
+                        return Err("Invalid float plane length".into());
                     }
                     let values: Vec<_> = plane
                         .pixels
@@ -64,7 +74,11 @@ pub(super) fn encode(plane: &ExportPlane) -> Result<Vec<u8>, String> {
                         .iter()
                         .map(|v| f32::from_le_bytes(*v))
                         .collect();
-                    encode_exr32(extent.width, extent.height, &values)
+                    if plane.format == ExportFormat::Tiff32 {
+                        encode_tiff32(extent.width, extent.height, channels, &values)
+                    } else {
+                        encode_exr_float(extent.width, extent.height, channels, &values)
+                    }
                 }
                 ExportFormat::DdsBc5 => return Err("BC5 payload required".into()),
             }

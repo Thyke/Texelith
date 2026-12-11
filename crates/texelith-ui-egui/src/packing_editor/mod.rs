@@ -57,12 +57,14 @@ impl PresetLibrary {
 #[derive(Default)]
 pub(crate) struct State {
     pub open: bool,
+    pub advanced: bool,
     pub draft: Option<ExportPreset>,
     pub library: PresetLibrary,
     pub selected_output: usize,
     pub save_name: String,
     pub focus_name: bool,
     pub feedback: String,
+    pub import_json: Option<String>,
     pub worker: Option<crate::io_worker::PresetIo>,
     pub storage_path: Option<PathBuf>,
     pub busy: bool,
@@ -80,56 +82,14 @@ pub struct Layout {
 }
 
 pub fn names(plan: &ExportPlan, material_name: &str) -> Result<Vec<String>, String> {
-    use texelith_io::export_transactions::{NameContext, expand_name};
+    use texelith_io::export_transactions::{output_file_name, validate_file_names};
     // Validate the material field even if a template omits {name}.
-    expand_name(
-        "{name}",
-        &NameContext {
-            name: material_name,
-            map: "",
-            preset: "",
-            index: 0,
-        },
-    )
-    .map_err(|e| e.to_string())?;
-    let names = plan
-        .outputs
-        .iter()
-        .enumerate()
-        .map(|(index, output)| {
-            let stem = expand_name(
-                &plan.naming,
-                &NameContext {
-                    name: material_name,
-                    map: &output.name,
-                    preset: &plan.profile.id,
-                    index: index as u32,
-                },
-            )
-            .map_err(|e| e.to_string())?;
-            let extension = match output.format {
-                ExportFormat::Png8 | ExportFormat::Png16 => "png",
-                ExportFormat::Exr32 => "exr",
-                ExportFormat::DdsBc5 => "dds",
-            };
-            let name = format!("{stem}.{extension}");
-            expand_name(
-                "{name}",
-                &NameContext {
-                    name: &name,
-                    map: "",
-                    preset: "",
-                    index: 0,
-                },
-            )
-            .map_err(|e| e.to_string())?;
-            Ok(name)
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    texelith_io::export_transactions::validate_file_names(
-        &names.iter().map(String::as_str).collect::<Vec<_>>(),
-    )
-    .map_err(|e| e.to_string())?;
+    validate_file_names(&[material_name]).map_err(|e| e.to_string())?;
+    let names = (0..plan.outputs.len())
+        .map(|index| output_file_name(plan, index, material_name).map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_file_names(&names.iter().map(String::as_str).collect::<Vec<_>>())
+        .map_err(|e| e.to_string())?;
     Ok(names)
 }
 
@@ -210,17 +170,22 @@ impl Controls {
             self.packing.selected_output = 0;
         }
         self.packing.open = true;
+        self.packing.advanced = true;
         Ok(())
     }
     pub fn packing_plan(&self) -> Result<ExportPlan, String> {
         let mut options = self.export_options.clone();
-        if self.session.material_intent() == texelith_core::MaterialIntent::UvTexture {
-            options.size = texelith_core::SizePolicy::Keep;
-        }
         let snapshot = self
             .session
             .snapshot()
             .ok_or_else(|| text("export-no-material"))?;
+        if self.session.material_intent() == MaterialIntent::UvTexture {
+            let extent = snapshot
+                .graph
+                .material_output_extent(snapshot.graph.selected_output_ref())
+                .map_err(|error| error.to_string())?;
+            options.size = uv_export_size(extent, options.size);
+        }
         let recipe = self
             .packing
             .draft
@@ -321,6 +286,7 @@ impl Controls {
             validate_export_for_graph(&plan, &snapshot.graph).map_err(|e| e.to_string())?;
         }
         names(&plan, &self.export_options.material_name)?;
+        validate_export_for_graph(&plan, &snapshot.graph).map_err(|e| e.to_string())?;
         Ok(plan)
     }
     pub fn packing_names(&self) -> Result<Vec<String>, String> {
@@ -344,6 +310,15 @@ impl Controls {
         self.start_preset_io(self.packing.storage_path.clone())
     }
     pub fn save_packing_preset(&mut self, name: &str) -> Result<(), String> {
+        if name.trim().is_empty() || name.len() > 64 {
+            return Err(text("packing-invalid-name"));
+        }
+        let mut preset = self.resolved_packing_preset()?;
+        preset.profile.id = format!("custom-{name}");
+        self.enqueue_packing_preset(preset)
+    }
+
+    fn enqueue_packing_preset(&mut self, preset: ExportPreset) -> Result<(), String> {
         if self.packing.busy || self.packing.load_failed {
             return Err(text("packing-busy"));
         }
@@ -351,11 +326,37 @@ impl Controls {
             self.start_preset_io(None)?;
             return Err(text("packing-busy"));
         }
+        let mut library = self.packing.library.clone();
+        library
+            .presets
+            .retain(|p| p.profile.id != preset.profile.id);
+        library.presets.push(preset.clone());
+        library.validate()?;
+        self.action(UiAction::FocusLost);
+        self.action(UiAction::Request(CommandRequest::SaveExportPreset {
+            destination: OpaqueLocator("user-presets".into()),
+            preset,
+        }));
+        if !self.message.is_empty() {
+            return Err(self.message.clone());
+        }
+        self.poll_preset_io();
+        Ok(())
+    }
+
+    fn resolved_packing_preset(&self) -> Result<ExportPreset, String> {
         let mut preset = self
             .selected_packing_recipe()
             .cloned()
             .ok_or_else(|| text("packing-open-first"))?;
         let plan = self.packing_plan()?;
+        if self.workspace.export_maps.is_none()
+            && self.export_options.format == crate::export_jobs::FormatChoice::Preset
+        {
+            preset.naming = plan.naming;
+            preset.size = plan.size;
+            return Ok(preset);
+        }
         // Persist the resolved format override as semantic map references, never
         // the graph's NodeIds. Selecting the preset restores this exact recipe.
         preset.naming.clone_from(&plan.naming);
@@ -385,28 +386,47 @@ impl Controls {
                     .collect(),
             })
             .collect();
-        if name.trim().is_empty() || name.len() > 64 {
-            return Err(text("packing-invalid-name"));
+        preset.size = plan.size;
+        Ok(preset)
+    }
+
+    fn share_packing_preset(&self) -> Result<String, String> {
+        let mut preset = self.resolved_packing_preset()?;
+        if !preset.profile.id.starts_with("custom-") {
+            preset.profile.id = format!("custom-{}", preset.profile.id);
         }
-        preset.profile.id = format!("custom-{name}");
-        preset.size = self.export_options.size;
-        let mut library = self.packing.library.clone();
-        library
-            .presets
-            .retain(|p| p.profile.id != preset.profile.id);
-        library.presets.push(preset.clone());
+        let name = self.packing.save_name.trim();
+        if !name.is_empty() {
+            preset.profile.id = format!("custom-{name}");
+        }
+        let library = PresetLibrary {
+            presets: vec![preset],
+            ..Default::default()
+        };
         library.validate()?;
-        self.packing_plan()?;
-        self.action(UiAction::FocusLost);
-        self.action(UiAction::Request(CommandRequest::SaveExportPreset {
-            destination: OpaqueLocator("user-presets".into()),
-            preset,
-        }));
-        if !self.message.is_empty() {
-            return Err(self.message.clone());
+        serde_json::to_string_pretty(&library).map_err(|error| error.to_string())
+    }
+
+    fn parse_shared_preset(json: &str) -> Result<ExportPreset, String> {
+        let mut library: PresetLibrary =
+            serde_json::from_str(json).map_err(|error| error.to_string())?;
+        if library.presets.len() != 1 {
+            return Err(text("packing-share-single"));
         }
-        self.poll_preset_io();
-        Ok(())
+        library.validate()?;
+        Ok(library.presets.remove(0))
+    }
+
+    fn import_shared_preset(&mut self, json: &str) -> Result<(), String> {
+        let preset = Self::parse_shared_preset(json)?;
+        if self
+            .custom_presets()
+            .iter()
+            .any(|saved| saved.profile.id == preset.profile.id)
+        {
+            return Err(text("packing-share-conflict"));
+        }
+        self.enqueue_packing_preset(preset)
     }
     pub fn poll_preset_io(&mut self) {
         let Some(worker) = &self.packing.worker else {
@@ -448,5 +468,27 @@ impl Controls {
             }
         }
         self.effects = retained;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn f24_shared_preset_preserves_versioned_recipe_and_normal_convention() {
+        let mut controls = Controls::new_material();
+        controls.start_mix(crate::library::SOLIDS[0].1, 1024);
+        assert!(controls.session().has_document());
+        controls.open_packing_editor().unwrap();
+        let recipe = controls.packing_preset_mut().unwrap();
+        recipe.profile.normal_convention = NormalConvention::OpenGl;
+        recipe.outputs[0].name = "albedo|{map}_{name}_{index}".into();
+        let json = controls.share_packing_preset().unwrap();
+        let imported = Controls::parse_shared_preset(&json).unwrap();
+        assert_eq!(imported.profile.normal_convention, NormalConvention::OpenGl);
+        assert_eq!(imported.outputs[0].name, "albedo|{map}_{name}_{index}");
+        let future = json.replace("\"version\": 1", "\"version\": 999");
+        assert!(Controls::parse_shared_preset(&future).is_err());
     }
 }

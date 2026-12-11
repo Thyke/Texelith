@@ -1400,7 +1400,7 @@ impl Session {
             }
             CommandRequest::SetExportSettings { mut settings } => {
                 if self.material_intent() == crate::MaterialIntent::UvTexture {
-                    settings.size = crate::SizePolicy::Keep;
+                    settings.size = crate::uv_export_size(settings.source_extent, settings.size);
                 }
                 self.require_document()?;
                 if self.gesture.is_some() || self.stroke.is_some() {

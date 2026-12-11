@@ -52,22 +52,12 @@ pub(super) fn run(gpu: &GpuWorker, shared: &Mutex<Shared>, stop: &AtomicBool, jo
     let result = (|| {
         check()?;
         let mut files = Vec::new();
-        for (output_index, output) in plan.outputs.iter().enumerate() {
-            let stem = tx::expand_name(
-                &plan.naming,
-                &tx::NameContext {
-                    name: &job.options.material_name,
-                    map: &output.name,
-                    preset: &plan.profile.id,
-                    index: output_index as u32,
-                },
-            )?;
-            let extension = match output.format {
-                ExportFormat::Png8 | ExportFormat::Png16 => "png",
-                ExportFormat::Exr32 => "exr",
-                ExportFormat::DdsBc5 => "dds",
-            };
-            files.push(ExportFile::new(format!("{stem}.{extension}")));
+        for index in 0..plan.outputs.len() {
+            files.push(ExportFile::new(tx::output_file_name(
+                plan,
+                index,
+                &job.options.material_name,
+            )?));
         }
         files.push(ExportFile::new("assignment.json"));
         if let Some(parent) = job

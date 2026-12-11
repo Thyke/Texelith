@@ -132,6 +132,7 @@ pub struct Layout {
     pub naming_template: Option<egui::Rect>,
     pub export_material: Option<egui::Rect>,
     pub export_options_area: Option<egui::Rect>,
+    pub export_advanced: Option<egui::Rect>,
     pub open_export_folder: Option<egui::Rect>,
     pub export_channels: BTreeMap<MapKind, egui::Rect>,
 }

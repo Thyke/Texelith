@@ -320,6 +320,9 @@ fn pointer_opens_editor_and_changes_inversion_without_mutating_graph() {
     for _ in 0..4 {
         frame(&mut c, vec![]);
     }
+    let advanced = c.workspace_layout().export_advanced.unwrap();
+    click(&mut c, advanced);
+    frame(&mut c, vec![]);
     let area = c.workspace_layout().export_options_area.unwrap();
     for _ in 0..16 {
         if area.contains_rect(c.packing_layout().inverts[0]) {

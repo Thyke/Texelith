@@ -227,24 +227,29 @@ fn export_bar_click_captures_selected_options_and_keeps_legacy_save_available() 
     }
     assert!(c.workspace_layout().export.is_none());
     assert!(c.workspace_layout().save_png.is_none());
+    let click = |c: &mut Controls, rect: egui::Rect| {
+        for pressed in [true, false] {
+            frame(
+                c,
+                vec![
+                    egui::Event::PointerMoved(rect.center()),
+                    egui::Event::PointerButton {
+                        pos: rect.center(),
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        for _ in 0..3 {
+            frame(c, vec![]);
+        }
+    };
     let options = c.workspace_layout().workspace_tabs[3].unwrap();
-    for pressed in [true, false] {
-        frame(
-            &mut c,
-            vec![
-                egui::Event::PointerMoved(options.center()),
-                egui::Event::PointerButton {
-                    pos: options.center(),
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-        );
-    }
-    for _ in 0..3 {
-        frame(&mut c, vec![]);
-    }
+    click(&mut c, options);
+    let advanced = c.workspace_layout().export_advanced.unwrap();
+    click(&mut c, advanced);
     assert!(c.workspace_layout().save_png.is_some());
     let rect = c.workspace_layout().export_material.unwrap();
     assert!(c.workspace_layout().export.unwrap().contains_rect(rect));

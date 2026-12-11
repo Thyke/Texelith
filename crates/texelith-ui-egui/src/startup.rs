@@ -152,6 +152,7 @@ pub struct Config {
     pub export_smoke: bool,
     pub packing_smoke: bool,
     pub packing_snapshots: bool,
+    pub export_snapshots: bool,
     pub viewport: bool,
     pub viewport_mesh: String,
     pub simple_layout_smoke: bool,
@@ -209,6 +210,7 @@ impl Default for Config {
             export_smoke: false,
             packing_smoke: false,
             packing_snapshots: false,
+            export_snapshots: false,
             viewport: false,
             viewport_mesh: "preview-ball".into(),
             simple_layout_smoke: false,
@@ -275,6 +277,7 @@ impl Config {
                 }
                 "--input-snapshots" => config.input_snapshots = true,
                 "--packing-snapshots" => config.packing_snapshots = true,
+                "--export-snapshots" => config.export_snapshots = true,
                 "--projects-snapshots" => config.projects_snapshots = true,
                 "--mvp-smoke" => {
                     let scenario = next_text(&mut args, "--mvp-smoke")?;
@@ -620,6 +623,9 @@ impl Config {
         }
         if config.packing_snapshots && (config.ui_snapshot.is_none() || config.input.is_none()) {
             return Err("--packing-snapshots requires --ui-snapshot and --input".into());
+        }
+        if config.export_snapshots && (config.ui_snapshot.is_none() || config.input.is_none()) {
+            return Err("--export-snapshots requires --ui-snapshot and --input".into());
         }
         if config.replace_texture_every_frame && !config.render_smoke {
             return Err("--replace-texture-every-frame requires --render-smoke".into());

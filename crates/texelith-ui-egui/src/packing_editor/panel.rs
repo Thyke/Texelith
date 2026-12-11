@@ -13,8 +13,53 @@ fn format_name(format: ExportFormat) -> &'static str {
     match format {
         ExportFormat::Png8 => "PNG 8",
         ExportFormat::Png16 => "PNG 16",
-        ExportFormat::Exr32 => "EXR 32",
+        ExportFormat::Exr32 => "EXR 32 · Y",
+        ExportFormat::Exr32Float => "EXR 32F",
+        ExportFormat::Tga8 => "TGA 8",
+        ExportFormat::Tiff8 => "TIFF 8",
+        ExportFormat::Tiff16 => "TIFF 16",
+        ExportFormat::Tiff32 => "TIFF 32F",
         ExportFormat::DdsBc5 => "DDS BC5",
+    }
+}
+
+fn channel_layout(count: usize) -> String {
+    match count {
+        1 => text("packing-gray"),
+        2 => "RG".into(),
+        3 => "RGB".into(),
+        4 => "RGBA".into(),
+        _ => count.to_string(),
+    }
+}
+
+fn mapped(map: MapKind, component: Component, transfer: Transfer) -> PresetChannelSpec {
+    PresetChannelSpec {
+        source: PresetChannelSource::Map {
+            map,
+            component,
+            missing: MissingMap::Error,
+        },
+        invert: false,
+        transfer,
+    }
+}
+
+fn albedo_component(channel: &PresetChannelSpec) -> bool {
+    matches!(
+        channel.source,
+        PresetChannelSource::Map {
+            map: MapKind::Albedo,
+            component: Component::R | Component::G | Component::B,
+            ..
+        }
+    )
+}
+
+fn normal_convention_name(value: NormalConvention) -> &'static str {
+    match value {
+        NormalConvention::OpenGl => "OpenGL",
+        NormalConvention::DirectX => "DirectX",
     }
 }
 fn constant() -> PresetChannelSpec {
@@ -29,6 +74,20 @@ impl Controls {
         let Some(mut recipe) = self.selected_packing_recipe().cloned() else {
             return;
         };
+        let available_maps = self
+            .session
+            .snapshot()
+            .and_then(|snapshot| {
+                Some(
+                    snapshot
+                        .graph
+                        .material_outputs()?
+                        .keys()
+                        .copied()
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .unwrap_or_default();
         let heading = ui.heading(text("packing-title"));
         if std::mem::take(&mut self.packing.open) {
             heading.scroll_to_me(Some(egui::Align::Min));
@@ -43,10 +102,16 @@ impl Controls {
                 .selected_output
                 .min(recipe.outputs.len().saturating_sub(1));
             egui::ComboBox::from_id_salt("packing-output")
-                .selected_text(&recipe.outputs[self.packing.selected_output].name)
+                .selected_text(
+                    export_output_naming(&recipe.outputs[self.packing.selected_output].name, "").0,
+                )
                 .show_ui(ui, |ui| {
                     for (index, output) in recipe.outputs.iter().enumerate() {
-                        ui.selectable_value(&mut self.packing.selected_output, index, &output.name);
+                        ui.selectable_value(
+                            &mut self.packing.selected_output,
+                            index,
+                            export_output_naming(&output.name, "").0,
+                        );
                     }
                 });
             if ui
@@ -76,32 +141,142 @@ impl Controls {
                 self.packing.selected_output = 0;
             }
         });
+        let previous_convention = recipe.profile.normal_convention;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(text("packing-normal-convention"));
+            egui::ComboBox::from_id_salt("packing-normal-convention")
+                .selected_text(normal_convention_name(recipe.profile.normal_convention))
+                .show_ui(ui, |ui| {
+                    for convention in [NormalConvention::OpenGl, NormalConvention::DirectX] {
+                        ui.selectable_value(
+                            &mut recipe.profile.normal_convention,
+                            convention,
+                            normal_convention_name(convention),
+                        );
+                    }
+                });
+        });
+        if previous_convention != recipe.profile.normal_convention {
+            for output in &mut recipe.outputs {
+                if output
+                    .import_hints
+                    .as_ref()
+                    .is_some_and(|hints| hints.normal_map)
+                {
+                    output.import_hints = None;
+                }
+            }
+        }
         let output = &mut recipe.outputs[self.packing.selected_output];
         let before = output.clone();
-        ui.horizontal_wrapped(|ui| {
+        let (map, template) = export_output_naming(&output.name, "");
+        let (mut map, mut template) = (map.to_owned(), template.to_owned());
+        ui.horizontal(|ui| {
             ui.label(text("export-name"));
-            ui.add(egui::TextEdit::singleline(&mut output.name).desired_width(130.0));
+            ui.text_edit_singleline(&mut map);
+        });
+        ui.horizontal(|ui| {
+            ui.label(text("packing-file-template"));
+            ui.add(
+                egui::TextEdit::singleline(&mut template)
+                    .hint_text(text("packing-inherit-template")),
+            );
+        });
+        output.name = if template.is_empty() {
+            map
+        } else {
+            format!("{map}|{template}")
+        };
+        ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("packing-format")
                 .selected_text(format_name(output.format))
                 .show_ui(ui, |ui| {
                     for format in [
                         ExportFormat::Png8,
                         ExportFormat::Png16,
+                        ExportFormat::Tga8,
+                        ExportFormat::Tiff8,
+                        ExportFormat::Tiff16,
+                        ExportFormat::Tiff32,
+                        ExportFormat::Exr32Float,
                         ExportFormat::Exr32,
                         ExportFormat::DdsBc5,
                     ] {
                         ui.selectable_value(&mut output.format, format, format_name(format));
                     }
                 });
+            if output.format != before.format {
+                match output.format {
+                    ExportFormat::DdsBc5 => {
+                        output.channels = [Component::R, Component::G]
+                            .map(|component| mapped(MapKind::Normal, component, Transfer::Linear))
+                            .to_vec();
+                    }
+                    ExportFormat::Exr32 => {
+                        output.channels =
+                            vec![mapped(MapKind::Height, Component::R, Transfer::Linear)];
+                    }
+                    _ if !output.format.allows_channels(output.channels.len()) => {
+                        output.channels.resize(3, constant());
+                    }
+                    _ => {}
+                }
+                if !output.format.allows_srgb() {
+                    for channel in &mut output.channels {
+                        channel.transfer = Transfer::Linear;
+                    }
+                }
+            }
             let mut count = output.channels.len();
             egui::ComboBox::from_id_salt("packing-count")
-                .selected_text(format!("{count} {}", text("packing-channels")))
+                .selected_text(channel_layout(count))
                 .show_ui(ui, |ui| {
-                    for n in 1..=4 {
-                        ui.selectable_value(&mut count, n, n.to_string());
+                    for n in (1..=4).filter(|&count| output.format.allows_channels(count)) {
+                        ui.selectable_value(&mut count, n, channel_layout(n));
                     }
                 });
             output.channels.resize(count, constant());
+            let color = &mut output.channels[..count.min(3)];
+            let srgb_allowed = output.format.allows_srgb() && color.iter().all(albedo_component);
+            let mut transfer = if color
+                .iter()
+                .all(|channel| channel.transfer == Transfer::Linear)
+            {
+                Some(Transfer::Linear)
+            } else if color
+                .iter()
+                .all(|channel| channel.transfer == Transfer::Srgb)
+            {
+                Some(Transfer::Srgb)
+            } else {
+                None
+            };
+            let previous = transfer;
+            egui::ComboBox::from_id_salt("packing-color-space")
+                .selected_text(match transfer {
+                    Some(Transfer::Linear) => text("packing-linear"),
+                    Some(Transfer::Srgb) => "sRGB".into(),
+                    None => text("packing-per-channel"),
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut transfer,
+                        Some(Transfer::Linear),
+                        text("packing-linear"),
+                    );
+                    ui.add_enabled_ui(srgb_allowed, |ui| {
+                        ui.selectable_value(&mut transfer, Some(Transfer::Srgb), "sRGB");
+                    });
+                })
+                .response
+                .on_hover_text(text("packing-color-space"));
+            if transfer != previous
+                && let Some(transfer) = transfer
+            {
+                color
+                    .iter_mut()
+                    .for_each(|channel| channel.transfer = transfer);
+            }
         });
         ui.separator();
         ui.small(text("packing-channel-help"));
@@ -110,8 +285,7 @@ impl Controls {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(["R", "G", "B", "A"][index]);
                     let response = egui::ComboBox::from_id_salt("source").width(115.0).selected_text(source_name(channel.source)).show_ui(ui, |ui| {
-                        let maps = [MapKind::Albedo, MapKind::Height, MapKind::Normal, MapKind::Ao, MapKind::Roughness, MapKind::Metallic, MapKind::Edge, MapKind::Curvature, MapKind::Cavity, MapKind::Mask];
-                        for map in maps {
+                        for &map in &available_maps {
                             if ui.selectable_label(matches!(channel.source, PresetChannelSource::Map { map: selected, .. } if selected == map), map_name(map)).clicked() {
                                 channel.source = PresetChannelSource::Map { map, component: Component::R, missing: MissingMap::Error };
                             }
@@ -124,7 +298,7 @@ impl Controls {
                         PresetChannelSource::Map { map, component, .. } => {
                             egui::ComboBox::from_id_salt("component").width(45.0).selected_text(format!("{component:?}")).show_ui(ui, |ui| {
                                 for c in [Component::R, Component::G, Component::B, Component::A] {
-                                    if *map == MapKind::Albedo || (*map == MapKind::Normal && c != Component::A) || c == Component::R {
+                                    if (matches!(map, MapKind::Albedo | MapKind::Normal) && c != Component::A) || c == Component::R {
                                         ui.selectable_value(component, c, format!("{c:?}"));
                                     }
                                 }
@@ -133,17 +307,24 @@ impl Controls {
                     }
                     let response = ui.checkbox(&mut channel.invert, text("packing-invert"));
                     self.packing.layout.inverts.push(response.rect);
+                    let srgb_allowed = output.format.allows_srgb() && index < 3 && albedo_component(channel);
+                    if !srgb_allowed {
+                        channel.transfer = Transfer::Linear;
+                    }
                     egui::ComboBox::from_id_salt("transfer").width(70.0).selected_text(match channel.transfer { Transfer::Linear => text("packing-linear"), Transfer::Srgb => "sRGB".into() }).show_ui(ui, |ui| {
                         ui.selectable_value(&mut channel.transfer, Transfer::Linear, text("packing-linear"));
-                        ui.selectable_value(&mut channel.transfer, Transfer::Srgb, "sRGB");
+                        ui.add_enabled_ui(srgb_allowed, |ui| {
+                            ui.selectable_value(&mut channel.transfer, Transfer::Srgb, "sRGB");
+                        });
                     });
                 });
             });
         }
-        if *output != before {
+        if output.format != before.format || output.channels != before.channels {
             output.import_hints = None;
-            output.quantization = matches!(output.format, ExportFormat::Png8 | ExportFormat::Png16)
-                .then_some(Default::default());
+            if !output.format.allows_integer_quantization() {
+                output.quantization = None;
+            }
         }
         ui.separator();
         // Inspect a built-in recipe without turning it into a custom preset until edited.
@@ -158,7 +339,9 @@ impl Controls {
             }
             if let Some(draft) = self.packing.draft.as_mut() {
                 draft.outputs = recipe.outputs;
+                draft.profile.normal_convention = recipe.profile.normal_convention;
             }
+            self.workspace.export_maps = None;
             self.packing.selected_output = selected;
             self.packing.open = false;
         }
@@ -226,6 +409,55 @@ impl Controls {
         }
         if reload && let Err(error) = self.reload_packing_presets() {
             self.packing.feedback = error;
+        }
+        self.show_preset_sharing(ui, validation.is_ok());
+    }
+
+    fn show_preset_sharing(&mut self, ui: &mut egui::Ui, valid: bool) {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(valid, egui::Button::new(text("packing-copy-json")))
+                .clicked()
+            {
+                match self.share_packing_preset() {
+                    Ok(json) => {
+                        ui.ctx().copy_text(json);
+                        self.packing.feedback = text("packing-json-copied");
+                    }
+                    Err(error) => self.packing.feedback = error,
+                }
+            }
+            if ui.button(text("packing-paste-json")).clicked() {
+                self.packing.import_json = Some(String::new());
+            }
+        });
+        let Some(json) = &mut self.packing.import_json else {
+            return;
+        };
+        ui.add(
+            egui::TextEdit::multiline(json)
+                .desired_rows(4)
+                .hint_text(text("packing-paste-json")),
+        );
+        let (import, cancel) = ui
+            .horizontal(|ui| {
+                let import = ui
+                    .add_enabled(
+                        !self.packing.busy && !json.is_empty(),
+                        egui::Button::new(text("packing-import-json")),
+                    )
+                    .clicked();
+                (import, ui.button(text("export-cancel")).clicked())
+            })
+            .inner;
+        if cancel {
+            self.packing.import_json = None;
+        } else if import {
+            let json = self.packing.import_json.take().unwrap();
+            if let Err(error) = self.import_shared_preset(&json) {
+                self.packing.feedback = error;
+                self.packing.import_json = Some(json);
+            }
         }
     }
 }

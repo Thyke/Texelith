@@ -13,14 +13,28 @@ impl Driver {
         ctx: &egui::Context,
         c: &mut Controls,
         captures: &crate::material_ui::snapshots::Captures,
+        export_panel: bool,
     ) -> bool {
-        let names = ["packing-editor", "packing-mixed", "packing-invalid"];
+        let names: &[&str] = if export_panel {
+            &["export-default", "export-advanced"]
+        } else {
+            &["packing-editor", "packing-mixed", "packing-invalid"]
+        };
         if self.stage == names.len() {
             return true;
         }
         if self.ready.is_none() {
             c.close_palette();
-            if self.stage == 0 {
+            if export_panel {
+                if c.session().snapshot().is_none() {
+                    return false;
+                }
+                c.action(UiAction::Request(CommandRequest::SetWorkspace {
+                    mode: WorkspaceMode::Export,
+                }));
+                c.packing.advanced = self.stage == 1;
+                c.export_options_mut().destination = "C:/Textures/Texelith".into();
+            } else if self.stage == 0 {
                 if c.open_packing_editor().is_err() {
                     return false;
                 }

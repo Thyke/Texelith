@@ -4,6 +4,14 @@ Open the model’s albedo PNG or JPEG and choose **Texture for a model (UV)**. L
 
 Skeletal meshes load in their bind pose. Texelith uses the base geometry and ignores skin weights, morph targets and animation. Mesh parts in the imported scene share one preview model and UV space.
 
-In **Tile**, choose **Texture for a model (UV)** to keep each albedo texel at its original coordinates. The preview uses 1× tiling and disables random tile rotation and parallax. Export keeps the source width and height, including rectangular atlases. Height, normal, roughness and AO use the usual derivation. Filters that sample neighboring pixels keep their existing boundary settings, so leave padding around UV islands. Albedo exports RGB color. Texelith treats opacity as a separate channel.
+In **Tile**, choose **Texture for a model (UV)** to keep each albedo texel at its original coordinates. The preview uses 1× tiling and disables random tile rotation and parallax. Height, normal, roughness and AO use the usual derivation. Filters that sample neighboring pixels keep their existing boundary settings, so leave padding around UV islands. An atlas layer's opacity controls how that layer blends into the material.
+
+## Export textures
+
+Choose a preset and output folder in **Export**. **Advanced** offers a resolution independent of the working preview, up to 4096 pixels per axis. UV textures default to source size. When you resize, set the longest edge and Texelith calculates the other edge from the original aspect, rounded to the nearest pixel. Export uses the UV document's compiled material with seamless processing disabled.
+
+In **Channel packing**, select a file and choose Gray, RGB or RGBA where the format supports it. Assign a map or constant to each channel. The document's Painted Mask is available when present. Use Linear for numeric data and sRGB for albedo color. Choose OpenGL or DirectX for normal orientation. PNG and TIFF support 8-bit and 16-bit integers. TIFF and linear EXR support 32-bit floats. TGA uses 8 bits per channel. EXR displacement has its own single-channel option.
+
+Each file inherits the set naming template or uses its own file template. Use `{name}`, `{map}`, `{preset}` and `{index}`. Texelith adds the extension. Preset JSON stores per-file overrides as `map|template` in the output's `name` field. Use **Copy preset JSON** and **Paste preset JSON** to share one versioned preset. The export's `assignment.json` records the transfer and channel assignments, including for TGA and TIFF.
 
 Choose **Tileable surface** for a photo you want to repeat across a larger surface. **Make seamless (for tiling surfaces)** blends the texture across its edges. Use the 2× or 3× preview to inspect the repeat. You can switch between the two intents in **Tile** and undo the switch.

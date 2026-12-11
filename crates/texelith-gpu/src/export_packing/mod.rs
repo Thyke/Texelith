@@ -427,7 +427,7 @@ impl ExportPackingKernel {
                 SizePolicy::Resize { .. } => 1,
                 SizePolicy::Pad { .. } => 2,
             },
-            if selected.format == ExportFormat::Exr32 {
+            if selected.format.bit_depth() == 32 {
                 0
             } else {
                 (1 << selected.format.bit_depth()) - 1
@@ -436,6 +436,7 @@ impl ExportPackingKernel {
             selected.channels.len() as u32,
         ];
         uniform.reserved[0] = u32::from(plan.padding == Boundary::Repeat);
+        uniform.reserved[1] = u32::from(selected.format == ExportFormat::Exr32);
         prepared.passes.push(make_pass(
             executor,
             pipeline,

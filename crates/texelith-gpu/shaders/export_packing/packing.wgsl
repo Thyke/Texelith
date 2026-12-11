@@ -62,7 +62,9 @@ fn convert(c: u32, id: vec2<u32>) -> f32 {
             else { value = 1.055 * pow(value, 1.0/2.4) - 0.055; }
         }
         if node.flags.y == 0u {
-            value = (value - node.parameters.z) * node.parameters.w;
+            if node.reserved.y != 0u {
+                value = (value - node.parameters.z) * node.parameters.w;
+            }
         } else {
             var offset = 0.0;
             if node.flags.z != 0u { offset = (f32(BAYER[(id.y % 4u)*4u + id.x%4u])+0.5)/16.0-0.5; }

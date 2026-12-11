@@ -54,16 +54,47 @@ pub enum ExportFormat {
     Png16,
     Exr32,
     DdsBc5,
+    Tga8,
+    Tiff8,
+    Tiff16,
+    Tiff32,
+    Exr32Float,
 }
 
 impl ExportFormat {
     /// Numeric channel precision; BC5's block representation uses UNORM8 endpoints.
     pub const fn bit_depth(self) -> u8 {
         match self {
-            Self::Png8 | Self::DdsBc5 => 8,
-            Self::Png16 => 16,
-            Self::Exr32 => 32,
+            Self::Png8 | Self::DdsBc5 | Self::Tga8 | Self::Tiff8 => 8,
+            Self::Png16 | Self::Tiff16 => 16,
+            Self::Exr32 | Self::Exr32Float | Self::Tiff32 => 32,
         }
+    }
+
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Png8 | Self::Png16 => "png",
+            Self::Exr32 | Self::Exr32Float => "exr",
+            Self::DdsBc5 => "dds",
+            Self::Tga8 => "tga",
+            Self::Tiff8 | Self::Tiff16 | Self::Tiff32 => "tiff",
+        }
+    }
+
+    pub const fn allows_channels(self, count: usize) -> bool {
+        match self {
+            Self::DdsBc5 => count == 2,
+            Self::Exr32 => count == 1,
+            _ => matches!(count, 1 | 3 | 4),
+        }
+    }
+
+    pub const fn allows_integer_quantization(self) -> bool {
+        self.bit_depth() < 32 && !matches!(self, Self::DdsBc5)
+    }
+
+    pub const fn allows_srgb(self) -> bool {
+        !matches!(self, Self::Exr32 | Self::Exr32Float | Self::DdsBc5)
     }
 }
 
@@ -170,6 +201,7 @@ pub struct EngineProfile {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportOutput {
+    /// Map identifier, optionally followed by `|` and a filename template.
     pub name: String,
     pub format: ExportFormat,
     /// Destination channels in RGBA order; an omitted alpha is generated as one.
@@ -177,7 +209,7 @@ pub struct ExportOutput {
     pub channels: Vec<ChannelSpec>,
     /// Known source-domain information. Encoders must also reject discovered negative Z.
     pub normal_has_negative_z: bool,
-    /// PNG only; None means the default [0, 1] clamp without dither.
+    /// None means the default [0, 1] clamp without dither for integer formats.
     #[serde(default)]
     pub quantization: Option<IntegerQuantization>,
     #[serde(default)]
@@ -218,11 +250,12 @@ impl ExportOutput {
             .channels
             .iter()
             .any(|channel| channel.transfer == Transfer::Srgb);
-        let srgb_rgb = self.channels.len() >= 3
-            && self.channels[..3]
+        let color_channels = &self.channels[..self.channels.len().min(3)];
+        let uniform_srgb = !color_channels.is_empty()
+            && color_channels
                 .iter()
                 .all(|channel| albedo_rgb(channel) && channel.transfer == Transfer::Srgb);
-        let color_tag = if srgb_rgb {
+        let color_tag = if uniform_srgb {
             ExportColorTag::Srgb
         } else if srgb {
             ExportColorTag::Raw
@@ -370,6 +403,47 @@ fn valid_name(name: &str, tokens: bool) -> bool {
     )
 }
 
+/// A legacy map identifier inherits the set template. An override uses the same
+/// tokens, with `{map}` still resolving to the identifier before `|`.
+pub fn export_output_naming<'a>(name: &'a str, default_template: &'a str) -> (&'a str, &'a str) {
+    name.split_once('|').unwrap_or((name, default_template))
+}
+
+/// UV textures can be resampled to their authored aspect, rounded to whole pixels.
+/// Preserve the native-size fallback for padding and stretched targets.
+pub fn uv_export_size(source: Extent, size: SizePolicy) -> SizePolicy {
+    if let SizePolicy::Resize { width, height } = size
+        && source.validate().is_ok()
+        && width.max(height) > 0
+        && size == uv_size_at_edge(source, width.max(height))
+    {
+        size
+    } else {
+        SizePolicy::Keep
+    }
+}
+
+/// Resize a UV texture by its longest edge within export dimension limits.
+pub fn uv_export_long_edge(source: Extent, longest: u32) -> Result<SizePolicy, CoreError> {
+    source.validate()?;
+    Ok(uv_size_at_edge(
+        source,
+        longest.clamp(1, crate::MAX_DIMENSION),
+    ))
+}
+
+fn uv_size_at_edge(source: Extent, longest: u32) -> SizePolicy {
+    let original_edge = u64::from(source.width.max(source.height));
+    let scaled = |dimension: u32| {
+        let numerator = u64::from(dimension) * u64::from(longest) + original_edge / 2;
+        (numerator / original_edge).max(1) as u32
+    };
+    SizePolicy::Resize {
+        width: scaled(source.width),
+        height: scaled(source.height),
+    }
+}
+
 pub fn validate_export(plan: &ExportPlan) -> Result<(), CoreError> {
     let invalid = CoreError::InvalidMaterial;
     if !plan.displacement.midlevel.is_finite()
@@ -407,8 +481,9 @@ pub fn validate_export(plan: &ExportPlan) -> Result<(), CoreError> {
     }
     let mut names = std::collections::BTreeSet::new();
     for output in &plan.outputs {
+        let (name, template) = export_output_naming(&output.name, &plan.naming);
         if let Some(quantization) = output.quantization
-            && (!matches!(output.format, ExportFormat::Png8 | ExportFormat::Png16)
+            && (!output.format.allows_integer_quantization()
                 || !quantization.clamp_min.is_finite()
                 || !quantization.clamp_max.is_finite()
                 || quantization.clamp_min < 0.0
@@ -419,13 +494,16 @@ pub fn validate_export(plan: &ExportPlan) -> Result<(), CoreError> {
                 "invalid integer quantization settings",
             ));
         }
-        if !valid_name(&output.name, false)
-            || !names.insert(output.name.to_lowercase())
-            || !(1..=4).contains(&output.channels.len())
+        if !valid_name(name, false)
+            || !valid_name(template, true)
+            || !names.insert(name.to_lowercase())
         {
             return Err(invalid(
-                "Output names must be valid and unique, with one to four channels",
+                "Output names and templates must be valid and map names must be unique",
             ));
+        }
+        if !output.format.allows_channels(output.channels.len()) {
+            return Err(invalid("Unsupported channel count for this output format"));
         }
         for (index, channel) in output.channels.iter().enumerate() {
             if let ChannelSource::Constant(value) = channel.source
@@ -443,7 +521,9 @@ pub fn validate_export(plan: &ExportPlan) -> Result<(), CoreError> {
                     return Err(CoreError::InvalidMaterial("invalid export map component"));
                 }
             }
-            if channel.transfer == Transfer::Srgb && (index == 3 || !albedo_rgb(channel)) {
+            if channel.transfer == Transfer::Srgb
+                && (!output.format.allows_srgb() || index == 3 || !albedo_rgb(channel))
+            {
                 return Err(invalid(
                     "sRGB transfer is only supported for albedo RGB channels",
                 ));
@@ -460,36 +540,28 @@ pub fn validate_export(plan: &ExportPlan) -> Result<(), CoreError> {
             ));
         }
         match output.format {
-            ExportFormat::Png8 | ExportFormat::Png16 if output.channels.len() == 2 => {
-                return Err(CoreError::InvalidMaterial(
-                    "PNG requires scalar, RGB or RGBA channels",
-                ));
-            }
             ExportFormat::Exr32
-                if output.channels.len() != 1
-                    || !matches!(
-                        output.channels[0].source,
-                        ChannelSource::Map(
-                            OutputRef {
-                                port: OutputPort::Height,
-                                ..
-                            },
-                            Component::R
-                        )
+                if !matches!(
+                    output.channels[0].source,
+                    ChannelSource::Map(
+                        OutputRef {
+                            port: OutputPort::Height,
+                            ..
+                        },
+                        Component::R
                     )
-                    || output.channels[0].transfer != Transfer::Linear =>
+                ) || output.channels[0].transfer != Transfer::Linear =>
             {
                 return Err(invalid(
                     "EXR displacement requires one linear height channel",
                 ));
             }
             ExportFormat::DdsBc5
-                if output.channels.len() != 2
-                    || !vector_channels(
-                        &output.channels,
-                        OutputPort::Normal,
-                        &[Component::R, Component::G],
-                    ) =>
+                if !vector_channels(
+                    &output.channels,
+                    OutputPort::Normal,
+                    &[Component::R, Component::G],
+                ) =>
             {
                 return Err(invalid(
                     "BC5 normals require linear normal R and G channels",

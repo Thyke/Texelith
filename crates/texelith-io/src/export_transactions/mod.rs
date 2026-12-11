@@ -95,6 +95,31 @@ pub fn expand_name(template: &str, context: &NameContext<'_>) -> io::Result<Stri
     Ok(out)
 }
 
+/// Resolve one planned filename using the same rules for preview and publication.
+pub fn output_file_name(
+    plan: &texelith_core::ExportPlan,
+    index: usize,
+    material_name: &str,
+) -> io::Result<String> {
+    let output = plan
+        .outputs
+        .get(index)
+        .ok_or_else(|| invalid("Unknown export output"))?;
+    let (map, template) = texelith_core::export_output_naming(&output.name, &plan.naming);
+    let stem = expand_name(
+        template,
+        &NameContext {
+            name: material_name,
+            map,
+            preset: &plan.profile.id,
+            index: index as u32,
+        },
+    )?;
+    let name = format!("{stem}.{}", output.format.extension());
+    validate_name(&name)?;
+    Ok(name)
+}
+
 fn key(name: &str) -> String {
     normalization::nfc(&normalization::nfc(name.trim_end_matches([' ', '.'])).to_lowercase())
 }

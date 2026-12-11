@@ -1165,6 +1165,7 @@ impl Controls {
                     mode: texelith_core::WorkspaceMode::Export,
                 }));
                 self.workspace.inspector_open = Some(true);
+                self.packing.advanced = true;
                 self.focus = Some(id);
             }
             CommandId::NewFromImage

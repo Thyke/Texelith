@@ -638,6 +638,7 @@ fn verify_set(destination: &Path, size: u32) -> Result<serde_json::Value, String
                     "DDS mip chain length mismatch",
                 )?;
             }
+            _ => return Err(format!("Unexpected smoke-test format {:?}", output.format)),
         }
     }
     Ok(manifest)
@@ -653,6 +654,156 @@ fn has_srgb(bytes: &[u8]) -> bool {
     }
     false
 }
+
+#[test]
+fn f24_uv_export_resamples_and_round_trips_packing_transfer_and_float() {
+    if crate::gpu_availability::skip_if_no_gpu() {
+        return;
+    }
+    let backends = Config::default().backends().unwrap();
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = backends;
+    let instance = wgpu::Instance::new(descriptor);
+    let adapter = crate::material_ui::block_on(instance.enumerate_adapters(backends))
+        .into_iter()
+        .find(|adapter| crate::startup::validate_adapter(adapter).is_ok())
+        .unwrap();
+    let (device, queue) =
+        crate::material_ui::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits {
+                max_texture_dimension_2d: 4096,
+                ..Default::default()
+            },
+            ..Default::default()
+        }))
+        .unwrap();
+    let device = Arc::new(device);
+    let gpu =
+        Arc::new(GpuWorker::spawn(device.clone(), Arc::new(queue), Default::default()).unwrap());
+    let extent = Extent::new(32, 16).unwrap();
+    let pixels = TypedSourcePixels::Rgba8 {
+        pixels: [128, 64, 32, 255].repeat(32 * 16).into(),
+        interpretation: InputInterpretation::SrgbPhoto,
+    };
+    let source = pixels.descriptor(extent).unwrap();
+    gpu.install_typed_source(TypedSourceUpload {
+        descriptor: source.clone(),
+        pixels,
+    })
+    .unwrap();
+    wait(&device, || match gpu.try_event() {
+        Some(WorkerEvent::SourceReady { content_hash }) if content_hash == source.content_hash => {
+            Ok(Some(()))
+        }
+        Some(event) => Err(format!("Unexpected upload event {event:?}")),
+        None => Ok(None),
+    })
+    .unwrap();
+
+    let mut controls = Controls::new_material();
+    controls.open_image("f24-fixture.png".into());
+    let Effect::LoadImage { token, .. } = controls.take_effects().remove(0) else {
+        panic!("missing import")
+    };
+    controls.complete_import(token, source).unwrap();
+    controls.action(UiAction::Request(CommandRequest::SetMaterialIntent {
+        intent: MaterialIntent::UvTexture,
+    }));
+    assert_eq!(
+        controls.session().material_intent(),
+        MaterialIntent::UvTexture
+    );
+    roughness(&mut controls, 0.25);
+    edit(
+        &mut controls,
+        MapKind::Height,
+        ParameterId::CoarseWeight,
+        ParameterValue::Float(0.0),
+    );
+    controls.open_packing_editor().unwrap();
+    controls.export_options_mut().size = SizePolicy::Resize {
+        width: 64,
+        height: 32,
+    };
+    let recipe = controls.packing_preset_mut().unwrap();
+    let mut srgb = recipe.outputs[0].clone();
+    srgb.name = "albedo|{name}_{map}_{index}".into();
+    let mut linear = srgb.clone();
+    linear.name = "linear".into();
+    linear.import_hints = None;
+    linear
+        .channels
+        .iter_mut()
+        .for_each(|channel| channel.transfer = Transfer::Linear);
+    let scalar = |map| PresetChannelSpec {
+        source: PresetChannelSource::Map {
+            map,
+            component: Component::R,
+            missing: MissingMap::Error,
+        },
+        transfer: Transfer::Linear,
+        invert: false,
+    };
+    let packed = PresetOutput {
+        name: "packed|packed".into(),
+        format: ExportFormat::Png8,
+        channels: [
+            MapKind::Ao,
+            MapKind::Roughness,
+            MapKind::Height,
+            MapKind::Mask,
+        ]
+        .map(scalar)
+        .to_vec(),
+        quantization: None,
+        import_hints: None,
+    };
+    let float = PresetOutput {
+        name: "roughness|float".into(),
+        format: ExportFormat::Exr32Float,
+        channels: vec![scalar(MapKind::Roughness)],
+        quantization: None,
+        import_hints: None,
+    };
+    recipe.outputs = vec![srgb, linear, packed, float];
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let destination = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../target/verify/f24-export-{stamp}"));
+    controls.export_options_mut().destination = destination.clone();
+    let mut jobs = ExportJobs::spawn(gpu.clone()).unwrap();
+    controls.request_material_export().unwrap();
+    jobs.tick(&mut controls);
+    let status = finish(&mut jobs, &mut controls, &device).unwrap();
+    assert_eq!(status.stage, ExportStage::Completed, "{status:?}");
+    let rgba = |name: &str, srgb: bool| {
+        let bytes = std::fs::read(destination.join(name)).unwrap();
+        assert_eq!(has_srgb(&bytes), srgb);
+        let image = texelith_io::decode_bytes(&bytes, texelith_io::ColorIntent::PhotoSrgb).unwrap();
+        assert_eq!((image.width, image.height), (64, 32));
+        image.rgba8.as_chunks::<4>().0[0]
+    };
+    assert_eq!(rgba("Material_albedo_0000.png", true), [128, 64, 32, 255]);
+    assert_eq!(rgba("T_Material_linear.png", false), [55, 13, 4, 255]);
+    assert_eq!(rgba("packed.png", false), [255, 64, 128, 0]);
+    let bytes = std::fs::read(destination.join("float.exr")).unwrap();
+    let image = texelith_io::decode_typed_bytes(&bytes, texelith_io::TypedIntent::Height).unwrap();
+    let texelith_io::TypedImage::HeightF32 {
+        width,
+        height,
+        values,
+    } = image
+    else {
+        panic!("expected float plane")
+    };
+    assert_eq!((width, height), (64, 32));
+    assert!(values.iter().all(|&value| value == 0.25));
+    gpu.close();
+    gpu.join().unwrap();
+}
+
 pub fn run(config: &Config) -> Result<(), String> {
     let result = exercise(config);
     let value = match &result {
