@@ -227,14 +227,13 @@ impl Controls {
     fn close_studio_document(&mut self) {
         self.action(UiAction::FocusLost);
         self.session = Session::new();
-        if let Some(mode) = match self.family {
+        if let Some(mode) = match self.active {
             crate::controls::DocumentFamily::Material => None,
             crate::controls::DocumentFamily::Mix => Some(WorkspaceMode::Mix),
-            crate::controls::DocumentFamily::Model => Some(WorkspaceMode::Model),
         } {
             let _ = self.session.dispatch(CommandRequest::SetWorkspace { mode });
         }
-        self.adapter.sync(&self.session);
+        self.sync_adapter();
         self.workspace.clear_thumbnails();
         self.workspace.close_document = false;
         self.new_project_document();
@@ -264,7 +263,10 @@ impl Controls {
                         )
                         .clicked()
                     {
-                        match self.save_project_to(self.projects.save_path.clone().into(), true) {
+                        match self.save_project_to(
+                            new_project_path(self.projects.save_path.clone().into()),
+                            true,
+                        ) {
                             Ok(()) => self.projects.save_picker = false,
                             Err(e) => self.projects.feedback = e,
                         }

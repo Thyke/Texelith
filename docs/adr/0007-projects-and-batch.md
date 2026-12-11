@@ -11,7 +11,7 @@ blocking input, retaining full image sets in memory, or duplicating graph logic.
 
 ## Decision
 
-Use UTF-8, two-space indented JSON, extension .texelith.json. Core defines serde
+Use UTF-8, two-space indented JSON with the `.texelith` extension. Opening also accepts `.texelith.json`. The saved `kind` selects Material or Mix, with legacy Model projects opening in Mix. Core defines serde
 DTOs, version checks and validation; IO parses/writes through serde_json. Core
 still requires serde_json only for tests. No new parser or database dependency.
 Sort nodes by stable ID and assets/presets by stable key; fixed field order, LF,

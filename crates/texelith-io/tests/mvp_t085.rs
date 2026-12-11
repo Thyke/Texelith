@@ -49,6 +49,7 @@ fn fixture() -> ProjectFile {
     ProjectFile {
         format: "texelith.project".into(),
         schema_version: 1,
+        kind: texelith_core::DocumentKind::Material,
         graph: MaterialGraphDto::from(graph),
         layers: LayerDoc::default(),
         model: None,
@@ -139,6 +140,7 @@ fn model_mesh_and_imported_map_links_round_trip_and_rebase() {
     let project = ProjectFile {
         format: "texelith.project".into(),
         schema_version: PROJECT_SCHEMA_VERSION,
+        kind: texelith_core::DocumentKind::Mix,
         graph: authored.base.clone(),
         layers: authored.layers.clone(),
         model: Some(model.clone()),

@@ -64,7 +64,9 @@ impl Controls {
                             )
                         })
                     {
-                        if e.id == CommandId::SendToMix && self.in_model_workspace() {
+                        if e.id == CommandId::SendToMix
+                            && self.active == crate::controls::DocumentFamily::Mix
+                        {
                             continue;
                         }
                         if format!("{} {}", e.id.as_str(), e.label)
@@ -88,7 +90,7 @@ impl Controls {
                 });
         }
         self.input_dialogs(root);
-        self.show_export_toast(&ctx);
+        self.show_status_toast(&ctx);
         if ctx.input(|i| !i.pointer.any_down()) {
             self.suppressed_slider = None;
             self.import_interrupted_drag = false;

@@ -26,8 +26,8 @@ pub enum WorkspaceMode {
     Paint,
     /// Library, layer blending and masks. Variants are stored by name, so
     /// projects saved before this mode existed keep loading unchanged.
+    #[serde(alias = "Model")]
     Mix,
-    Model,
     Export,
 }
 

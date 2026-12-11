@@ -159,7 +159,7 @@ impl Integration {
         }
     }
     pub fn poll_exports(&mut self, controls: &mut Controls) {
-        if controls.packing.worker.is_none()
+        if controls.packing_library.worker.is_none()
             && let Err(error) = controls.start_preset_io(None)
         {
             controls.packing.feedback = error;
@@ -169,7 +169,7 @@ impl Integration {
             controls.poll_flatten(exports);
             if controls.library.flatten.busy() {
                 // Consume this bake's terminal status before another export can replace it.
-                controls.set_export_status(exports.status(), exports.busy());
+                controls.set_export_busy(exports.busy());
                 return;
             }
             if let Some(batch) = &mut self.batch
@@ -189,7 +189,7 @@ impl Integration {
     pub fn tick(&mut self, controls: &mut Controls) {
         controls.resume_document_switch();
         controls.pump_smart_io(&self.io);
-        controls.projects.source_quota = Some(self.gpu.source_quota());
+        controls.project_source_quota = Some(self.gpu.source_quota());
         controls.release_project_upload_pins(&self.gpu);
         controls.poll_project_io();
         if let Some(path) = controls.projects.batch_recover.take()
@@ -589,7 +589,9 @@ impl Integration {
     pub fn show(&mut self, ui: &mut egui::Ui, controls: &mut Controls) {
         if let Some(material) = &mut self.material {
             if crate::compare::active(controls) {
-                material.viewport.show(ui, controls, &self.state);
+                material.with_viewport(controls, |viewport, controls| {
+                    viewport.show(ui, controls, &self.state)
+                });
             } else {
                 material.show(ui, controls);
             }
@@ -641,10 +643,13 @@ impl Integration {
             }
         }
     }
-    pub fn full_visible(&self) -> bool {
+    pub fn full_visible(&self, controls: &Controls) -> bool {
         if let Some(material) = &self.material {
-            return if material.viewport.engaged() {
-                material.viewport.settled()
+            return if let Some(viewport) = controls
+                .gpu_viewport()
+                .filter(|viewport| viewport.engaged())
+            {
+                viewport.settled()
             } else {
                 material.full_visible()
             };
@@ -692,7 +697,7 @@ impl Integration {
                 controls.action(UiAction::DragRelease);
             }
             2 => {
-                if !self.full_visible() || controls.session().history().undo_entries != 1 {
+                if !self.full_visible(controls) || controls.session().history().undo_entries != 1 {
                     self.error = Some("full release/history contract failed".into());
                     return;
                 }
@@ -716,7 +721,7 @@ impl Integration {
                 controls.action(UiAction::RedoShortcut);
             }
             4 => {
-                if !self.full_visible()
+                if !self.full_visible(controls)
                     || controls.session().history().undo_entries != 1
                     || controls.session().history().redo_entries != 0
                     || controls
@@ -748,7 +753,7 @@ impl Integration {
                     || saved["height"] != source.height
                     || saved["kind"] != "Normal"
                     || saved["generation"] != controls.session().snapshot().unwrap().generation
-                    || !self.full_visible()
+                    || !self.full_visible(controls)
                 {
                     self.error =
                         Some("saved PNG is stale, incomplete, or not full resolution".into());

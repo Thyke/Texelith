@@ -383,18 +383,20 @@ impl Controls {
                     self.packing.focus_name = false;
                 }
                 let response = ui.add_enabled(
-                    validation.is_ok() && !self.packing.busy && !self.packing.load_failed,
+                    validation.is_ok()
+                        && !self.packing_library.busy
+                        && !self.packing_library.load_failed,
                     egui::Button::new(text("packing-save")),
                 );
                 self.packing.layout.save = Some(response.rect);
                 let save = response.clicked();
                 let reload = ui
                     .add_enabled(
-                        !self.packing.busy,
+                        !self.packing_library.busy,
                         egui::Button::new(text("packing-reload")),
                     )
                     .clicked();
-                if self.packing.busy {
+                if self.packing_library.busy {
                     ui.spinner();
                 }
                 (save, reload)
@@ -431,6 +433,7 @@ impl Controls {
                 self.packing.import_json = Some(String::new());
             }
         });
+        let busy = self.packing_library.busy;
         let Some(json) = &mut self.packing.import_json else {
             return;
         };
@@ -443,7 +446,7 @@ impl Controls {
             .horizontal(|ui| {
                 let import = ui
                     .add_enabled(
-                        !self.packing.busy && !json.is_empty(),
+                        !busy && !json.is_empty(),
                         egui::Button::new(text("packing-import-json")),
                     )
                     .clicked();

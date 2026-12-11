@@ -42,14 +42,12 @@ impl Controls {
                                 (width / 16.).clamp(theme::XL, theme::XL * 4.);
                             match self.session.view_state().workspace {
                                 WorkspaceMode::Paint => self.paint_options(ui, width),
-                                WorkspaceMode::Mix | WorkspaceMode::Model
-                                    if self.active_paint_tool().is_some() =>
-                                {
+                                WorkspaceMode::Mix if self.active_paint_tool().is_some() => {
                                     self.paint_options(ui, width)
                                 }
                                 // Mix has no map to name here: the bar stays empty
                                 // until a paint or decal tool brings its options.
-                                WorkspaceMode::Mix | WorkspaceMode::Model => {}
+                                WorkspaceMode::Mix => {}
                                 WorkspaceMode::Generate => {
                                     if let Some(s) = self.session.snapshot() {
                                         let map = s.graph.selected_output_ref().port.map_kind();
@@ -280,7 +278,8 @@ impl Controls {
             self.brush_presets(ui);
         } else if tool == PaintTool::Clone {
             ui.label(text("clone-mode"));
-            let settings = &mut self.inspectors.clone;
+            let doc = self.doc_mut();
+            let settings = &mut doc.inspectors.clone;
             for (index, (mode, key)) in [
                 (CloneMode::Clone, "mode-clone"),
                 (CloneMode::Heal, "mode-heal"),
@@ -289,19 +288,20 @@ impl Controls {
             .enumerate()
             {
                 let response = theme::segment(ui, settings.mode == mode, text(key));
-                self.workspace.layout.clone_modes[index] = Some(response.rect);
+                doc.workspace.layout.clone_modes[index] = Some(response.rect);
                 if response.clicked() {
                     settings.mode = mode;
                 }
             }
             let aligned = ui.checkbox(&mut settings.aligned, text("clone-aligned"));
-            self.workspace.layout.aligned = Some(aligned.rect);
+            doc.workspace.layout.aligned = Some(aligned.rect);
             if aligned.changed() {
                 settings.aligned_offset = None;
             }
         }
 
-        let brush = &mut self.inspectors.brush;
+        let doc = self.doc_mut();
+        let brush = &mut doc.inspectors.brush;
         let mut size = layers::diameter_px(brush.radius, extent);
         let max_size = layers::max_diameter_px(extent);
         ui.label(text("brush-size"));
@@ -311,7 +311,7 @@ impl Controls {
                 .logarithmic(max_size > 100)
                 .suffix(" px"),
         );
-        self.workspace.layout.brush_sliders[0] = Some(response.rect);
+        doc.workspace.layout.brush_sliders[0] = Some(response.rect);
         if response.changed() {
             brush.radius = layers::radius_uv(size, extent);
         }
@@ -325,9 +325,9 @@ impl Controls {
             theme::separator(ui);
             ui.label(text(key));
             let response = theme::slider(ui, egui::Slider::new(value, 0.0..=1.0).fixed_decimals(2));
-            self.workspace.layout.brush_sliders[index + 1] = Some(response.rect);
+            doc.workspace.layout.brush_sliders[index + 1] = Some(response.rect);
         }
-        if self.in_model_workspace() && !self.model_uv_visible() {
+        if self.model_preview_active() && !self.model_uv_visible() {
             theme::separator(ui);
             ui.checkbox(
                 &mut self.workspace.model.paint_facing,
@@ -380,8 +380,9 @@ impl Controls {
     }
 
     fn channel_chips(&mut self, ui: &mut egui::Ui) {
-        let paint = &mut self.inspectors.paint;
-        let layout = &mut self.workspace.layout;
+        let doc = self.doc_mut();
+        let paint = &mut doc.inspectors.paint;
+        let layout = &mut doc.workspace.layout;
         let color = toggle_chip(ui, &mut paint.color_on, text("paint-color"));
         layout.channel_toggles.insert(MapKind::Albedo, color.rect);
         let edit = layers::paint_color(ui, paint);

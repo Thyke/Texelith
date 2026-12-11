@@ -47,7 +47,7 @@ fn live_drag_all_maps_publish_inflight_samples_and_settle_full_after_release() {
     let mut c = Controls::new_material();
     let extent = Extent::new(1056, 32).unwrap();
     h.decoded(&mut c, photo_upload(extent));
-    h.until(&mut c, |r| r.publications > 0);
+    h.until(&mut c, |r, _| r.publications > 0);
     c.action(UiAction::Request(CommandRequest::ConfigureMaterial {
         seamless: true,
         painted_mask: false,
@@ -79,10 +79,10 @@ fn live_drag_all_maps_publish_inflight_samples_and_settle_full_after_release() {
         change(&mut c, address, values[0]);
         let generation = c.session().snapshot().unwrap().generation;
         let revision = c.render_revision;
-        h.until(&mut c, |r| r.presenting && r.seen == revision);
+        h.until(&mut c, |r, _| r.presenting && r.seen == revision);
         // Advance the slider while its previous result is in the presenter.
         change(&mut c, address, values[1]);
-        h.until(&mut c, |r| r.publications > publications);
+        h.until(&mut c, |r, _| r.publications > publications);
         assert_eq!(
             h.runtime.displayed,
             Some((generation, Quality::Proxy, proxy_extent(extent).unwrap())),
@@ -95,7 +95,7 @@ fn live_drag_all_maps_publish_inflight_samples_and_settle_full_after_release() {
         );
         let publications = h.runtime.publications;
         c.action(UiAction::DragRelease);
-        h.until(&mut c, |r| r.publications > publications);
+        h.until(&mut c, |r, _| r.publications > publications);
         assert_eq!(
             h.runtime.displayed,
             Some((
@@ -164,14 +164,16 @@ fn live_drag_3d_and_split_publish_held_gestures_then_latest_full_material() {
     let mut h = Harness::new();
     let mut c = Controls::new_material();
     h.decoded(&mut c, photo_upload(Extent::new(1056, 32).unwrap()));
-    h.until(&mut c, |r| r.publications > 0);
+    h.until(&mut c, |r, _| r.publications > 0);
     c.action(UiAction::Request(CommandRequest::SelectMap {
         map: MapKind::Normal,
     }));
     c.action(UiAction::Request(CommandRequest::SetMode {
         mode: ViewMode::ThreeD,
     }));
-    h.runtime.viewport.set_extent(Extent::new(96, 64).unwrap());
+    h.runtime
+        .viewport_mut(&mut c)
+        .set_extent(Extent::new(96, 64).unwrap());
     let address = ParameterAddress {
         node: c
             .session()
@@ -187,29 +189,35 @@ fn live_drag_3d_and_split_publish_held_gestures_then_latest_full_material() {
     };
     for split in [false, true] {
         c.preview.split_view = split;
-        let publications = h.runtime.viewport.publications;
-        h.until(&mut c, |r| r.viewport.publications > publications);
-        h.runtime.viewport.take_ready().unwrap();
+        let publications = c.gpu_viewport().expect("viewport").publications;
+        h.until(&mut c, |_, viewport| {
+            viewport.gpu_viewport().expect("viewport").publications > publications
+        });
+        h.runtime.viewport_mut(&mut c).take_ready().unwrap();
         for sample in 0..3 {
-            let publications = h.runtime.viewport.publications;
-            let requests = h.runtime.viewport.material_requests;
+            let publications = c.gpu_viewport().expect("viewport").publications;
+            let requests = c.gpu_viewport().expect("viewport").material_requests;
             c.action(UiAction::DragBegin { address });
             change(&mut c, address, 0.01 + sample as f32 * 0.01);
             let generation = c.session().snapshot().unwrap().generation;
-            h.until(&mut c, |r| r.viewport.material_requests > requests);
+            h.until(&mut c, |_, viewport| {
+                viewport.gpu_viewport().expect("viewport").material_requests > requests
+            });
             change(&mut c, address, 0.05 + sample as f32 * 0.01);
-            h.until(&mut c, |r| r.viewport.publications > publications);
-            let (a, b) = h.runtime.viewport.take_ready().unwrap();
+            h.until(&mut c, |_, viewport| {
+                viewport.gpu_viewport().expect("viewport").publications > publications
+            });
+            let (a, b) = h.runtime.viewport_mut(&mut c).take_ready().unwrap();
             assert_eq!(a.generation, generation);
             assert!(
-                h.runtime
-                    .viewport
+                c.gpu_viewport()
+                    .expect("viewport")
                     .cached_materials()
                     .any(|m| m.generation == generation)
             );
             assert!(
-                h.runtime
-                    .viewport
+                c.gpu_viewport()
+                    .expect("viewport")
                     .cached_materials()
                     .filter(|m| m.generation == generation)
                     .all(|m| m.quality == Quality::Proxy
@@ -221,7 +229,7 @@ fn live_drag_3d_and_split_publish_held_gestures_then_latest_full_material() {
             }
             assert!(c.session().history().active_gesture.is_some());
         }
-        let publications = h.runtime.viewport.publications;
+        let publications = c.gpu_viewport().expect("viewport").publications;
         c.action(UiAction::DragRelease);
         let generation = c.session().snapshot().unwrap().generation;
         // A bounded in-flight proxy pair may finish first. Wait for the recipe
@@ -229,32 +237,33 @@ fn live_drag_3d_and_split_publish_held_gestures_then_latest_full_material() {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             h.runtime.tick(&mut c);
-            if let Some((a, b)) = h.runtime.viewport.take_ready()
+            if let Some((a, b)) = h.runtime.viewport_mut(&mut c).take_ready()
                 && a.generation == generation
-                && h.runtime.viewport.status.contains("Full")
+                && c.gpu_viewport().expect("viewport").status.contains("Full")
             {
-                assert!(
-                    h.runtime
-                        .viewport
-                        .cached_materials()
-                        .any(|m| m.generation == generation
-                            && m.quality == Quality::Full
-                            && m.extent == Extent::new(1056, 32).unwrap())
-                );
+                assert!(c.gpu_viewport().expect("viewport").cached_materials().any(
+                    |m| m.generation == generation
+                        && m.quality == Quality::Full
+                        && m.extent == Extent::new(1056, 32).unwrap()
+                ));
                 assert_eq!(b.is_some(), split);
                 if let Some(b) = b {
                     assert_eq!(a.generation, b.generation);
                 }
                 break;
             }
-            assert!(Instant::now() < deadline, "{}", h.runtime.viewport.status);
+            assert!(
+                Instant::now() < deadline,
+                "{}",
+                c.gpu_viewport().expect("viewport").status
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(h.runtime.viewport.publications > publications);
+        assert!(c.gpu_viewport().expect("viewport").publications > publications);
         assert!(
-            h.runtime.viewport.error.is_none(),
+            c.gpu_viewport().expect("viewport").error.is_none(),
             "{:?}",
-            h.runtime.viewport.error
+            c.gpu_viewport().expect("viewport").error
         );
     }
 }
@@ -272,7 +281,7 @@ fn live_drag_interruption_rejects_the_pending_2d_sample() {
         c.action(UiAction::Request(CommandRequest::SelectMap {
             map: MapKind::Normal,
         }));
-        h.until(&mut c, |r| r.publications > 0);
+        h.until(&mut c, |r, _| r.publications > 0);
         let address = ParameterAddress {
             node: c
                 .session()
@@ -289,7 +298,7 @@ fn live_drag_interruption_rejects_the_pending_2d_sample() {
         c.action(UiAction::DragBegin { address });
         change(&mut c, address, 0.02);
         let revision = c.render_revision;
-        h.until(&mut c, |r| r.presenting && r.seen == revision);
+        h.until(&mut c, |r, _| r.presenting && r.seen == revision);
         let publications = h.runtime.publications;
         let displayed = h.runtime.displayed;
         change(&mut c, address, 0.04);
@@ -308,7 +317,7 @@ fn live_drag_interruption_rejects_the_pending_2d_sample() {
             5 => c.open_image("missing-interrupt-fixture.png".into()),
             _ => unreachable!(),
         }
-        h.until(&mut c, |r| !r.presenting);
+        h.until(&mut c, |r, _| !r.presenting);
         assert_eq!(
             h.runtime.publications, publications,
             "interruption {interruption}"
@@ -361,7 +370,7 @@ fn live_drag_publishes_changing_2d_textures_before_release() {
     let mut h = Harness::new();
     let mut c = Controls::new_material();
     h.decoded(&mut c, height_upload(0.5));
-    h.until(&mut c, |r| r.publications > 0);
+    h.until(&mut c, |r, _| r.publications > 0);
     c.preview.split_view = false;
     c.action(UiAction::Request(CommandRequest::SetMode {
         mode: ViewMode::TwoD,
@@ -369,7 +378,7 @@ fn live_drag_publishes_changing_2d_textures_before_release() {
     c.action(UiAction::Request(CommandRequest::SelectMap {
         map: MapKind::Normal,
     }));
-    h.until(&mut c, |r| r.publications > 0);
+    h.until(&mut c, |r, _| r.publications > 0);
     let ctx = egui::Context::default();
     for _ in 0..5 {
         frame(&mut h, &mut c, &ctx, vec![]);
@@ -445,7 +454,7 @@ fn live_drag_publishes_changing_2d_textures_before_release() {
     );
     assert!(c.session().history().active_gesture.is_none());
     assert_eq!(c.render_quality, Quality::Full);
-    h.until(&mut c, |r| r.publications > publications);
+    h.until(&mut c, |r, _| r.publications > publications);
     assert_eq!(
         h.runtime.displayed.unwrap().0,
         c.session().snapshot().unwrap().generation

@@ -150,11 +150,7 @@ pub fn classify_drop(paths: &[PathBuf]) -> Result<DropIntent, &'static str> {
     let [path] = paths else {
         return Err("drop-unsupported");
     };
-    if path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .is_some_and(|s| s.to_ascii_lowercase().ends_with(".texelith.json"))
-    {
+    if crate::library::is_project_file(path) {
         return Ok(DropIntent::Project(path.clone()));
     }
     if image(path) {

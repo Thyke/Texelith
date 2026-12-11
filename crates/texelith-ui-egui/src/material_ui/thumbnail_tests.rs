@@ -24,9 +24,9 @@ fn settle(h: &mut Harness, c: &mut Controls) {
         h.runtime.tick(c);
         assert!(h.runtime.error.is_none(), "{:?}", h.runtime.error);
         assert!(
-            h.runtime.viewport.error.is_none(),
+            c.gpu_viewport().expect("viewport").error.is_none(),
             "{:?}",
-            h.runtime.viewport.error
+            c.gpu_viewport().expect("viewport").error
         );
         if c.map_thumbnails_current() && !h.runtime.inspectors.busy() {
             break;

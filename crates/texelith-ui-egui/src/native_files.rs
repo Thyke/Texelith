@@ -116,10 +116,6 @@ impl MaterialSetPicker {
 #[derive(Default)]
 pub(crate) struct State {
     pub enabled: bool,
-    pub naming: Option<String>,
-    pub folder_base: Option<PathBuf>,
-    pub toast: Option<(String, std::time::Instant)>,
-    pub export_detail: String,
     material_set: Option<MaterialSetPicker>,
     #[cfg(test)]
     pub(crate) set_picker_paths: Vec<PathBuf>,
@@ -261,7 +257,7 @@ impl Controls {
                                     Some(paths)
                                 }
                                 Err(e) => {
-                                    self.message = e.to_string();
+                                    self.docs[self.active as usize].message = e.to_string();
                                     None
                                 }
                             }
@@ -365,7 +361,7 @@ impl Controls {
             return;
         }
         let dialog = rfd::FileDialog::new().set_title(text("native-open-image"));
-        let dialog = match self.import_kind {
+        let dialog = match self.docs[DocumentFamily::Material as usize].import_kind {
             crate::material_ui::ImportKind::Photo => {
                 dialog.add_filter("PNG / JPEG", &["png", "jpg", "jpeg"])
             }
@@ -395,9 +391,9 @@ impl Controls {
 
     pub(crate) fn select_export_folder(&mut self, base: PathBuf) {
         self.export_options.destination = base.join(&self.export_options.material_name);
-        self.native_files.folder_base = Some(base);
+        self.folder_base = Some(base);
         self.export_feedback.clear();
-        self.native_files.export_detail.clear();
+        self.export_detail.clear();
     }
 
     pub(crate) fn browse_png(&mut self) {
@@ -440,7 +436,7 @@ impl Controls {
     }
 
     fn set_preview_asset_path(&mut self, mesh: bool, path: std::path::PathBuf) {
-        if mesh && self.family == crate::controls::DocumentFamily::Model {
+        if mesh && self.material_mode && self.active == crate::controls::DocumentFamily::Mix {
             self.request_intent(crate::input_locale::DropIntent::Mesh(path));
             return;
         }
@@ -497,11 +493,11 @@ impl Controls {
         }
     }
 
-    pub(crate) fn show_export_toast(&mut self, ctx: &egui::Context) {
-        if let Some((message, started)) = &self.native_files.toast
+    pub(crate) fn show_status_toast(&mut self, ctx: &egui::Context) {
+        if let Some((message, started)) = &self.toast
             && started.elapsed() < std::time::Duration::from_secs(8)
         {
-            egui::Area::new(egui::Id::unique("export-success-toast"))
+            egui::Area::new(egui::Id::unique("document-status-toast"))
                 .anchor(egui::Align2::RIGHT_TOP, [-16.0, 48.0])
                 .order(egui::Order::Tooltip)
                 .interactable(false)
@@ -574,7 +570,7 @@ mod tests {
     #[test]
     fn naming_preview_matches_captured_export_and_rejects_invalid_templates() {
         let mut c = crate::input_locale::contract::fixture().unwrap();
-        c.native_files.naming = Some("{name}_{preset}_{index}_{map}".into());
+        c.naming = Some("{name}_{preset}_{index}_{map}".into());
         c.export_options.material_name = "Rock".into();
         let names = c.packing_names().unwrap();
         assert!(names[0].starts_with("Rock_unreal-v1_0000_"));
@@ -584,7 +580,7 @@ mod tests {
         };
         assert_eq!(crate::packing_editor::names(&plan, "Rock").unwrap(), names);
         for invalid in ["../{name}", "{unknown}", "same-file"] {
-            c.native_files.naming = Some(invalid.into());
+            c.naming = Some(invalid.into());
             assert!(c.request_material_export().is_err());
             assert!(c.take_effects().is_empty());
         }
@@ -614,11 +610,11 @@ mod tests {
             cancel_requested: false,
         };
         c.set_export_status(Some(status.clone()), false);
-        let (message, started) = c.native_files.toast.clone().unwrap();
+        let (message, started) = c.toast.clone().unwrap();
         assert!(message.contains(destination.to_str().unwrap()));
         c.export_options.destination = default_export_folder("Later-edit");
         c.set_export_status(Some(status), false);
-        assert_eq!(c.native_files.toast.unwrap(), (message, started));
+        assert_eq!(c.toast.as_ref().unwrap(), &(message, started));
     }
 
     fn path_frame(
@@ -767,13 +763,13 @@ mod tests {
             assert!(copied.platform_output.commands.iter().any(|command| matches!(command, egui::OutputCommand::CopyText(text) if text == initial)), "copy failed for path row {field}: {:?}, focus {:?}, at {pos:?}", copied.platform_output.commands, ctx.memory(|m| m.focused()));
             path_frame(&mut c, &ctx, field, vec![egui::Event::Paste(pasted.into())]);
             let actual = match field {
-                0 => c.path,
-                1 => c.destination,
+                0 => c.path.clone(),
+                1 => c.destination.clone(),
                 2 => c.export_options.destination.to_string_lossy().into_owned(),
-                3 => c.preview.mesh_path,
-                4 => c.preview.hdr_path,
+                3 => c.preview.mesh_path.clone(),
+                4 => c.preview.hdr_path.clone(),
                 5 => c.input.project_path,
-                _ => c.projects.save_path,
+                _ => c.projects.save_path.clone(),
             };
             assert_eq!(actual, pasted, "paste failed for path row {field}");
         }

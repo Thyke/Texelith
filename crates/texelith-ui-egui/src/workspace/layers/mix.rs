@@ -158,6 +158,9 @@ impl Controls {
                         if ui.button(label("mix-from-photo")).clicked() {
                             self.browse_layer_photo(LayerPhotoKind::Material, None);
                         }
+                        if ui.button(label("workspace-model-open")).clicked() {
+                            self.browse_preview_asset(true);
+                        }
                     });
                     ui.add_space(theme::XS);
                     ui.weak(label("mix-start-hint"));
@@ -168,8 +171,7 @@ impl Controls {
     pub(crate) fn layer_properties_available(&self) -> bool {
         use texelith_core::WorkspaceMode;
         let mode = self.session.view_state().workspace;
-        matches!(mode, WorkspaceMode::Mix | WorkspaceMode::Model)
-            || (mode == WorkspaceMode::Paint && self.family != crate::controls::DocumentFamily::Mix)
+        matches!(mode, WorkspaceMode::Mix | WorkspaceMode::Paint)
     }
 
     pub(in crate::workspace) fn mix_panel(&mut self, ui: &mut egui::Ui) {
@@ -396,17 +398,6 @@ impl Controls {
         }
     }
 
-    /// Paint mode's single pointer to the place where material layers are edited.
-    pub(super) fn edit_in_mix_link(&mut self, ui: &mut egui::Ui) {
-        let link = ui.button(label("mix-edit-in-mix"));
-        self.workspace.layout.edit_in_mix = Some(link.rect);
-        if link.clicked() {
-            self.action(UiAction::Request(CommandRequest::SetWorkspace {
-                mode: texelith_core::WorkspaceMode::Mix,
-            }));
-        }
-    }
-
     pub(super) fn layer_properties_or_mask(&mut self, ui: &mut egui::Ui, graph: &Graph) {
         self.sync_mask_view(graph);
         if self.workspace.mix_mask_view.is_some() {
@@ -414,7 +405,7 @@ impl Controls {
             return;
         }
         theme::section_label(ui, label("paint-properties"));
-        if self.in_model_workspace()
+        if self.model_preview_active()
             && self.workspace.model.projection_tool
             && let Some((node, placement)) = self.selected_model_placement()
         {

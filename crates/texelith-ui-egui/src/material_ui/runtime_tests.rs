@@ -15,7 +15,7 @@ fn mesh_picker_load_failure_is_visible_in_status_and_viewport() {
     let mut h = Harness::new();
     let mut c = Controls::new_material();
     h.decoded(&mut c, height_upload(0.5));
-    h.until(&mut c, |r| r.publications > 0);
+    h.until(&mut c, |r, _| r.publications > 0);
     c.action(UiAction::Request(CommandRequest::SetMode {
         mode: texelith_core::ViewMode::ThreeD,
     }));
@@ -45,7 +45,8 @@ Connections: {
     assert!(c.workspace.requested_mesh_picker);
     let deadline = Instant::now() + Duration::from_secs(5);
     while c.preview.mesh_error.is_none() {
-        h.runtime.viewport.tick_assets(&mut c);
+        h.runtime
+            .with_viewport(&mut c, |viewport, c| viewport.tick_assets(c));
         assert!(Instant::now() < deadline, "timed out loading mesh");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -86,7 +87,7 @@ fn studio_split_pairs_selected_map_with_lit_material_and_refreshes_selection() {
     let mut h = Harness::new();
     let mut c = Controls::new_material();
     h.decoded(&mut c, height_upload(0.5));
-    h.until(&mut c, |r| r.publications > 0);
+    h.until(&mut c, |r, _| r.publications > 0);
     c.action(UiAction::Request(CommandRequest::CaptureA {}));
     let capture = c.session().view_state().capture_a;
     let history = c.session().history().undo_entries;
@@ -95,21 +96,27 @@ fn studio_split_pairs_selected_map_with_lit_material_and_refreshes_selection() {
     c.action(UiAction::Request(CommandRequest::SetMode {
         mode: texelith_core::ViewMode::ThreeD,
     }));
-    h.runtime.viewport.set_extent(Extent {
+    h.runtime.viewport_mut(&mut c).set_extent(Extent {
         width: 96,
         height: 128,
     });
     let mut previous = None;
     for map in [MapKind::Height, MapKind::Normal] {
         c.action(UiAction::Request(CommandRequest::SelectMap { map }));
-        let baseline = h.runtime.viewport.publications;
-        h.until(&mut c, |r| r.viewport.publications > baseline);
+        let baseline = c.gpu_viewport().expect("viewport").publications;
+        h.until(&mut c, |_, viewport| {
+            viewport.gpu_viewport().expect("viewport").publications > baseline
+        });
         assert!(
-            h.runtime.viewport.error.is_none(),
+            c.gpu_viewport().expect("viewport").error.is_none(),
             "{:?}",
-            h.runtime.viewport.error
+            c.gpu_viewport().expect("viewport").error
         );
-        let (left, right) = h.runtime.viewport.take_ready().expect("paired frame");
+        let (left, right) = h
+            .runtime
+            .viewport_mut(&mut c)
+            .take_ready()
+            .expect("paired frame");
         let right = right.expect("lit pane");
         assert_eq!(left.generation, right.generation);
         assert_eq!(left.extent, right.extent);
@@ -209,11 +216,11 @@ impl Harness {
         token
     }
 
-    fn until(&mut self, c: &mut Controls, done: impl Fn(&MaterialIntegration) -> bool) {
+    fn until(&mut self, c: &mut Controls, done: impl Fn(&MaterialIntegration, &Controls) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             self.runtime.tick(c);
-            if done(&self.runtime) {
+            if done(&self.runtime, c) {
                 break;
             }
             assert!(Instant::now() < deadline, "{}", self.runtime.status);
@@ -286,7 +293,7 @@ fn material_set_with_a_failed_decode_leaves_the_document_untouched() {
     let mut h = Harness::new();
     let mut c = Controls::new_material();
     h.decoded(&mut c, height_upload(0.5));
-    h.until(&mut c, |r| r.publications > 0);
+    h.until(&mut c, |r, _| r.publications > 0);
     let revision = c.session().document_revision();
     let history = c.session().history().undo_entries;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/evidence/F-4c");
@@ -308,7 +315,7 @@ fn material_set_with_a_failed_decode_leaves_the_document_untouched() {
         roughness: Some(bad),
         ..Default::default()
     });
-    h.until(&mut c, |r| !r.loading_surface);
+    h.until(&mut c, |r, _| !r.loading_surface);
     assert!(c.message.contains("bad_rough.png"), "{}", c.message);
     assert_eq!(c.session().document_revision(), revision);
     assert_eq!(c.session().history().undo_entries, history);
@@ -324,7 +331,7 @@ fn failed_async_upload_preserves_session_and_allows_the_next_import() {
     let mut h = Harness::new();
     let mut c = Controls::new_material();
     h.decoded(&mut c, height_upload(0.5));
-    h.until(&mut c, |r| r.publications > 0);
+    h.until(&mut c, |r, _| r.publications > 0);
     let normal = c
         .session()
         .snapshot()
@@ -343,7 +350,7 @@ fn failed_async_upload_preserves_session_and_allows_the_next_import() {
         },
         value: ParameterValue::Float(0.25),
     });
-    h.until(&mut c, |r| r.publications > publications);
+    h.until(&mut c, |r, _| r.publications > publications);
     let before = c.session().snapshot().unwrap();
     let history = c.session().history();
     let preview = h.runtime.image.clone();
@@ -359,7 +366,7 @@ fn failed_async_upload_preserves_session_and_allows_the_next_import() {
         "queued upload must not commit"
     );
     assert_eq!(c.session().history(), history);
-    h.until(&mut c, |r| r.status.contains("failed"));
+    h.until(&mut c, |r, _| r.status.contains("failed"));
     assert_eq!(c.session().snapshot(), Some(before.clone()));
     assert_eq!(c.session().history(), history);
     assert_eq!(h.runtime.image, preview);
@@ -368,7 +375,7 @@ fn failed_async_upload_preserves_session_and_allows_the_next_import() {
 
     let publications = h.runtime.publications;
     h.decoded(&mut c, height_upload(-2.0));
-    h.until(&mut c, |r| r.publications > publications);
+    h.until(&mut c, |r, _| r.publications > publications);
     assert_ne!(c.session().snapshot(), Some(before));
     assert_eq!(c.session().history().undo_entries, 0);
 }

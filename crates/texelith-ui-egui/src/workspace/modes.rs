@@ -35,18 +35,11 @@ impl Controls {
                 WorkspaceMode::Tile => self.tile_panel(ui),
                 WorkspaceMode::Paint => self.paint_panel(ui),
                 WorkspaceMode::Mix => self.mix_panel(ui),
-                WorkspaceMode::Model => {
-                    if self.session.has_document() {
-                        self.mix_panel(ui);
-                    }
-                }
                 WorkspaceMode::Export => unreachable!(),
             });
         match mode {
             WorkspaceMode::Paint => self.workspace.layout.layer_list_area = Some(scroll.inner_rect),
-            WorkspaceMode::Mix | WorkspaceMode::Model => {
-                self.workspace.layout.mix_panel = Some(scroll.inner_rect)
-            }
+            WorkspaceMode::Mix => self.workspace.layout.mix_panel = Some(scroll.inner_rect),
             _ => {}
         }
     }

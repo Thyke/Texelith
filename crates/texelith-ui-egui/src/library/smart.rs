@@ -580,7 +580,9 @@ impl Controls {
                     return;
                 }
                 self.insert_smart(loaded.manifest, loaded.paths, apply.token, apply.above);
-                self.library.feedback.clone_from(&self.message);
+                self.library
+                    .feedback
+                    .clone_from(&self.docs[self.active as usize].message);
             }
             Err(error) => {
                 if let Some(apply) = apply

@@ -555,7 +555,7 @@ mod layer_photo_tests {
         let parked_mix = reopened.session().snapshot().unwrap();
         reopened.open_project_path(path);
         until(&mut runtime, &mut reopened, |r, c| {
-            c.family == crate::controls::DocumentFamily::Material
+            c.active == crate::controls::DocumentFamily::Material
                 && !c.project_busy()
                 && c.session().has_document()
                 && r.publications > 0

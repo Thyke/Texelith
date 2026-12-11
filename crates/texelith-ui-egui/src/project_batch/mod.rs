@@ -12,6 +12,24 @@ use std::{
 use texelith_core::*;
 use texelith_gpu::TypedSourceUpload;
 
+fn new_project_path(path: PathBuf) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("texelith"))
+    {
+        return path;
+    }
+    if crate::library::is_project_file(&path) {
+        return path.with_extension("");
+    }
+    if let Some(name) = path.file_name() {
+        let mut name = name.to_os_string();
+        name.push(crate::library::PROJECT_SUFFIX);
+        return path.with_file_name(name);
+    }
+    path
+}
+
 type SourceKey = ([u8; 32], Discriminant<InputInterpretation>);
 type SourcePaths = HashMap<SourceKey, PathBuf>;
 
@@ -75,7 +93,6 @@ pub(crate) struct State {
     opened: Option<Opened>,
     uploading: Option<(ProjectOpenToken, [u8; 32])>,
     upload_pins: Option<ProjectOpenToken>,
-    pub(crate) source_quota: Option<texelith_gpu::SourceQuota>,
     pub path: Option<PathBuf>,
     pub(crate) model: Option<worker::LoadedModel>,
     source_paths: SourcePaths,
@@ -274,21 +291,42 @@ impl Controls {
         self.projects.copy = false;
         result
     }
+    fn project_save_path(&self) -> PathBuf {
+        self.projects.path.as_ref().map_or_else(
+            || PathBuf::from(format!("{}.texelith", self.family_label())),
+            |path| new_project_path(path.clone()),
+        )
+    }
+
+    pub(crate) fn open_project_save_picker(&mut self) {
+        self.projects.save_path = self.project_save_path().to_string_lossy().into_owned();
+        self.projects.save_picker = true;
+    }
+
     pub(crate) fn project_save_intent(&mut self, save_as: bool) {
         if !save_as && let Some(path) = self.projects.path.clone() {
             if let Err(e) = self.save_project_to(path, false) {
                 self.projects.feedback = e;
             }
+        } else if self.native_files.enabled {
+            let suggested = self.project_save_path();
+            let mut dialog = rfd::FileDialog::new()
+                .set_title(text("save-as"))
+                .add_filter(text("project-file-filter"), &["texelith"])
+                .set_file_name(suggested.file_name().unwrap_or_default().to_string_lossy());
+            if let Some(parent) = suggested.parent().filter(|p| !p.as_os_str().is_empty()) {
+                dialog = dialog.set_directory(parent);
+            }
+            if let Some(path) = dialog.save_file()
+                && let Err(error) = self.save_project_to(new_project_path(path), true)
+            {
+                self.projects.feedback = error;
+            }
         } else {
-            self.projects.save_picker = true;
-            self.projects.save_path = self
-                .projects
-                .path
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|| format!("{}.texelith.json", self.family_label()));
+            self.open_project_save_picker();
         }
     }
+
     pub(crate) fn route_project_effect(&mut self, effect: Effect) -> Option<Effect> {
         let retained = matches!(effect, Effect::OpenProject { .. }).then(|| effect.clone());
         let result = match effect {
@@ -314,7 +352,7 @@ impl Controls {
                             path,
                             overrides: BTreeMap::new(),
                             accepted: BTreeMap::new(),
-                            source_quota: self.projects.source_quota,
+                            source_quota: self.project_source_quota,
                         })
                     })
             }
@@ -334,11 +372,11 @@ impl Controls {
                     .ok_or_else(|| text("export-no-material"))?;
                 let mut base = authored.base.clone();
                 base.selected_output = snapshot.graph.selected_output_ref();
-                let mut view = SavedView::from(self.session.view_state().clone());
-                view.mix_document = self.family == crate::controls::DocumentFamily::Mix;
+                let view = SavedView::from(self.session.view_state().clone());
                 let document = ProjectFile {
                     format: "texelith.project".into(),
                     schema_version: texelith_core::PROJECT_SCHEMA_VERSION,
+                    kind: self.active,
                     graph: base,
                     layers: authored.layers.clone(),
                     model: authored.model.clone(),
@@ -420,7 +458,7 @@ impl Controls {
                                 .to_owned();
                             self.action(UiAction::FocusLost);
                             let old = self.projects.model.as_ref();
-                            let replacing = old.is_some();
+                            let had_document = self.session.has_document();
                             let path_changed = old.is_some_and(|old| old.path() != model.path());
                             let revision = self.session.document_revision();
                             if let Some(old) = old.filter(|old| old.hash == model.hash) {
@@ -437,7 +475,7 @@ impl Controls {
                                     },
                                 )
                                 .map_err(|error| error.to_string())?;
-                            if !replacing {
+                            if !had_document {
                                 self.new_project_document();
                                 self.projects.source_paths.clear();
                                 self.workspace.library_filter =
@@ -453,9 +491,10 @@ impl Controls {
                             self.preview.split_view = false;
                             self.preview.fit_pending = true;
                             self.preview.revision += 1;
-                            self.packing.draft = None;
-                            self.adapter.sync(&self.session);
+                            self.sync_adapter();
                             self.render_revision += 1;
+                            self.toast =
+                                Some((text("mix-model-loaded"), std::time::Instant::now()));
                             Ok(())
                         })
                         .err()
@@ -587,42 +626,21 @@ impl Controls {
         self.render_revision += 1;
         Ok(())
     }
-    fn route_opened_project(&mut self, mut opened: Box<Opened>) {
-        use crate::controls::DocumentFamily;
-        let target = if opened.document.is_model_document() {
-            DocumentFamily::Model
-        } else if opened.document.is_mix_document() {
-            DocumentFamily::Mix
-        } else {
-            DocumentFamily::Material
-        };
-        if self.material_mode && self.family != target {
-            self.cancel_project_open();
-            self.activate_document(target);
-            self.projects.latest = Some(opened.token);
-            self.session
-                .begin_project_open(opened.token)
-                .expect("validated open token");
-        }
-        if target == DocumentFamily::Mix
-            && matches!(
-                opened.document.view.workspace,
-                WorkspaceMode::Generate | WorkspaceMode::Tile
-            )
-        {
-            opened.document.view.workspace = WorkspaceMode::Mix;
-        }
-        if target == DocumentFamily::Model
-            && !matches!(
-                opened.document.view.workspace,
-                WorkspaceMode::Model | WorkspaceMode::Paint | WorkspaceMode::Export
-            )
-        {
-            opened.document.view.workspace = WorkspaceMode::Model;
+    pub(crate) fn guarded_project_target(&self) -> Option<crate::controls::DocumentFamily> {
+        self.projects
+            .guarded_open
+            .as_ref()
+            .map(|opened| opened.document.kind)
+    }
+
+    fn route_opened_project(&mut self, opened: Box<Opened>) {
+        let target = opened.document.kind;
+        if self.active == target {
+            self.action(UiAction::FocusLost);
         }
         self.projects.feedback.clear();
         if self.material_mode
-            && self.document_dirty(false)
+            && self.family_dirty(target)
             && self.projects.approved_open != Some(opened.token)
         {
             self.input.pending = Some(crate::input_locale::CapturedIntent {
@@ -641,12 +659,23 @@ impl Controls {
         let Some(opened) = self.projects.guarded_open.take() else {
             return false;
         };
-        self.projects.approved_open = Some(opened.token);
         self.accept_opened_project(*opened);
         true
     }
 
     fn accept_opened_project(&mut self, opened: Opened) {
+        let target = opened.document.kind;
+        if self.material_mode && self.active != target {
+            self.cancel_project_open();
+            self.activate_document(target);
+            self.projects.latest = Some(opened.token);
+            self.session
+                .begin_project_open(opened.token)
+                .expect("validated open token");
+            let status = format!("{} · {}", self.family_label(), text("project-open-pending"));
+            self.toast = Some((status, std::time::Instant::now()));
+        }
+        self.projects.approved_open = Some(opened.token);
         if opened.issues.is_empty() && opened.uploads.is_empty() {
             self.finish_project_open(opened);
         } else {
@@ -663,8 +692,8 @@ impl Controls {
             return None;
         }
         let upload = opened.uploads.pop_front()?;
-        self.workspace.remember_mask_image(&upload);
         self.projects.uploading = Some((opened.token, upload.descriptor.content_hash));
+        self.workspace.remember_mask_image(&upload);
         Some(upload)
     }
     pub(crate) fn start_project_upload(&mut self, gpu: &texelith_gpu::GpuWorker) {
@@ -776,12 +805,15 @@ impl Controls {
                 if self.session.view_state().workspace != texelith_core::WorkspaceMode::Generate {
                     self.workspace.inspector_open = Some(true);
                 }
-                self.adapter.sync(&self.session);
+                self.sync_adapter();
                 self.render_revision += 1;
                 self.packing.draft = None;
                 self.packing.open = false;
                 self.restore_project_export();
+                self.projects.approved_open = None;
                 self.projects.feedback = text("project-opened");
+                let status = format!("{} · {}", self.family_label(), self.projects.feedback);
+                self.toast = Some((status, std::time::Instant::now()));
             }
             Err(error) => self.projects.feedback = error,
         }
@@ -830,7 +862,7 @@ impl Controls {
             path: opened.path.clone(),
             overrides,
             accepted,
-            source_quota: self.projects.source_quota,
+            source_quota: self.project_source_quota,
         };
         self.projects.opened = None;
         self.project_enqueue(task)
@@ -887,7 +919,7 @@ impl Controls {
         }
         self.export_options.preset = preset.profile.id.clone();
         self.export_options.size = preset.size;
-        self.native_files.naming = None;
+        self.naming = None;
         self.packing.draft = Some(preset);
     }
 }

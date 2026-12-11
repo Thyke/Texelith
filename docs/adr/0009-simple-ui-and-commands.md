@@ -66,7 +66,7 @@ editing shortcuts. Keyboard traversal, visible focus and accessible labels remai
 
 Drag/drop is handled at the top-level surface, including over panels. One image
 dispatches existing new-material import; multiple images offer batch addition.
-.texelith.json opens a project, HDR/mesh drops target environment/mesh with explicit
+`.texelith` and legacy `.texelith.json` open a project in its own slot, HDR/mesh drops target environment/mesh with explicit
 type feedback. If the document is dirty, queue an intent and offer Save/Discard/
 Cancel before replacing it. Never load all dropped bytes on the frame thread.
 Import/open/save events carry tokens and errors; keep old successful frame on

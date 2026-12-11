@@ -105,7 +105,6 @@ pub(crate) struct Viewport {
     frame_ms: std::collections::VecDeque<f32>,
     pub material_requests: u64,
     identity: u64,
-    next: u64,
     pending: Option<Pending>,
     candidates: PairCache<CompletedPreview>,
     ready: Option<(CompletedPreview, Option<CompletedPreview>)>,
@@ -153,7 +152,6 @@ impl Viewport {
             frame_ms: std::collections::VecDeque::new(),
             material_requests: 0,
             identity: 0,
-            next: 1_000_000,
             pending: None,
             candidates: PairCache::default(),
             ready: None,
@@ -196,11 +194,6 @@ impl Viewport {
         self.recipes.clear();
         self.ready = None;
         self.candidates.begin(self.identity);
-    }
-    pub(crate) fn swap_document(&mut self, parked: &mut Self) {
-        self.suspended();
-        parked.next = self.next;
-        std::mem::swap(self, parked);
     }
     pub fn tick_assets(&mut self, c: &mut Controls) {
         if let Some(model) = &c.projects.model {
@@ -305,14 +298,14 @@ impl Viewport {
             self.blend_layer = c.blend_view.filter(|_| flat_mask);
             self.map = if self.blend_layer.is_some() {
                 MapKind::Mask
-            } else if c.in_model_workspace() && !flat_mask {
+            } else if c.model_preview_active() && !flat_mask {
                 MapKind::Albedo
             } else {
                 snapshot.graph.selected_output_ref().port.map_kind()
             };
             self.mask_view = flat_mask;
             self.view = view;
-            self.split_view = !c.in_model_workspace()
+            self.split_view = !c.model_preview_active()
                 && c.preview.split_view
                 && self.view.mode == ViewMode::ThreeD;
             // Stored A/B comparisons retain ADR 0008's bounded proxy recipes.
@@ -328,7 +321,7 @@ impl Viewport {
             self.environment_exposure = c.preview.environment_intensity.max(0.000001).log2();
             self.environment_rotation = c.preview.environment_rotation.to_radians();
             self.background_visible = c.preview.background_visible;
-            self.background_blur = if c.in_model_workspace() {
+            self.background_blur = if c.model_preview_active() {
                 0.85
             } else {
                 c.preview.background_blur
@@ -406,7 +399,9 @@ impl Viewport {
         if self.pending.is_none()
             && let Some((side, snapshot)) = self.recipes.pop()
         {
-            self.next += 1;
+            static NEXT_REQUEST: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(1_000_001);
+            let request_id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let map = self.map;
             let mut request_view = self.view.clone();
             if self.split_view && side == Side::A {
@@ -415,12 +410,12 @@ impl Viewport {
                 request_view.maps.entry(map).or_default().visible = true;
             }
             let result = if let Some(layer) = self.blend_layer {
-                blend_request(snapshot, layer, self.next)
+                blend_request(snapshot, layer, request_id)
             } else {
                 material_request(
                     snapshot,
                     map,
-                    self.next,
+                    request_id,
                     !self.mask_view
                         && self.view.mode == ViewMode::ThreeD
                         && !(self.split_view && side == Side::A),
@@ -451,7 +446,7 @@ impl Viewport {
                         .find(|(cached, _)| *cached == key)
                         .map(|(_, bundle)| bundle.clone())
                     {
-                        self.request_frame(bundle, self.next, side);
+                        self.request_frame(bundle, request_id, side);
                     } else {
                         // Keep at most the other A/B side across recipe changes.
                         if self.view.capture_a.is_none() && !self.split_view {
@@ -464,7 +459,7 @@ impl Viewport {
                             Ok(()) => {
                                 self.material_requests += 1;
                                 self.pending = Some(Pending::Material {
-                                    id: self.next,
+                                    id: request_id,
                                     side,
                                 });
                                 self.status = "Preparing material; previous frame retained".into();
@@ -595,7 +590,7 @@ impl Viewport {
         if let Some((a, b)) = self.ready.take() {
             self.shown_projection = self.ready_projection.take();
             let a = Arc::new(NativePreview::new(state.clone(), a));
-            if c.in_model_workspace()
+            if c.model_preview_active()
                 && self.view.mode == ViewMode::ThreeD
                 && !self.mask_view
                 && c.workspace.model.mesh_thumbnail.is_none()
@@ -617,7 +612,7 @@ impl Viewport {
         }
         let canvas = ui.available_rect_before_wrap();
         let mut available = ui.available_size().max(egui::vec2(1., 1.));
-        let model = c.in_model_workspace();
+        let model = c.model_preview_active();
         let split =
             !model && c.preview.split_view && c.session().view_state().mode == ViewMode::ThreeD;
         let flat = flat_mask_view(c) || c.session().view_state().mode == ViewMode::TwoD;
@@ -817,19 +812,19 @@ impl Viewport {
 
 fn flat_mask_view(c: &Controls) -> bool {
     c.mask_view_active()
-        && (!c.in_model_workspace() || c.model_uv_visible() || c.mask_paint_target().is_none())
+        && (!c.model_preview_active() || c.model_uv_visible() || c.mask_paint_target().is_none())
 }
 
 fn requested_view(c: &Controls) -> ViewState {
     let mut view = c.session().view_state().clone();
-    if c.in_model_workspace()
+    if c.model_preview_active()
         && let Some(binding) = c.session.model_binding()
     {
         view.mesh = PreviewMesh::Custom(texelith_core::OpaqueLocator(
             binding.mesh.relative_path.clone(),
         ));
     }
-    if c.in_model_workspace()
+    if c.model_preview_active()
         || !c.preview.compare_enabled
         || c.preview.split_view
         || c.mask_view_active()

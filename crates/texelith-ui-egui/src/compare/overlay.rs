@@ -44,7 +44,7 @@ impl Controls {
             self.show_interface_pill(ui);
             return;
         }
-        if self.in_model_workspace() {
+        if self.model_preview_active() {
             self.model_viewport_controls(ui);
             return;
         }
@@ -87,6 +87,11 @@ impl Controls {
             cursor = next_row;
         }
         let view = pill(ui, "view", cursor, Align2::LEFT_TOP, |ui| {
+            if self.active == DocumentFamily::Mix {
+                ui.menu_button(label("model-preview-shape"), |ui| {
+                    self.preview_mesh_choices(ui)
+                });
+            }
             if tiny {
                 ui.menu_button(icon_atom(Icon::View), |ui| {
                     ui.horizontal(|ui| self.viewport_header(ui));

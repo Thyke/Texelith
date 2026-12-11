@@ -81,17 +81,14 @@ impl Controls {
 
     /// The L shortcut and palette entry.
     pub(crate) fn toggle_library(&mut self) {
-        if matches!(
-            self.session.view_state().workspace,
-            WorkspaceMode::Mix | WorkspaceMode::Model
-        ) {
+        if matches!(self.session.view_state().workspace, WorkspaceMode::Mix) {
             self.workspace.library_open = Some(!self.library_is_open());
         }
     }
 
     pub(crate) fn show_library(&mut self, root: &mut egui::Ui) {
         self.keep_library_current(root.ctx());
-        let is_model = self.in_model_workspace();
+        let is_model = self.model_preview_active();
         let is_open = self.library_is_open();
         if !is_open && !is_model {
             let strip = egui::Panel::left("mix-library-collapsed")
@@ -182,7 +179,7 @@ impl Controls {
                 }
             }
         });
-        if self.in_model_workspace() {
+        if self.model_preview_active() {
             self.library_actions(ui);
         }
         self.library_items(ui);
@@ -192,7 +189,7 @@ impl Controls {
         if !self.library.feedback.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.library.feedback);
         }
-        if !self.in_model_workspace() {
+        if !self.model_preview_active() {
             self.library_actions(ui);
         }
     }

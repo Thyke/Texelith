@@ -17,8 +17,7 @@ impl Controls {
         let place = match self.session.view_state().workspace {
             WorkspaceMode::Paint => true,
             // Mix only offers tools while a paint or decal layer is selected.
-            WorkspaceMode::Mix => self.mix_tools_available(),
-            WorkspaceMode::Model => self.session.model_binding().is_some(),
+            WorkspaceMode::Mix => self.model_preview_active() || self.mix_tools_available(),
             _ => false,
         };
         place && self.paint_tool_hint(tool).is_none()
@@ -37,7 +36,7 @@ impl Controls {
     }
 
     pub(crate) fn paint_tool_hint(&self, tool: PaintTool) -> Option<&'static str> {
-        if self.in_model_workspace() {
+        if self.model_preview_active() {
             if matches!(tool, PaintTool::Clone | PaintTool::Transform) {
                 return Some("model-paint-unsupported");
             }
@@ -95,7 +94,9 @@ impl Controls {
         }
         match self.session.view_state().workspace {
             WorkspaceMode::Paint => {}
-            WorkspaceMode::Model => self.workspace.model.projection_tool = false,
+            WorkspaceMode::Mix if self.model_preview_active() => {
+                self.workspace.model.projection_tool = false
+            }
             WorkspaceMode::Mix if self.mix_tools_available() => {}
             WorkspaceMode::Mix => {
                 // Stay in Mix: the tools belong to paint and decal layers there.
@@ -140,7 +141,7 @@ impl Controls {
     }
 
     pub(crate) fn brush_extent(&self) -> Option<texelith_core::Extent> {
-        if self.in_model_workspace()
+        if self.model_preview_active()
             && !self.model_uv_visible()
             && let Some(extent) = self.workspace.model.paint_viewport
         {

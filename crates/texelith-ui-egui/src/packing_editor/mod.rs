@@ -55,21 +55,25 @@ impl PresetLibrary {
 }
 
 #[derive(Default)]
-pub(crate) struct State {
+pub(crate) struct DraftState {
     pub open: bool,
     pub advanced: bool,
     pub draft: Option<ExportPreset>,
-    pub library: PresetLibrary,
     pub selected_output: usize,
     pub save_name: String,
     pub focus_name: bool,
     pub feedback: String,
     pub import_json: Option<String>,
+    pub layout: Layout,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub library: PresetLibrary,
     pub worker: Option<crate::io_worker::PresetIo>,
     pub storage_path: Option<PathBuf>,
     pub busy: bool,
     pub load_failed: bool,
-    pub layout: Layout,
 }
 
 /// Stable rectangles for input contracts and accessibility/visual evidence.
@@ -95,7 +99,7 @@ pub fn names(plan: &ExportPlan, material_name: &str) -> Result<Vec<String>, Stri
 
 impl Controls {
     pub fn custom_presets(&self) -> &[ExportPreset] {
-        &self.packing.library.presets
+        &self.packing_library.library.presets
     }
     pub fn packing_layout(&self) -> &Layout {
         &self.packing.layout
@@ -104,7 +108,7 @@ impl Controls {
         &self.packing.feedback
     }
     pub fn preset_io_busy(&self) -> bool {
-        self.packing.busy
+        self.packing_library.busy
     }
     pub fn packing_preset_mut(&mut self) -> Option<&mut ExportPreset> {
         self.packing.draft.as_mut()
@@ -117,9 +121,9 @@ impl Controls {
             return Err(text("packing-unknown-preset"));
         }
         self.export_options.preset = id.into();
-        self.native_files.naming = None;
+        self.naming = None;
         if let Some(preset) = self
-            .packing
+            .packing_library
             .library
             .presets
             .iter()
@@ -220,7 +224,7 @@ impl Controls {
         } else {
             crate::export_jobs::build_plan(&snapshot.graph, &options)?
         };
-        if let Some(template) = &self.native_files.naming {
+        if let Some(template) = &self.naming {
             plan.naming.clone_from(template);
         }
         if let Some(maps) = &self.workspace.export_maps {
@@ -293,21 +297,21 @@ impl Controls {
         names(&self.packing_plan()?, &self.export_options.material_name)
     }
     pub fn start_preset_io(&mut self, path: Option<PathBuf>) -> Result<(), String> {
-        if self.packing.worker.is_some() {
+        if self.packing_library.worker.is_some() {
             return Err(text("packing-busy"));
         }
         let worker = crate::io_worker::PresetIo::spawn(path.clone())?;
-        self.packing.storage_path = path;
-        self.packing.worker = Some(worker);
-        self.packing.busy = true;
+        self.packing_library.storage_path = path;
+        self.packing_library.worker = Some(worker);
+        self.packing_library.busy = true;
         Ok(())
     }
     pub fn reload_packing_presets(&mut self) -> Result<(), String> {
-        if self.packing.busy {
+        if self.packing_library.busy {
             return Err(text("packing-busy"));
         }
-        self.packing.worker = None;
-        self.start_preset_io(self.packing.storage_path.clone())
+        self.packing_library.worker = None;
+        self.start_preset_io(self.packing_library.storage_path.clone())
     }
     pub fn save_packing_preset(&mut self, name: &str) -> Result<(), String> {
         if name.trim().is_empty() || name.len() > 64 {
@@ -319,14 +323,14 @@ impl Controls {
     }
 
     fn enqueue_packing_preset(&mut self, preset: ExportPreset) -> Result<(), String> {
-        if self.packing.busy || self.packing.load_failed {
+        if self.packing_library.busy || self.packing_library.load_failed {
             return Err(text("packing-busy"));
         }
-        if self.packing.worker.is_none() {
+        if self.packing_library.worker.is_none() {
             self.start_preset_io(None)?;
             return Err(text("packing-busy"));
         }
-        let mut library = self.packing.library.clone();
+        let mut library = self.packing_library.library.clone();
         library
             .presets
             .retain(|p| p.profile.id != preset.profile.id);
@@ -429,25 +433,27 @@ impl Controls {
         self.enqueue_packing_preset(preset)
     }
     pub fn poll_preset_io(&mut self) {
-        let Some(worker) = &self.packing.worker else {
+        let Some(worker) = &self.packing_library.worker else {
             return;
         };
         if let Ok(result) = worker.results.try_recv() {
-            self.packing.busy = false;
+            self.packing_library.busy = false;
             match result {
                 Ok((library, saved)) => {
-                    self.packing.library = library;
-                    self.packing.load_failed = false;
+                    self.packing_library.library = library;
+                    self.packing_library.load_failed = false;
                     if let Some(id) = saved {
                         // Keep edits made while IO was in flight; only update the library.
-                        self.packing.feedback = format!("{}: {id}", text("packing-saved"));
+                        self.docs[self.active as usize].packing.feedback =
+                            format!("{}: {id}", text("packing-saved"));
                     } else {
-                        self.packing.feedback = text("packing-loaded");
+                        self.docs[self.active as usize].packing.feedback = text("packing-loaded");
                     }
                 }
                 Err(error) => {
-                    self.packing.load_failed = true;
-                    self.packing.feedback = format!("{}: {error}", text("packing-io-error"));
+                    self.packing_library.load_failed = true;
+                    self.docs[self.active as usize].packing.feedback =
+                        format!("{}: {error}", text("packing-io-error"));
                 }
             }
         }
@@ -459,10 +465,13 @@ impl Controls {
                     preset,
                 } if destination.0 == "user-presets" => match worker.requests.try_send(preset) {
                     Ok(()) => {
-                        self.packing.busy = true;
-                        self.packing.feedback = text("packing-saving");
+                        self.packing_library.busy = true;
+                        self.docs[self.active as usize].packing.feedback = text("packing-saving");
                     }
-                    Err(e) => self.packing.feedback = format!("{}: {e}", text("packing-io-error")),
+                    Err(e) => {
+                        self.docs[self.active as usize].packing.feedback =
+                            format!("{}: {e}", text("packing-io-error"))
+                    }
                 },
                 other => retained.push(other),
             }

@@ -230,7 +230,7 @@ fn platform_open_and_save_keys_show_explicit_project_ui_without_mutation() {
         let before = c.session().snapshot().unwrap();
         frame(&mut c, &ctx, vec![key(Key::O, modifiers)]);
         let output = frame(&mut c, &ctx, vec![]);
-        find_text(&output.shapes, "Project path (.texelith.json)");
+        find_text(&output.shapes, "Project path (.texelith)");
         frame(&mut c, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
         for shift in [false, true] {
             frame(

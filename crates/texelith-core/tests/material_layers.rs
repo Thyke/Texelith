@@ -715,6 +715,7 @@ fn linked_maps_and_solid_survive_history_gestures_and_reopen() {
     let file = ProjectFile {
         format: "texelith.project".into(),
         schema_version: 2,
+        kind: texelith_core::DocumentKind::Material,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
         model: None,
@@ -1026,6 +1027,7 @@ fn linked_project_reopens_with_both_assets_and_exports_the_stack() {
     let file = ProjectFile {
         format: "texelith.project".into(),
         schema_version: 1,
+        kind: texelith_core::DocumentKind::Material,
         export: plan(&g),
         assets: [1u8, 2]
             .map(|id| AssetRef {
@@ -1236,6 +1238,7 @@ fn placement_wrap_and_preserve_details_survive_a_project_round_trip() {
     let file = ProjectFile {
         format: "texelith.project".into(),
         schema_version: 2,
+        kind: texelith_core::DocumentKind::Material,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
         model: None,
@@ -1298,6 +1301,7 @@ fn procedural_surfaces_round_trip_without_assets() {
     let project = ProjectFile {
         format: "texelith.project".into(),
         schema_version: 2,
+        kind: texelith_core::DocumentKind::Material,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
         model: None,
@@ -1427,6 +1431,7 @@ fn baked_set_provenance_is_compiled_out_and_survives_validation() {
     let schema1 = ProjectFile {
         format: "texelith.project".into(),
         schema_version: 1,
+        kind: texelith_core::DocumentKind::Material,
         export: BuiltinExportPresets
             .find("unreal-v1", 1)
             .unwrap()

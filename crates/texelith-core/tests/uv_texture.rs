@@ -42,6 +42,7 @@ fn uv_texture_removes_seam_stages_and_preserves_the_authored_project() {
     let project = ProjectFile {
         format: "texelith.project".into(),
         schema_version: PROJECT_SCHEMA_VERSION,
+        kind: texelith_core::DocumentKind::Material,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
         model: None,
@@ -116,6 +117,7 @@ fn uv_photo_without_layers_saves_intent_and_restores_tileable_export_on_undo() {
     let project = ProjectFile {
         format: "texelith.project".into(),
         schema_version: PROJECT_SCHEMA_VERSION,
+        kind: texelith_core::DocumentKind::Material,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
         model: None,

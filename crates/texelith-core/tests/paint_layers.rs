@@ -346,6 +346,7 @@ fn blend_is_one_history_edit_and_round_trips_through_the_project() {
         serde_json::to_string(&ProjectFile {
             format: "texelith.project".into(),
             schema_version: 1,
+            kind: texelith_core::DocumentKind::Material,
             graph: MaterialGraphDto::from(graph.clone()),
             layers: LayerDoc::default(),
             model: None,

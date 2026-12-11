@@ -179,10 +179,11 @@ impl Controls {
     }
 
     pub(crate) fn atlas_canvas(&mut self, ui: &mut egui::Ui) -> bool {
-        let Some(picker) = &mut self.workspace.atlas else {
+        let doc = self.doc_mut();
+        let Some(picker) = &mut doc.workspace.atlas else {
             return false;
         };
-        if self.session.view_state().selected_layer != Some(picker.node) {
+        if doc.session.view_state().selected_layer != Some(picker.node) {
             self.workspace.atlas = None;
             return false;
         }

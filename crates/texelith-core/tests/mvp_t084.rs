@@ -40,10 +40,11 @@ fn project(value: Value) -> ProjectFile {
 
 #[test]
 fn project_roundtrip_preserves_graph_export_view_and_excludes_runtime_state() {
-    let input = project_value();
+    let mut input = project_value();
     let dto = project(input.clone());
     validate_project(dto.clone()).unwrap();
     let encoded = serde_json::to_value(&dto).unwrap();
+    input["kind"] = json!("Material");
     assert_eq!(encoded, input);
     assert_eq!(project(encoded.clone()), dto);
     let text = encoded.to_string();
@@ -492,6 +493,7 @@ fn camera_change_stays_clean_and_is_saved_and_restored_on_reopen() {
     let dto = ProjectFile {
         format: "texelith.project".into(),
         schema_version: 1,
+        kind: texelith_core::DocumentKind::Material,
         graph: MaterialGraphDto::from(snapshot.graph),
         layers: LayerDoc::default(),
         model: None,

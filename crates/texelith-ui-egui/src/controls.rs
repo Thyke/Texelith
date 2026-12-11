@@ -42,166 +42,175 @@ impl LayerPhotoKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum DocumentFamily {
-    #[default]
-    Material,
-    Mix,
-    Model,
-}
+pub(crate) use texelith_core::DocumentKind as DocumentFamily;
 
-impl DocumentFamily {
-    const ALL: [Self; 3] = [Self::Material, Self::Mix, Self::Model];
+impl Controls {
+    const DOCUMENTS: [DocumentFamily; 2] = [DocumentFamily::Material, DocumentFamily::Mix];
 
-    pub(crate) fn for_workspace(mode: texelith_core::WorkspaceMode) -> Option<Self> {
+    fn family_for_workspace(mode: texelith_core::WorkspaceMode) -> Option<DocumentFamily> {
         use texelith_core::WorkspaceMode::*;
         match mode {
-            Generate | Tile => Some(Self::Material),
-            Mix => Some(Self::Mix),
-            Model => Some(Self::Model),
-            Paint | Export => None,
+            Generate | Tile | Paint => Some(DocumentFamily::Material),
+            Mix => Some(DocumentFamily::Mix),
+            Export => None,
         }
     }
 }
 
-/// Only this boundary needs to know where an inactive document lives.
-/// Workers, native path tokens, preferences and GPU request IDs belong to the window.
-#[derive(Default)]
-struct DocumentSlot {
-    session: Session,
-    projects: crate::project_batch::State,
-    workspace: crate::workspace::Workspace,
-    inspectors: crate::inspectors::InspectorState,
-    preview: crate::compare::UiState,
-    export_options: crate::export_jobs::ExportOptions,
-    draft: Option<texelith_core::ExportPreset>,
-    selected_output: usize,
-    naming: Option<String>,
-    folder_base: Option<std::path::PathBuf>,
-    export_detail: String,
-    adapter: CommandAdapter,
-    toast: Option<(String, std::time::Instant)>,
-    mask_view: Option<(OutputRef, MapKind)>,
-    blend_view: Option<texelith_core::NodeId>,
-    heatmap: bool,
-    path: String,
-    message: String,
-    export_feedback: String,
+/// Authoring, view and export state owned by one document slot.
+pub struct DocumentState {
+    pub(crate) projects: crate::project_batch::State,
+    pub(crate) export_options: crate::export_jobs::ExportOptions,
+    pub(crate) export_feedback: String,
+    export_status: Option<crate::export_jobs::JobStatus>,
+    pub(crate) render_quality: texelith_gpu::Quality,
+    reveal_export_field: Option<export_controls::ExportField>,
+    pub(crate) preview: crate::compare::UiState,
+    pub(crate) mask_view: Option<(OutputRef, MapKind)>,
+    /// The selected material layer whose blend mask replaces the preview map.
+    pub(crate) blend_view: Option<texelith_core::NodeId>,
+    pub(crate) inspectors: crate::inspectors::InspectorState,
+    pub(crate) workspace: crate::workspace::Workspace,
+    pub(crate) import_kind: crate::material_ui::ImportKind,
+    pub(crate) normal_convention: texelith_core::NormalConvention,
+    pub(crate) heatmap: bool,
+    pub(crate) session: Session,
+    pub(crate) adapter: CommandAdapter,
+    pub(crate) path: String,
+    pub(crate) destination: String,
+    pub(crate) message: String,
+    pub(crate) focus: Option<CommandId>,
+    pub(crate) suppressed_slider: Option<ParameterAddress>,
+    pub(crate) import_interrupted_drag: bool,
+    pub(crate) linear_height: bool,
+    pub(crate) gpu_viewport: Option<Box<crate::compare::Viewport>>,
+    pub(crate) packing: crate::packing_editor::DraftState,
+    pub(crate) naming: Option<String>,
+    pub(crate) folder_base: Option<std::path::PathBuf>,
+    pub(crate) toast: Option<(String, std::time::Instant)>,
+    pub(crate) export_detail: String,
+}
+
+impl Default for DocumentState {
+    fn default() -> Self {
+        Self {
+            projects: Default::default(),
+            export_options: Default::default(),
+            export_feedback: String::new(),
+            export_status: None,
+            render_quality: texelith_gpu::Quality::Full,
+            reveal_export_field: None,
+            preview: Default::default(),
+            mask_view: None,
+            blend_view: None,
+            inspectors: Default::default(),
+            workspace: Default::default(),
+            import_kind: crate::material_ui::ImportKind::Photo,
+            normal_convention: texelith_core::NormalConvention::OpenGl,
+            heatmap: false,
+            session: Session::new(),
+            adapter: CommandAdapter::default(),
+            path: String::new(),
+            destination: String::new(),
+            message: String::new(),
+            focus: None,
+            suppressed_slider: None,
+            import_interrupted_drag: false,
+            linear_height: false,
+            gpu_viewport: None,
+            packing: Default::default(),
+            naming: None,
+            folder_base: None,
+            toast: None,
+            export_detail: String::new(),
+        }
+    }
 }
 
 pub struct Controls {
-    pub(crate) family: DocumentFamily,
-    parked: [Box<DocumentSlot>; 3],
+    pub(crate) active: DocumentFamily,
+    pub(crate) docs: [DocumentState; 2],
     pub(crate) slot_revision: u64,
     pending_tab: Option<texelith_core::WorkspaceMode>,
     pub(crate) closing_window: bool,
     pub(crate) close_approved: bool,
-    close_reviewed: [bool; 3],
+    close_reviewed: [bool; 2],
     pub(crate) native_files: native_files::State,
-    pub(crate) projects: crate::project_batch::State,
+    pub(crate) project_source_quota: Option<texelith_gpu::SourceQuota>,
+    pub(crate) gpu_label: String,
     pub(crate) library: crate::library::State,
     pub(crate) batch_submission: Option<crate::batch_jobs::Submission>,
     pub(crate) batch_status: crate::batch_jobs::Status,
     pub(crate) batch_dirty: bool,
     pub(crate) batch_cancel_requested: bool,
     pub(crate) batch_interactive_import: Option<ImportToken>,
-    pub(crate) packing: crate::packing_editor::State,
-    pub(crate) export_options: crate::export_jobs::ExportOptions,
-    export_status: Option<crate::export_jobs::JobStatus>,
+    pub(crate) packing_library: crate::packing_editor::State,
     export_busy: bool,
-    export_feedback: String,
-    reveal_export_field: Option<export_controls::ExportField>,
     export_native_options: std::collections::VecDeque<crate::export_jobs::ExportOptions>,
-    pub(crate) preview: crate::compare::UiState,
-    mask_view: Option<(OutputRef, MapKind)>,
-    /// Mix's "show blend" eye: the selected material layer's `BlendMask`
-    /// diagnostic replaces the viewport map. The session's selected map is
-    /// untouched, so turning the eye off restores the previous map by itself.
-    pub(crate) blend_view: Option<texelith_core::NodeId>,
     pub(crate) input: crate::input_locale::InputState,
-    pub(crate) inspectors: crate::inspectors::InspectorState,
-    pub(crate) workspace: crate::workspace::Workspace,
     pub(crate) material_mode: bool,
-    pub(crate) import_kind: crate::material_ui::ImportKind,
-    pub(crate) normal_convention: texelith_core::NormalConvention,
-    pub(crate) heatmap: bool,
-    pub(crate) session: Session,
-    pub(crate) adapter: CommandAdapter,
     palette: bool,
     search: String,
-    pub(crate) path: String,
-    destination: String,
     pub(crate) next_import: u64,
-    pub(crate) message: String,
-    focus: Option<CommandId>,
     pub(crate) effects: Vec<Effect>,
     diagnostic: bool,
-    suppressed_slider: Option<ParameterAddress>,
-    import_interrupted_drag: bool,
     paths: std::collections::HashMap<String, std::path::PathBuf>,
     next_path: u64,
-    linear_height: bool,
     pub(crate) scripted: bool,
     pub(crate) render_revision: u64,
-    pub(crate) render_quality: texelith_gpu::Quality,
     #[cfg(test)]
     slider_rect: Option<egui::Rect>,
+}
+
+// Most UI actions work on the active document. Exposing it through the
+// same accessors keeps those call sites independent of slot selection.
+impl std::ops::Deref for Controls {
+    type Target = DocumentState;
+
+    fn deref(&self) -> &Self::Target {
+        self.doc()
+    }
+}
+
+impl std::ops::DerefMut for Controls {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.doc_mut()
+    }
 }
 
 impl Controls {
     pub fn new(diagnostic: bool) -> Self {
         let mut s = Self {
-            family: DocumentFamily::Material,
-            parked: Default::default(),
+            active: DocumentFamily::Material,
+            docs: Default::default(),
             slot_revision: 0,
             pending_tab: None,
             closing_window: false,
             close_approved: false,
-            close_reviewed: [false; 3],
+            close_reviewed: [false; 2],
             native_files: Default::default(),
-            projects: Default::default(),
+            project_source_quota: None,
+            gpu_label: String::new(),
             library: crate::library::State::new(),
             batch_submission: None,
             batch_status: Default::default(),
             batch_dirty: false,
             batch_cancel_requested: false,
             batch_interactive_import: None,
-            packing: Default::default(),
-            export_options: Default::default(),
-            export_status: None,
+            packing_library: Default::default(),
             export_busy: false,
-            export_feedback: String::new(),
-            reveal_export_field: None,
             export_native_options: Default::default(),
-            preview: Default::default(),
-            mask_view: None,
-            blend_view: None,
             input: Default::default(),
-            inspectors: Default::default(),
-            workspace: Default::default(),
             material_mode: false,
-            import_kind: crate::material_ui::ImportKind::Photo,
-            normal_convention: texelith_core::NormalConvention::OpenGl,
-            heatmap: false,
-            session: Session::new(),
-            adapter: CommandAdapter::default(),
             palette: false,
             search: String::new(),
-            path: String::new(),
-            destination: String::new(),
             next_import: 0,
-            message: String::new(),
-            focus: None,
             effects: Vec::new(),
             diagnostic,
-            suppressed_slider: None,
-            import_interrupted_drag: false,
             paths: Default::default(),
             next_path: 0,
-            linear_height: false,
             scripted: false,
             render_revision: 0,
-            render_quality: texelith_gpu::Quality::Full,
             #[cfg(test)]
             slider_rect: None,
         };
@@ -232,14 +241,14 @@ impl Controls {
     }
     pub fn new_material() -> Self {
         let mut controls = Self::new(false);
-        let mix = &mut controls.parked[DocumentFamily::Mix as usize];
+        let mix = &mut controls.docs[DocumentFamily::Mix as usize];
         mix.preview.split_view = true;
         mix.workspace.inspector_open = Some(true);
-        let _ = controls.parked[DocumentFamily::Mix as usize]
-            .session
+        mix.session
             .dispatch(CommandRequest::SetWorkspace {
                 mode: texelith_core::WorkspaceMode::Mix,
-            });
+            })
+            .expect("the Mix workspace can open without a document");
         controls.material_mode = true;
         controls.preview.split_view = true;
         controls.action(UiAction::Request(CommandRequest::SetCamera {
@@ -261,6 +270,11 @@ impl Controls {
         self.export_native_options.clear();
         std::mem::take(&mut self.effects)
     }
+    pub(crate) fn sync_adapter(&mut self) {
+        let doc = self.doc_mut();
+        doc.adapter.sync(&doc.session);
+    }
+
     pub fn session(&self) -> &Session {
         &self.session
     }
@@ -378,57 +392,30 @@ impl Controls {
         }
     }
 
+    pub(crate) fn doc(&self) -> &DocumentState {
+        &self.docs[self.active as usize]
+    }
+
+    pub(crate) fn gpu_viewport(&self) -> Option<&crate::compare::Viewport> {
+        self.doc().gpu_viewport.as_deref()
+    }
+
+    pub(crate) fn doc_mut(&mut self) -> &mut DocumentState {
+        &mut self.docs[self.active as usize]
+    }
+
     pub(crate) fn activate_document(&mut self, family: DocumentFamily) {
-        if !self.material_mode || self.family == family {
+        if !self.material_mode || self.active == family {
             return;
         }
         self.action(UiAction::FocusLost);
-        self.inspectors.cancel_transients();
-        self.swap_document(self.family);
-        self.swap_document(family);
-        self.adapter.sync(&self.session);
-        self.family = family;
+        self.doc_mut().inspectors.cancel_transients();
+        if let Some(viewport) = &mut self.doc_mut().gpu_viewport {
+            viewport.suspended();
+        }
+        self.active = family;
         self.slot_revision += 1;
         self.render_revision += 1;
-        self.render_quality = texelith_gpu::Quality::Full;
-        self.focus = None;
-    }
-
-    fn swap_document(&mut self, family: DocumentFamily) {
-        let parked = &mut self.parked[family as usize];
-        use std::mem::swap;
-        swap(&mut self.session, &mut parked.session);
-        swap(&mut self.projects, &mut parked.projects);
-        // Geometry and native window chrome still belong to this frame.
-        swap(&mut self.workspace.layout, &mut parked.workspace.layout);
-        swap(
-            &mut self.workspace.interface_hidden,
-            &mut parked.workspace.interface_hidden,
-        );
-        swap(&mut self.workspace.gpu, &mut parked.workspace.gpu);
-        swap(&mut self.workspace, &mut parked.workspace);
-        swap(&mut self.inspectors, &mut parked.inspectors);
-        swap(&mut self.preview, &mut parked.preview);
-        swap(&mut self.export_options, &mut parked.export_options);
-        swap(&mut self.packing.draft, &mut parked.draft);
-        swap(
-            &mut self.packing.selected_output,
-            &mut parked.selected_output,
-        );
-        swap(&mut self.native_files.naming, &mut parked.naming);
-        swap(&mut self.native_files.folder_base, &mut parked.folder_base);
-        swap(
-            &mut self.native_files.export_detail,
-            &mut parked.export_detail,
-        );
-        swap(&mut self.native_files.toast, &mut parked.toast);
-        swap(&mut self.mask_view, &mut parked.mask_view);
-        swap(&mut self.blend_view, &mut parked.blend_view);
-        swap(&mut self.heatmap, &mut parked.heatmap);
-        swap(&mut self.path, &mut parked.path);
-        swap(&mut self.message, &mut parked.message);
-        swap(&mut self.export_feedback, &mut parked.export_feedback);
-        swap(&mut self.adapter, &mut parked.adapter);
     }
 
     pub(crate) fn document_busy(&self) -> bool {
@@ -438,13 +425,18 @@ impl Controls {
             || self.library.flatten.busy()
             || self.library.smart.busy()
             || self.export_busy()
+            || self
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Export { .. }))
             || self.batch_status.busy
     }
 
-    pub(crate) fn parked_sources(&self) -> Vec<[u8; 32]> {
-        self.parked
-            .iter()
-            .flat_map(|slot| slot.projects.source_hashes())
+    pub(crate) fn inactive_source_hashes(&self) -> Vec<[u8; 32]> {
+        Self::DOCUMENTS
+            .into_iter()
+            .filter(|&family| family != self.active)
+            .flat_map(|family| self.docs[family as usize].projects.source_hashes())
             .collect()
     }
 
@@ -460,17 +452,17 @@ impl Controls {
     pub(crate) fn request_window_close(&mut self) {
         self.action(UiAction::FocusLost);
         self.closing_window = true;
-        self.close_reviewed = [false; 3];
+        self.close_reviewed = [false; 2];
     }
 
     pub(crate) fn review_window_close(&mut self) {
         if self.document_busy() || self.input.pending.is_some() {
             return;
         }
-        if self.document_dirty(false) && !self.close_reviewed[self.family as usize] {
+        if self.document_dirty(false) && !self.close_reviewed[self.active as usize] {
             self.workspace.close_document = true;
-        } else if let Some(family) = DocumentFamily::ALL.into_iter().find(|&family| {
-            family != self.family
+        } else if let Some(family) = Self::DOCUMENTS.into_iter().find(|&family| {
+            family != self.active
                 && !self.close_reviewed[family as usize]
                 && self.family_dirty(family)
         }) {
@@ -485,34 +477,33 @@ impl Controls {
 
     pub(crate) fn discard_for_window_close(&mut self) {
         self.workspace.close_document = false;
-        self.close_reviewed[self.family as usize] = true;
+        self.close_reviewed[self.active as usize] = true;
         self.review_window_close();
     }
 
-    fn family_dirty(&self, family: DocumentFamily) -> bool {
-        let session = if family == self.family {
-            &self.session
-        } else {
-            &self.parked[family as usize].session
-        };
+    pub(crate) fn family_dirty(&self, family: DocumentFamily) -> bool {
+        let session = &self.docs[family as usize].session;
         session.has_document() && session.has_unsaved_project()
     }
 
     pub(crate) fn document_dirty(&self, parked: bool) -> bool {
         if parked {
-            DocumentFamily::ALL
+            Self::DOCUMENTS
                 .into_iter()
-                .any(|family| family != self.family && self.family_dirty(family))
+                .any(|family| family != self.active && self.family_dirty(family))
         } else {
-            self.family_dirty(self.family)
+            self.family_dirty(self.active)
         }
     }
 
     pub(crate) fn family_label(&self) -> String {
-        crate::workspace::labels::text(match self.family {
+        Self::document_label(self.active)
+    }
+
+    pub(crate) fn document_label(family: DocumentFamily) -> String {
+        crate::workspace::labels::text(match family {
             DocumentFamily::Material => "document-material",
             DocumentFamily::Mix => "workspace-mix",
-            DocumentFamily::Model => "workspace-model",
         })
     }
 
@@ -527,12 +518,12 @@ impl Controls {
             self.activate_document(DocumentFamily::Mix);
         }
         if matches!(action, UiAction::Request(CommandRequest::NewModel { .. })) {
-            self.activate_document(DocumentFamily::Model);
+            self.activate_document(DocumentFamily::Mix);
         }
         if let UiAction::Request(CommandRequest::SetWorkspace { mode }) = &action
-            && let Some(family) = DocumentFamily::for_workspace(*mode)
+            && let Some(family) = Self::family_for_workspace(*mode)
             && self.material_mode
-            && family != self.family
+            && family != self.active
         {
             if self.input.pending.is_some() {
                 return;
@@ -634,6 +625,7 @@ impl Controls {
                         | CommandRequest::CommitStroke { .. }
                         | CommandRequest::CancelStroke { .. }
                 );
+            let was_bound = self.session.model_binding().is_some();
             let capture_a = matches!(request, CommandRequest::CaptureA {});
             let fit_camera = matches!(request, CommandRequest::SetMesh { .. })
                 || (matches!(
@@ -664,6 +656,12 @@ impl Controls {
                         self.suppressed_slider = active_address;
                         self.import_interrupted_drag = active_address.is_some();
                         self.diagnostic = false;
+                    }
+                    if was_bound && self.session.model_binding().is_none() {
+                        self.projects.model = None;
+                        self.workspace.model.refresh_geometry();
+                        self.set_paint_tool(None);
+                        self.render_revision += 1;
                     }
                     self.preview.fit_pending |= fit_camera;
                     self.batch_dirty |= batch_command;
@@ -696,7 +694,7 @@ impl Controls {
                         }
                     }
                     self.message.clear();
-                    self.adapter.sync(&self.session);
+                    self.sync_adapter();
                     let layer_changed = previous_layer != self.session.view_state().selected_layer;
                     if layer_changed || entering_paint {
                         if self.selected_decal() {
@@ -988,7 +986,7 @@ impl Controls {
         self.workspace.clear_thumbnails();
         self.inspectors.cancel_transients();
         self.inspectors.paint_tool = None;
-        self.adapter.sync(&self.session);
+        self.sync_adapter();
         // Decode can finish while a pointer still owns an old-document slider.
         // Keep that pointer from creating fresh edits in the replacement history.
         self.suppressed_slider = active_address.or(self.suppressed_slider);
@@ -1020,7 +1018,7 @@ impl Controls {
             self.batch_interactive_import = None;
         }
         if outcome.snapshot.is_some() {
-            self.adapter.sync(&self.session);
+            self.sync_adapter();
             self.render_revision += 1;
             self.render_quality = texelith_gpu::Quality::Full;
             if self.session.view_state().selected_layer != previous_layer {
@@ -1058,11 +1056,9 @@ impl Controls {
                         .install_flattened_surface(token, install.revision, install.group, maps)
                         .inspect(|_| install.committed())
                 } else {
-                    self.session.install_material_set_import(
-                        token,
-                        maps,
-                        self.projects.covering_import == Some(token),
-                    )
+                    let covering = self.projects.covering_import == Some(token);
+                    self.session
+                        .install_material_set_import(token, maps, covering)
                 }
             }
             SurfaceImport::Map {
@@ -1077,9 +1073,11 @@ impl Controls {
         }
         if self.projects.updated_import.take() == Some(token) {
             self.library.feedback = crate::workspace::labels::text("send-updated");
-            self.workspace.status.clone_from(&self.library.feedback);
-            self.native_files.toast =
-                Some((self.library.feedback.clone(), std::time::Instant::now()));
+            self.docs[self.active as usize]
+                .workspace
+                .status
+                .clone_from(&self.library.feedback);
+            self.toast = Some((self.library.feedback.clone(), std::time::Instant::now()));
         }
         self.projects.covering_import = None;
         if matches!(import, SurfaceImport::Group(_)) {
@@ -1089,7 +1087,7 @@ impl Controls {
             self.batch_interactive_import = None;
         }
         if outcome.snapshot.is_some() {
-            self.adapter.sync(&self.session);
+            self.sync_adapter();
             self.render_revision += 1;
             self.render_quality = texelith_gpu::Quality::Full;
             if self.session.view_state().selected_layer != previous_layer {
@@ -1180,9 +1178,9 @@ impl Controls {
             CommandId::NewMix => self.input_action(crate::input_locale::InputAction::NewMix),
             CommandId::NewModel => {
                 self.action(UiAction::Request(CommandRequest::SetWorkspace {
-                    mode: texelith_core::WorkspaceMode::Model,
+                    mode: texelith_core::WorkspaceMode::Mix,
                 }));
-                if self.family == DocumentFamily::Model {
+                if self.active == DocumentFamily::Mix {
                     self.browse_preview_asset(true);
                 }
             }

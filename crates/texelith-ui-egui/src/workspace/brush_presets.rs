@@ -105,7 +105,8 @@ impl Controls {
             .settings_path
             .as_ref()
             .map(|p| p.with_file_name("brushes-v1.json"));
-        let state = &mut self.inspectors.presets;
+        let inspectors = &mut self.doc_mut().inspectors;
+        let state = &mut inspectors.presets;
         let library = state.library.get_or_insert_with(|| {
             path.as_deref()
                 .map(Library::read)
@@ -123,10 +124,10 @@ impl Controls {
                 .selectable_label(state.selected.as_ref() == Some(name), name)
                 .clicked()
             {
-                self.inspectors.brush = preset.brush;
+                inspectors.brush = preset.brush;
                 if apply_paint && let Some(mut paint) = preset.paint.clone() {
                     paint.hex = super::layers::color_hex(paint.color);
-                    self.inspectors.paint = paint;
+                    inspectors.paint = paint;
                 }
                 state.selected = Some(name.clone());
                 state.name.clone_from(name);
@@ -147,8 +148,8 @@ impl Controls {
             next.brushes.insert(
                 name.clone(),
                 Preset {
-                    brush: self.inspectors.brush,
-                    paint: apply_paint.then(|| self.inspectors.paint.clone()),
+                    brush: inspectors.brush,
+                    paint: apply_paint.then(|| inspectors.paint.clone()),
                 },
             );
             updated = Some(next);

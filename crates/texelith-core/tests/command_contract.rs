@@ -121,6 +121,7 @@ fn solid_mix_from_creation_through_edits_and_project_reopen() {
     let saved = ProjectFile {
         format: "texelith.project".into(),
         schema_version: PROJECT_SCHEMA_VERSION,
+        kind: DocumentKind::Mix,
         graph: document.base.clone(),
         layers: document.layers.clone(),
         model: None,
@@ -210,6 +211,7 @@ fn workspace_is_view_only_and_round_trips_in_project_files() {
     let file = ProjectFile {
         format: "texelith.project".into(),
         schema_version: 1,
+        kind: texelith_core::DocumentKind::Material,
         graph: graph.into(),
         layers: LayerDoc::default(),
         model: None,

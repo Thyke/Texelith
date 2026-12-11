@@ -331,10 +331,7 @@ impl Drop for Worker {
 
 pub(crate) struct MaterialIntegration {
     slot_revision: u64,
-    family: crate::controls::DocumentFamily,
-    parked_viewports: [Option<Box<crate::compare::Viewport>>; 3],
     requested_mesh_maps: Option<texelith_core::MeshMapKey>,
-    pub(crate) viewport: crate::compare::Viewport,
     inspectors: inspector_runtime::Auxiliary,
     gpu: Arc<GpuWorker>,
     worker: Worker,
@@ -392,10 +389,7 @@ impl MaterialIntegration {
             inspector_runtime::Auxiliary::new(device.clone(), queue.clone(), generation.clone())?;
         let worker = Worker::new(device, queue, generation.clone())?;
         Ok(Self {
-            viewport: crate::compare::Viewport::new(gpu.clone()),
             slot_revision: 0,
-            family: crate::controls::DocumentFamily::Material,
-            parked_viewports: Default::default(),
             requested_mesh_maps: None,
             inspectors,
             gpu,
@@ -437,20 +431,37 @@ impl MaterialIntegration {
             started: Instant::now(),
         })
     }
+    pub(crate) fn viewport_mut<'a>(&self, c: &'a mut Controls) -> &'a mut crate::compare::Viewport {
+        c.doc_mut()
+            .gpu_viewport
+            .get_or_insert_with(|| Box::new(crate::compare::Viewport::new(self.gpu.clone())))
+    }
+
+    pub(crate) fn with_viewport<R>(
+        &self,
+        c: &mut Controls,
+        operation: impl FnOnce(&mut crate::compare::Viewport, &mut Controls) -> R,
+    ) -> R {
+        let active = c.active;
+        self.viewport_mut(c);
+        let mut viewport = c
+            .doc_mut()
+            .gpu_viewport
+            .take()
+            .expect("initialized viewport");
+        let result = operation(&mut viewport, c);
+        if c.active != active {
+            viewport.suspended();
+        }
+        c.docs[active as usize].gpu_viewport = Some(viewport);
+        result
+    }
+
     pub fn tick(&mut self, c: &mut Controls) {
         if self.slot_revision != c.slot_revision {
             self.slot_revision = c.slot_revision;
-            if self.family != c.family {
-                for family in [self.family, c.family] {
-                    let parked = self.parked_viewports[family as usize].get_or_insert_with(|| {
-                        Box::new(crate::compare::Viewport::new(self.gpu.clone()))
-                    });
-                    self.viewport.swap_document(parked);
-                }
-                self.family = c.family;
-            }
             self.gpu
-                .pin_sources(ImportToken(u64::MAX), c.parked_sources());
+                .pin_sources(ImportToken(u64::MAX), c.inactive_source_hashes());
             self.inspectors.document_switched();
             self.source_hash = None;
             self.ready = c.session.has_document();
@@ -479,25 +490,33 @@ impl MaterialIntegration {
             self.texture = None;
             self.image = None;
         }
-        self.viewport.tick_assets(c);
+        self.with_viewport(c, |viewport, c| viewport.tick_assets(c));
+        let active = c.active;
+        let doc = c.doc_mut();
+        if active == crate::controls::DocumentFamily::Mix
+            && doc.session.model_binding().is_none()
+            && self.requested_mesh_maps.take().is_some()
+        {
+            self.gpu.cancel_model_bake();
+        }
         if let (Some(binding), Some(loaded)) =
-            (c.session.model_binding(), c.projects.model.as_ref())
+            (doc.session.model_binding(), doc.projects.model.as_ref())
         {
             let key = binding.map_key();
-            if std::mem::take(&mut c.workspace.model.cancel_bake) {
+            if std::mem::take(&mut doc.workspace.model.cancel_bake) {
                 self.gpu.cancel_model_bake();
             }
-            let retry = std::mem::take(&mut c.workspace.model.retry_bake);
+            let retry = std::mem::take(&mut doc.workspace.model.retry_bake);
             if self.requested_mesh_maps != Some(key) || retry {
                 match self
                     .gpu
                     .bake_model_maps(key, loaded.geometry.clone(), loaded.imports.clone())
                 {
                     Ok(()) => self.requested_mesh_maps = Some(key),
-                    Err(error) => c.projects.feedback = error.to_string(),
+                    Err(error) => doc.projects.feedback = error.to_string(),
                 }
             }
-            c.workspace.model.bake_status = self.gpu.model_bake_status();
+            doc.workspace.model.bake_status = self.gpu.model_bake_status();
         }
         self.inspectors.poll(c);
         self.generation.store(
@@ -808,8 +827,8 @@ impl MaterialIntegration {
                     }
                 }
                 other => {
-                    if self.viewport.busy() {
-                        self.viewport.fail(format!("{other:?}"));
+                    if c.gpu_viewport().is_some_and(|viewport| viewport.busy()) {
+                        self.viewport_mut(c).fail(format!("{other:?}"));
                     }
                     self.inspectors.failed(c);
                     c.note_inspector_evaluation(false);
@@ -905,8 +924,8 @@ impl MaterialIntegration {
         if crate::compare::active(c) && self.save.is_none() {
             // Update foreground intent first, then use idle compute time for
             // picker/thumbnail work. Map selection is never needed to fill cards.
-            self.viewport.tick(c);
-            if !self.viewport.busy() {
+            self.with_viewport(c, |viewport, c| viewport.tick(c));
+            if !c.gpu_viewport().is_some_and(|viewport| viewport.busy()) {
                 self.active = self.inspectors.request(c, &self.gpu, &mut self.next);
                 if self.active.is_some() {
                     return;
@@ -914,10 +933,10 @@ impl MaterialIntegration {
             }
             return;
         }
-        if self.viewport.busy() {
+        if c.gpu_viewport().is_some_and(|viewport| viewport.busy()) {
             self.seen = 0;
         }
-        self.viewport.suspended();
+        self.viewport_mut(c).suspended();
         let Some(snapshot) = c.session().snapshot() else {
             return;
         };
@@ -1193,7 +1212,8 @@ impl MaterialIntegration {
     }
     pub(crate) fn viewport_can_sleep(&self, c: &Controls) -> bool {
         crate::compare::active(c)
-            && !self.viewport.needs_frame(c)
+            && c.gpu_viewport()
+                .is_none_or(|viewport| !viewport.needs_frame(c))
             && self.active.is_none()
             && !self.presenting
             && !self.inspectors.busy()

@@ -98,13 +98,13 @@ fn invalid_fields_give_specific_errors_without_emitting_exports() {
         assert!(c.take_effects().is_empty());
     }
     c.export_options.material_name = "Material".into();
-    c.native_files.naming = Some("{unknown}_{map}".into());
+    c.naming = Some("{unknown}_{map}".into());
     assert!(
         c.request_material_export()
             .unwrap_err()
             .contains("unknown token")
     );
-    c.native_files.naming = None;
+    c.naming = None;
     c.export_options.destination = PathBuf::new();
     assert!(!c.request_material_export().unwrap_err().is_empty());
     c.export_options.destination = std::path::absolute(Path::new("/")).unwrap();
@@ -209,8 +209,8 @@ fn failed_export_renders_a_specific_message_beside_export_and_tooltip_detail() {
         cancel_requested: false,
     }), false);
     assert_eq!(c.session.view_state().workspace, WorkspaceMode::Export);
-    assert!(c.native_files.export_detail.contains("captured-set"));
-    assert!(c.native_files.export_detail.contains("os error 5"));
+    assert!(c.export_detail.contains("captured-set"));
+    assert!(c.export_detail.contains("os error 5"));
     let summary = "Normal: Folder is not writable";
     for mode in [
         WorkspaceMode::Export,

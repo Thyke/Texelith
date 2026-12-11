@@ -29,7 +29,8 @@ use texelith_core::{
     CommandRequest, LayerId, MapKind, NodeId, SolidValues, SurfaceMaps, SurfaceProvenance,
 };
 
-pub(crate) const PROJECT_SUFFIX: &str = ".texelith.json";
+pub(crate) const PROJECT_SUFFIX: &str = ".texelith";
+const LEGACY_PROJECT_SUFFIX: &str = ".texelith.json";
 pub(crate) const THUMB_SUFFIX: &str = ".texelith.thumb.png";
 /// Edge of a written thumbnail in pixels.
 pub(crate) const THUMB_SIZE: usize = 256;
@@ -294,12 +295,12 @@ pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     path_key(a) == path_key(b)
 }
 
-/// `Brick.texelith.json` -> `Brick`.
+/// Strip the project extension from a library title.
 pub(crate) fn project_name(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let lower = name.to_ascii_lowercase();
-    if lower.ends_with(PROJECT_SUFFIX) {
-        name[..name.len() - PROJECT_SUFFIX.len()].to_owned()
+    if let Some(suffix) = project_suffix(&lower) {
+        name[..name.len() - suffix.len()].to_owned()
     } else {
         path.file_stem()
             .unwrap_or_default()
@@ -309,14 +310,17 @@ pub(crate) fn project_name(path: &Path) -> String {
 }
 
 pub(crate) fn is_project_file(path: &Path) -> bool {
-    path.file_name().is_some_and(|n| {
-        n.to_string_lossy()
-            .to_ascii_lowercase()
-            .ends_with(PROJECT_SUFFIX)
-    })
+    path.file_name()
+        .is_some_and(|name| project_suffix(&name.to_string_lossy().to_ascii_lowercase()).is_some())
 }
 
-/// `<folder>/<name>.texelith.thumb.png` for `<folder>/<name>.texelith.json`.
+fn project_suffix(lower_name: &str) -> Option<&'static str> {
+    [PROJECT_SUFFIX, LEGACY_PROJECT_SUFFIX]
+        .into_iter()
+        .find(|suffix| lower_name.ends_with(suffix))
+}
+
+/// Both project extensions share the `<name>.texelith.thumb.png` convention.
 pub(crate) fn thumbnail_path(project: &Path) -> PathBuf {
     project.with_file_name(format!("{}{THUMB_SUFFIX}", project_name(project)))
 }
@@ -684,7 +688,9 @@ impl Controls {
                     args.set("error", error);
                     self.library.feedback =
                         crate::workspace::labels::format("library-bake-failed", Some(&args));
-                    self.message.clone_from(&self.library.feedback);
+                    self.docs[self.active as usize]
+                        .message
+                        .clone_from(&self.library.feedback);
                 }
                 return;
             }
@@ -863,7 +869,7 @@ impl Controls {
     pub(crate) fn can_send_to_mix(&self) -> bool {
         use texelith_core::WorkspaceMode::{Generate, Tile};
         self.material_mode
-            && self.family == crate::controls::DocumentFamily::Material
+            && self.active == crate::controls::DocumentFamily::Material
             && matches!(self.session.view_state().workspace, Generate | Tile)
             && self.session.has_document()
             && !self.document_busy()

@@ -13,7 +13,7 @@ pub struct Layout {
     pub document_name: Option<egui::Rect>,
     /// Indexed by `Layout::tab_slot`, not by position: Export keeps slot 3 so
     /// older callers still find it; Mix, shown before Export, takes slot 4.
-    pub workspace_tabs: [Option<egui::Rect>; 6],
+    pub workspace_tabs: [Option<egui::Rect>; 5],
     pub command_field: Option<egui::Rect>,
     pub title_bar_export: Option<egui::Rect>,
     /// Minimize, maximize/restore, and close, in visual order.
@@ -63,7 +63,6 @@ pub struct Layout {
     pub library_menu: Option<egui::Rect>,
     /// Properties "Update" of a project-linked layer whose source changed.
     pub update_from_project: Option<egui::Rect>,
-    pub edit_in_mix: Option<egui::Rect>,
     /// Properties row that adds a mask or opens the mask view.
     pub mask_button: Option<egui::Rect>,
     pub mask_back: Option<egui::Rect>,
@@ -191,7 +190,6 @@ pub(crate) struct Workspace {
     pub library_previews: BTreeMap<MapKind, egui::ColorImage>,
     pub status: String,
     pub busy: bool,
-    pub gpu: String,
     pub debug_layers: bool,
     pub close_document: bool,
     pub about: bool,
@@ -210,7 +208,6 @@ impl Layout {
             Paint => 2,
             Export => 3,
             Mix => 4,
-            Model => 5,
         }
     }
 

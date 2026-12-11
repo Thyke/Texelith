@@ -417,7 +417,9 @@ impl eframe::App for Shell {
                 let settled = self.integration.as_ref().is_none_or(|i| {
                     i.material.as_ref().is_none_or(|m| {
                         if crate::compare::active(&self.controls) {
-                            m.viewport.settled() && !m.viewport.needs_frame(&self.controls)
+                            self.controls.gpu_viewport().is_some_and(|viewport| {
+                                viewport.settled() && !viewport.needs_frame(&self.controls)
+                            })
                         } else {
                             m.full_visible()
                         }
@@ -442,14 +444,14 @@ impl eframe::App for Shell {
                 }
                 if self.progress.resized_screenshot.lock().unwrap().is_some() {
                     let done = if self.config.viewport {
-                        if let Some(material) =
-                            self.integration.as_ref().and_then(|i| i.material.as_ref())
-                        {
+                        if let Some(viewport) = self.controls.gpu_viewport() {
+                            let (publications, settled) =
+                                (viewport.publications, viewport.settled());
                             self.viewport_snapshots.tick(
                                 &ctx,
                                 &mut self.controls,
-                                material.viewport.publications,
-                                material.viewport.settled(),
+                                publications,
+                                settled,
                                 &self.progress.material_captures,
                             )
                         } else {
@@ -497,7 +499,10 @@ impl eframe::App for Shell {
                 if !self.screenshot_requested
                     && ctx.cumulative_frame_nr() >= 10
                     && (self.config.input.is_none()
-                        || self.integration.as_ref().is_none_or(|i| i.full_visible()))
+                        || self
+                            .integration
+                            .as_ref()
+                            .is_none_or(|i| i.full_visible(&self.controls)))
                     && self
                         .integration
                         .as_ref()
@@ -535,7 +540,7 @@ impl eframe::App for Shell {
             return;
         }
 
-        self.controls.workspace.gpu.clone_from(&self.label);
+        self.controls.gpu_label.clone_from(&self.label);
         let frame_nr = ctx.cumulative_frame_nr();
         if self.config.render_smoke
             && !self.config.replace_texture_every_frame
@@ -655,9 +660,6 @@ impl eframe::App for Shell {
             }
             if self.controls.material_mode {
                 self.controls.viewport_controls(ui);
-                if self.controls.in_model_workspace() && !self.controls.session().has_document() {
-                    return;
-                }
             }
             if let Some(integration) = &mut self.integration {
                 integration.show(ui, &mut self.controls);
@@ -945,7 +947,8 @@ fn run_inner(
             controls.enable_native_dialogs();
             if app_config.snapshot_model.is_some() {
                 controls.library.settings_path = None;
-                controls.library.settings.model_tour_dismissed = false;
+                controls.library.settings = Default::default();
+                controls.library.default_folder = None;
             }
             if app_config.send_snapshots || app_config.snapshot_flatten {
                 controls.library.settings_path = None;

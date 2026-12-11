@@ -77,11 +77,6 @@ impl Controls {
             ),
             (WorkspaceMode::Mix, "workspace-mix", "workspace-mix-tip"),
             (
-                WorkspaceMode::Model,
-                "workspace-model",
-                "workspace-model-tip",
-            ),
-            (
                 WorkspaceMode::Export,
                 "workspace-export",
                 "workspace-export-tip",
@@ -143,7 +138,10 @@ impl Controls {
         );
         tabs.spacing_mut().item_spacing.x = 0.;
         tabs.spacing_mut().button_padding.x = pad;
-        let enabled = self.session.snapshot().is_some();
+        let active_has_document = self.session.has_document();
+        let material_has_document = self.docs[crate::controls::DocumentFamily::Material as usize]
+            .session
+            .has_document();
         for (index, (mode, _, tooltip)) in modes.into_iter().enumerate() {
             let selected = self.session.view_state().workspace == mode;
             let label = &names[index];
@@ -161,14 +159,11 @@ impl Controls {
             }
             let response = tabs
                 .add_enabled_ui(
-                    enabled
-                        || matches!(
-                            mode,
-                            WorkspaceMode::Mix
-                                | WorkspaceMode::Model
-                                | WorkspaceMode::Generate
-                                | WorkspaceMode::Tile
-                        ),
+                    match mode {
+                        WorkspaceMode::Paint => material_has_document,
+                        WorkspaceMode::Export => active_has_document,
+                        WorkspaceMode::Generate | WorkspaceMode::Tile | WorkspaceMode::Mix => true,
+                    },
                     |ui| ui.add_sized(vec2(widths[index], theme::CHROME_CONTROL_HEIGHT), button),
                 )
                 .inner

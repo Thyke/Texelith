@@ -481,13 +481,7 @@ fn save(
     view_revision: u64,
 ) -> Result<Saved, String> {
     let path = absolute(&path)?;
-    if !path
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .to_ascii_lowercase()
-        .ends_with(".texelith.json")
-    {
+    if !crate::library::is_project_file(&path) {
         return Err(text("project-extension"));
     }
     let base = if let Some(old) = &old {
@@ -572,7 +566,57 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn model_project_switches_slots_and_relinks_a_missing_mesh() {
+    fn dropped_mix_project_waits_for_dirty_inactive_slot_confirmation() {
+        use crate::controls::DocumentFamily;
+        use crate::input_locale::DirtyChoice;
+        use std::time::{Duration, Instant};
+
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/verify")
+            .join(format!("drop-project-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("mix.texelith");
+        let mut c = Controls::new_material();
+        c.start_mix(crate::library::SOLIDS[0].1, 1024);
+        c.save_project_to(path.clone(), true).unwrap();
+        let wait = |c: &mut Controls, done: fn(&Controls) -> bool| {
+            let start = Instant::now();
+            while !done(c) {
+                c.poll_project_io();
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "{}",
+                    c.project_feedback()
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        wait(&mut c, |c| !c.project_busy());
+        let saved = c.session.snapshot().unwrap().graph;
+        c.action(UiAction::Request(CommandRequest::AddPaintLayer {}));
+        let edited = c.session.snapshot();
+        c.activate_document(DocumentFamily::Material);
+
+        c.drop_paths(vec![path.clone()]);
+        wait(&mut c, |c| c.pending_replacement().is_some());
+        assert_eq!(c.active, DocumentFamily::Material);
+        assert_eq!(c.guarded_project_target(), Some(DocumentFamily::Mix));
+        c.resolve_dirty(DirtyChoice::Cancel);
+        assert_eq!(c.active, DocumentFamily::Material);
+        c.activate_document(DocumentFamily::Mix);
+        assert_eq!(c.session.snapshot(), edited);
+        c.activate_document(DocumentFamily::Material);
+
+        c.drop_paths(vec![path]);
+        wait(&mut c, |c| c.pending_replacement().is_some());
+        c.resolve_dirty(DirtyChoice::Discard);
+        assert_eq!(c.active, DocumentFamily::Mix);
+        assert_eq!(c.session.snapshot().unwrap().graph, saved);
+        assert!(c.toast.as_ref().unwrap().0.contains(&c.family_label()));
+    }
+
+    #[test]
+    fn legacy_model_project_opens_in_mix_and_relinks_a_missing_mesh() {
         use crate::controls::DocumentFamily;
         use std::time::{Duration, Instant};
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -589,7 +633,14 @@ mod tests {
         .unwrap();
         let mut controls = Controls::new_material();
         controls.start_mix(crate::library::SOLIDS[0].1, 1024);
-        let mix = controls.session.snapshot();
+        controls.action(UiAction::Request(CommandRequest::AddPaintLayer {}));
+        let layers = controls
+            .session
+            .layer_document()
+            .unwrap()
+            .layers
+            .layers
+            .clone();
         let poll = |controls: &mut Controls, done: fn(&Controls) -> bool| {
             let start = Instant::now();
             while !done(controls) {
@@ -602,13 +653,16 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
         };
-        let locator = controls.locator(mesh.clone());
-        controls.action(UiAction::Request(CommandRequest::NewModel {
-            mesh: locator,
-            extent: Extent::new(128, 64).unwrap(),
-        }));
+        controls.drop_paths(vec![mesh.clone()]);
+        assert_eq!(controls.active, DocumentFamily::Mix);
         poll(&mut controls, |c| c.session.model_binding().is_some());
-        let expected = controls.session.model_binding().unwrap().mesh.content_hash;
+        let binding = controls.session.model_binding().unwrap();
+        assert_eq!(binding.extent, Extent::new(1024, 1024).unwrap());
+        assert_eq!(
+            controls.session.layer_document().unwrap().layers.layers,
+            layers
+        );
+        let expected = binding.mesh.content_hash;
         let maps = root.join("maps");
         fs::create_dir_all(&maps).unwrap();
         let curvature = maps.join("curvature.png");
@@ -616,11 +670,11 @@ mod tests {
         fs::write(
             &curvature,
             encode_png8(
-                128,
-                64,
+                1024,
+                1024,
                 PngChannels::Rgb,
                 PngColorIntent::Linear,
-                &[240, 0, 0].repeat(128 * 64),
+                &[240, 0, 0].repeat(1024 * 1024),
             )
             .unwrap(),
         )
@@ -636,18 +690,25 @@ mod tests {
                 .curvature,
             MeshMapOrigin::Imported(_)
         ));
-        let path = root.join("model.texelith.json");
+        let path = root.join("model.texelith");
         controls.save_project_to(path.clone(), false).unwrap();
         poll(&mut controls, |c| !c.project_busy());
         assert_eq!(controls.project_path(), Some(path.as_path()));
-        controls.activate_document(DocumentFamily::Mix);
-        assert_eq!(controls.session.snapshot(), mix);
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(legacy["kind"], "Mix");
+        legacy.as_object_mut().unwrap().remove("kind");
+        legacy["view"]["workspace"] = "Model".into();
+        let legacy_path = root.join("model.texelith.json");
+        fs::write(&legacy_path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        controls.activate_document(DocumentFamily::Material);
+        let material = controls.session.snapshot();
 
         let relocated = root.join("relocated.obj");
         fs::rename(&mesh, &relocated).unwrap();
-        controls.open_project_path(path);
+        controls.drop_paths(vec![legacy_path]);
         poll(&mut controls, |c| !c.project_asset_issues().is_empty());
-        assert_eq!(controls.family, DocumentFamily::Model);
+        assert_eq!(controls.active, DocumentFamily::Mix);
         assert!(!controls.project_asset_issues()[0].changed);
         controls
             .resolve_project_asset(AssetChoice::Relink(relocated))
@@ -675,8 +736,12 @@ mod tests {
                 .content_hash,
             asset.content_hash
         );
-        controls.activate_document(DocumentFamily::Mix);
-        assert_eq!(controls.session.snapshot(), mix);
+        assert_eq!(
+            controls.session.layer_document().unwrap().layers.layers,
+            layers
+        );
+        controls.activate_document(DocumentFamily::Material);
+        assert_eq!(controls.session.snapshot(), material);
     }
 
     #[test]
@@ -799,6 +864,7 @@ mod tests {
         let doc = ProjectFile {
             format: "texelith.project".into(),
             schema_version: 1,
+            kind: texelith_core::DocumentKind::Material,
             graph: graph.clone().into(),
             layers: Default::default(),
             model: None,
@@ -905,6 +971,7 @@ mod tests {
         let document = ProjectFile {
             format: "texelith.project".into(),
             schema_version: 1,
+            kind: texelith_core::DocumentKind::Material,
             graph: graph.into(),
             layers: Default::default(),
             model: None,

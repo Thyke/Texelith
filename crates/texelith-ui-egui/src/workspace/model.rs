@@ -41,7 +41,6 @@ fn map_chip(
 }
 
 pub(crate) struct State {
-    pub resolution: u32,
     pub retry_bake: bool,
     pub cancel_bake: bool,
     pub bake_status: Option<ModelBakeStatus>,
@@ -61,7 +60,6 @@ pub(crate) struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            resolution: 2048,
             retry_bake: false,
             cancel_bake: false,
             bake_status: None,
@@ -90,8 +88,9 @@ impl State {
 }
 
 impl Controls {
-    pub(crate) fn in_model_workspace(&self) -> bool {
-        self.session.view_state().workspace == WorkspaceMode::Model
+    pub(crate) fn model_preview_active(&self) -> bool {
+        self.session.view_state().workspace == WorkspaceMode::Mix
+            && self.session.model_binding().is_some()
     }
 
     pub(crate) fn model_preview_waits_for_bake(&self) -> bool {
@@ -123,51 +122,15 @@ impl Controls {
     }
 
     pub(crate) fn model_viewport_controls(&mut self, ui: &mut Ui) {
-        if !self.session.has_document() {
-            let position = ui.available_rect_before_wrap().center();
-            egui::Area::new(egui::Id::unique("model-start"))
-                .pivot(Align2::CENTER_CENTER)
-                .fixed_pos(position)
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::group(ui.style())
-                        .fill(theme::PANEL)
-                        .inner_margin(24.)
-                        .show(ui, |ui| {
-                            ui.set_width((ui.ctx().content_rect().width() * 0.75).min(380.));
-                            ui.heading(text("workspace-model"));
-                            ui.label(text("model-start-hint"));
-                            ui.horizontal(|ui| {
-                                ui.label(text("model-resolution"));
-                                for side in [1024, 2048, 4096] {
-                                    ui.selectable_value(
-                                        &mut self.workspace.model.resolution,
-                                        side,
-                                        format!("{}K", side / 1024),
-                                    );
-                                }
-                            });
-                            if theme::primary_button(
-                                ui,
-                                text("workspace-model-open"),
-                                !self.project_busy(),
-                                Icon::Folder,
-                                theme::PrimaryButtonStyle::Panel,
-                            )
-                            .clicked()
-                            {
-                                self.browse_preview_asset(true);
-                            }
-                            self.model_feedback(ui);
-                        });
-                });
-            return;
-        }
         self.library_canvas_drop(ui);
         let bar = egui::Frame::group(ui.style())
             .fill(theme::PANEL)
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
+                    ui.menu_button(text("model-preview-shape"), |ui| {
+                        self.preview_mesh_choices(ui)
+                    });
                     ui.add_enabled(
                         false,
                         egui::Button::new(format!("{}  UV0  ▾", text("model-texture-set"))),
@@ -243,7 +206,8 @@ impl Controls {
             let maps = &binding.mesh_maps;
             let settings = maps.settings;
             let origins = [&maps.normal, &maps.curvature, &maps.ao, &maps.id];
-            let status = self.workspace.model.bake_status.as_ref();
+            let status = self.workspace.model.bake_status.clone();
+            let status = status.as_ref();
             ui.horizontal_wrapped(|ui| {
                 for (slot, key) in MAPS {
                     let (mark, hint) = map_chip(origins[slot], status);
@@ -644,10 +608,11 @@ impl Controls {
     }
 
     pub(crate) fn paint_model_uv_wire(&mut self, ui: &Ui, rect: Rect, clip: Rect) {
-        let Some(model) = &self.projects.model else {
+        let doc = self.doc_mut();
+        let Some(model) = &doc.projects.model else {
             return;
         };
-        let texture = self.workspace.model.wire.get_or_insert_with(|| {
+        let texture = doc.workspace.model.wire.get_or_insert_with(|| {
             ui.ctx().load_texture(
                 "model UV0 wire",
                 model.uv_wire.clone(),
@@ -899,7 +864,11 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                c.model_viewport_controls(ui);
+                if c.empty_mix() {
+                    c.mix_start_card(ui);
+                } else {
+                    c.model_viewport_controls(ui);
+                }
                 if c.session.has_document() {
                     c.model_first_run(ui);
                 }
@@ -950,16 +919,16 @@ mod tests {
     fn model_start_projection_uv_and_first_run_controls() {
         let ctx = egui::Context::default();
         let mut c = Controls::new_material();
-        for mode in [WorkspaceMode::Mix, WorkspaceMode::Model] {
-            c.action(UiAction::Request(CommandRequest::SetWorkspace { mode }));
-        }
+        c.action(UiAction::Request(CommandRequest::SetWorkspace {
+            mode: WorkspaceMode::Mix,
+        }));
         let mut output = frame(&mut c, &ctx, vec![]);
         if label_position(&output, &text("workspace-model-open")).is_none() {
             output = frame(&mut c, &ctx, vec![]);
         }
         assert!(label_position(&output, &text("workspace-model-open")).is_some());
         click(&mut c, &ctx, "1K");
-        assert_eq!(c.workspace.model.resolution, 1024);
+        assert_eq!(c.workspace.mix_extent, Some(1024));
         let mesh = OpaqueLocator("fixture.obj".into());
         let extent = Extent::new(1024, 1024).unwrap();
         c.session
@@ -978,7 +947,7 @@ mod tests {
                 },
             )
             .unwrap();
-        c.adapter.sync(&c.session);
+        c.sync_adapter();
         assert_eq!(
             c.session.material_intent(),
             texelith_core::MaterialIntent::UvTexture
@@ -1017,16 +986,16 @@ mod tests {
         assert!(c.library.settings.model_tour_dismissed);
         let output = frame(&mut c, &ctx, vec![]);
         assert!(label_position(&output, &text("model-first-run")).is_none());
-        for mode in [WorkspaceMode::Paint, WorkspaceMode::Export] {
-            c.action(UiAction::Request(CommandRequest::SetWorkspace { mode }));
-            assert!(c.session.model_binding().is_some());
-        }
         c.action(UiAction::Request(CommandRequest::SetWorkspace {
-            mode: WorkspaceMode::Mix,
+            mode: WorkspaceMode::Export,
+        }));
+        assert!(c.session.model_binding().is_some());
+        c.action(UiAction::Request(CommandRequest::SetWorkspace {
+            mode: WorkspaceMode::Generate,
         }));
         assert!(c.session.model_binding().is_none());
         c.action(UiAction::Request(CommandRequest::SetWorkspace {
-            mode: WorkspaceMode::Model,
+            mode: WorkspaceMode::Mix,
         }));
         assert!(c.session.model_binding().is_some());
     }

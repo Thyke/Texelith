@@ -37,6 +37,7 @@ fn project(session: &Session) -> ProjectFile {
     ProjectFile {
         format: "texelith.project".into(),
         schema_version: PROJECT_SCHEMA_VERSION,
+        kind: DocumentKind::Mix,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
         model: doc.model.clone(),
@@ -135,7 +136,38 @@ fn projected_paint_round_trips_and_uses_one_history_entry_per_stroke() {
     );
     session.dispatch(CommandRequest::Undo).unwrap();
     session.dispatch(CommandRequest::Redo).unwrap();
-    session.update_model_binding(original).unwrap();
+    session.update_model_binding(original.clone()).unwrap();
+    assert_eq!(session.snapshot().unwrap().graph, painted);
+
+    session
+        .dispatch(CommandRequest::SetMesh {
+            mesh: PreviewMesh::Plane,
+        })
+        .unwrap();
+    assert!(session.model_binding().is_none());
+    assert_eq!(session.material_intent(), MaterialIntent::Tileable);
+    let plane = session.snapshot().unwrap().graph;
+    assert!(matches!(
+        &plane.material_node(node).unwrap().params,
+        MaterialNodeParams::PaintLayer { strokes, .. } if strokes.is_empty()
+    ));
+    let unbound = validate_project(project(&session)).unwrap();
+    assert_eq!(unbound.graph(), &plane);
+    assert_eq!(
+        unbound.document().layers.layers,
+        opened.document().layers.layers
+    );
+    let mesh = OpaqueLocator("same-mesh".into());
+    session
+        .dispatch(CommandRequest::NewModel {
+            mesh: mesh.clone(),
+            extent: original.extent,
+        })
+        .unwrap();
+    session
+        .complete_model_import(mesh, original.extent, original.mesh)
+        .unwrap();
+    assert_eq!(session.material_intent(), MaterialIntent::UvTexture);
     assert_eq!(session.snapshot().unwrap().graph, painted);
 }
 
@@ -201,8 +233,27 @@ fn projected_mask_fill_survives_replacing_and_restoring_the_mesh() {
         reopened.document().layers,
         session.layer_document().unwrap().layers
     );
-    session.update_model_binding(original).unwrap();
+    session.update_model_binding(original.clone()).unwrap();
     assert_eq!(session.snapshot().unwrap().graph, authored_graph);
+
+    session
+        .dispatch(CommandRequest::SetMesh {
+            mesh: PreviewMesh::Sphere,
+        })
+        .unwrap();
+    let plane_graph = session.snapshot().unwrap().graph;
+    assert!(
+        !plane_graph
+            .material_nodes()
+            .iter()
+            .any(|n| n.params.has_projected_strokes(original.mesh.content_hash))
+    );
+    let reopened = validate_project(project(&session)).unwrap();
+    assert_eq!(reopened.graph(), &plane_graph);
+    assert_eq!(
+        reopened.document().layers.layers,
+        session.layer_document().unwrap().layers.layers,
+    );
 }
 
 #[test]
@@ -210,7 +261,7 @@ fn model_command_installs_a_rectangular_uv_document_and_round_trips() {
     let mut session = start_model();
     let binding = session.model_binding().unwrap().clone();
     assert_eq!(binding.texture_set, 0);
-    assert_eq!(session.view_state().workspace, WorkspaceMode::Model);
+    assert_eq!(session.view_state().workspace, WorkspaceMode::Mix);
     assert_eq!(session.view_state().mode, ViewMode::ThreeD);
     assert_eq!(session.material_intent(), MaterialIntent::UvTexture);
     assert_eq!(
@@ -250,8 +301,8 @@ fn model_command_installs_a_rectangular_uv_document_and_round_trips() {
     let file = project(&session);
     let json = serde_json::to_vec(&file).unwrap();
     let reopened = validate_project(serde_json::from_slice(&json).unwrap()).unwrap();
-    assert!(reopened.document().is_model_document());
-    assert!(!reopened.document().is_mix_document());
+    assert!(reopened.document().model.is_some());
+    assert_eq!(reopened.document().kind, DocumentKind::Mix);
     assert_eq!(reopened.document().model, Some(binding.clone()));
     assert_eq!(reopened.graph(), &snapshot.graph);
 
@@ -260,7 +311,7 @@ fn model_command_installs_a_rectangular_uv_document_and_round_trips() {
     loaded.begin_project_open(token).unwrap();
     loaded.complete_project_open(token, reopened).unwrap();
     assert_eq!(loaded.model_binding(), Some(&binding));
-    assert_eq!(loaded.view_state().workspace, WorkspaceMode::Model);
+    assert_eq!(loaded.view_state().workspace, WorkspaceMode::Mix);
 }
 
 #[test]
@@ -373,7 +424,7 @@ fn mesh_masks_and_box_keys_survive_graph_validation_and_projects() {
     json.as_object_mut().unwrap().remove("model");
     json["view"]["workspace"] = serde_json::json!("Mix");
     let mix = validate_project(serde_json::from_value(json).unwrap()).unwrap();
-    assert!(mix.document().is_mix_document());
+    assert_eq!(mix.document().kind, DocumentKind::Mix);
     assert!(!mix.graph().material_nodes().iter().any(|node| matches!(
         node.params,
         MaterialNodeParams::MaskStage {

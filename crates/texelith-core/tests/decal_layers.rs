@@ -622,6 +622,7 @@ fn project() -> ProjectFile {
     ProjectFile {
         format: "texelith.project".into(),
         schema_version: 1,
+        kind: texelith_core::DocumentKind::Material,
         export: plan(&g),
         view: s.view_state().clone().into(),
         graph: g.into(),

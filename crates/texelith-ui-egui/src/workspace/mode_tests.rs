@@ -3,34 +3,81 @@ use crate::inspectors::PaintPhase;
 use texelith_core::WorkspaceMode;
 
 #[test]
-fn shared_tabs_keep_their_document_and_close_reviews_both() {
-    use crate::controls::DocumentFamily;
+fn document_switch_preserves_each_slot_and_close_reviews_both() {
+    use crate::controls::{DocumentFamily, DocumentState};
+    use std::path::PathBuf;
+
+    fn state(doc: &DocumentState) -> impl PartialEq + std::fmt::Debug + use<> {
+        (
+            (
+                doc.session.snapshot(),
+                doc.session.view_state().clone(),
+                doc.session.history().undo_entries,
+                doc.session.history().redo_entries,
+                doc.session.has_unsaved_project(),
+            ),
+            (
+                doc.projects.path.clone(),
+                doc.path.clone(),
+                doc.message.clone(),
+                doc.toast.clone(),
+                doc.workspace.library_query.clone(),
+            ),
+            (
+                doc.inspectors.brush.radius,
+                doc.preview.zoom,
+                doc.heatmap,
+                doc.blend_view,
+                doc.export_options.destination.clone(),
+                doc.naming.clone(),
+                doc.packing.selected_output,
+            ),
+        )
+    }
+
     let mut studio = Studio::new([1280., 800.], 1.);
     let c = &mut studio.controls;
     c.start_mix(crate::library::SOLIDS[0].1, 2048);
-    for (family, tab) in [
-        (DocumentFamily::Mix, WorkspaceMode::Mix),
-        (DocumentFamily::Material, WorkspaceMode::Generate),
-    ] {
-        c.action(UiAction::Request(CommandRequest::SetWorkspace {
-            mode: tab,
-        }));
-        for mode in [WorkspaceMode::Paint, WorkspaceMode::Export] {
-            c.action(UiAction::Request(CommandRequest::SetWorkspace { mode }));
-            assert_eq!(c.family, family);
-            assert_eq!(
-                c.session.layer_document().unwrap().base_solid().is_some(),
-                family == DocumentFamily::Mix
-            );
-        }
+    c.action(UiAction::Request(CommandRequest::AddPaintLayer {}));
+    for (index, doc) in c.docs.iter_mut().enumerate() {
+        let name = format!("document-{index}");
+        doc.projects.path = Some(PathBuf::from(format!("{name}.texelith")));
+        doc.path = format!("{name}.png");
+        doc.message = name.clone();
+        doc.toast = Some((name.clone(), std::time::Instant::now()));
+        doc.workspace.library_query = name.clone();
+        doc.inspectors.brush.radius *= (index + 1) as f32;
+        doc.preview.zoom += index as f32 * 25.;
+        doc.heatmap = index == 1;
+        doc.blend_view = Some(texelith_core::NodeId(index as u64 + 2));
+        doc.export_options.destination = PathBuf::from(&name);
+        doc.naming = Some(name);
+        doc.packing.selected_output = index;
     }
+    let addresses = c.docs.each_ref().map(std::ptr::from_ref);
+    let before = c.docs.each_ref().map(state);
+    for family in [DocumentFamily::Material, DocumentFamily::Mix] {
+        c.activate_document(family);
+        assert_eq!(std::ptr::from_ref(c.doc()), addresses[family as usize]);
+    }
+    assert_eq!(c.docs.each_ref().map(state), before);
+
+    c.action(UiAction::Request(CommandRequest::SetWorkspace {
+        mode: WorkspaceMode::Export,
+    }));
+    assert_eq!(c.active, DocumentFamily::Mix);
+    c.action(UiAction::Request(CommandRequest::SetWorkspace {
+        mode: WorkspaceMode::Paint,
+    }));
+    assert_eq!(c.active, DocumentFamily::Material);
+    assert_eq!(c.session.view_state().workspace, WorkspaceMode::Paint);
+
     c.request_window_close();
     c.review_window_close();
     assert!(c.workspace.close_document && !c.close_approved);
-    assert_eq!(c.family, DocumentFamily::Material);
     c.discard_for_window_close();
     assert!(c.workspace.close_document && !c.close_approved);
-    assert_eq!(c.family, DocumentFamily::Mix);
+    assert_eq!(c.active, DocumentFamily::Mix);
     c.discard_for_window_close();
     assert!(c.close_approved);
 }

@@ -325,7 +325,7 @@ pub fn run(config: &Config) -> Result<(), String> {
         )?;
         drop(a);
         drop(b);
-        let compare_material_requests = runtime.viewport.material_requests;
+        let compare_material_requests = c.gpu_viewport().expect("viewport").material_requests;
         dispatch(
             &mut c,
             CommandRequest::SetCamera {
@@ -341,7 +341,7 @@ pub fn run(config: &Config) -> Result<(), String> {
             "Camera edit did not regenerate both halves",
         )?;
         require(
-            runtime.viewport.material_requests == compare_material_requests,
+            c.gpu_viewport().expect("viewport").material_requests == compare_material_requests,
             "A/B camera motion re-evaluated material",
         )?;
         checks.push("captured-recipes-shared-camera-exposure-matching-proxy-pair".into());
@@ -450,12 +450,15 @@ fn split_import(
         for pane in [map, lit] {
             require(
                 pane.generation == generation
-                    && runtime.viewport.cached_materials().any(|material| {
-                        material.job_id == pane.job_id
-                            && material.generation == generation
-                            && material.quality == Quality::Full
-                            && material.extent == extent
-                    }),
+                    && c.gpu_viewport()
+                        .expect("viewport")
+                        .cached_materials()
+                        .any(|material| {
+                            material.job_id == pane.job_id
+                                && material.generation == generation
+                                && material.quality == Quality::Full
+                                && material.extent == extent
+                        }),
                 "Split import did not publish a pane backed by the current full material",
             )?;
         }
@@ -482,7 +485,11 @@ fn wait(
     loop {
         r.tick(c);
         d.poll(wgpu::PollType::Poll).map_err(|e| e.to_string())?;
-        if let Some(e) = r.error.as_ref().or(r.viewport.error.as_ref()) {
+        if let Some(e) = r
+            .error
+            .as_ref()
+            .or(c.gpu_viewport().expect("viewport").error.as_ref())
+        {
             return Err(e.clone());
         }
         if done(r) {
@@ -491,7 +498,8 @@ fn wait(
         if start.elapsed() > Duration::from_secs(90) {
             return Err(format!(
                 "Viewport timeout: {} / {}",
-                r.status, r.viewport.status
+                r.status,
+                c.gpu_viewport().expect("viewport").status
             ));
         }
         std::thread::sleep(Duration::from_millis(2));
@@ -524,9 +532,12 @@ fn frame(
     let start = Instant::now();
     while result.is_none() {
         wait(r, c, d, |_| true)?;
-        result = r.viewport.take_ready();
+        result = r.viewport_mut(c).take_ready();
         if start.elapsed() > Duration::from_secs(90) {
-            return Err(format!("Frame timeout: {}", r.viewport.status));
+            return Err(format!(
+                "Frame timeout: {}",
+                c.gpu_viewport().expect("viewport").status
+            ));
         }
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -591,7 +602,8 @@ fn camera_performance(
     gpu: &GpuWorker,
     mesh: PreviewMesh,
 ) -> Result<serde_json::Value, String> {
-    r.viewport.set_extent(Extent::new(1920, 1080).unwrap());
+    r.viewport_mut(c)
+        .set_extent(Extent::new(1920, 1080).unwrap());
     dispatch(c, CommandRequest::SetMesh { mesh: mesh.clone() });
     dispatch(
         c,
@@ -615,14 +627,14 @@ fn camera_performance(
             "Performance frame was not 1080p",
         )?;
         if index == 15 {
-            materials = r.viewport.material_requests;
+            materials = c.gpu_viewport().expect("viewport").material_requests;
         }
         if index >= 16 {
             samples.push(started.elapsed().as_secs_f64() * 1000.);
         }
     }
     require(
-        r.viewport.material_requests == materials,
+        c.gpu_viewport().expect("viewport").material_requests == materials,
         "Camera motion re-evaluated material",
     )?;
     // Let finite auxiliary thumbnail/readback work drain before measuring idle.
@@ -631,14 +643,14 @@ fn camera_performance(
         std::thread::sleep(Duration::from_millis(2));
     }
     let idle_submitted = gpu.diagnostics().submitted;
-    let idle_publications = r.viewport.publications;
+    let idle_publications = c.gpu_viewport().expect("viewport").publications;
     for _ in 0..30 {
         wait(r, c, d, |_| true)?;
         std::thread::sleep(Duration::from_millis(2));
     }
     require(
         gpu.diagnostics().submitted == idle_submitted
-            && r.viewport.publications == idle_publications,
+            && c.gpu_viewport().expect("viewport").publications == idle_publications,
         "Idle viewport submitted work",
     )?;
     require(

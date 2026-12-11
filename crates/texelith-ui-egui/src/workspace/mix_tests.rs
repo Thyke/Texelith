@@ -197,6 +197,8 @@ fn drop_swatch_on_empty_canvas_then_save_and_reopen_without_uploads() {
         ))
     );
     reopened.resolve_dirty(crate::input_locale::DirtyChoice::Cancel);
+    assert_eq!(reopened.session.snapshot(), Some(material));
+    reopened.activate_document(crate::controls::DocumentFamily::Mix);
     assert_eq!(reopened.session.snapshot(), edited_mix);
 }
 
@@ -1245,7 +1247,7 @@ fn the_blend_eye_shows_the_blend_weight_and_off_restores_the_map() {
         map
     );
 
-    // So do picking a map, selecting something else, and leaving Mix.
+    // Picking a map or selecting another layer clears the blend diagnostic.
     for end in 0..3 {
         studio.click(studio.layout().blend_eye.unwrap().center());
         studio.settle();
@@ -1275,6 +1277,11 @@ fn the_blend_eye_shows_the_blend_weight_and_off_restores_the_map() {
                 .center(),
         );
         studio.settle();
+        if end == 2 {
+            assert_eq!(studio.controls.blend_view, Some(node));
+            studio.click(studio.layout().blend_eye.unwrap().center());
+            studio.settle();
+        }
         studio.click(studio.layout().layer_rows[&Some(node)].center());
         studio.settle();
     }
@@ -1331,34 +1338,6 @@ fn mix_tool_rail_appears_only_for_paint_and_decal_layers() {
 }
 
 #[test]
-fn paint_from_mix_keeps_the_edit_in_mix_link_and_selection() {
-    let mut studio = Studio::new_mix([1920., 1080.], 1.);
-    studio.click(
-        studio
-            .layout()
-            .workspace_tab(WorkspaceMode::Paint)
-            .unwrap()
-            .center(),
-    );
-    studio.settle();
-    let node = add_solid(&mut studio);
-    let layout = studio.layout();
-    assert!(layout.layer_rows.contains_key(&Some(node)));
-    assert!(layout.height_blend.is_none() && layout.mask_rows.is_empty());
-    assert!(layout.mask_thumbs.is_empty());
-    let link = layout.edit_in_mix.unwrap();
-    assert!(layout.layer_list_area.unwrap().contains_rect(link));
-    studio.click(link.center());
-    studio.settle();
-    assert_eq!(
-        studio.controls.session.view_state().workspace,
-        WorkspaceMode::Mix
-    );
-    assert_eq!(selected(&studio), Some(node));
-    assert!(studio.layout().height_blend.is_some() && studio.layout().edit_in_mix.is_none());
-}
-
-#[test]
 fn material_paint_edits_decal_properties_and_mask_in_place() {
     let mut studio = Studio::new([1920., 1080.], 1.);
     studio.click(
@@ -1377,7 +1356,6 @@ fn material_paint_edits_decal_properties_and_mask_in_place() {
     assert_eq!(selected(&studio), Some(decal));
     let layout = studio.layout();
     assert!(layout.mask_rows.is_empty() && layout.mask_add == [None; 2]);
-    assert!(layout.edit_in_mix.is_none());
     let mask = layout.mask_button.unwrap();
     // The transform and channel values stay in Paint.
     assert_eq!(
@@ -1792,7 +1770,7 @@ mod library {
         assert_eq!(stack(&studio), [node]);
         assert_eq!(undo_entries(&studio), history + 2);
         assert_eq!(
-            studio.controls.native_files.toast.as_ref().unwrap().0,
+            studio.controls.toast.as_ref().unwrap().0,
             labels::text("send-updated")
         );
     }

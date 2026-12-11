@@ -231,6 +231,32 @@ impl Controls {
             self.reset_viewport_camera();
         }
     }
+    pub(crate) fn preview_mesh_choices(&mut self, ui: &mut egui::Ui) {
+        let current = self.session.view_state().mesh.clone();
+        for (mesh, label) in BUILTIN_MESHES {
+            if ui.selectable_label(current == mesh, text(label)).clicked() {
+                self.select_preview_mesh(mesh);
+                ui.close();
+            }
+        }
+        if let Some(imported) = self.preview.imported_mesh.clone()
+            && ui
+                .selectable_label(current == imported, text("custom"))
+                .clicked()
+        {
+            self.select_preview_mesh(imported);
+            ui.close();
+        }
+        if self.active == DocumentFamily::Mix
+            && ui
+                .button(crate::workspace::labels::text("workspace-model-open"))
+                .clicked()
+        {
+            self.browse_preview_asset(true);
+            ui.close();
+        }
+    }
+
     pub(crate) fn viewport_settings(&mut self, ui: &mut egui::Ui) {
         if self.session.snapshot().is_none() {
             return;
@@ -238,9 +264,8 @@ impl Controls {
         let view = self.session.view_state().clone();
         ui.horizontal_wrapped(|ui| {
             if view.mode == ViewMode::ThreeD {
-                let mut mesh = view.mesh.clone();
                 egui::ComboBox::from_id_salt("preview-mesh")
-                    .selected_text(text(match mesh {
+                    .selected_text(text(match view.mesh {
                         PreviewMesh::PreviewBall => "preview-ball",
                         PreviewMesh::RoundedCube => "rounded-cube",
                         PreviewMesh::Plane => "plane",
@@ -249,17 +274,7 @@ impl Controls {
                         PreviewMesh::Cylinder => "cylinder",
                         _ => "custom",
                     }))
-                    .show_ui(ui, |ui| {
-                        for (m, label) in BUILTIN_MESHES {
-                            ui.selectable_value(&mut mesh, m, text(label));
-                        }
-                        if let Some(imported) = &self.preview.imported_mesh {
-                            ui.selectable_value(&mut mesh, imported.clone(), text("custom"));
-                        }
-                    });
-                if mesh != view.mesh {
-                    self.select_preview_mesh(mesh);
-                }
+                    .show_ui(ui, |ui| self.preview_mesh_choices(ui));
                 ui.add_enabled_ui(
                     self.session.material_intent() == texelith_core::MaterialIntent::Tileable,
                     |ui| {
@@ -363,22 +378,19 @@ impl Controls {
                 let mut light = view.light.clone();
                 let mut light_changed = false;
                 egui::Grid::new("viewport-lighting").show(ui, |ui| {
+                    let preview = &mut self.doc_mut().preview;
                     for (key, value, range) in [
                         (
                             "environment-rotation",
-                            &mut self.preview.environment_rotation,
+                            &mut preview.environment_rotation,
                             0.0..=360.0,
                         ),
                         (
                             "environment-intensity",
-                            &mut self.preview.environment_intensity,
+                            &mut preview.environment_intensity,
                             0.0..=8.0,
                         ),
-                        (
-                            "background-blur",
-                            &mut self.preview.background_blur,
-                            0.0..=1.0,
-                        ),
+                        ("background-blur", &mut preview.background_blur, 0.0..=1.0),
                     ] {
                         ui.label(text(key));
                         theme::slider(ui, egui::Slider::new(value, range));

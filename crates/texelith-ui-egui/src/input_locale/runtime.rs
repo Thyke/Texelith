@@ -57,7 +57,7 @@ impl Controls {
             (
                 "command-toggle-library",
                 InputAction::ToggleLibrary,
-                in_mix || self.in_model_workspace(),
+                in_mix || self.model_preview_active(),
             ),
             (
                 "command-mask-add-paint-white",
@@ -93,7 +93,20 @@ impl Controls {
             }
             InputAction::NewMix => self.request_intent(DropIntent::NewMix),
             InputAction::NewMaterial => self.browse_image(),
-            InputAction::OpenProject => self.input.project_picker = true,
+            InputAction::OpenProject => {
+                if self.native_files.enabled {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title(text("project-open"))
+                        .add_filter(text("project-file-filter"), &["texelith"])
+                        .add_filter(text("project-file-legacy-filter"), &["texelith.json"])
+                        .pick_file()
+                    {
+                        self.drop_paths(vec![path]);
+                    }
+                } else {
+                    self.input.project_picker = true;
+                }
+            }
             InputAction::SaveProject { save_as } => self.project_save_intent(save_as),
             InputAction::SelectPaintTool(tool) => self.select_paint_tool_shortcut(tool),
             InputAction::AdjustBrush { increase, hardness } => {
@@ -116,6 +129,32 @@ impl Controls {
     }
 
     pub fn drop_paths(&mut self, paths: Vec<std::path::PathBuf>) {
+        if self.material_mode
+            && self.active == DocumentFamily::Mix
+            && let [folder] = paths.as_slice()
+            && folder.is_dir()
+        {
+            if self.document_busy() || self.input.pending.is_some() {
+                self.input.feedback = Some("drop-busy");
+                return;
+            }
+            let maps = std::fs::read_dir(folder).ok().and_then(|entries| {
+                crate::controls::detect_material_set(
+                    entries
+                        .filter_map(Result::ok)
+                        .filter(|entry| entry.path().is_file())
+                        .map(|entry| entry.path())
+                        .collect(),
+                )
+            });
+            if let Some(maps) = maps {
+                self.request_material_set(maps);
+                self.input.feedback = None;
+            } else {
+                self.input.feedback = Some("drop-set-invalid");
+            }
+            return;
+        }
         if self.offer_dropped_material_set(&paths) {
             self.input.feedback = None;
             return;
@@ -128,6 +167,20 @@ impl Controls {
 
     /// Interactive image replacement; startup/diagnostics can still use open_image.
     pub fn request_image(&mut self, path: std::path::PathBuf) {
+        if self.material_mode && self.active == DocumentFamily::Mix {
+            if self.document_busy()
+                || self.input.pending.is_some()
+                || self.input.image_choice.is_some()
+            {
+                self.input.feedback = Some("drop-busy");
+                return;
+            }
+            self.activate_document(DocumentFamily::Material);
+            self.toast = Some((
+                format!("{} · {}", self.family_label(), text("native-open-image")),
+                std::time::Instant::now(),
+            ));
+        }
         self.request_captured(crate::input_locale::CapturedIntent {
             intent: DropIntent::Image(path),
             import_kind: self.import_kind,
@@ -153,32 +206,33 @@ impl Controls {
             self.input.feedback = Some("drop-busy");
             return;
         }
-        let target = match captured.intent {
-            DropIntent::Image(_) => Some(DocumentFamily::Material),
-            DropIntent::NewMix => Some(DocumentFamily::Mix),
-            _ => None,
-        };
-        if let Some(target) = target
+        if matches!(captured.intent, DropIntent::NewMix)
             && self.material_mode
-            && self.family != target
+            && self.active != DocumentFamily::Mix
         {
             if self.document_busy() {
                 self.input.feedback = Some("project-busy");
                 return;
             }
-            self.activate_document(target);
+            self.activate_document(DocumentFamily::Mix);
         }
         // The legacy four-node diagnostic has no project workflow; preserve its
         // immediate import contract. The shipped Simple workspace guards images.
-        let model_mesh =
-            self.family == DocumentFamily::Model && matches!(captured.intent, DropIntent::Mesh(_));
-        if model_mesh && self.document_busy() {
+        let modifies_mix = self.active == DocumentFamily::Mix
+            && matches!(captured.intent, DropIntent::Mesh(_) | DropIntent::Image(_));
+        let opening_project =
+            self.material_mode && matches!(captured.intent, DropIntent::Project(_));
+        if (modifies_mix || opening_project)
+            && (self.document_busy() || !self.project_asset_issues().is_empty())
+        {
             self.input.feedback = Some("project-busy");
             return;
         }
         if matches!(captured.intent, DropIntent::NewMix)
             || (!self.material_mode && matches!(captured.intent, DropIntent::Project(_)))
-            || (self.material_mode && matches!(captured.intent, DropIntent::Image(_)))
+            || (self.material_mode
+                && self.active == DocumentFamily::Material
+                && matches!(captured.intent, DropIntent::Image(_)))
         {
             // Commit the focused gesture before assessing dirty state.
             self.action(UiAction::FocusLost);
@@ -200,7 +254,12 @@ impl Controls {
                 self.input.pending = None;
                 self.input.feedback = None;
             }
-            DirtyChoice::Save if self.input.pending.is_some() => {
+            DirtyChoice::Save
+                if self.input.pending.is_some()
+                    && self
+                        .guarded_project_target()
+                        .is_none_or(|target| target == self.active) =>
+            {
                 self.project_save_intent(false);
             }
             DirtyChoice::Discard => {
@@ -221,6 +280,9 @@ impl Controls {
         self.input.feedback = None;
         match captured.intent {
             DropIntent::NewMix => self.start_mix(crate::library::SOLIDS[0].1, 2048),
+            DropIntent::Image(path) if self.material_mode && self.active == DocumentFamily::Mix => {
+                self.request_layer_photo(LayerPhotoKind::Material, path, None);
+            }
             DropIntent::Image(path) => {
                 self.import_kind = captured.import_kind;
                 self.normal_convention = captured.convention;
@@ -256,9 +318,9 @@ impl Controls {
                 self.preview.pending = Some(crate::compare::assets::Load::Hdr(path));
                 self.input.feedback = Some("environment-loading");
             }
-            DropIntent::Mesh(path) if self.family == DocumentFamily::Model => {
+            DropIntent::Mesh(path) if self.active == DocumentFamily::Mix => {
                 self.action(UiAction::FocusLost);
-                let side = self.workspace.model.resolution;
+                let side = self.workspace.mix_extent.unwrap_or(2048);
                 let extent = self.session.model_binding().map_or(
                     texelith_core::Extent {
                         width: side,
@@ -455,7 +517,12 @@ impl Controls {
         } else if self.input.pending.is_some() {
             egui::Modal::new(egui::Id::unique("dirty-replacement")).show(&ctx, |ui| {
                 ui.set_max_width(420.0);
-                ui.heading(format!("{} · {}", self.family_label(), text("dirty-title")));
+                let target = self.guarded_project_target().unwrap_or(self.active);
+                ui.heading(format!(
+                    "{} · {}",
+                    Self::document_label(target),
+                    text("dirty-title")
+                ));
                 ui.label(text("dirty-message"));
                 if let Some(key) = self.input.feedback {
                     ui.label(text(key));
@@ -466,7 +533,9 @@ impl Controls {
                         ("discard", DirtyChoice::Discard),
                         ("cancel", DirtyChoice::Cancel),
                     ] {
-                        if ui.button(text(key)).clicked() {
+                        if (choice != DirtyChoice::Save || target == self.active)
+                            && ui.button(text(key)).clicked()
+                        {
                             self.resolve_dirty(choice);
                         }
                     }
@@ -528,11 +597,19 @@ impl Controls {
         if !hovered.is_empty() {
             let key = match classify_drop(&hovered) {
                 Ok(DropIntent::NewMix) => unreachable!("file drops cannot create an empty mix"),
+                Ok(DropIntent::Image(_)) if self.active == DocumentFamily::Mix => "drop-mix-photo",
                 Ok(DropIntent::Image(_)) => "drop-image",
                 Ok(DropIntent::Project(_)) => "drop-project",
                 Ok(DropIntent::Batch(_)) => "drop-batch",
                 Ok(DropIntent::Environment(_)) => "drop-environment",
+                Ok(DropIntent::Mesh(_)) if self.active == DocumentFamily::Mix => "drop-mix-mesh",
                 Ok(DropIntent::Mesh(_)) => "drop-mesh",
+                Err(_)
+                    if self.active == DocumentFamily::Mix
+                        && matches!(hovered.as_slice(), [path] if path.is_dir()) =>
+                {
+                    "drop-mix-set"
+                }
                 Err(key) => key,
             };
             egui::Area::new(egui::Id::unique("global-drop-feedback"))
@@ -577,5 +654,74 @@ mod tests {
             c.take_effects().as_slice(),
             [Effect::LoadImage { .. }]
         ));
+    }
+}
+
+#[cfg(test)]
+mod drop_routing_tests {
+    use super::*;
+    use std::{fs, path::PathBuf};
+
+    #[test]
+    fn mix_photo_and_folder_drops_add_layers_and_material_photo_leaves_mix_intact() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/verify")
+            .join(format!("drop-pbr-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        // Detection uses filenames. The IO worker decodes after the layer request.
+        fs::write(root.join("brick_albedo.jpg"), []).unwrap();
+        fs::write(root.join("brick_normal.jpg"), []).unwrap();
+
+        let mut c = Controls::new_material();
+        c.start_mix(crate::library::SOLIDS[0].1, 1024);
+        c.action(UiAction::Request(CommandRequest::AddPaintLayer {}));
+        c.drop_paths(vec!["photo.jpg".into()]);
+        let effects = c.take_effects();
+        let [Effect::LoadLayerPhoto { token, .. }] = effects.as_slice() else {
+            panic!("Mix photo should issue a layer import");
+        };
+        let token = *token;
+        c.complete_layer_photo(
+            LayerPhotoKind::Material,
+            token,
+            SourceDescriptor {
+                content_hash: [9; 32],
+                extent: Extent::new(64, 64).unwrap(),
+                interpretation: InputInterpretation::SrgbPhoto,
+            },
+        )
+        .unwrap();
+        let mix = c.session.snapshot();
+        let undo = c.session.history().undo_entries;
+        assert_eq!(c.active, DocumentFamily::Mix);
+        c.drop_paths(vec![root]);
+        assert!(matches!(
+            c.take_effects().as_slice(),
+            [Effect::LoadMaterialSet { .. }]
+        ));
+        c.batch_interactive_import = None;
+
+        c.activate_document(DocumentFamily::Material);
+        c.input.preferred_intent = Some(texelith_core::MaterialIntent::Tileable);
+        c.drop_paths(vec!["replacement.jpg".into()]);
+        let effects = c.take_effects();
+        let [Effect::LoadImage { token, .. }] = effects.as_slice() else {
+            panic!("Material photo should start a new material");
+        };
+        let token = *token;
+        c.complete_import(
+            token,
+            SourceDescriptor {
+                content_hash: [3; 32],
+                extent: Extent::new(64, 64).unwrap(),
+                interpretation: InputInterpretation::SrgbPhoto,
+            },
+        )
+        .unwrap();
+        assert_eq!(c.active, DocumentFamily::Material);
+
+        c.activate_document(DocumentFamily::Mix);
+        assert_eq!(c.session.snapshot(), mix);
+        assert_eq!(c.session.history().undo_entries, undo);
     }
 }

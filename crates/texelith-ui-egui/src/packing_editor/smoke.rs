@@ -20,7 +20,7 @@ fn settle(c: &mut Controls) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
-    require(!c.packing.load_failed, c.preset_feedback())
+    require(!c.packing_library.load_failed, c.preset_feedback())
 }
 fn material(source: SourceDescriptor) -> Result<Controls, String> {
     let mut c = Controls::new_material();

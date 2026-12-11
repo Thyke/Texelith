@@ -1318,7 +1318,7 @@ impl Controls {
         };
         let snapshot = self.layer_rows_snapshot(ui, snapshot, false);
         theme::separator(ui);
-        if self.family == crate::controls::DocumentFamily::Material
+        if self.active == crate::controls::DocumentFamily::Material
             && self.session.view_state().selected_layer.is_some()
         {
             self.inspectors.parameter_rects.clear();
@@ -1339,8 +1339,6 @@ impl Controls {
         };
         self.inspectors.parameter_rects.clear();
         if matches!(data, LayerRow::Material(_)) {
-            // Blending and masks live in Mix; Paint keeps one place for each edit.
-            self.edit_in_mix_link(ui);
             return true;
         }
         let (_, _, opacity, _, _) = data.metadata();
@@ -1370,7 +1368,6 @@ impl Controls {
         if matches!(data, LayerRow::Decal(_) | LayerRow::Group { .. }) {
             theme::separator(ui);
             theme::section_label(ui, label("mask-section"));
-            self.edit_in_mix_link(ui);
         }
         if self.active_paint_tool() == Some(PaintTool::Clone) {
             ui.weak(label("clone-source-hint"));
@@ -1439,7 +1436,7 @@ impl Controls {
         }
         let mix = matches!(
             self.session.view_state().workspace,
-            texelith_core::WorkspaceMode::Mix | texelith_core::WorkspaceMode::Model
+            texelith_core::WorkspaceMode::Mix
         );
         let compact = ui.clip_rect().height() < 640.0;
         if mix && !compact {

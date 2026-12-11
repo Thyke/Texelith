@@ -134,7 +134,6 @@ fn group_adjacent_paint_rows_and_restore_them_with_one_undo() {
     );
     assert_eq!(session.history().undo_entries, before + 1);
     assert_eq!(panel.controls.render_revision, revision + 1);
-    assert!(panel.controls.workspace.layout.edit_in_mix.is_none());
     assert!(panel.controls.workspace.layout.mask_button.is_some());
     panel.controls.action(UiAction::UndoShortcut);
     assert_eq!(panel.controls.session.history().undo_entries, before);

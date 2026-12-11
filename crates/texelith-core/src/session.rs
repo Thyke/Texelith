@@ -1364,7 +1364,6 @@ impl Session {
                     crate::WorkspaceMode::Generate
                         | crate::WorkspaceMode::Tile
                         | crate::WorkspaceMode::Mix
-                        | crate::WorkspaceMode::Model
                 ) {
                     self.require_document()?;
                 }
@@ -1385,7 +1384,15 @@ impl Session {
             CommandRequest::SetMesh { mesh } => {
                 self.require_document()?;
                 if self.model_binding().is_some() && self.view.mesh != mesh {
-                    return Err(CommandError::Disabled(CommandId::SetMesh));
+                    if matches!(mesh, crate::PreviewMesh::Custom(_)) {
+                        return Err(CommandError::Disabled(CommandId::SetMesh));
+                    }
+                    self.commit_gesture();
+                    self.commit_stroke();
+                    let mut material = self.material.clone().expect("bound material");
+                    material.model = None;
+                    material.layers.intent = crate::MaterialIntent::Tileable;
+                    self.install_material_intent(material, None)?;
                 }
                 preview_changed = self.view.mesh != mesh;
                 self.view.mesh = mesh;
@@ -2214,9 +2221,19 @@ impl Session {
             self.pending_model = None;
             self.view.mesh = preview;
             self.view.mode = crate::ViewMode::ThreeD;
-            self.view.workspace = crate::WorkspaceMode::Model;
+            self.view.workspace = crate::WorkspaceMode::Mix;
             return Ok(self.outcome(Vec::new(), true));
         }
+        let extent = if self.material.is_some() {
+            let graph = &self.require_document()?.graph;
+            let output = graph
+                .material_outputs()
+                .and_then(|outputs| outputs.values().next().copied())
+                .ok_or(CommandError::NoDocument)?;
+            graph.material_output_extent(output)?
+        } else {
+            extent
+        };
         let model = crate::ModelBinding {
             mesh,
             texture_set: 0,
@@ -2224,6 +2241,22 @@ impl Session {
             mesh_maps: Default::default(),
         };
         model.validate()?;
+        let preview =
+            crate::PreviewMesh::Custom(crate::OpaqueLocator(model.mesh.relative_path.clone()));
+        if let Some(existing) = &self.material {
+            let mut material = existing.clone();
+            material.layers.intent = crate::MaterialIntent::UvTexture;
+            material.model = Some(model);
+            self.install_material_intent(material, None)?;
+            self.pending_model = None;
+            self.view.mesh = preview;
+            self.view.mode = crate::ViewMode::ThreeD;
+            self.view.workspace = crate::WorkspaceMode::Mix;
+            self.document_revision = self.document_revision.saturating_add(1);
+            self.request_id = self.request_id.saturating_add(1);
+            return Ok(self.outcome(Vec::new(), true));
+        }
+
         let base = crate::material::material_from_solid(
             crate::SolidValues {
                 albedo: [0.80, 0.80, 0.78],
@@ -2235,15 +2268,11 @@ impl Session {
         )?;
         let mut doc = MaterialDocument::from_graph(&base).expect("solid material document");
         doc.layers.intent = crate::MaterialIntent::UvTexture;
-        let mesh =
-            crate::PreviewMesh::Custom(crate::OpaqueLocator(model.mesh.relative_path.clone()));
         doc.model = Some(model);
-        let outcome = self.install_import(
-            Graph::try_from(doc.compile()?)?,
-            crate::WorkspaceMode::Model,
-        )?;
+        let outcome =
+            self.install_import(Graph::try_from(doc.compile()?)?, crate::WorkspaceMode::Mix)?;
         self.material = Some(doc);
-        self.view.mesh = mesh;
+        self.view.mesh = preview;
         self.view.mode = crate::ViewMode::ThreeD;
         Ok(outcome)
     }
@@ -2924,6 +2953,50 @@ impl Session {
         Ok(())
     }
 
+    /// Change texture intent while keeping the selected map and export recipe
+    /// attached to the corresponding outputs of the new graph.
+    fn install_material_intent(
+        &mut self,
+        mut doc: MaterialDocument,
+        restored_size: Option<crate::SizePolicy>,
+    ) -> Result<(), CommandError> {
+        let current = self
+            .require_document()?
+            .graph
+            .material
+            .as_ref()
+            .ok_or(CommandError::NoDocument)?;
+        let mut dto = doc.compile()?;
+        let selected_map = current.selected_output.port.map_kind();
+        if current.outputs.get(&selected_map) == Some(&current.selected_output) {
+            dto.selected_output = dto.outputs[&selected_map];
+            doc.base.selected_output = dto.selected_output;
+        }
+        let uv = doc.layers.intent == crate::MaterialIntent::UvTexture;
+        let mut settings = self.export_settings.clone();
+        if let Some(plan) = &mut settings {
+            crate::document::rebind_export(plan, &current.outputs, &dto)?;
+            if uv {
+                plan.size = crate::SizePolicy::Keep;
+            } else if let Some(size) = restored_size {
+                plan.size = size;
+            }
+        }
+        let graph = Graph::try_from(dto)?;
+        if let Some(plan) = &settings {
+            crate::validate_export_for_graph(plan, &graph)?;
+        }
+        let generation = self.next_generation()?;
+        self.document = Some(EvaluationSnapshot { generation, graph });
+        self.material = Some(doc);
+        self.export_settings = settings;
+        if uv {
+            self.view.tiles = Default::default();
+            self.view.pom = Default::default();
+        }
+        Ok(())
+    }
+
     fn match_stroke(&self, id: StrokeId) -> Result<&StrokeGesture, CommandError> {
         self.stroke
             .as_ref()
@@ -3223,41 +3296,10 @@ impl Session {
                 previous_pom,
             } => {
                 let intent = if redo { *after } else { *before };
-                let current = self
-                    .require_document()?
-                    .graph
-                    .material
-                    .as_ref()
-                    .ok_or(CommandError::NoDocument)?;
                 let mut doc = self.material.clone().ok_or(CommandError::NoDocument)?;
                 doc.layers.intent = intent;
-                let mut dto = doc.compile()?;
-                let selected_map = current.selected_output.port.map_kind();
-                if current.outputs.get(&selected_map) == Some(&current.selected_output) {
-                    dto.selected_output = dto.outputs[&selected_map];
-                    doc.base.selected_output = dto.selected_output;
-                }
-                let mut settings = self.export_settings.clone();
-                if let Some(plan) = &mut settings {
-                    crate::document::rebind_export(plan, &current.outputs, &dto)?;
-                    if intent == crate::MaterialIntent::UvTexture {
-                        plan.size = crate::SizePolicy::Keep;
-                    } else if !redo && let Some(size) = previous_size {
-                        plan.size = *size;
-                    }
-                }
-                let graph = Graph::try_from(dto)?;
-                if let Some(plan) = &settings {
-                    crate::validate_export_for_graph(plan, &graph)?;
-                }
-                let generation = self.next_generation()?;
-                self.document = Some(EvaluationSnapshot { generation, graph });
-                self.material = Some(doc);
-                self.export_settings = settings;
-                if intent == crate::MaterialIntent::UvTexture {
-                    self.view.tiles = Default::default();
-                    self.view.pom = Default::default();
-                } else if !redo {
+                self.install_material_intent(doc, if redo { None } else { *previous_size })?;
+                if !redo && intent != crate::MaterialIntent::UvTexture {
                     self.view.tiles = *previous_tiles;
                     self.view.pom = *previous_pom;
                 }
@@ -3501,9 +3543,7 @@ impl Session {
         }
         let authored = params.clone();
         let maps = self.model_binding().map(crate::ModelBinding::map_key);
-        if let Some(key) = maps {
-            crate::document::restrict_projected_strokes(&mut params, key)?;
-        }
+        crate::document::restrict_projected_strokes(&mut params, maps)?;
         let generation = self.next_generation()?;
         let material = self.material.as_mut().expect("material stroke target");
         crate::document::write(material, node, authored)?;

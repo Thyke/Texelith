@@ -28,7 +28,7 @@ impl Controls {
         self.export_busy
     }
     pub(crate) fn export_message(&mut self, error: String) {
-        self.native_files.export_detail = format!(
+        self.export_detail = format!(
             "Export: {error}\nDestination: {}\nName: {}\nPreset: {}\nSize: {:?}",
             self.export_options.destination.display(),
             self.export_options.material_name,
@@ -71,13 +71,17 @@ impl Controls {
             }
         }
     }
-    pub(crate) fn set_export_status(&mut self, status: Option<JobStatus>, busy: bool) {
+    pub(crate) fn set_export_busy(&mut self, busy: bool) {
         self.session.set_export_active(busy);
+        self.export_busy = busy;
+    }
+
+    pub(crate) fn set_export_status(&mut self, status: Option<JobStatus>, busy: bool) {
+        self.set_export_busy(busy);
         if status
             .as_ref()
             .is_some_and(|s| Some(s.job_id) == self.library.flatten.export_id)
         {
-            self.export_busy = busy;
             return;
         }
         if let Some(failed) = &status
@@ -89,7 +93,7 @@ impl Controls {
             && let Some(error) = &failed.error
         {
             self.reveal_export_error(error, ExportField::Folder);
-            self.native_files.export_detail = format!(
+            self.export_detail = format!(
                 "Export job {}: {error}\nCaptured destination: {}\nOutput: {}",
                 failed.job_id,
                 failed.destination.display(),
@@ -103,7 +107,7 @@ impl Controls {
                 .as_ref()
                 .is_none_or(|old| old.job_id != completed.job_id || old.stage != completed.stage)
         {
-            self.native_files.toast = Some((
+            self.toast = Some((
                 format!(
                     "{}: {}",
                     text("native-exported"),
@@ -113,7 +117,6 @@ impl Controls {
             ));
         }
         self.export_status = status;
-        self.export_busy = busy;
     }
     pub(crate) fn take_export_effects(&mut self) -> Vec<(Effect, ExportOptions)> {
         let mut exports = Vec::new();
@@ -164,7 +167,7 @@ impl Controls {
             return Err(self.message.clone());
         }
         self.export_feedback.clear();
-        self.native_files.export_detail.clear();
+        self.export_detail.clear();
         Ok(())
     }
     pub fn cancel_material_export(&mut self) {
@@ -203,7 +206,7 @@ impl Controls {
             .show(ui, |ui| {
                 if !self.export_feedback.is_empty() {
                     ui.colored_label(ui.visuals().error_fg_color, &self.export_feedback)
-                        .on_hover_text(&self.native_files.export_detail);
+                        .on_hover_text(&self.export_detail);
                 }
                 let export = self.primary_export_button(ui, theme::PrimaryButtonStyle::Panel);
                 self.workspace.layout.export_material = Some(export.rect);
@@ -250,14 +253,14 @@ impl Controls {
                     .show_ui(ui, |ui| {
                         for preset in BuiltinExportPresets.presets() {
                             ui.selectable_value(
-                                &mut self.export_options.preset,
+                                &mut self.docs[self.active as usize].export_options.preset,
                                 preset.profile.id.clone(),
                                 preset_name(&preset.profile.id),
                             );
                         }
-                        for preset in &self.packing.library.presets {
+                        for preset in &self.packing_library.library.presets {
                             ui.selectable_value(
-                                &mut self.export_options.preset,
+                                &mut self.docs[self.active as usize].export_options.preset,
                                 preset.profile.id.clone(),
                                 &preset.profile.id,
                             );
@@ -282,7 +285,7 @@ impl Controls {
                     }
                     if field.changed() {
                         self.export_options.destination = path.into();
-                        self.native_files.folder_base = None;
+                        self.folder_base = None;
                     }
                     if ui
                         .button("\u{2026}")
@@ -333,7 +336,7 @@ impl Controls {
                 name.scroll_to_me(None);
             }
             if name.changed() {
-                let base = self.native_files.folder_base.clone().unwrap_or_else(|| {
+                let base = self.folder_base.clone().unwrap_or_else(|| {
                     super::default_export_folder(&old_name)
                         .parent()
                         .unwrap()
@@ -517,7 +520,6 @@ impl Controls {
                 });
             ui.label(text("packing-template"));
             let mut template = self
-                .native_files
                 .naming
                 .clone()
                 .or_else(|| self.selected_packing_recipe().map(|p| p.naming.clone()))
@@ -525,7 +527,7 @@ impl Controls {
             let field = ui.add(egui::TextEdit::singleline(&mut template).desired_width(150.0));
             self.workspace.layout.naming_template = Some(field.rect);
             if field.changed() {
-                self.native_files.naming = Some(template);
+                self.naming = Some(template);
             }
         });
         ui.small(text("packing-tokens"));

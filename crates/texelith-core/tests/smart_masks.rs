@@ -54,6 +54,7 @@ fn linked_mask_sources_round_trip_and_follow_structural_edits() {
     let file = ProjectFile {
         format: "texelith.project".into(),
         schema_version: PROJECT_SCHEMA_VERSION,
+        kind: texelith_core::DocumentKind::Material,
         graph: doc.base.clone(),
         layers: doc.layers.clone(),
         model: None,
@@ -363,6 +364,7 @@ fn weathering_mask_items_roundtrip_and_identity_remap_skips_a_pass() {
     let file = ProjectFile {
         format: "texelith.project".into(),
         schema_version: PROJECT_SCHEMA_VERSION,
+        kind: texelith_core::DocumentKind::Material,
         export: plan(&changed),
         assets: [1u8, 2]
             .map(|id| AssetRef {
@@ -1139,6 +1141,7 @@ fn project_roundtrip_exports_the_layer_and_rejects_private_outputs() {
         let file = ProjectFile {
             format: "texelith.project".into(),
             schema_version: 1,
+            kind: texelith_core::DocumentKind::Material,
             export: plan(&g),
             assets: [1u8, 2]
                 .map(|id| AssetRef {
@@ -1541,6 +1544,7 @@ fn paint_component_project_roundtrip_stores_strokes_not_pixels() {
     let file = ProjectFile {
         format: "texelith.project".into(),
         schema_version: PROJECT_SCHEMA_VERSION,
+        kind: texelith_core::DocumentKind::Material,
         export: plan(&g),
         assets: [1u8, 2]
             .map(|id| AssetRef {

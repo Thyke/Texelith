@@ -119,6 +119,7 @@ pub struct ExportJobs {
     shared: Arc<Mutex<Shared>>,
     stop: Arc<AtomicBool>,
     next: u64,
+    interactive: Option<(u64, texelith_core::DocumentKind)>,
 }
 impl ExportJobs {
     pub fn spawn(gpu: Arc<GpuWorker>) -> Result<Self, String> {
@@ -144,6 +145,7 @@ impl ExportJobs {
             shared,
             stop,
             next: 0,
+            interactive: None,
         })
     }
     pub fn busy(&self) -> bool {
@@ -215,15 +217,20 @@ impl ExportJobs {
         for (effect, options) in controls.take_export_effects() {
             match effect {
                 Effect::CancelExport { job_id } => self.cancel(job_id),
-                other => {
-                    if let Err(error) = self.start(other, options) {
-                        controls.export_message(error);
-                    }
-                }
+                other => match self.start(other, options) {
+                    Ok(id) => self.interactive = Some((id, controls.active)),
+                    Err(error) => controls.export_message(error),
+                },
             }
         }
         let state = self.shared.lock().unwrap();
-        controls.set_export_status(state.status.clone(), state.busy);
+        if let Some(status) = &state.status
+            && self.interactive == Some((status.job_id, controls.active))
+        {
+            controls.set_export_status(Some(status.clone()), state.busy);
+        } else {
+            controls.set_export_busy(state.busy);
+        }
     }
 }
 impl Drop for ExportJobs {

@@ -259,7 +259,7 @@ impl Driver {
         let layer_photo = decal.is_some() || material_photo.is_some();
         // Set up the Mix with the same source image as a generated layer.
         if (smart.is_some() || (config.snapshot_mask && material_photo.is_some()))
-            && c.family == crate::controls::DocumentFamily::Material
+            && c.active == crate::controls::DocumentFamily::Material
             && let Some(base) = &config.input
         {
             c.activate_document(crate::controls::DocumentFamily::Mix);
@@ -602,7 +602,7 @@ impl Driver {
             && !c.document_busy()
             && c.session.has_document()
             && (self.stage == 0
-                || c.family == crate::controls::DocumentFamily::Mix
+                || c.active == crate::controls::DocumentFamily::Mix
                     && c.session.view_state().selected_layer.is_some())
         {
             c.workspace.inspector_open = Some(true);
@@ -634,7 +634,7 @@ impl Driver {
         match self.stage {
             0 => {
                 c.action(UiAction::Request(CommandRequest::SetWorkspace {
-                    mode: WorkspaceMode::Model,
+                    mode: WorkspaceMode::Mix,
                 }));
                 self.stage = 1;
             }

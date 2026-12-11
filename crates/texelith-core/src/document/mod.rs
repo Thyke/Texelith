@@ -46,7 +46,8 @@ pub use surface::{
 pub use compile::compile;
 pub(crate) use compile::node_limit;
 pub(crate) use compile::{
-    compile_with_model, mask_document_for_mesh, model_map_key, restrict_projected_strokes,
+    compile_for_evaluation, compile_with_model, mask_document_for_mesh, model_map_key,
+    restrict_projected_strokes,
 };
 pub use decompile::decompile;
 pub(crate) use edit::*;
@@ -1782,7 +1783,7 @@ impl MaterialDocument {
                 ));
             }
         }
-        compile::compile_with_model(
+        compile::compile_for_evaluation(
             &self.base,
             layers,
             self.model.as_ref().map(ModelBinding::map_key),

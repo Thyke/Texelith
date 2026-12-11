@@ -74,7 +74,7 @@ impl Controls {
         use crate::workspace::studio::{self, Icon};
         // Follow selection, row and workspace changes made since the last frame.
         self.sync_mask_paint();
-        if !self.in_model_workspace() || self.active_paint_tool().is_some() {
+        if !self.model_preview_active() || self.active_paint_tool().is_some() {
             self.tool_options_bar(root);
         }
         self.workspace.layout.update_from_project = None;
@@ -118,7 +118,7 @@ impl Controls {
                         self.message.clone()
                     } else if let Some(status) = &bake {
                         status.clone()
-                    } else if let Some((status, started)) = &self.native_files.toast
+                    } else if let Some((status, started)) = &self.toast
                         && started.elapsed() < std::time::Duration::from_secs(8)
                     {
                         status.clone()
@@ -130,10 +130,7 @@ impl Controls {
                         label("ready")
                     };
                     let hover = mesh_error.cloned().unwrap_or_else(|| {
-                        format!(
-                            "{}\n{}",
-                            self.workspace.status, self.native_files.export_detail
-                        )
+                        format!("{}\n{}", self.workspace.status, self.export_detail)
                     });
                     let status = if failed || command_failed || mesh_error.is_some() {
                         egui::RichText::new(status).color(ui.visuals().error_fg_color)
@@ -153,10 +150,9 @@ impl Controls {
                         .on_hover_text(hover);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label("sRGB / Linear (Auto)")
-                            .on_hover_text(&self.workspace.gpu);
+                            .on_hover_text(&self.gpu_label);
                         theme::separator(ui);
-                        ui.label("PBR (8 / 16-bit)")
-                            .on_hover_text(&self.workspace.gpu);
+                        ui.label("PBR (8 / 16-bit)").on_hover_text(&self.gpu_label);
                         if let Some(snapshot) = self.session.snapshot()
                             && let Ok(extent) = snapshot
                                 .graph
@@ -164,16 +160,13 @@ impl Controls {
                         {
                             theme::separator(ui);
                             ui.label(format!("{} \u{d7} {}", extent.width, extent.height))
-                                .on_hover_text(&self.workspace.gpu);
+                                .on_hover_text(&self.gpu_label);
                         }
                     });
                 });
             });
         if self.empty_mix() {
             self.show_library(root);
-            return;
-        }
-        if self.in_model_workspace() && !self.session.has_document() {
             return;
         }
         let width = root.ctx().content_rect().width();
@@ -236,10 +229,7 @@ impl Controls {
         // The library is declared first so it sits outermost; the tool rail
         // then lands between it and the viewport.
         let mode = self.session.view_state().workspace;
-        if matches!(
-            mode,
-            texelith_core::WorkspaceMode::Mix | texelith_core::WorkspaceMode::Model
-        ) {
+        if matches!(mode, texelith_core::WorkspaceMode::Mix) {
             self.show_library(root);
         }
         if mode == texelith_core::WorkspaceMode::Paint

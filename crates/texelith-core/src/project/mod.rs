@@ -21,24 +21,15 @@ pub struct AssetRef {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "wire::SavedView")]
 pub struct SavedView {
-    /// Identifies a Mix saved from the shared Paint or Export workspace.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub mix_document: bool,
-    #[serde(default)]
     pub workspace: WorkspaceMode,
     pub mode: ViewMode,
     pub mesh: PreviewMesh,
-    #[serde(deserialize_with = "wire::Light::deserialize")]
     pub light: Light,
-    #[serde(deserialize_with = "wire::Tiles::deserialize")]
     pub tiles: Tiles,
-    #[serde(deserialize_with = "wire::Pom::deserialize")]
     pub pom: Pom,
-    #[serde(deserialize_with = "wire::Camera::deserialize")]
     pub camera: Camera,
-    #[serde(deserialize_with = "wire::maps")]
     pub maps: BTreeMap<MapKind, MapView>,
     pub split_fraction: f32,
 }
@@ -46,7 +37,6 @@ pub struct SavedView {
 impl From<ViewState> for SavedView {
     fn from(v: ViewState) -> Self {
         Self {
-            mix_document: v.workspace == WorkspaceMode::Mix,
             workspace: v.workspace,
             mode: v.mode,
             mesh: v.mesh,
@@ -81,21 +71,28 @@ impl From<SavedView> for ViewState {
 /// The project schema `validate_project` writes.
 pub const PROJECT_SCHEMA_VERSION: u32 = 2;
 
-/// Schema 2 stores the base material in `graph` and the layer stack in
-/// `layers`; the evaluation graph is compiled from both. Schema 1 stored the
-/// compiled graph alone and has no `layers`; it is migrated on validation.
+/// The document slot that owns a project.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DocumentKind {
+    #[default]
+    Material,
+    Mix,
+}
+
+/// Schema 2 stores the document kind, the base material in `graph` and the layer stack
+/// in `layers`. Schema 1 stored the compiled graph and is migrated on validation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "wire::Project")]
 pub struct ProjectFile {
     pub format: String,
     pub schema_version: u32,
+    pub kind: DocumentKind,
     pub graph: MaterialGraphDto,
     #[serde(default, skip_serializing_if = "default_layers")]
     pub layers: crate::LayerDoc,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<crate::ModelBinding>,
     pub assets: Vec<AssetRef>,
-    #[serde(deserialize_with = "wire::ExportPlan::deserialize")]
     pub export: ExportPlan,
     pub view: SavedView,
 }
@@ -107,20 +104,6 @@ pub struct ValidatedProject {
 }
 fn default_layers(layers: &crate::LayerDoc) -> bool {
     layers.is_empty() && layers.intent == crate::MaterialIntent::Tileable
-}
-impl ProjectFile {
-    pub fn is_model_document(&self) -> bool {
-        self.model.is_some()
-    }
-
-    pub fn is_mix_document(&self) -> bool {
-        self.model.is_none()
-            && (self.view.mix_document
-                || self.view.workspace == WorkspaceMode::Mix
-                || self.graph.graph.iter().any(|node| {
-                    matches!(node.params, crate::MaterialNodeParams::SolidSource { .. })
-                }))
-    }
 }
 impl ValidatedProject {
     /// The canonical schema-2 document.
@@ -234,7 +217,11 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
     if let Some(model) = &dto.model {
         model.validate()?;
         dto.layers.intent = crate::MaterialIntent::UvTexture;
-        dto.view.mix_document = false;
+        if dto.kind != DocumentKind::Mix {
+            return Err(CoreError::InvalidMaterial(
+                "a model binding requires a Mix project",
+            ));
+        }
         dto.view.mesh = PreviewMesh::Custom(crate::OpaqueLocator(model.mesh.relative_path.clone()));
         dto.view.tiles = crate::Tiles::default();
         dto.view.pom = crate::Pom::default();
@@ -266,20 +253,16 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
     (dto.graph, dto.layers) = (base, layers);
     dto.layers.restore_provenance(provenance);
     dto.layers.intent = intent;
-    let graph = if intent == crate::MaterialIntent::UvTexture {
-        if dto.export.size != crate::SizePolicy::Keep {
-            return Err(CoreError::InvalidMaterial(
-                "UV textures export at source size",
-            ));
-        }
-        Graph::try_from(crate::document::compile_with_model(
-            &dto.graph,
-            &dto.layers,
-            dto.model.as_ref().map(crate::ModelBinding::map_key),
-        )?)?
-    } else {
-        authored
-    };
+    if intent == crate::MaterialIntent::UvTexture && dto.export.size != crate::SizePolicy::Keep {
+        return Err(CoreError::InvalidMaterial(
+            "UV textures export at source size",
+        ));
+    }
+    let graph = Graph::try_from(crate::document::compile_for_evaluation(
+        &dto.graph,
+        &dto.layers,
+        dto.model.as_ref().map(crate::ModelBinding::map_key),
+    )?)?;
     if let Some(model) = &dto.model {
         for &output in graph.material_outputs().expect("material").values() {
             if graph.material_output_extent(output)? != model.extent {
@@ -372,5 +355,31 @@ mod tests {
         oldest.as_object_mut().unwrap().remove("workspace");
         let view: SavedView = serde_json::from_value(oldest).unwrap();
         assert_eq!(view.workspace, WorkspaceMode::Generate);
+    }
+
+    #[test]
+    fn project_kind_is_written_and_legacy_kind_is_inferred_once() {
+        let mut old: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/f3/generated.v2.texelith.json"
+        ))
+        .unwrap();
+        old["view"]["workspace"] = "Paint".into();
+        let material: ProjectFile = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(material.kind, DocumentKind::Material);
+        assert_eq!(material.view.workspace, WorkspaceMode::Paint);
+        assert_eq!(serde_json::to_value(material).unwrap()["kind"], "Material");
+
+        old["view"]["mix_document"] = true.into();
+        let mix: ProjectFile = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(mix.kind, DocumentKind::Mix);
+        assert_eq!(mix.view.workspace, WorkspaceMode::Mix);
+        let saved = serde_json::to_value(mix).unwrap();
+        assert_eq!(saved["kind"], "Mix");
+        assert!(saved["view"].get("mix_document").is_none());
+
+        old["kind"] = "Material".into();
+        let explicit: ProjectFile = serde_json::from_value(old).unwrap();
+        assert_eq!(explicit.kind, DocumentKind::Material);
+        assert_eq!(explicit.view.workspace, WorkspaceMode::Paint);
     }
 }

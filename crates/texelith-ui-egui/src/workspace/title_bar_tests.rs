@@ -569,7 +569,6 @@ fn assert_title_bar_fits() {
                 layout.workspace_tabs[2],
                 // Mix is shown before Export but keeps the later slot.
                 layout.workspace_tab(WorkspaceMode::Mix),
-                layout.workspace_tab(WorkspaceMode::Model),
                 layout.workspace_tab(WorkspaceMode::Export),
                 layout.command_field,
                 layout.hide_ui,

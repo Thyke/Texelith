@@ -70,6 +70,24 @@ pub(crate) fn compile_with_model(
     doc: &LayerDoc,
     maps: Option<crate::MeshMapKey>,
 ) -> Result<MaterialGraphDto, CoreError> {
+    compile_document(base, doc, maps, maps.is_some())
+}
+
+/// Evaluate only strokes that belong to the mesh currently bound to the document.
+pub(crate) fn compile_for_evaluation(
+    base: &MaterialGraphDto,
+    doc: &LayerDoc,
+    maps: Option<crate::MeshMapKey>,
+) -> Result<MaterialGraphDto, CoreError> {
+    compile_document(base, doc, maps, true)
+}
+
+fn compile_document(
+    base: &MaterialGraphDto,
+    doc: &LayerDoc,
+    maps: Option<crate::MeshMapKey>,
+    filter_projected: bool,
+) -> Result<MaterialGraphDto, CoreError> {
     doc.validate_stack()?;
     let count = base.graph.len() + doc.node_count();
     if count == 0 || base.graph.len() > MAX_MATERIAL_NODES {
@@ -130,6 +148,7 @@ pub(crate) fn compile_with_model(
         material: base,
         finals,
         maps,
+        filter_projected,
     };
     compile_level(&context, &doc.layers, &mut dto, &mut detail, &mut temporary)?;
     let top_height = dto.outputs.get(&MapKind::Height).copied();
@@ -216,6 +235,7 @@ struct CompileContext<'a> {
     material: &'a MaterialGraphDto,
     finals: [Option<usize>; 2],
     maps: Option<crate::MeshMapKey>,
+    filter_projected: bool,
 }
 
 fn compile_level(
@@ -230,6 +250,7 @@ fn compile_level(
         material,
         finals,
         maps,
+        filter_projected,
     } = *context;
     let mut base = None;
     for layer in layers {
@@ -406,6 +427,7 @@ fn compile_level(
                     height: incoming_height,
                     normal_detail: incoming_normal,
                     maps,
+                    filter_projected,
                 },
                 temporary,
             )?;
@@ -421,8 +443,8 @@ fn compile_level(
         {
             *box_maps = maps;
         }
-        if let Some(key) = maps {
-            restrict_projected_strokes(&mut params, key)?;
+        if filter_projected {
+            restrict_projected_strokes(&mut params, maps)?;
         }
         dto.graph.push(MaterialNode {
             id: layer.id.node(),
@@ -446,13 +468,13 @@ fn private(node: &PrivateNode, inputs: Vec<InputEdge>) -> MaterialNode {
 
 pub(crate) fn restrict_projected_strokes(
     params: &mut P,
-    key: crate::MeshMapKey,
+    maps: Option<crate::MeshMapKey>,
 ) -> Result<(), CoreError> {
     let matches = |stroke: &crate::BrushStroke| {
         stroke
             .projected
             .as_ref()
-            .is_none_or(|p| p.mesh_hash == key.mesh_hash)
+            .is_none_or(|p| Some(p.mesh_hash) == maps.map(|key| key.mesh_hash))
     };
     match params {
         P::PaintLayer {
@@ -491,10 +513,8 @@ pub(crate) fn mask_document_for_mesh(
     maps: Option<crate::MeshMapKey>,
 ) -> Result<Box<MaskStack>, CoreError> {
     let mut compiled = Box::new(stack.clone());
-    if let Some(key) = maps {
-        for node in compiled.items.iter_mut().flat_map(|item| &mut item.derived) {
-            restrict_projected_strokes(&mut node.params, key)?;
-        }
+    for node in compiled.items.iter_mut().flat_map(|item| &mut item.derived) {
+        restrict_projected_strokes(&mut node.params, maps)?;
     }
     Ok(compiled)
 }
@@ -555,6 +575,7 @@ struct MaskInputs<'a> {
     height: Option<OutputRef>,
     normal_detail: Option<OutputRef>,
     maps: Option<crate::MeshMapKey>,
+    filter_projected: bool,
 }
 
 /// Fuse representable stacks or emit their scalar stages. Each height-derived
@@ -671,8 +692,8 @@ fn compile_mask(
                             return Err(invalid_mask());
                         };
                         let mut node = private(paint, Vec::new());
-                        if let Some(key) = entering.maps {
-                            restrict_projected_strokes(&mut node.params, key)?;
+                        if entering.filter_projected {
+                            restrict_projected_strokes(&mut node.params, entering.maps)?;
                         }
                         graph.push(node);
                         vec![edge(InputPort::Mask, paint.id, OutputPort::Mask)]
@@ -720,7 +741,11 @@ fn compile_mask(
     let P::MaskStage { document, .. } = &mut tail.params else {
         unreachable!("mask tail")
     };
-    *document = Some(mask_document_for_mesh(stack, entering.maps)?);
+    *document = Some(if entering.filter_projected {
+        mask_document_for_mesh(stack, entering.maps)?
+    } else {
+        Box::new(stack.clone())
+    });
     tail.id = stack.output.id;
     Ok(tail.id)
 }

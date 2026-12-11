@@ -47,8 +47,8 @@ fn scan_lists_default_added_and_recent_projects_once_with_sets() {
     project(&default.join("Brick.texelith.json"), "brick.png");
     png(&default.join("brick.png"), [120, 60, 40]);
     png(&default.join("Brick.texelith.thumb.png"), [200, 100, 50]);
-    project(&added.join("Moss.texelith.json"), "moss.png");
-    project(&elsewhere.join("Tiles.texelith.json"), "tiles.png");
+    project(&added.join("Moss.texelith"), "moss.png");
+    project(&elsewhere.join("Tiles.texelith"), "tiles.png");
     png(&added.join("Rock/rock_albedo.png"), [90, 90, 90]);
     png(&added.join("Rock/rock_normal.png"), [128, 128, 255]);
 
@@ -57,7 +57,7 @@ fn scan_lists_default_added_and_recent_projects_once_with_sets() {
     let settings = root.join("settings/library-v1.json");
     c.load_library_settings(Some(settings.clone()));
     c.add_library_folder(added.clone());
-    c.remember_recent_project(&elsewhere.join("Tiles.texelith.json"));
+    c.remember_recent_project(&elsewhere.join("Tiles.texelith"));
     // The recent list repeats a library project; it is listed once.
     c.remember_recent_project(&default.join("Brick.texelith.json"));
     let result = scan::scan(scan::ScanRequest {
@@ -305,6 +305,7 @@ fn source_project(folder: &Path, name: &str, rgb: [u8; 3]) -> PathBuf {
     let document = ProjectFile {
         format: "texelith.project".into(),
         schema_version: 1,
+        kind: texelith_core::DocumentKind::Material,
         graph: graph.clone().into(),
         layers: Default::default(),
         model: None,

@@ -28,7 +28,7 @@ impl Driver {
             c.projects.batch_open = false;
             c.projects.save_picker = false;
             if self.stage == 1 {
-                c.project_save_intent(true);
+                c.open_project_save_picker();
             }
             if self.stage == 2 {
                 c.projects.batch_open = true;
