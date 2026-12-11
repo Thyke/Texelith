@@ -139,6 +139,69 @@ fn smoothstep(low: f64, high: f64, value: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
+#[test]
+fn projection_resamples_the_accumulated_noise_with_wrap() {
+    with_gpu(|gpu| {
+        let f = height_field(gpu, 32, 32, |_| 0.5);
+        let (mut s, node) = layer(&f, true, 255);
+        let output = attach_mask(&mut s, node, MaskSource::Noise);
+        let before = read_mask(gpu, &f, &s, output, 1);
+        let original_nodes = s.snapshot().unwrap().graph.material_nodes().len();
+        let stack = s
+            .layer_document()
+            .unwrap()
+            .layers
+            .layer(LayerId(node.0))
+            .unwrap()
+            .mask
+            .as_ref()
+            .unwrap();
+        let index = stack.items.len();
+        let id = stack.items.iter().map(|i| i.id).max().unwrap() + 1;
+        item(
+            &mut s,
+            node,
+            MaskItemEdit::Add {
+                id,
+                index,
+                kind: MaskItemKind::Modifier(MaskModifier::Projection {
+                    scale: [1.; 2],
+                    offset: [0.; 2],
+                    rotation: 0.,
+                }),
+            },
+        );
+        assert_eq!(
+            s.snapshot().unwrap().graph.material_nodes().len(),
+            original_nodes
+        );
+        item(
+            &mut s,
+            node,
+            MaskItemEdit::Set {
+                id,
+                gesture: None,
+                kind: MaskItemKind::Modifier(MaskModifier::Projection {
+                    scale: [1., 1.],
+                    offset: [0.125, -0.25],
+                    rotation: 90.,
+                }),
+            },
+        );
+        let after = read_mask(gpu, &f, &s, output, 2);
+        for y in 0..32 {
+            for x in 0..32 {
+                near(
+                    after[y * 32 + x],
+                    before[((x + 24) % 32) * 32 + (35 - y) % 32],
+                    1e-5,
+                );
+            }
+        }
+        f.worker.join().unwrap();
+    });
+}
+
 fn near(actual: f64, expected: f64, tolerance: f64) {
     assert!(
         (actual - expected).abs() <= tolerance,

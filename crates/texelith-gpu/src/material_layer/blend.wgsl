@@ -38,8 +38,53 @@ struct NodeUniform {
 @group(1) @binding(2) var layer_height: texture_2d<f32>;
 @group(1) @binding(3) var mask: texture_2d<f32>;
 @group(1) @binding(4) var clipping_base: texture_2d<f32>;
+@group(1) @binding(5) var<uniform> blend: NodeUniform; // placement pass only
 
 fn flag(bits: u32) -> bool { return (u.flags.z & bits) != 0u; }
+
+// Return the effective layer height and its blend weight before opacity and masks.
+fn height_weight(p: vec2<i32>, h: f32, settings: NodeUniform) -> vec2<f32> {
+    let scaled = h * settings.parameters.w;
+    if settings.flags.x == 0u { return vec2<f32>(scaled, 1.0); }
+    let cover = settings.flags.y != 0u;
+    let offset = settings.parameters.y;
+    let effective = select(scaled + offset, scaled - offset, cover);
+    let below = textureLoad(base_height, p, 0).r;
+    let d = select(effective - below, below - effective, cover);
+    let s = settings.parameters.z;
+    return vec2<f32>(effective, smoothstep(-s, s, d));
+}
+
+// Alpha carries the footprint and height comparison. Masking and clipping
+// still operate on the canvas in the subsequent blend.
+@compute @workgroup_size(8, 8)
+fn place(@builtin(global_invocation_id) id: vec3<u32>) {
+    if any(id.xy >= u.dimensions.xy) { return; }
+    let uv = placed_uv(id.xy);
+    let repeat = u.flags.y == 0u;
+    if !repeat && (any(uv < vec2<f32>(0)) || any(uv >= vec2<f32>(1))) {
+        textureStore(output, id.xy, vec4<f32>(0));
+        return;
+    }
+    var rgb = vec3<f32>(0);
+    var hw = vec2<f32>(0.0, 1.0);
+    if blend.flags.x != 0u || blend.flags.w == 1u {
+        var h = bitcast<f32>(blend.reserved.w);
+        if (blend.flags.z & 4u) != 0u { h = sample_uv(layer_height, uv, repeat).r; }
+        hw = height_weight(vec2<i32>(id.xy), h, blend);
+    }
+    if blend.flags.w == 1u {
+        rgb.r = hw.x;
+    } else if (blend.flags.z & 2u) != 0u {
+        rgb = sample_uv(layer, uv, repeat).rgb;
+    }
+    if blend.flags.w == 2u {
+        var cs = bitcast<vec2<f32>>(u.reserved.xy);
+        if (blend.flags.z & 32u) != 0u { cs.y = -cs.y; }
+        rgb = vec3<f32>(rotate_xy(rgb.xy, cs), rgb.z);
+    }
+    textureStore(output, id.xy, vec4<f32>(rgb, hw.y));
+}
 
 fn stack_height(pixel: vec2<i32>) -> f32 {
     let size = vec2<i32>(u.dimensions.xy);
@@ -73,28 +118,16 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = vec2<i32>(id.xy);
     var weight = u.parameters.x;
     var effective_layer_h = 0.0;
-    if u.flags.x != 0u || u.flags.w == 1u || u.flags.w == 3u {
+    if flag(256u) {
+        let placed = textureLoad(layer, p, 0);
+        weight *= placed.a;
+        effective_layer_h = placed.r;
+    } else if u.flags.x != 0u || u.flags.w == 1u || u.flags.w == 3u {
         var h = bitcast<f32>(u.reserved.w);
         if flag(4u) { h = textureLoad(layer_height, p, 0).r; }
-        let scaled_layer_h = h * u.parameters.w;
-        effective_layer_h = scaled_layer_h;
-        if u.flags.x != 0u {
-            // Recompute this same weight in every channel pass, including height.
-            let base_h = textureLoad(base_height, p, 0).r;
-            let offset = u.parameters.y;
-            effective_layer_h = select(
-                scaled_layer_h + offset,
-                scaled_layer_h - offset,
-                u.flags.y != 0u,
-            );
-            let d = select(
-                effective_layer_h - base_h,
-                base_h - effective_layer_h,
-                u.flags.y != 0u,
-            );
-            let s = u.parameters.z;
-            weight *= smoothstep(-s, s, d);
-        }
+        let hw = height_weight(p, h, u);
+        effective_layer_h = hw.x;
+        weight *= hw.y;
     }
     if flag(1u) {
         weight *= textureLoad(mask, p, 0).r;

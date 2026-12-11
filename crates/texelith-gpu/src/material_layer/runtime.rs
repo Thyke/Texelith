@@ -4,6 +4,7 @@ use texelith_core::{InputPort, MaterialNode, MaterialNodeParams, OutputPort};
 
 #[derive(Default)]
 pub(super) struct State {
+    placement: Option<wgpu::ComputePipeline>,
     color: Option<wgpu::ComputePipeline>,
     scalar: Option<wgpu::ComputePipeline>,
 }
@@ -38,6 +39,8 @@ pub(super) fn scratch(
         visible,
         opacity,
         extent: tile,
+        placement,
+        surface,
         ..
     } = node.params
     else {
@@ -56,7 +59,14 @@ pub(super) fn scratch(
     } else {
         0
     };
-    base_proxy.checked_add(128).ok_or(MaterialError::Overflow)
+    let placement_scratch = if placement.resamples(surface) {
+        u64::from(extent.width) * u64::from(extent.height) * 16 + 128
+    } else {
+        0
+    };
+    base_proxy
+        .checked_add(128 + placement_scratch)
+        .ok_or(MaterialError::Overflow)
 }
 
 /// Reduce scalar coverage or accumulated paint alpha into the same R32 output.
@@ -75,6 +85,13 @@ pub(super) fn coverage(
         | (u32::from(alpha) << 7);
     params.parameters[0] = weight.unwrap_or(1.0);
     mix_pass(runtime, context, previous, sample, params, weight.is_some())
+}
+
+fn texture_bindings(views: [&wgpu::TextureView; 5]) -> [wgpu::BindGroupEntry<'_>; 5] {
+    std::array::from_fn(|i| wgpu::BindGroupEntry {
+        binding: i as u32,
+        resource: wgpu::BindingResource::TextureView(views[i]),
+    })
 }
 
 fn mix_pass(
@@ -129,10 +146,7 @@ fn mix_pass(
         mask.as_ref().unwrap_or(&base).view(),
         clip.as_ref().unwrap_or(&base).view(),
     ];
-    let extra = [0, 1, 2, 3, 4].map(|binding| wgpu::BindGroupEntry {
-        binding,
-        resource: wgpu::BindingResource::TextureView(views[binding as usize]),
-    });
+    let extra = texture_bindings(views);
     let mut encoder = runtime.device.create_command_encoder(&Default::default());
     Blend {
         pipeline,
@@ -240,6 +254,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         wrap,
         preserve_details,
         surface,
+        placement,
         visible,
         ..
     } = context.node.params
@@ -285,18 +300,20 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     } else {
         wgpu::TextureFormat::R32Float
     };
-    let mut leases = runtime.allocate(&[
+    let place = visible && opacity > 0.0 && placement.resamples(surface);
+    let mut allocations = vec![
         texture_desc(extent, format),
         AllocationDesc::Buffer { bytes: 64 },
         AllocationDesc::Staging { bytes: 64 },
-    ])?;
-    let state = &mut runtime.nodes.material_layer;
-    let pipeline = if color {
-        &mut state.color
-    } else {
-        &mut state.scalar
+    ];
+    if place {
+        allocations.extend([
+            texture_desc(extent, wgpu::TextureFormat::Rgba32Float),
+            AllocationDesc::Buffer { bytes: 64 },
+            AllocationDesc::Staging { bytes: 64 },
+        ]);
     }
-    .get_or_insert_with(|| crate::material_layer::pipeline(&runtime.device, format));
+    let mut leases = runtime.allocate(&allocations)?;
 
     let mut params = NodeUniform::new(extent, extent);
     params.parameters = [
@@ -353,18 +370,43 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             _ => 0,
         },
     ];
-    let views = [
+    let mut views = [
         layer.as_ref().unwrap_or(&base_height).view(),
         base_height.view(),
         layer_height.as_ref().unwrap_or(&base_height).view(),
         mask.as_ref().unwrap_or(&base_height).view(),
         clip.as_ref().unwrap_or(&base_height).view(),
     ];
-    let extra = [0, 1, 2, 3, 4].map(|binding| wgpu::BindGroupEntry {
-        binding,
-        resource: wgpu::BindingResource::TextureView(views[binding as usize]),
-    });
     let mut encoder = runtime.device.create_command_encoder(&Default::default());
+    let state = &mut runtime.nodes.material_layer;
+    if place {
+        let pipeline = state.placement.get_or_insert_with(|| {
+            crate::material_layer::pipeline(&runtime.device, wgpu::TextureFormat::Rgba32Float)
+        });
+        let transform = crate::material_layer::placement_uniform(extent, placement);
+        let mut extra = Vec::from(texture_bindings(views));
+        extra.push(wgpu::BindGroupEntry {
+            binding: 5,
+            resource: leases[1].buffer().as_entire_binding(),
+        });
+        Blend {
+            pipeline,
+            input: base.view(),
+            output: leases[3].view(),
+            uniform: leases[4].buffer(),
+            extra: &extra,
+        }
+        .encode(&runtime.device, &runtime.queue, &mut encoder, transform);
+        views[0] = leases[3].view();
+        params.flags[2] |= 256;
+    }
+    let pipeline = (if color {
+        &mut state.color
+    } else {
+        &mut state.scalar
+    })
+    .get_or_insert_with(|| crate::material_layer::pipeline(&runtime.device, format));
+    let extra = texture_bindings(views);
     Blend {
         pipeline,
         input: base.view(),

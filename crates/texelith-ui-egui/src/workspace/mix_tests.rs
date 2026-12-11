@@ -346,6 +346,61 @@ fn drag_in_one_gesture(studio: &mut Studio, from: egui::Pos2, to: egui::Pos2) {
     studio.settle();
 }
 
+#[test]
+fn placement_controls_link_scale_warn_reset_and_switch_modes() {
+    use texelith_core::{Placement, PlacementMode};
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    studio
+        .controls
+        .request_layer_photo(LayerPhotoKind::Material, "wood.jpg".into(), None);
+    let node = complete_test_material(&mut studio, 35);
+    studio.settle();
+    let placement = |s: &Studio| {
+        layers::material_layer(&s.controls.session, node)
+            .unwrap()
+            .placement
+    };
+    let history = undo_entries(&studio);
+    let address = ParameterAddress {
+        node,
+        parameter: ParameterId::LayerPlacement,
+    };
+    let slider = studio
+        .controls
+        .inspectors
+        .parameter_rects
+        .iter()
+        .find(|(a, _)| *a == address)
+        .unwrap()
+        .1[0];
+    let from = egui::pos2(slider.left() + 1., slider.center().y);
+    let to = egui::pos2(slider.left() + slider.width() * 0.37, from.y);
+    drag_in_one_gesture(&mut studio, from, to);
+    let scaled = placement(&studio);
+    assert_eq!(scaled.scale[0], scaled.scale[1]);
+    assert_ne!(scaled.scale, [1.; 2]);
+    assert_eq!(undo_entries(&studio), history + 1);
+    // Use a fractional repeat count to exercise the rendered warning regardless
+    // of pixel rounding in the test slider.
+    studio.controls.action(UiAction::Change {
+        address: ParameterAddress {
+            node,
+            parameter: ParameterId::LayerPlacement,
+        },
+        value: texelith_core::ParameterValue::Placement(Placement {
+            scale: [1.5; 2],
+            ..scaled
+        }),
+    });
+    let frame = studio.settle();
+    workspace_item(&frame, "placement-warning");
+    studio.click(workspace_item(&frame, "placement-freeform"));
+    assert_eq!(placement(&studio).mode, PlacementMode::Freeform);
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "placement-reset"));
+    assert_eq!(placement(&studio), Placement::default());
+}
+
 fn group_selected(studio: &mut Studio) -> NodeId {
     let history = undo_entries(studio);
     studio.key(Key::G, Modifiers::CTRL);
@@ -774,6 +829,31 @@ fn mask_stack_menus_dispatch_the_item_commands_one_undo_step_each() {
     studio.controls.action(UiAction::UndoShortcut);
     studio.controls.action(UiAction::UndoShortcut);
     assert_eq!(mask_items(&studio, node), start);
+}
+
+#[test]
+fn projection_controls_edit_the_mask_field_in_one_gesture() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let node = masked_solid(&mut studio);
+    open_mask_menu(&mut studio, false, "mask-projection");
+    let item = mask_items(&studio, node).pop().unwrap();
+    let slider = studio.layout().mask_item_fields[&(item.id, "placement-offset-x")][0];
+    let history = undo_entries(&studio);
+    drag_in_one_gesture(
+        &mut studio,
+        slider.center(),
+        egui::pos2(slider.right() - 4., slider.center().y),
+    );
+    let MaskItemKind::Modifier(MaskModifier::Projection { offset, .. }) =
+        mask_items(&studio, node).pop().unwrap().kind
+    else {
+        panic!("expected projection")
+    };
+    assert!(offset[0] > 0.5);
+    assert_eq!(offset[1], 0.);
+    assert_eq!(undo_entries(&studio), history + 1);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert_eq!(mask_items(&studio, node).last(), Some(&item));
 }
 
 #[test]

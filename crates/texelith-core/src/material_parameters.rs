@@ -10,6 +10,7 @@ use serde::Serialize;
 /// All floating-point payloads must be finite, including nested components.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum ParameterSchema {
+    Placement,
     SolidValues,
     Float {
         min: f32,
@@ -145,7 +146,12 @@ const fn smart_mask(id: ParameterId, value_schema: ParameterSchema) -> MaterialP
     }
 }
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 66] = [
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 67] = [
+    MaterialParameterDescriptor {
+        id: ParameterId::LayerPlacement,
+        node_kinds: &["MaterialLayer"],
+        value_schema: ParameterSchema::Placement,
+    },
     MaterialParameterDescriptor {
         id: ParameterId::BaseSolid,
         node_kinds: &["SolidSource"],
@@ -515,6 +521,7 @@ material_parameters! {
     (metallic, SolidMetallic, Float), (height, SolidHeight, Float);
     fields:
     (SolidSource, values, BaseSolid, Solid),
+    (MaterialLayer, placement, LayerPlacement, Placement),
     (SmartMask, invert, Invert, Bool),
     (SmartMask, detail, MaskDetail, Float),
     (SmartMask, low, MaskLow, Float),

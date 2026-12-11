@@ -220,6 +220,7 @@ pub enum ParameterId {
     HeightWrap,
     PreserveDetails,
     BaseSolid,
+    LayerPlacement,
     SolidAlbedo,
     SolidRoughness,
     SolidMetallic,

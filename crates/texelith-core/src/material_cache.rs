@@ -329,12 +329,20 @@ fn encode(
         wrap,
         preserve_details,
         surface,
+        placement,
         opacity,
         visible,
         ..
     } = &node.params
     {
         bytes.extend([u8::from(*visible), u8::from(*height_blend)]);
+        if placement.resamples(*surface) {
+            bytes.extend_from_slice(b"placement-v1");
+            bytes.push(u8::from(placement.mode == crate::PlacementMode::Freeform));
+            floats(&mut bytes, &placement.scale);
+            floats(&mut bytes, &placement.offset);
+            float_bytes(&mut bytes, placement.rotation);
+        }
         float_bytes(&mut bytes, *opacity);
         if *height_blend {
             float_bytes(&mut bytes, *offset);
@@ -604,6 +612,16 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams, output: OutputPo
                     floats(bytes, &[low, high]);
                 }
                 K::Modify(M::Invert) => bytes.push(7),
+                K::Modify(M::Projection {
+                    scale,
+                    offset,
+                    rotation,
+                }) => {
+                    bytes.push(13);
+                    floats(bytes, &scale);
+                    floats(bytes, &offset);
+                    float_bytes(bytes, rotation);
+                }
                 K::Modify(M::Blur { radius_px }) => {
                     bytes.push(8);
                     float_bytes(bytes, radius_px);

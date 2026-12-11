@@ -262,6 +262,7 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
                 token: ImportToken(1),
                 group: Box::new(texelith_core::Layer {
                     id: texelith_core::LayerId(1),
+                    placement: Default::default(),
                     ordinal: 1,
                     visible: true,
                     opacity: 1.,

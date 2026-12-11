@@ -236,6 +236,85 @@ fn round_trip_and_insert_nested_group_at_double_resolution() {
 }
 
 #[test]
+fn smart_material_preserves_surface_placement_and_mask_projection() {
+    let mut s = session(1024);
+    let source = photo(32, 2);
+    let token = ImportToken(3);
+    s.dispatch(CommandRequest::AddMaterialLayer {
+        token,
+        source: OpaqueLocator("wood".into()),
+    })
+    .unwrap();
+    s.complete_layer_material_import(token, source.clone())
+        .unwrap();
+    let node = s.view_state().selected_layer.unwrap();
+    let placement = Placement {
+        mode: PlacementMode::Freeform,
+        scale: [2., 3.],
+        offset: [0.25, -1.],
+        rotation: 30.,
+    };
+    s.dispatch(CommandRequest::SetParameter {
+        address: ParameterAddress {
+            node,
+            parameter: ParameterId::LayerPlacement,
+        },
+        value: ParameterValue::Placement(placement),
+        gesture: None,
+    })
+    .unwrap();
+    let projection = MaskItemKind::Modifier(MaskModifier::Projection {
+        scale: [4., 1.],
+        offset: [0.1, 0.],
+        rotation: -45.,
+    });
+    for (index, kind) in [
+        MaskItemKind::Component {
+            source: MaskComponent::Height,
+            op: MaskOp::Normal,
+            opacity: 1.,
+        },
+        projection.clone(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.dispatch(CommandRequest::EditMaskItem {
+            node,
+            edit: MaskItemEdit::Add {
+                id: index as u64 + 1,
+                index,
+                kind,
+            },
+        })
+        .unwrap();
+    }
+    let package = SmartMaterial {
+        format: SmartMaterial::FORMAT.into(),
+        version: 1,
+        name: "Wood patch".into(),
+        group: group(&mut s, vec![node]),
+        assets: vec![AssetRef {
+            id: 42,
+            relative_path: "assets/wood.png".into(),
+            decoded_hash: source.content_hash,
+            interpretation: source.interpretation,
+        }],
+    };
+    let stored: SmartMaterial =
+        serde_json::from_slice(&serde_json::to_vec(&package).unwrap()).unwrap();
+    stored.validate().unwrap();
+    let mut destination = session(2048);
+    destination.dispatch(request(&stored, None)).unwrap();
+    destination
+        .complete_group_import(ImportToken(9), &BTreeMap::from([(42, source)]))
+        .unwrap();
+    let layer = &children(&destination.layer_document().unwrap().layers.layers[0])[0];
+    assert_eq!(layer.placement, placement);
+    assert_eq!(layer.mask.as_ref().unwrap().items[1].kind, projection);
+}
+
+#[test]
 fn rejects_unsafe_or_inconsistent_manifests() {
     let mut p = package();
     let mut json = serde_json::to_value(&p).unwrap();

@@ -267,6 +267,7 @@ pub enum MaskItemEdit {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ParameterValue {
+    Placement(crate::Placement),
     Solid(crate::SolidValues),
     Float(f32),
     UInt(u32),

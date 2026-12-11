@@ -63,6 +63,22 @@ pub(crate) fn uniform(
                 5
             }
             K::Modify(M::Invert) => 6,
+            K::Modify(M::Projection {
+                scale,
+                offset,
+                rotation,
+            }) => {
+                u = crate::material_layer::placement_uniform(
+                    extent,
+                    texelith_core::Placement {
+                        scale,
+                        offset,
+                        rotation,
+                        ..Default::default()
+                    },
+                );
+                11
+            }
             K::Modify(M::Blur { radius_px }) => {
                 u.parameters[0] = radius_px;
                 7
@@ -133,7 +149,13 @@ pub(crate) fn pipeline(device: &wgpu::Device, expanded: bool) -> wgpu::ComputePi
     });
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label,
-        source: wgpu::ShaderSource::Wgsl(include_str!("mask.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(
+            concat!(
+                include_str!("../material_layer/placement.wgsl"),
+                include_str!("mask.wgsl")
+            )
+            .into(),
+        ),
     });
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label,

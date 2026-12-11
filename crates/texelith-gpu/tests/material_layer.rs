@@ -358,6 +358,136 @@ fn coverage_pixels(f: &Fixture, gpu: &Gpu, graph: &Graph, node: NodeId, id: u64)
 }
 
 #[test]
+fn placement_repeats_rotates_and_limits_coverage() {
+    with_gpu(|gpu| {
+        let f = ramp(gpu, 32, 32);
+        let albedo = install(&f, 32, 32, |x, y| [(x * 8) as u8, (y * 8) as u8, 0, 255]);
+        for (index, convention) in [NormalConvention::OpenGl, NormalConvention::DirectX]
+            .into_iter()
+            .enumerate()
+        {
+            let first = index as u64 * 10 + 1;
+            let pixels = TypedSourcePixels::NormalRgb8 {
+                pixels: vec![170, 204, 230].into(),
+                convention,
+            };
+            let normal = pixels.descriptor(Extent::new(1, 1).unwrap()).unwrap();
+            f.worker
+                .install_typed_source(TypedSourceUpload {
+                    descriptor: normal.clone(),
+                    pixels,
+                })
+                .unwrap();
+            assert!(matches!(
+                wait(|| f.worker.try_event()),
+                WorkerEvent::SourceReady { .. }
+            ));
+            let maps = SurfaceMaps {
+                albedo: Some(albedo.clone()),
+                normal: Some((normal, convention)),
+                ..Default::default()
+            };
+            let mut s = Session::from_snapshot(EvaluationSnapshot {
+                generation: 1,
+                graph: f.base.clone(),
+            });
+            let token = ImportToken(1);
+            s.dispatch(CommandRequest::AddMaterialSet {
+                token,
+                files: maps
+                    .try_map(|p, _| Ok::<_, ()>(OpaqueLocator(format!("{p:?}.png"))))
+                    .unwrap(),
+            })
+            .unwrap();
+            s.complete_material_set_import(token, maps).unwrap();
+            let node = s.view_state().selected_layer.unwrap();
+            set(
+                &mut s,
+                node,
+                ParameterId::HeightBlend,
+                ParameterValue::Bool(false),
+            );
+            let evaluate = |s: &Session, id| {
+                let graph = s.snapshot().unwrap().graph;
+                let mut r = f.request(
+                    &graph,
+                    &[MapKind::Albedo, MapKind::Normal],
+                    id,
+                    Quality::Full,
+                );
+                r.outputs.get_mut(&MapKind::Normal).unwrap().node = node;
+                f.evaluate(r)
+            };
+            let original = evaluate(&s, first);
+            let colors = read(gpu, &original, MapKind::Albedo);
+            let normals = read(gpu, &original, MapKind::Normal);
+            let place = |s: &mut Session, p| {
+                set(
+                    s,
+                    node,
+                    ParameterId::LayerPlacement,
+                    ParameterValue::Placement(p),
+                )
+            };
+            place(
+                &mut s,
+                Placement {
+                    scale: [2.; 2],
+                    ..Default::default()
+                },
+            );
+            let repeated = read(gpu, &evaluate(&s, first + 1), MapKind::Albedo);
+            place(
+                &mut s,
+                Placement {
+                    rotation: 90.,
+                    ..Default::default()
+                },
+            );
+            let rotated = evaluate(&s, first + 2);
+            let turned = read(gpu, &rotated, MapKind::Albedo);
+            let turned_normals = read(gpu, &rotated, MapKind::Normal);
+            place(
+                &mut s,
+                Placement {
+                    mode: PlacementMode::Freeform,
+                    scale: [2.; 2],
+                    offset: [-0.5; 2],
+                    ..Default::default()
+                },
+            );
+            let mask = coverage_pixels(&f, gpu, &s.snapshot().unwrap().graph, node, first + 3);
+            for y in 0..32 {
+                for x in 0..32 {
+                    let i = y * 32 + x;
+                    let p = (y * 2 % 32) * 32 + x * 2 % 32;
+                    near(
+                        repeated[i],
+                        mix(
+                            mix(colors[p], colors[p + 1], 0.5),
+                            mix(colors[p + 32], colors[p + 33], 0.5),
+                            0.5,
+                        ),
+                    );
+                    near(turned[i], colors[x * 32 + 31 - y]);
+                    let n = normals[x * 32 + 31 - y];
+                    near(turned_normals[i], [-n[1], n[0], n[2], 1.]);
+                    assert_eq!(
+                        mask[i][0],
+                        if (8..24).contains(&x) && (8..24).contains(&y) {
+                            1.
+                        } else {
+                            0.
+                        }
+                    );
+                }
+            }
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
 fn group_mix_mask_clip_and_hidden_passthrough() {
     with_gpu(|gpu| {
         let f = ramp(gpu, 32, 32);

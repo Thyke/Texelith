@@ -1193,6 +1193,28 @@ impl Controls {
             MaskItemKind::Modifier(MaskModifier::Invert) => {
                 ui.weak(label("mask-invert-hint"));
             }
+            MaskItemKind::Modifier(MaskModifier::Projection {
+                scale,
+                offset,
+                rotation,
+            }) => {
+                let placement = Placement {
+                    scale,
+                    offset,
+                    rotation,
+                    ..Default::default()
+                };
+                ui.push_id((node, id, "projection"), |ui| {
+                    placement_fields(ui, placement, |ui, key, next, responses| {
+                        let kind = MaskItemKind::Modifier(MaskModifier::Projection {
+                            scale: next.scale,
+                            offset: next.offset,
+                            rotation: next.rotation,
+                        });
+                        self.apply_item_responses(ui, node, id, key, kind, responses);
+                    });
+                });
+            }
             MaskItemKind::Modifier(MaskModifier::Blur { radius_px }) => {
                 self.mask_item_float(ui, node, id, "mask-radius", radius_px, 0.0..=100.0, |v| {
                     MaskItemKind::Modifier(MaskModifier::Blur { radius_px: v })
@@ -1362,6 +1384,11 @@ fn modifier_entries() -> Vec<(String, MaskItemKind, bool)> {
         MaskModifier::Invert,
         MaskModifier::Blur { radius_px: 4.0 },
         MaskModifier::Clamp { min: 0.0, max: 1.0 },
+        MaskModifier::Projection {
+            scale: [1.; 2],
+            offset: [0.; 2],
+            rotation: 0.,
+        },
     ]
     .into_iter()
     .map(|modifier| {
@@ -1455,6 +1482,7 @@ fn item_name(kind: &MaskItemKind) -> String {
             MaskModifier::Invert => "mask-invert",
             MaskModifier::Blur { .. } => "mask-blur",
             MaskModifier::Clamp { .. } => "mask-clamp",
+            MaskModifier::Projection { .. } => "mask-projection",
         }),
     }
 }
@@ -1543,6 +1571,14 @@ fn preview_value(kind: &MaskItemKind, u: f32, v: f32) -> f32 {
                 t * t * (3. - 2. * t)
             }
             MaskModifier::Clamp { min, max } => u.clamp(min, max),
+            MaskModifier::Projection {
+                scale,
+                offset,
+                rotation,
+            } => {
+                let (sin, cos) = rotation.to_radians().sin_cos();
+                (cos * u * scale[0] - sin * v * scale[1] + offset[0]).rem_euclid(1.0)
+            }
         },
     }
 }

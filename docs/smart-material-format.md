@@ -18,6 +18,10 @@ The writer copies linked decal images, generator photos, and imported maps. File
 
 ## Applying a package
 
+A material layer can store a `placement` object. Its `scale` contains X and Y repeat counts from 0.1 to 32. The sampler scales canvas UVs, applies `rotation` in degrees (−180 to 180), then adds the two-component UV `offset`. With `mode` set to `Tiling`, the sampler wraps. With `Freeform`, coverage is zero outside one copy. Tangent-space normals rotate with the surface. The writer omits the default one-to-one placement. All placement values survive insertion at a different resolution.
+
+Layer masks stay in canvas space. A `Projection` mask modifier applies its own `scale`, `rotation` and `offset` to the accumulated mask field with wrap addressing. An image component's tiling and offset take effect before a subsequent Projection modifier.
+
 Image mask components use the same asset records as decal images. Each component retains its selected channel, tile count and UV offset. Saving a group detaches mask references to layers outside the group and warns the author. The detached components stay visible as inactive rows.
 
 Insert assigns new layer and private-node IDs and per-kind ordinals. Layer and paint-mask extents take the destination stack's pixel dimensions. Decal center and size, stroke points, clone offsets, and brush radius use normalized UV units and retain their values. Linked images retain their original decoded dimensions.

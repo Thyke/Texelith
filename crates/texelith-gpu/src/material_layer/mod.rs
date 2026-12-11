@@ -1,6 +1,28 @@
 //! Blend surface and detail channels using the same height comparison and mask.
 use crate::executor::common_layout;
 
+pub(crate) fn placement_uniform(
+    extent: texelith_core::Extent,
+    placement: texelith_core::Placement,
+) -> crate::NodeUniform {
+    let mut u = crate::NodeUniform::new(extent, extent);
+    let freeform = placement.mode == texelith_core::PlacementMode::Freeform;
+    let offset = if freeform {
+        placement.offset
+    } else {
+        placement.offset.map(|v| v.rem_euclid(1.0))
+    };
+    u.parameters = [placement.scale[0], placement.scale[1], offset[0], offset[1]];
+    let (mut sin, mut cos) = placement.rotation.to_radians().sin_cos();
+    if placement.rotation % 90.0 == 0.0 {
+        sin = sin.round();
+        cos = cos.round();
+    }
+    u.reserved = [cos.to_bits(), sin.to_bits(), 0, 0];
+    u.flags[1] = u32::from(freeform);
+    u
+}
+
 pub(crate) fn pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
@@ -8,13 +30,13 @@ pub(crate) fn pipeline(
     let label = Some("material layer blend");
     let storage = match format {
         wgpu::TextureFormat::Rgba16Float => "rgba16float",
+        wgpu::TextureFormat::Rgba32Float => "rgba32float",
         wgpu::TextureFormat::R32Float => "r32float",
         _ => unreachable!("material layer storage format"),
     };
     let common = common_layout(device, format);
-    let extra = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label,
-        entries: &[0, 1, 2, 3, 4].map(|binding| wgpu::BindGroupLayoutEntry {
+    let mut entries: Vec<_> = (0..5)
+        .map(|binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Texture {
@@ -23,7 +45,23 @@ pub(crate) fn pipeline(
                 multisampled: false,
             },
             count: None,
-        }),
+        })
+        .collect();
+    if format == wgpu::TextureFormat::Rgba32Float {
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 5,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        });
+    }
+    let extra = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label,
+        entries: &entries,
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label,
@@ -33,7 +71,7 @@ pub(crate) fn pipeline(
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label,
         source: wgpu::ShaderSource::Wgsl(
-            include_str!("blend.wgsl")
+            concat!(include_str!("placement.wgsl"), include_str!("blend.wgsl"))
                 .replace("OUTPUT_FORMAT", storage)
                 .into(),
         ),
@@ -42,7 +80,11 @@ pub(crate) fn pipeline(
         label,
         layout: Some(&layout),
         module: &module,
-        entry_point: Some("main"),
+        entry_point: Some(if format == wgpu::TextureFormat::Rgba32Float {
+            "place"
+        } else {
+            "main"
+        }),
         compilation_options: Default::default(),
         cache: None,
     })

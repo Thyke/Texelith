@@ -113,6 +113,13 @@ impl LayerDoc {
     pub(crate) fn validate_stack(&self) -> Result<(), CoreError> {
         fn level(layers: &[Layer], depth: usize) -> Result<(), CoreError> {
             for (index, layer) in layers.iter().enumerate() {
+                if !matches!(layer.kind, LayerKind::Material { .. })
+                    && !layer.placement.is_identity()
+                {
+                    return Err(CoreError::InvalidMaterial(
+                        "placement requires a material layer",
+                    ));
+                }
                 if index == 0 && layer.clip_to_below {
                     return Err(CoreError::InvalidMaterial(
                         "clipped layer requires a base in its stack",
@@ -251,6 +258,8 @@ impl LayerDoc {
 #[serde(deny_unknown_fields)]
 pub struct Layer {
     pub id: LayerId,
+    #[serde(default, skip_serializing_if = "Placement::is_identity")]
+    pub placement: Placement,
     /// One-based display ordinal, counted per layer kind.
     pub ordinal: u32,
     pub visible: bool,
@@ -266,6 +275,60 @@ pub struct Layer {
     /// Material, decal and group layers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask: Option<MaskStack>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlacementMode {
+    #[default]
+    Tiling,
+    Freeform,
+}
+
+/// Source UV = rotate(canvas UV * scale) + offset, with rotation in degrees.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    pub mode: PlacementMode,
+    pub scale: [f32; 2],
+    pub offset: [f32; 2],
+    pub rotation: f32,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self {
+            mode: PlacementMode::Tiling,
+            scale: [1.0; 2],
+            offset: [0.0; 2],
+            rotation: 0.0,
+        }
+    }
+}
+
+impl Placement {
+    pub fn is_identity(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn resamples(self, surface: SurfaceBinding) -> bool {
+        !self.is_identity() && !matches!(surface, SurfaceBinding::Solid(_))
+    }
+
+    pub fn warns_about_seams(self) -> bool {
+        self.mode == PlacementMode::Tiling
+            && (self.scale.iter().any(|v| v.fract() != 0.0) || self.rotation % 90.0 != 0.0)
+    }
+
+    pub(crate) fn validate(self) -> Result<(), CoreError> {
+        if self.scale.into_iter().all(|s| (0.1..=32.0).contains(&s))
+            && self.offset.into_iter().all(f32::is_finite)
+            && (-180.0..=180.0).contains(&self.rotation)
+        {
+            Ok(())
+        } else {
+            Err(CoreError::InvalidMaterial("invalid UV placement"))
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -488,10 +551,23 @@ pub enum MaskComponent {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum MaskModifier {
-    Levels { low: f32, high: f32 },
+    Projection {
+        scale: [f32; 2],
+        offset: [f32; 2],
+        rotation: f32,
+    },
+    Levels {
+        low: f32,
+        high: f32,
+    },
     Invert,
-    Blur { radius_px: f32 },
-    Clamp { min: f32, max: f32 },
+    Blur {
+        radius_px: f32,
+    },
+    Clamp {
+        min: f32,
+        max: f32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -527,7 +603,16 @@ impl MaskItem {
     }
 
     pub(crate) fn active(&self) -> bool {
-        self.enabled && !matches!(self.kind, MaskItemKind::Component { opacity: 0.0, .. })
+        self.enabled
+            && !matches!(
+                self.kind,
+                MaskItemKind::Component { opacity: 0.0, .. }
+                    | MaskItemKind::Modifier(MaskModifier::Projection {
+                        scale: [1.0, 1.0],
+                        offset: [0.0, 0.0],
+                        rotation: 0.0,
+                    })
+            )
     }
 }
 
@@ -985,6 +1070,7 @@ impl Layer {
                 height_blend,
             } => P::MaterialLayer {
                 surface: source.binding(),
+                placement: self.placement,
                 ordinal,
                 opacity,
                 visible,
@@ -1086,8 +1172,10 @@ impl Layer {
                     wrap,
                     preserve_details,
                     surface,
+                    placement,
                 },
             ) => {
+                self.placement = placement;
                 if let (SurfaceSource::Solid(values), SurfaceBinding::Solid(next)) =
                     (source, surface)
                 {

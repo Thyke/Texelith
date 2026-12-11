@@ -126,6 +126,7 @@ pub struct Config {
     pub send_snapshots: bool,
     pub snapshot_mask: bool,
     pub snapshot_mask_image: Option<PathBuf>,
+    pub snapshot_placement: Option<PathBuf>,
     pub snapshot_mask_source: Option<MaskSource>,
     pub snapshot_mask_breakup: Option<f32>,
     pub studio_snapshots: bool,
@@ -176,6 +177,7 @@ impl Default for Config {
             send_snapshots: false,
             snapshot_mask: false,
             snapshot_mask_image: None,
+            snapshot_placement: None,
             snapshot_mask_source: None,
             snapshot_mask_breakup: None,
             studio_snapshots: false,
@@ -353,6 +355,12 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1280, 800]);
                 }
+                "--snapshot-placement" => {
+                    config.snapshot_placement =
+                        Some(args.next().ok_or("missing placement photo")?.into());
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1600, 1000]);
+                }
                 "--snapshot-mask-source" => {
                     let source = match next_text(&mut args, "--snapshot-mask-source")?.as_str() {
                         "edges" => MaskSource::Edges,
@@ -464,6 +472,9 @@ impl Config {
         }
         if config.snapshot_mask_image.is_some() && config.input.is_none() {
             return Err("--snapshot-mask-image requires a base --input".into());
+        }
+        if config.snapshot_placement.is_some() && config.input.is_none() {
+            return Err("--snapshot-placement requires a base --input".into());
         }
         if config.studio_snapshots && config.ui_snapshot.is_none() {
             return Err("--studio-snapshots requires --ui-snapshot".into());

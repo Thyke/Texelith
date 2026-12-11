@@ -949,7 +949,9 @@ fn run_inner(
                 controls.set_inspector_advanced(true);
             }
             if let Some(path) = &app_config.input {
-                if app_config.snapshot_mask_image.is_some() {
+                if app_config.snapshot_mask_image.is_some()
+                    || app_config.snapshot_placement.is_some()
+                {
                     controls.activate_document(crate::controls::DocumentFamily::Mix);
                     controls.request_layer_photo(
                         crate::controls::LayerPhotoKind::Material,

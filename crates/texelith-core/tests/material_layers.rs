@@ -137,6 +137,7 @@ fn photo_import_preserves_base_ids_and_generates_the_same_private_pipeline() {
         layer.params,
         P::MaterialLayer {
             surface: SurfaceBinding::Generated,
+            placement: Placement::default(),
             ordinal: 1,
             extent: photo(1).extent,
             opacity: 1.0,
@@ -370,6 +371,69 @@ fn ranged_parameters_group_and_replacement_preserves_edits_and_ids() {
 fn key(node: &MaterialNode, port: OutputPort, inputs: &[CacheKey]) -> CacheKey {
     let extent = photo(1).extent;
     material_node_cache_key(node, port, inputs, extent, extent, CacheRevisions::CURRENT).unwrap()
+}
+
+#[test]
+fn placement_round_trips_and_a_drag_is_one_edit() {
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let node = add(&mut s, 2);
+    let before = graph(&s);
+    let document = s.layer_document().unwrap();
+    assert!(
+        !serde_json::to_string(&document.layers)
+            .unwrap()
+            .contains("placement")
+    );
+    assert!(
+        !serde_json::to_string(&before.material_node(node).unwrap())
+            .unwrap()
+            .contains("placement")
+    );
+    let parameter = ParameterId::LayerPlacement;
+    let gesture = GestureId(12);
+    s.dispatch(CommandRequest::BeginGesture {
+        gesture,
+        address: ParameterAddress { node, parameter },
+    })
+    .unwrap();
+    let mut placement = Placement {
+        mode: PlacementMode::Freeform,
+        rotation: -30.,
+        offset: [0.1, -0.2],
+        ..Default::default()
+    };
+    for count in [1.5, 3.] {
+        placement.scale = [count; 2];
+        s.dispatch(set(
+            node,
+            parameter,
+            ParameterValue::Placement(placement),
+            Some(gesture),
+        ))
+        .unwrap();
+    }
+    s.dispatch(CommandRequest::CommitGesture { gesture })
+        .unwrap();
+    let edited = graph(&s);
+    let doc = s.layer_document().unwrap();
+    let saved = serde_json::to_vec(&doc.layers).unwrap();
+    let layers: LayerDoc = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(layers.layer(LayerId(node.0)).unwrap().placement, placement);
+    assert_eq!(
+        decompile(&compile(&doc.base, &layers).unwrap()).unwrap().1,
+        layers
+    );
+    let inputs = vec![CacheKey([1; 32]); before.material_node(node).unwrap().inputs.len()];
+    for port in CHANNELS.into_iter().chain([OutputPort::BlendMask]) {
+        assert_ne!(
+            key(before.material_node(node).unwrap(), port, &inputs),
+            key(edited.material_node(node).unwrap(), port, &inputs)
+        );
+    }
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), before);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), edited);
 }
 
 fn import_set(s: &mut Session, token: ImportToken, maps: SurfaceMaps<SourceDescriptor>) -> NodeId {
@@ -959,7 +1023,7 @@ fn blend_mask_output_belongs_to_material_layers_and_follows_the_weight_inputs() 
 }
 
 #[test]
-fn wrap_and_preserve_details_survive_a_project_round_trip() {
+fn placement_wrap_and_preserve_details_survive_a_project_round_trip() {
     use ParameterId::*;
     use ParameterValue::Float;
     let mut s = session(InputInterpretation::SrgbPhoto);
@@ -967,6 +1031,18 @@ fn wrap_and_preserve_details_survive_a_project_round_trip() {
     s.dispatch(set(id, HeightWrap, Float(0.25), None)).unwrap();
     s.dispatch(set(id, PreserveDetails, Float(0.75), None))
         .unwrap();
+    s.dispatch(set(
+        id,
+        LayerPlacement,
+        ParameterValue::Placement(Placement {
+            mode: PlacementMode::Freeform,
+            scale: [2., 0.5],
+            offset: [-0.3, 0.25],
+            rotation: 45.,
+        }),
+        None,
+    ))
+    .unwrap();
     let edited = graph(&s);
     let doc = s.layer_document().unwrap();
     let file = ProjectFile {

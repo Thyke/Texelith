@@ -218,6 +218,7 @@ fn stack_main(@builtin(global_invocation_id) id: vec3<u32>) {
         case 7u: { result = blur(id.xy); }
         case 8u: { result = clamp(textureLoad(input, id.xy, 0).r, u.parameters.x, u.parameters.y); }
         case 9u: { result = dot(textureLoad(input, id.xy, 0).rgb, vec3<f32>(0.2126, 0.7152, 0.0722)); }
+        case 11u: { result = sample_uv(input, placed_uv(id.xy), true).r; }
         case 10u: {
             let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(u.dimensions.xy);
             let tiled = fract(uv * f32(u.flags.z) + u.parameters.xy);

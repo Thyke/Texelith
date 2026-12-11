@@ -11,11 +11,74 @@ use studio::Icon;
 use texelith_core::{
     CloneMode, CommandId, CommandRequest, Extent, Graph, InputPort, LayerBlend, LayerId, LayerKind,
     LayerMoveTarget, MapKind, MaterialNodeParams, NodeId, OutputPort, OutputRef, PaintStroke,
-    ParameterAddress, ParameterId, ParameterSchema, ParameterValue, SolidValues, SourceDescriptor,
-    SurfaceMaps, SurfaceSource,
+    ParameterAddress, ParameterId, ParameterSchema, ParameterValue, Placement, PlacementMode,
+    SolidValues, SourceDescriptor, SurfaceMaps, SurfaceSource,
 };
 
 mod mix;
+
+fn placement_fields(
+    ui: &mut egui::Ui,
+    placement: Placement,
+    mut apply: impl FnMut(&egui::Ui, &'static str, Placement, &[egui::Response]),
+) {
+    let link = ui.make_persistent_id("link-uv-scale");
+    let mut linked = ui
+        .data(|d| d.get_temp::<bool>(link))
+        .unwrap_or(placement.scale[0] == placement.scale[1]);
+    if ui.checkbox(&mut linked, label("placement-link")).changed() {
+        ui.data_mut(|d| d.insert_temp(link, linked));
+    }
+    for (i, (key, mut value, range, slider)) in [
+        (
+            "placement-scale-x",
+            placement.scale[0],
+            0.1..=32.,
+            0.1..=32.,
+        ),
+        (
+            "placement-scale-y",
+            placement.scale[1],
+            0.1..=32.,
+            0.1..=32.,
+        ),
+        (
+            "placement-offset-x",
+            placement.offset[0],
+            f32::MIN..=f32::MAX,
+            -1.0..=1.0,
+        ),
+        (
+            "placement-offset-y",
+            placement.offset[1],
+            f32::MIN..=f32::MAX,
+            -1.0..=1.0,
+        ),
+        (
+            "placement-rotation",
+            placement.rotation,
+            -180.0..=180.0,
+            -180.0..=180.0,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut responses = Vec::new();
+        ui.push_id(key, |ui| {
+            rows::float_range(ui, &label(key), &mut value, range, slider, &mut responses)
+        });
+        let mut next = placement;
+        match i {
+            0 | 1 if linked => next.scale = [value; 2],
+            0 | 1 => next.scale[i] = value,
+            2 | 3 => next.offset[i - 2] = value,
+            _ => next.rotation = value,
+        }
+        apply(ui, key, next, &responses);
+    }
+}
+
 #[cfg(test)]
 pub(crate) use mix::MaskRowRects;
 
@@ -173,6 +236,7 @@ impl MaterialPropertiesSource {
 }
 
 pub(crate) struct MaterialLayer {
+    pub placement: Placement,
     pub ordinal: u32,
     pub opacity: f32,
     pub visible: bool,
@@ -209,6 +273,7 @@ pub(crate) fn material_layer(
         SurfaceSource::Solid(values) => MaterialPropertiesSource::Solid(*values),
     };
     Some(MaterialLayer {
+        placement: layer.placement,
         ordinal: layer.ordinal,
         opacity: layer.opacity,
         visible: layer.visible,
@@ -1252,8 +1317,32 @@ impl Controls {
             MaterialPropertiesSource::Set(maps) => self.material_map_properties(ui, node, maps),
             MaterialPropertiesSource::Solid(values) => self.solid_properties(ui, node, *values),
         }
-        theme::separator(ui);
-        ui.strong(label("mix-blend-section"));
+        let has_placement = !matches!(material.source, MaterialPropertiesSource::Solid(_));
+        if has_placement && ui.clip_rect().height() < 640.0 {
+            // Share the heading row so both sections are reachable in a short inspector.
+            let tab = ui.make_persistent_id((node, "placement-tab"));
+            let mut show_placement = ui.data(|data| data.get_temp::<bool>(tab)).unwrap_or(false);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut show_placement, false, label("mix-blend-section"));
+                ui.selectable_value(&mut show_placement, true, label("placement"));
+            });
+            ui.data_mut(|data| data.insert_temp(tab, show_placement));
+            if show_placement {
+                self.placement_properties(ui, node, material.placement);
+                return;
+            }
+        } else {
+            theme::separator(ui);
+            if has_placement {
+                egui::CollapsingHeader::new(label("placement"))
+                    .id_salt((node, "placement"))
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        self.placement_properties(ui, node, material.placement)
+                    });
+            }
+            ui.strong(label("mix-blend-section"));
+        }
         let height_blend = ui
             .horizontal(|ui| {
                 let text = label("material-height-blend");
@@ -1377,6 +1466,42 @@ impl Controls {
                 self.blend_view = (!showing).then_some(node);
             }
         });
+    }
+
+    fn placement_properties(&mut self, ui: &mut egui::Ui, node: NodeId, placement: Placement) {
+        let address = ParameterAddress {
+            node,
+            parameter: ParameterId::LayerPlacement,
+        };
+        ui.horizontal_wrapped(|ui| {
+            for (mode, key) in [
+                (PlacementMode::Tiling, "placement-tiling"),
+                (PlacementMode::Freeform, "placement-freeform"),
+            ] {
+                if ui
+                    .selectable_label(placement.mode == mode, label(key))
+                    .clicked()
+                    && placement.mode != mode
+                {
+                    self.action(UiAction::Change {
+                        address,
+                        value: ParameterValue::Placement(Placement { mode, ..placement }),
+                    });
+                }
+            }
+        });
+        placement_fields(ui, placement, |ui, _, next, responses| {
+            self.apply_parameter_responses(ui, address, ParameterValue::Placement(next), responses);
+        });
+        if placement.warns_about_seams() {
+            ui.colored_label(ui.visuals().warn_fg_color, label("placement-warning"));
+        }
+        if ui.button(label("placement-reset")).clicked() {
+            self.action(UiAction::Change {
+                address,
+                value: ParameterValue::Placement(Placement::default()),
+            });
+        }
     }
 
     fn material_map_properties(

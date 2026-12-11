@@ -301,6 +301,8 @@ pub enum MaterialNodeParams {
         children: Vec<NodeId>,
     },
     MaterialLayer {
+        #[serde(default, skip_serializing_if = "crate::Placement::is_identity")]
+        placement: crate::Placement,
         #[serde(default, skip_serializing_if = "crate::SurfaceBinding::is_generated")]
         surface: crate::SurfaceBinding,
         ordinal: u32,
@@ -427,6 +429,17 @@ impl MaskKernel {
                 range(max, min, 1.0)
             }
             Self::Modify(M::Blur { radius_px }) => range(radius_px, 0.0, 2048.0),
+            Self::Modify(M::Projection {
+                scale,
+                offset,
+                rotation,
+            }) => crate::Placement {
+                scale,
+                offset,
+                rotation,
+                ..Default::default()
+            }
+            .validate(),
             _ => Ok(()),
         }
     }
@@ -700,8 +713,10 @@ impl MaterialNodeParams {
                 wrap,
                 preserve_details,
                 surface,
+                placement,
                 ..
             } => {
+                placement.validate()?;
                 if let crate::SurfaceBinding::Solid(v) = surface {
                     v.validate()?;
                 }

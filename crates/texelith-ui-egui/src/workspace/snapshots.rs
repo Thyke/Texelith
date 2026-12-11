@@ -171,6 +171,9 @@ impl Driver {
         if let Some(path) = &config.snapshot_mask_image {
             return self.linked_masks(ctx, c, settled, path, captures);
         }
+        if let Some(path) = &config.snapshot_placement {
+            return self.placement(ctx, c, settled, path, captures);
+        }
         let material = config.input.is_some();
         let requested_size = config.studio_snapshot_size;
         let map_states = 4 + crate::material_ui::MAPS.len();
@@ -582,6 +585,100 @@ impl Driver {
                     && c.session.view_state().selected_layer.is_some())
         {
             c.workspace.inspector_open = Some(true);
+            let captures = captures.clone();
+            ctx.request_screenshot(move |image| {
+                captures.lock().unwrap().insert(name.into(), image);
+            });
+            self.requested = true;
+        }
+        false
+    }
+
+    fn placement(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        image: &std::path::Path,
+        captures: &Captures,
+    ) -> bool {
+        if self.stage == 3 {
+            return true;
+        }
+        if !settled || c.document_busy() {
+            return false;
+        }
+        let Some(doc) = c.session().layer_document() else {
+            return false;
+        };
+        if self.stage == 0 {
+            let Some(rock) = doc.layers.layers.first() else {
+                return false;
+            };
+            c.action(UiAction::Change {
+                address: ParameterAddress {
+                    node: rock.id.node(),
+                    parameter: ParameterId::HeightBlend,
+                },
+                value: ParameterValue::Bool(false),
+            });
+            c.request_layer_photo(LayerPhotoKind::Material, image.to_owned(), None);
+            self.stage = 1;
+            return false;
+        }
+        if doc.layers.layers.len() != 2 {
+            return false;
+        }
+        let node = doc.layers.layers[1].id.node();
+        let name = if self.stage == 1 {
+            "placement-tiling"
+        } else {
+            "placement-freeform"
+        };
+        if self.requested && captures.lock().unwrap().contains_key(name) {
+            self.requested = false;
+            self.started = None;
+            self.stage += 1;
+        } else if self.started.is_none() {
+            c.close_palette();
+            c.workspace.library_open = Some(false);
+            c.workspace.inspector_open = Some(true);
+            c.preview.split_view = true;
+            c.preview.revision += 1;
+            c.action(UiAction::Request(CommandRequest::SetMesh {
+                mesh: PreviewMesh::Plane,
+            }));
+            c.action(UiAction::Request(CommandRequest::SetMode {
+                mode: ViewMode::ThreeD,
+            }));
+            let placement = Placement {
+                mode: if self.stage == 1 {
+                    PlacementMode::Tiling
+                } else {
+                    PlacementMode::Freeform
+                },
+                scale: [3.; 2],
+                rotation: 30.,
+                offset: [-0.049038, -1.549038],
+            };
+            for (parameter, value) in [
+                (ParameterId::HeightBlend, ParameterValue::Bool(false)),
+                (
+                    ParameterId::LayerPlacement,
+                    ParameterValue::Placement(placement),
+                ),
+            ] {
+                c.action(UiAction::Change {
+                    address: ParameterAddress { node, parameter },
+                    value,
+                });
+            }
+            self.started = Some(Instant::now());
+        } else if !self.requested
+            && self
+                .started
+                .is_some_and(|t| t.elapsed() > Duration::from_millis(800))
+        {
             let captures = captures.clone();
             ctx.request_screenshot(move |image| {
                 captures.lock().unwrap().insert(name.into(), image);
