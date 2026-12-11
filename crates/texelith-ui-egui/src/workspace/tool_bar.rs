@@ -56,18 +56,7 @@ impl Controls {
                                         )));
                                     }
                                 }
-                                WorkspaceMode::Tile => {
-                                    if self.session.snapshot().is_some() {
-                                        ui.label(text("tiling"));
-                                        self.workspace.layout.tool_tiles =
-                                            Some(self.tile_counts(ui));
-                                        self.workspace.layout.tool_heatmap =
-                                            Some(self.seam_heatmap_toggle(ui).rect);
-                                    }
-                                }
-                                WorkspaceMode::Export => {
-                                    ui.weak(self.export_preset_label());
-                                }
+                                WorkspaceMode::Tile | WorkspaceMode::Export => {}
                             }
                         });
                     });

@@ -305,9 +305,7 @@ impl Viewport {
             };
             self.mask_view = flat_mask;
             self.view = view;
-            self.split_view = !c.model_preview_active()
-                && c.preview.split_view
-                && self.view.mode == ViewMode::ThreeD;
+            self.split_view = c.preview.split_view && self.view.mode == ViewMode::ThreeD;
             // Stored A/B comparisons retain ADR 0008's bounded proxy recipes.
             // Live 3D and the studio map/lit split settle after a gesture.
             self.quality = if self.view.capture_a.is_some() && !self.split_view {
@@ -590,13 +588,6 @@ impl Viewport {
         if let Some((a, b)) = self.ready.take() {
             self.shown_projection = self.ready_projection.take();
             let a = Arc::new(NativePreview::new(state.clone(), a));
-            if c.model_preview_active()
-                && self.view.mode == ViewMode::ThreeD
-                && !self.mask_view
-                && c.workspace.model.mesh_thumbnail.is_none()
-            {
-                c.workspace.model.mesh_thumbnail = Some(a.clone());
-            }
             self.shown = Some((a, b.map(|b| NativePreview::new(state.clone(), b))));
             ui.ctx().request_repaint();
         }
@@ -612,9 +603,8 @@ impl Viewport {
         }
         let canvas = ui.available_rect_before_wrap();
         let mut available = ui.available_size().max(egui::vec2(1., 1.));
-        let model = c.model_preview_active();
-        let split =
-            !model && c.preview.split_view && c.session().view_state().mode == ViewMode::ThreeD;
+        let model = c.viewing_bound_model();
+        let split = c.preview.split_view && c.session().view_state().mode == ViewMode::ThreeD;
         let flat = flat_mask_view(c) || c.session().view_state().mode == ViewMode::TwoD;
         if flat
             && !split
@@ -633,7 +623,7 @@ impl Viewport {
         c.preview.aspect = pixels.x / pixels.y.max(1.);
         if c.preview.fit_pending && c.session().view_state().mode == ViewMode::ThreeD {
             c.preview.fit_pending = false;
-            let mut camera = super::frame_camera(&c.session().view_state().mesh, c.preview.aspect);
+            let mut camera = super::frame_camera(c.mix_preview_mesh(), c.preview.aspect);
             if model {
                 camera.distance *= 1.22;
             }
@@ -789,7 +779,7 @@ impl Viewport {
             }
         }
         if model {
-            c.model_overlays(ui, allocated);
+            c.model_uv_inset(ui, allocated);
         }
         if matches!(
             c.workspace.model.bake_status,
@@ -812,18 +802,12 @@ impl Viewport {
 
 fn flat_mask_view(c: &Controls) -> bool {
     c.mask_view_active()
-        && (!c.model_preview_active() || c.model_uv_visible() || c.mask_paint_target().is_none())
+        && (!c.viewing_bound_model() || c.model_uv_visible() || c.mask_paint_target().is_none())
 }
 
 fn requested_view(c: &Controls) -> ViewState {
     let mut view = c.session().view_state().clone();
-    if c.model_preview_active()
-        && let Some(binding) = c.session.model_binding()
-    {
-        view.mesh = PreviewMesh::Custom(texelith_core::OpaqueLocator(
-            binding.mesh.relative_path.clone(),
-        ));
-    }
+    view.mesh = c.mix_preview_mesh().clone();
     if c.model_preview_active()
         || !c.preview.compare_enabled
         || c.preview.split_view

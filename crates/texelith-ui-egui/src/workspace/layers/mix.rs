@@ -92,80 +92,112 @@ impl Controls {
 
     pub(crate) fn start_mix(&mut self, base: SolidValues, extent: u32) {
         self.action(UiAction::Request(CommandRequest::NewMix { base, extent }));
+        if self.session.has_document() && self.message.is_empty() {
+            self.action(UiAction::Request(CommandRequest::SetMesh {
+                mesh: texelith_core::PreviewMesh::Plane,
+            }));
+        }
     }
 
     pub(crate) fn mix_start_card(&mut self, ui: &mut egui::Ui) {
         let bounds = ui.available_rect_before_wrap();
         ui.vertical_centered(|ui| {
-            ui.add_space(((bounds.height() - 250.0) / 2.0).max(0.0));
-            egui::Frame::group(ui.style())
-                .inner_margin(theme::LG)
-                .show(ui, |ui| {
-                    ui.set_width((bounds.width() - 2.0 * theme::LG).clamp(1.0, 360.0));
-                    ui.heading(label("mix-start-title"));
-                    ui.add_space(theme::SM);
-                    let swatches = &crate::library::SOLIDS;
-                    let selected = self.workspace.mix_swatch;
-                    ui.label(format!(
-                        "{} · {}",
-                        label("mix-base-name"),
-                        label(swatches[selected].0)
-                    ));
-                    ui.horizontal_wrapped(|ui| {
-                        for (index, (name, values)) in swatches.iter().enumerate() {
-                            let [r, g, b] =
-                                values.albedo.map(egui::ecolor::gamma_u8_from_linear_f32);
-                            let mut button = egui::Button::new("")
-                                .fill(egui::Color32::from_rgb(r, g, b))
-                                .min_size(egui::vec2(32.0, 26.0));
-                            if selected == index {
-                                button = button.stroke(egui::Stroke::new(2.0, theme::ACCENT));
-                            }
-                            let response = ui.add(button).on_hover_text(label(name));
-                            response.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Button, true, label(name))
-                            });
-                            if response.clicked() {
-                                self.workspace.mix_swatch = index;
-                            }
-                        }
-                    });
-                    ui.add_space(theme::SM);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(label("resolution"));
-                        let extent = self.workspace.mix_extent.get_or_insert(2048);
+            ui.add_space((bounds.height() * 0.4).max(theme::SM));
+            ui.weak(label("mix-start-hint"));
+            ui.horizontal_wrapped(|ui| {
+                let extent = self.workspace.mix_extent.get_or_insert(2048);
+                egui::ComboBox::from_id_salt("new-mix-extent")
+                    .selected_text(format!("{}K", *extent / 1024))
+                    .show_ui(ui, |ui| {
                         for size in [1024, 2048, 4096] {
                             ui.selectable_value(extent, size, format!("{}K", size / 1024));
                         }
-                    });
-                    ui.add_space(theme::SM);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new(label("mix-start"))
-                                        .color(egui::Color32::BLACK),
-                                )
-                                .fill(theme::ACCENT),
-                            )
-                            .clicked()
-                        {
-                            self.start_mix(
-                                swatches[self.workspace.mix_swatch].1,
-                                self.workspace.mix_extent.unwrap_or(2048),
-                            );
-                        }
-                        if ui.button(label("mix-from-photo")).clicked() {
-                            self.browse_layer_photo(LayerPhotoKind::Material, None);
-                        }
-                        if ui.button(label("workspace-model-open")).clicked() {
-                            self.browse_preview_asset(true);
-                        }
-                    });
-                    ui.add_space(theme::XS);
-                    ui.weak(label("mix-start-hint"));
-                });
+                    })
+                    .response
+                    .on_hover_text(label("resolution"));
+                if ui.button(label("mix-start")).clicked() {
+                    self.input_action(crate::input_locale::InputAction::NewMix);
+                }
+                if ui.button(label("mix-from-photo")).clicked() {
+                    self.browse_layer_photo(LayerPhotoKind::Material, None);
+                }
+            });
         });
+    }
+
+    pub(crate) fn show_mix_panel(&mut self, ui: &mut egui::Ui) {
+        let scroll = egui::ScrollArea::vertical()
+            .id_salt("mix-panel")
+            .show(ui, |ui| self.mix_panel(ui));
+        self.workspace.layout.mix_panel = Some(scroll.inner_rect);
+    }
+
+    pub(crate) fn mix_tool_strip(&mut self, ui: &egui::Ui, pos: egui::Pos2) {
+        let area = egui::Area::new(ui.scope_id().with("mix-tools"))
+            .order(ui.layer_id().order)
+            .fixed_pos(pos)
+            .movable(false)
+            .default_size(egui::Vec2::ZERO);
+        ui.ctx().set_sublayer(ui.layer_id(), area.layer());
+        let strip = area.show(ui.ctx(), |ui| {
+            if ui.is_sizing_pass() {
+                ui.ctx()
+                    .request_discard("size Mix tools before presentation");
+            }
+            ui.spacing_mut().item_spacing.y = theme::SM;
+            let select = studio::tool_button(
+                ui,
+                Icon::Select,
+                &label("tool-select-shortcut"),
+                self.active_paint_tool().is_none(),
+            );
+            self.workspace.layout.mix_tools[0] = Some(select.rect);
+            if select.clicked() {
+                self.input_action(crate::input_locale::InputAction::SelectMixTool);
+            }
+            for (index, (icon, tool, tip)) in [
+                (Icon::Brush, PaintTool::Brush, "tool-brush-shortcut"),
+                (Icon::Eraser, PaintTool::Eraser, "tool-eraser-shortcut"),
+                (Icon::Fill, PaintTool::Fill, "tool-fill-shortcut"),
+                (Icon::Clone, PaintTool::Clone, "tool-clone-shortcut"),
+                (
+                    Icon::Transform,
+                    PaintTool::Transform,
+                    "tool-transform-shortcut",
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let enabled = self.paint_tool_enabled(tool);
+                if index >= 3 && !enabled {
+                    continue;
+                }
+                let tooltip = label(tip);
+                let active = self.active_paint_tool() == Some(tool);
+                let response = ui
+                    .add_enabled_ui(enabled, |ui| {
+                        studio::tool_button(ui, icon, &tooltip, active)
+                    })
+                    .inner;
+                let hint = self.paint_tool_hint(tool).map_or_else(
+                    || tooltip.clone(),
+                    |hint| format!("{tooltip}\n{}", label(hint)),
+                );
+                let response = response.on_disabled_hover_text(hint);
+                if index < 3 {
+                    self.workspace.layout.mix_tools[index + 1] = Some(response.rect);
+                }
+                if response.clicked() {
+                    if active {
+                        self.set_paint_tool(None);
+                    } else {
+                        self.select_paint_tool_shortcut(tool);
+                    }
+                }
+            }
+        });
+        self.workspace.layout.tool_rail = Some(strip.response.rect);
     }
 
     pub(crate) fn layer_properties_available(&self) -> bool {
@@ -181,8 +213,10 @@ impl Controls {
         };
         self.sync_mask_view(&snapshot.graph);
         ui.horizontal(|ui| {
-            theme::section_label(ui, label("layers"));
-            ui.menu_button(label("layer-actions"), |ui| {
+            let actions = label("layer-actions");
+            let compact = ui.available_width() < 240.;
+            ui.heading(label("layers"));
+            ui.menu_button(if compact { "⋯" } else { &actions }, |ui| {
                 let reason = self.flatten_disabled(None);
                 let button =
                     ui.add_enabled(reason.is_none(), egui::Button::new(label("flatten-all")));
@@ -192,9 +226,14 @@ impl Controls {
                     self.library.flatten.confirm = Some(self.session.document_revision());
                     ui.close();
                 }
+            })
+            .response
+            .on_hover_text(actions);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.inspector_toggle(ui, true);
             });
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = theme::XS;
             self.add_layer_menu(ui);
             self.layer_selection_tools(ui, snapshot.graph.material_nodes().len());
@@ -404,16 +443,7 @@ impl Controls {
             self.mix_mask_panel(ui, graph);
             return;
         }
-        theme::section_label(ui, label("paint-properties"));
-        if self.model_preview_active()
-            && self.workspace.model.projection_tool
-            && let Some((node, placement)) = self.selected_model_placement()
-        {
-            ui.push_id("properties-projection", |ui| {
-                ui.horizontal_wrapped(|ui| self.model_projection_controls(ui, node, placement));
-            });
-            theme::separator(ui);
-        }
+        ui.heading(label("paint-properties"));
         if !self.message.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.message);
         }
@@ -458,8 +488,20 @@ impl Controls {
             LayerRow::Material(material) => self.material_layer_properties(ui, node, material),
             LayerRow::Group { .. } => {}
         }
-        if supports_mask {
+        if supports_mask && self.session.view_state().workspace != texelith_core::WorkspaceMode::Mix
+        {
             self.mix_mask_row(ui, graph, node);
+        } else if supports_mask {
+            let mut args = fluent_bundle::FluentArgs::new();
+            args.set("count", self.mask_items(node).len() as i64);
+            let title = crate::workspace::labels::format("mix-mask-section-count", Some(&args));
+            let section = egui::CollapsingHeader::new(title)
+                .id_salt("mix-mask-section")
+                .show(ui, |ui| self.mix_mask_row(ui, graph, node));
+            self.workspace.layout.property_sections[2] = Some((
+                section.header_response.rect,
+                section.body_returned.is_some(),
+            ));
         }
     }
 
@@ -478,7 +520,6 @@ impl Controls {
         theme::separator(ui);
         let has_mask = layer_mask(graph, node).is_some();
         ui.horizontal(|ui| {
-            theme::section_label(ui, label("mask-section"));
             self.mask_preset_menu(ui, node, has_mask);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let button = ui.button(label(if has_mask {
@@ -523,7 +564,7 @@ impl Controls {
         };
         self.workspace.layout.mask_drop =
             Some(ui.available_rect_before_wrap().intersect(ui.clip_rect()));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let back = ui.button(label("mix-mask-back"));
             self.workspace.layout.mask_back = Some(back.rect);
             if back.clicked() {
@@ -866,11 +907,15 @@ impl Controls {
                 ref source,
             } = item.kind
             {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = theme::XS;
-                    ui.add_space((preview.rect.left() - left).max(0.));
+                    let indent = (preview.rect.left() - left).max(0.);
+                    if ui.available_width() >= 272. {
+                        ui.add_space(indent);
+                    }
+                    let width = (ui.available_width() - 55.).clamp(52., theme::XL * 4.);
                     let (response, picked) =
-                        choice_combo(ui, (node, item.id, "op"), op, &OPS, theme::XL * 4.);
+                        choice_combo(ui, (node, item.id, "op"), op, &OPS, width);
                     op_rect = Some(response.rect);
                     if let Some(op) = picked {
                         change = Some(MaskItemKind::Component {

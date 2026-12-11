@@ -25,11 +25,14 @@ impl Controls {
         self.global_input(&ctx);
         self.workspace.layout = crate::workspace::Layout::default();
         Self::show_resize_grips(&ctx);
-        if !self.workspace.interface_hidden {
+        if self.start_screen || !self.workspace.interface_hidden {
             self.show_title_bar(root);
         }
-        if !self.workspace.interface_hidden {
-            self.workspace_panels(root, inspector, export);
+        if !self.start_screen && !self.workspace.interface_hidden {
+            self.workspace_panels(root, inspector);
+        }
+        if !self.start_screen {
+            self.show_export_overlay(root, export);
         }
         self.studio_menu_dialogs(root);
         if self.palette {

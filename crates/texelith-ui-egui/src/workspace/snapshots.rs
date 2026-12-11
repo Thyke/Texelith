@@ -169,6 +169,15 @@ impl Driver {
             return self.send_to_mix(ctx, c, settled, captures);
         }
         if let (Some(mesh), Some(photo)) = (&config.snapshot_model, &config.input) {
+            if self.stage == 0
+                && let Some([width, height]) = config.studio_snapshot_size
+            {
+                let desired = egui::vec2(width as f32, height as f32) / ctx.pixels_per_point();
+                if (ctx.content_rect().size() - desired).abs().max_elem() > 1. {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
+                    return false;
+                }
+            }
             return self.model(ctx, c, settled, mesh, photo, captures);
         }
         if let Some(mesh) = &config.snapshot_uv_mesh {
@@ -439,10 +448,41 @@ impl Driver {
                     }));
                 }
                 if let Some(index) = smart {
+                    let plane_sample = config.studio_snapshot_only.is_some()
+                        && BUILTINS[index].id == "moss-in-crevices";
+                    if plane_sample && let Some(node) = c.session.view_state().selected_layer {
+                        // Use the brick photo as the opaque ground under the moss.
+                        c.action(UiAction::Change {
+                            address: ParameterAddress {
+                                node,
+                                parameter: ParameterId::HeightBlend,
+                            },
+                            value: ParameterValue::Bool(false),
+                        });
+                    }
                     c.insert_builtin_smart(index, None)
                         .expect("insert the built-in smart material for this snapshot");
                     c.workspace.library_open = Some(true);
-                    c.workspace.library_filter = super::library::LibraryFilter::Smart;
+                    if plane_sample {
+                        c.preview.split_view = false;
+                        c.set_mix_preview_shape(Some(PreviewMesh::Plane));
+                        if let Some(child) =
+                            c.session.view_state().selected_layer.and_then(|group| {
+                                let layer =
+                                    c.session.layer_document()?.layers.layer(LayerId(group.0))?;
+                                let LayerKind::Group { children } = &layer.kind else {
+                                    return None;
+                                };
+                                children.first().map(|child| child.id.node())
+                            })
+                        {
+                            c.action(UiAction::Request(CommandRequest::SelectLayer {
+                                node: Some(child),
+                            }));
+                        }
+                    } else {
+                        c.workspace.library_filter = super::library::LibraryFilter::Smart;
+                    }
                 } else if mask_stage {
                     let layer = c
                         .session()
@@ -704,7 +744,20 @@ impl Driver {
                 capture("model-uv");
                 self.stage = 8;
             }
-            8 => return has("model-uv"),
+            8 if has("model-uv") => {
+                c.toggle_model_uv();
+                c.workspace.mix_mask_view = None;
+                c.workspace.mix_mask_item = None;
+                c.end_mask_view();
+                c.workspace.library_filter = super::library::LibraryFilter::All;
+                c.workspace.preview_menu_requested = true;
+                self.stage = 9;
+            }
+            9 if settled => {
+                capture("model-preview-menu");
+                self.stage = 10;
+            }
+            10 => return has("model-preview-menu"),
             _ => {}
         }
         false

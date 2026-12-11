@@ -47,15 +47,14 @@ const PILL_SHADOW: egui::epaint::Shadow = egui::epaint::Shadow {
     spread: 0,
     color: Color32::from_black_alpha(65),
 };
-pub(crate) const BODY: f32 = MD;
-pub(crate) const SMALL: f32 = 11.;
-pub(crate) const TITLE: f32 = 13.;
+pub(crate) const BODY: f32 = 15.;
+pub(crate) const SMALL: f32 = 13.;
+pub(crate) const TITLE: f32 = 18.;
 pub(crate) const ICON: f32 = 16.;
 pub(crate) const TOOL_ICON: f32 = 20.;
 pub(crate) const ICON_STROKE: f32 = 1.25;
-pub(crate) const TITLE_BAR_HEIGHT: f32 = XL + LG;
-pub(crate) const CHROME_CONTROL_HEIGHT: f32 = XL + XS;
-pub(crate) const CHROME_COMPACT_WIDTH: f32 = XL * 24.;
+pub(crate) const TITLE_BAR_HEIGHT: f32 = 56.;
+pub(crate) const CHROME_CONTROL_HEIGHT: f32 = 36.;
 pub(crate) const RESIZE_GRIP: f32 = XS;
 const REGULAR: &str = "Inter Regular";
 const SEMIBOLD: &str = "Inter SemiBold";
@@ -106,7 +105,7 @@ pub(crate) fn apply(ctx: &Context) {
         ]);
         style.spacing.item_spacing = vec2(SM, XS);
         style.spacing.button_padding = vec2(SM, XS);
-        style.spacing.interact_size.y = XL;
+        style.spacing.interact_size.y = 28.;
         style.spacing.slider_rail_height = XS;
         let visuals = &mut style.visuals;
         *visuals = egui::Visuals::dark();
@@ -179,6 +178,16 @@ pub(crate) fn segment(ui: &mut Ui, selected: bool, label: impl Into<String>) -> 
         label = label.font(semibold(ui, BODY));
     }
     ui.selectable_label(selected, label)
+}
+
+pub(crate) fn accent_segment(ui: &mut Ui, selected: bool, label: String, radius: u8) -> Response {
+    let text = RichText::new(label).color(if selected { ON_ACCENT } else { TEXT });
+    ui.add(
+        Button::selectable(selected, text)
+            .frame_when_inactive(true)
+            .corner_radius(radius)
+            .fill(if selected { ACCENT } else { RAISED }),
+    )
 }
 
 pub(crate) enum PrimaryButtonStyle {

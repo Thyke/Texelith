@@ -655,6 +655,10 @@ impl eframe::App for Shell {
             }
         }
         let center = crate::workspace::center_slot(ui, |ui| {
+            if self.controls.start_screen {
+                self.controls.show_start_screen(ui);
+                return;
+            }
             if self.controls.atlas_canvas(ui) {
                 return;
             }
@@ -945,6 +949,24 @@ fn run_inner(
             }
             controls.workspace.debug_layers = app_config.debug_layers;
             controls.enable_native_dialogs();
+            if app_config.ui_snapshot.is_none() {
+                cc.egui_ctx
+                    .set_zoom_factor(controls.library.settings.ui_scale.factor());
+                if let Some(turkish) = controls.library.settings.turkish {
+                    crate::material_ui::labels::set_turkish(turkish);
+                }
+            }
+            controls.start_screen = material_mode
+                && !controls.library.settings.skip_start_screen
+                && app_config.input.is_none()
+                && !app_config.viewport
+                && !app_config.integration_smoke
+                && !app_config.perf_scenario
+                && !app_config.studio_resize_smoke
+                && (app_config.ui_snapshot.is_none() || app_config.studio_snapshots)
+                && app_config.snapshot_model.is_none()
+                && app_config.snapshot_uv_mesh.is_none()
+                && !app_config.mix_snapshots;
             if app_config.snapshot_model.is_some() {
                 controls.library.settings_path = None;
                 controls.library.settings = Default::default();
@@ -1212,9 +1234,22 @@ fn run_inner(
         }
     }
     if let Some(dir) = &config.ui_snapshot {
-        for (name, image) in progress.material_captures.lock().unwrap().iter() {
+        let captures = progress.material_captures.lock().unwrap();
+        if let Some(name) = &config.studio_snapshot_only
+            && !captures.contains_key(name)
+        {
+            progress.error(format!("missing requested Studio snapshot: {name}"));
+        }
+        for (name, image) in captures.iter() {
+            if config
+                .studio_snapshot_only
+                .as_ref()
+                .is_some_and(|only| only != name)
+            {
+                continue;
+            }
             let path = dir.join(format!("{name}-{}.png", config.scale));
-            if config.readme_snapshots {
+            if config.readme_snapshots || config.studio_snapshot_only.is_some() {
                 write_screenshot(&path, image).map_err(|e| e.to_string())
             } else {
                 write_evidence_screenshot(&path, image)

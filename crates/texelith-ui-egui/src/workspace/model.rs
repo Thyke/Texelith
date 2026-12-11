@@ -1,24 +1,15 @@
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::Duration;
 
 use egui::{Align2, Color32, Rect, Ui, Vec2};
 use texelith_core::{
     BrushSample, CommandRequest, LayerId, LayerKind, MapKind, MeshBakeSettings, MeshData,
-    MeshMapOrigin, NodeId, ParameterAddress, ParameterId, ParameterValue, Placement,
+    MeshMapOrigin, NodeId, ParameterAddress, ParameterId, ParameterValue, Placement, PreviewMesh,
     ProjectedFootprint, Projection, ProjectionCamera, StrokeId, ViewMode, WorkspaceMode,
 };
 use texelith_gpu::mesh_maps::ModelBakeStatus;
 
-use super::{
-    labels::text,
-    studio::{Icon, small_button},
-};
-use crate::{
-    command_adapter::UiAction, controls::Controls, display::NativePreview, inspectors::PaintTool,
-    theme,
-};
+use super::labels::text;
+use crate::{command_adapter::UiAction, controls::Controls, inspectors::PaintTool, theme};
 
 const MAPS: [(usize, &str); 4] = [
     (1, "model-map-curvature"),
@@ -44,17 +35,14 @@ pub(crate) struct State {
     pub retry_bake: bool,
     pub cancel_bake: bool,
     pub bake_status: Option<ModelBakeStatus>,
-    pub mesh_thumbnail: Option<Arc<NativePreview>>,
+    pub preview_shape: Option<PreviewMesh>,
     wire: Option<egui::TextureHandle>,
     bake_settings: Option<MeshBakeSettings>,
     import_open: bool,
-    pub projection_tool: bool,
-    pub smart_applied: bool,
     pub paint_facing: bool,
     pub paint_viewport: Option<texelith_core::Extent>,
     paint_stroke: Option<StrokeId>,
     resize_brush: bool,
-    tour_completed: Option<Instant>,
 }
 
 impl Default for State {
@@ -63,17 +51,14 @@ impl Default for State {
             retry_bake: false,
             cancel_bake: false,
             bake_status: None,
-            mesh_thumbnail: None,
+            preview_shape: None,
             wire: None,
             bake_settings: None,
             import_open: false,
-            projection_tool: false,
-            smart_applied: false,
             paint_facing: true,
             paint_viewport: None,
             paint_stroke: None,
             resize_brush: false,
-            tour_completed: None,
         }
     }
 }
@@ -81,7 +66,7 @@ impl Default for State {
 impl State {
     pub(crate) fn refresh_geometry(&mut self) {
         self.wire = None;
-        self.mesh_thumbnail = None;
+        self.preview_shape = None;
         self.retry_bake = true;
         self.bake_status = None;
     }
@@ -121,34 +106,28 @@ impl Controls {
             })
     }
 
-    pub(crate) fn model_viewport_controls(&mut self, ui: &mut Ui) {
-        self.library_canvas_drop(ui);
-        let bar = egui::Frame::group(ui.style())
-            .fill(theme::PANEL)
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    ui.menu_button(text("model-preview-shape"), |ui| {
-                        self.preview_mesh_choices(ui)
-                    });
-                    ui.add_enabled(
-                        false,
-                        egui::Button::new(format!("{}  UV0  ▾", text("model-texture-set"))),
-                    )
-                    .on_disabled_hover_text(text("model-single-set"));
-                    if theme::segment(ui, self.model_uv_visible(), text("model-uv-view")).clicked()
-                    {
-                        self.toggle_model_uv();
-                    }
-                    if let Some((node, placement)) = self.selected_model_placement() {
-                        self.model_projection_controls(ui, node, placement);
-                    } else {
-                        ui.add_enabled(false, egui::Button::new(text("model-projection")))
-                            .on_disabled_hover_text(text("model-select-material"));
-                    }
-                });
-            });
-        self.workspace.layout.viewport_toolbar = Some(bar.response.rect);
+    pub(crate) fn viewing_bound_model(&self) -> bool {
+        self.model_preview_active() && self.workspace.model.preview_shape.is_none()
+    }
+
+    pub(crate) fn mix_preview_mesh(&self) -> &PreviewMesh {
+        self.workspace
+            .model
+            .preview_shape
+            .as_ref()
+            .unwrap_or(&self.session.view_state().mesh)
+    }
+
+    pub(crate) fn set_mix_preview_shape(&mut self, shape: Option<PreviewMesh>) {
+        if self.model_preview_active() {
+            self.action(UiAction::FocusLost);
+            self.set_paint_tool(None);
+            self.workspace.model.preview_shape = shape;
+            self.preview.fit_pending = true;
+            self.preview.revision += 1;
+        } else if let Some(mesh) = shape {
+            self.action(UiAction::Request(CommandRequest::SetMesh { mesh }));
+        }
     }
 
     fn model_feedback(&self, ui: &mut Ui) {
@@ -162,103 +141,78 @@ impl Controls {
         }
     }
 
-    pub(crate) fn model_card(&mut self, ui: &mut Ui) {
-        let Some(model) = &self.projects.model else {
+    pub(crate) fn model_status(&mut self, ui: &mut Ui, compact: bool) {
+        let Some(binding) = self.session.model_binding() else {
             return;
         };
-        let name = model
-            .path()
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let mut args = fluent_bundle::FluentArgs::new();
-        args.set(
-            "triangles",
-            format!("{:.1}", model.geometry.mesh.indices.len() as f64 / 3000.),
-        );
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            theme::section_label(ui, text("workspace-model"));
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(64., 52.), egui::Sense::hover());
-                if let Some(thumbnail) = &self.workspace.model.mesh_thumbnail {
-                    thumbnail.paint(ui, rect, unit_uv(), rect);
-                }
-                ui.vertical(|ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(&name).strong()).truncate())
-                        .on_hover_text(&name);
-                    ui.weak(super::labels::format("model-summary", Some(&args)));
-                });
-            });
+        let settings = binding.mesh_maps.settings;
+        let maps = &binding.mesh_maps;
+        let status = self.workspace.model.bake_status.as_ref();
+        let name = match status {
+            Some(ModelBakeStatus::Baking(progress)) => format!(
+                "{} {}%",
+                text("model-mesh-maps"),
+                (100. * progress.completed as f32 / progress.total.max(1) as f32).round() as u32,
+            ),
+            Some(ModelBakeStatus::Ready { .. }) => format!("{} ✓", text("model-mesh-maps")),
+            _ => text("model-mesh-maps"),
+        };
+        let is_baking = matches!(status, Some(ModelBakeStatus::Baking(_)));
+        let detail = [&maps.normal, &maps.curvature, &maps.ao, &maps.id];
+        let chips = MAPS
+            .map(|(slot, key)| {
+                let (mark, hint) = map_chip(detail[slot], status);
+                format!("{} {mark} {}", text(key), text(hint))
+            })
+            .join("\n");
+        let error = match status {
+            Some(ModelBakeStatus::Failed(error)) => Some(error.clone()),
+            _ => None,
+        };
+        let menu = ui.menu_button(name, |ui| {
+            ui.label(chips);
+            if let Some(error) = error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
             if ui
                 .add_enabled(
                     !self.document_busy(),
-                    egui::Button::new(text("model-replace")),
+                    egui::Button::new(text("model-import")),
                 )
                 .clicked()
             {
-                self.browse_preview_asset(true);
+                self.workspace.model.import_open = true;
+                ui.close();
             }
-            theme::separator(ui);
-            ui.strong(text("model-mesh-maps"));
-            let binding = self.session.model_binding().expect("loaded model");
-            let maps = &binding.mesh_maps;
-            let settings = maps.settings;
-            let origins = [&maps.normal, &maps.curvature, &maps.ao, &maps.id];
-            let status = self.workspace.model.bake_status.clone();
-            let status = status.as_ref();
-            ui.horizontal_wrapped(|ui| {
-                for (slot, key) in MAPS {
-                    let (mark, hint) = map_chip(origins[slot], status);
-                    ui.add(
-                        egui::Button::new(format!("{} {mark}", text(key)))
-                            .sense(egui::Sense::hover()),
-                    )
-                    .on_hover_text(text(hint));
-                }
-            });
-            if let Some(ModelBakeStatus::Baking(progress)) = status {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.add(
-                        egui::ProgressBar::new(
-                            progress.completed as f32 / progress.total.max(1) as f32,
-                        )
-                        .desired_width(90.)
-                        .show_percentage(),
-                    );
-                    if ui.small_button(text("model-cancel")).clicked() {
-                        self.workspace.model.cancel_bake = true;
-                    }
-                });
-                ui.ctx().request_repaint_after(Duration::from_millis(35));
-            } else if let Some(ModelBakeStatus::Failed(error)) = status {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-            }
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(!self.document_busy(), egui::Button::new(text("model-bake")))
-                    .clicked()
-                {
-                    self.workspace.model.bake_settings = Some(settings);
-                }
-                if ui
-                    .add_enabled(
-                        !self.document_busy(),
-                        egui::Button::new(text("model-import")),
-                    )
-                    .clicked()
-                {
-                    self.workspace.model.import_open = true;
-                }
-            });
             self.model_feedback(ui);
         });
-        self.model_dialogs(ui);
+        if is_baking {
+            if ui.small_button(text("model-cancel")).clicked() {
+                self.workspace.model.cancel_bake = true;
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(35));
+        } else if ui
+            .add_enabled(
+                !self.document_busy(),
+                egui::Button::new(text("model-rebake")),
+            )
+            .clicked()
+        {
+            self.workspace.model.bake_settings = Some(settings);
+        }
+        if let Some((node, placement)) = self.selected_model_placement() {
+            if compact || is_baking {
+                ui.menu_button(text("model-projection"), |ui| {
+                    ui.horizontal(|ui| self.model_projection_controls(ui, node, placement));
+                });
+            } else {
+                self.model_projection_controls(ui, node, placement);
+            }
+        }
+        menu.response.on_hover_text(text("model-mesh-maps"));
     }
 
-    fn model_dialogs(&mut self, ui: &Ui) {
+    pub(crate) fn model_dialogs(&mut self, ui: &Ui) {
         if let Some(mut settings) = self.workspace.model.bake_settings {
             let mut apply = false;
             let modal = egui::Modal::new(egui::Id::unique("model-bake")).show(ui.ctx(), |ui| {
@@ -581,6 +535,13 @@ impl Controls {
                 });
             }
         }
+    }
+
+    pub(super) fn model_seam_softness(&mut self, ui: &mut Ui, node: NodeId, placement: Placement) {
+        let address = ParameterAddress {
+            node,
+            parameter: ParameterId::LayerPlacement,
+        };
         if let Projection::Box {
             scale,
             rotation,
@@ -624,181 +585,41 @@ impl Controls {
             .image(texture.id(), rect, unit_uv(), Color32::WHITE);
     }
 
-    pub(crate) fn model_overlays(&mut self, ui: &Ui, bounds: Rect) {
-        if self.workspace.interface_hidden {
+    pub(crate) fn model_uv_inset(&mut self, ui: &Ui, bounds: Rect) {
+        if self.workspace.interface_hidden || self.preview.split_view || self.model_uv_visible() {
             return;
         }
-        let bounds = bounds.shrink(theme::SM);
-        let area = |key, anchor, pos| {
-            egui::Area::new(egui::Id::unique(key))
-                .pivot(anchor)
-                .fixed_pos(pos)
-                .order(egui::Order::Foreground)
-                .constrain_to(bounds)
-        };
-        area("model-tools", Align2::LEFT_TOP, bounds.left_top()).show(ui.ctx(), |ui| {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                if small_button(
-                    ui,
-                    Icon::Select,
-                    &text("model-select"),
-                    !self.workspace.model.projection_tool && self.active_paint_tool().is_none(),
-                )
-                .clicked()
-                {
-                    self.workspace.model.projection_tool = false;
-                    self.set_paint_tool(None);
-                }
-                for (icon, tool, key) in [
-                    (Icon::Brush, PaintTool::Brush, "tool-brush"),
-                    (Icon::Eraser, PaintTool::Eraser, "tool-eraser"),
-                    (Icon::Fill, PaintTool::Fill, "model-fill"),
-                ] {
-                    let active = self.active_paint_tool() == Some(tool);
-                    let response = ui
-                        .add_enabled_ui(self.paint_tool_enabled(tool), |ui| {
-                            small_button(ui, icon, &text(key), active)
-                        })
-                        .inner;
-                    let response = if let Some(hint) = self.paint_tool_hint(tool) {
-                        response.on_disabled_hover_text(text(hint))
-                    } else {
-                        response
-                    };
-                    if response.clicked() {
-                        self.workspace.model.projection_tool = false;
-                        self.set_paint_tool((!active).then_some(tool));
-                    }
-                }
-                let enabled = self.selected_model_placement().is_some();
-                if ui
-                    .add_enabled_ui(enabled, |ui| {
-                        small_button(
-                            ui,
-                            Icon::Cube,
-                            &text("model-projection"),
-                            self.workspace.model.projection_tool,
-                        )
-                    })
-                    .inner
-                    .on_disabled_hover_text(text("model-select-material"))
-                    .clicked()
-                {
-                    self.workspace.model.projection_tool = true;
-                    self.set_paint_tool(None);
-                    self.workspace.inspector_open = Some(true);
-                    self.workspace.mix_mask_view = None;
-                    self.workspace.mix_mask_item = None;
-                    self.end_mask_view();
-                }
-            });
-        });
+        let bounds = bounds.shrink(theme::LG);
+        let area = egui::Area::new(egui::Id::unique("model-uv-inset"))
+            .pivot(Align2::LEFT_BOTTOM)
+            .fixed_pos(bounds.left_bottom())
+            .order(egui::Order::Foreground)
+            .constrain_to(bounds);
         if bounds.height() > 230. {
-            area("model-uv-inset", Align2::LEFT_BOTTOM, bounds.left_bottom()).show(
-                ui.ctx(),
-                |ui| {
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        let side = (bounds.width() * 0.22).clamp(64., 144.);
-                        let (rect, response) =
-                            ui.allocate_exact_size(Vec2::splat(side), egui::Sense::click());
-                        ui.painter().rect_filled(rect, 0., theme::BACKGROUND);
-                        if let Some(cached) = self.workspace.thumbnails.get_mut(&MapKind::Albedo) {
-                            let texture = cached.texture.get_or_insert_with(|| {
-                                ui.ctx().load_texture(
-                                    "model UV0 albedo",
-                                    cached.image.clone(),
-                                    egui::TextureOptions::LINEAR,
-                                )
-                            });
-                            ui.painter()
-                                .image(texture.id(), rect, unit_uv(), Color32::WHITE);
-                        }
-                        self.paint_model_uv_wire(ui, rect, rect);
-                        if response.on_hover_text(text("model-uv-view")).clicked() {
-                            self.toggle_model_uv();
-                        }
-                    });
-                },
-            );
-        }
-        if bounds.width() >= 265. && bounds.height() > 230. {
-            let mut anchor = bounds.right_bottom();
-            if bounds.width() < 400. {
-                anchor.y -= 110.;
-            }
-            area("model-first-run", Align2::RIGHT_BOTTOM, anchor)
-                .show(ui.ctx(), |ui| self.model_first_run(ui));
-        }
-    }
-
-    fn model_first_run(&mut self, ui: &mut Ui) {
-        if self.library.settings.model_tour_dismissed {
-            return;
-        }
-        let document = self.session.layer_document().expect("active model");
-        let base = document
-            .layers
-            .layers
-            .iter()
-            .any(|layer| matches!(layer.kind, LayerKind::Material { .. }));
-        let painted = document.layers.walk().any(
-            |layer| matches!(&layer.kind, LayerKind::Paint { strokes, .. } if !strokes.is_empty()),
-        );
-        let third = painted || self.workspace.model.smart_applied;
-        // Give the final checkmark time to register before folding the card away.
-        if base && third {
-            self.workspace
-                .model
-                .tour_completed
-                .get_or_insert_with(Instant::now);
-        }
-        if let Some(completed) = self.workspace.model.tour_completed {
-            let delay = Duration::from_secs(3);
-            if completed.elapsed() >= delay {
-                self.dismiss_model_tour();
-                return;
-            }
-            ui.ctx()
-                .request_repaint_after(delay.saturating_sub(completed.elapsed()));
-        }
-        egui::Frame::group(ui.style())
-            .fill(theme::PANEL)
-            .stroke(egui::Stroke::new(1., theme::ACCENT))
-            .inner_margin(theme::MD)
-            .show(ui, |ui| {
-                ui.set_width(228.);
-                ui.horizontal(|ui| {
-                    ui.strong(text("model-first-run"));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .small_button("×")
-                            .on_hover_text(text("model-dismiss"))
-                            .clicked()
-                        {
-                            self.dismiss_model_tour();
-                        }
-                    });
-                });
-                for (index, (key, done)) in [
-                    ("model-step-load", true),
-                    ("model-step-base", base),
-                    ("model-step-smart", third),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let caption = format!("{}  {}", index + 1, text(key));
-                    if done {
-                        ui.colored_label(theme::SUCCESS, format!("{caption}  ✓"));
-                    } else {
-                        ui.label(caption);
+            area.show(ui.ctx(), |ui| {
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    let side = (bounds.width() * 0.22).clamp(64., 144.);
+                    let (rect, response) =
+                        ui.allocate_exact_size(Vec2::splat(side), egui::Sense::click());
+                    ui.painter().rect_filled(rect, 0., theme::BACKGROUND);
+                    if let Some(cached) = self.workspace.thumbnails.get_mut(&MapKind::Albedo) {
+                        let texture = cached.texture.get_or_insert_with(|| {
+                            ui.ctx().load_texture(
+                                "model UV0 albedo",
+                                cached.image.clone(),
+                                egui::TextureOptions::LINEAR,
+                            )
+                        });
+                        ui.painter()
+                            .image(texture.id(), rect, unit_uv(), Color32::WHITE);
                     }
-                }
+                    self.paint_model_uv_wire(ui, rect, rect);
+                    if response.on_hover_text(text("model-uv-view")).clicked() {
+                        self.toggle_model_uv();
+                    }
+                });
             });
-    }
-    fn dismiss_model_tour(&mut self) {
-        self.library.settings.model_tour_dismissed = true;
-        self.library.save_settings();
+        }
     }
 }
 
@@ -850,6 +671,7 @@ pub(crate) fn uv_wire(mesh: &MeshData) -> egui::ColorImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     use texelith_core::{Extent, MeshAssetRef, OpaqueLocator, SolidValues};
 
     fn frame(c: &mut Controls, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::FullOutput {
@@ -864,14 +686,8 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                if c.empty_mix() {
-                    c.mix_start_card(ui);
-                } else {
-                    c.model_viewport_controls(ui);
-                }
-                if c.session.has_document() {
-                    c.model_first_run(ui);
-                }
+                ui.horizontal(|ui| c.model_status(ui, false));
+                c.model_dialogs(ui);
             },
         );
         output.textures_delta.clear();
@@ -916,19 +732,12 @@ mod tests {
     }
 
     #[test]
-    fn model_start_projection_uv_and_first_run_controls() {
+    fn model_preview_shape_preserves_model_and_projection_controls() {
         let ctx = egui::Context::default();
         let mut c = Controls::new_material();
         c.action(UiAction::Request(CommandRequest::SetWorkspace {
             mode: WorkspaceMode::Mix,
         }));
-        let mut output = frame(&mut c, &ctx, vec![]);
-        if label_position(&output, &text("workspace-model-open")).is_none() {
-            output = frame(&mut c, &ctx, vec![]);
-        }
-        assert!(label_position(&output, &text("workspace-model-open")).is_some());
-        click(&mut c, &ctx, "1K");
-        assert_eq!(c.workspace.mix_extent, Some(1024));
         let mesh = OpaqueLocator("fixture.obj".into());
         let extent = Extent::new(1024, 1024).unwrap();
         c.session
@@ -952,8 +761,14 @@ mod tests {
             c.session.material_intent(),
             texelith_core::MaterialIntent::UvTexture
         );
-        let output = frame(&mut c, &ctx, vec![]);
-        assert!(label_position(&output, &format!("1  {}  ✓", text("model-step-load"))).is_some());
+        let binding = c.session.model_binding().unwrap().clone();
+        let history = c.session.history().undo_entries;
+        c.set_mix_preview_shape(Some(PreviewMesh::Plane));
+        assert_eq!(*c.mix_preview_mesh(), PreviewMesh::Plane);
+        assert_eq!(c.session.model_binding(), Some(&binding));
+        assert_eq!(c.session.history().undo_entries, history);
+        c.set_mix_preview_shape(None);
+        assert!(c.viewing_bound_model());
         c.action(UiAction::Request(CommandRequest::AddMaterialSolid {
             values: SolidValues {
                 albedo: [0.4; 3],
@@ -968,24 +783,8 @@ mod tests {
         assert_eq!(c.session.history().undo_entries, undo + 1);
         c.action(UiAction::UndoShortcut);
         assert!(c.selected_model_placement().unwrap().1.projection.is_uv());
-        click(&mut c, &ctx, &text("model-uv-view"));
+        c.toggle_model_uv();
         assert!(c.model_uv_visible());
-        let output = frame(&mut c, &ctx, vec![]);
-        assert!(label_position(&output, &format!("2  {}  ✓", text("model-step-base"))).is_some());
-        c.insert_builtin_smart(
-            crate::library::smart::builtin_index("edge-wear").unwrap(),
-            None,
-        )
-        .unwrap();
-        let output = frame(&mut c, &ctx, vec![]);
-        assert!(label_position(&output, &format!("3  {}  ✓", text("model-step-smart"))).is_some());
-        assert!(c.workspace.model.tour_completed.is_some());
-        click(&mut c, &ctx, "×");
-        let saved = serde_json::to_string(&c.library.settings).unwrap();
-        c.library.settings = serde_json::from_str(&saved).unwrap();
-        assert!(c.library.settings.model_tour_dismissed);
-        let output = frame(&mut c, &ctx, vec![]);
-        assert!(label_position(&output, &text("model-first-run")).is_none());
         c.action(UiAction::Request(CommandRequest::SetWorkspace {
             mode: WorkspaceMode::Export,
         }));

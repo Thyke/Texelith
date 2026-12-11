@@ -20,6 +20,7 @@ pub enum InputAction {
         save_as: bool,
     },
     SelectPaintTool(PaintTool),
+    SelectMixTool,
     AdjustBrush {
         increase: bool,
         hardness: bool,
@@ -104,6 +105,8 @@ pub(crate) fn shortcut_with_physical_key(
         Key::E => return Some(InputAction::SelectPaintTool(PaintTool::Eraser)),
         Key::S => return Some(InputAction::SelectPaintTool(PaintTool::Clone)),
         Key::V => return Some(InputAction::SelectPaintTool(PaintTool::Transform)),
+        Key::F => return Some(InputAction::SelectPaintTool(PaintTool::Fill)),
+        Key::A => return Some(InputAction::SelectMixTool),
         Key::Tab => return Some(InputAction::ToggleInterface),
         Key::L => return Some(InputAction::ToggleLibrary),
         Key::N => return Some(InputAction::AddPaintMask { white: true }),

@@ -17,7 +17,7 @@ pub(crate) fn paint_logo(ui: &Ui, rect: egui::Rect) {
     .map(|p| center + Vec2::from(p) * (rect.height() / (tokens::XL + tokens::SM)));
     ui.painter().add(egui::Shape::convex_polygon(
         points.to_vec(),
-        tokens::TEXT,
+        tokens::ACCENT,
         Stroke::NONE,
     ));
     for point in [points[0], points[2], points[4]] {
@@ -26,6 +26,35 @@ pub(crate) fn paint_logo(ui: &Ui, rect: egui::Rect) {
             Stroke::new(tokens::ICON_STROKE, tokens::BACKGROUND),
         );
     }
+}
+
+pub(super) fn paint_round_texture(
+    painter: &egui::Painter,
+    texture: egui::TextureId,
+    rect: egui::Rect,
+) {
+    let mut mesh = egui::Mesh::with_texture(texture);
+    mesh.add_triangle(0, 1, 2);
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.center(),
+        uv: egui::pos2(0.5, 0.5),
+        color: Color32::WHITE,
+    });
+    const SIDES: u32 = 64;
+    for index in 0..=SIDES {
+        let angle = index as f32 / SIDES as f32 * std::f32::consts::TAU;
+        let (y, x) = angle.sin_cos();
+        let point = vec2(x, y) * 0.5;
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: rect.center() + point * rect.size(),
+            uv: egui::pos2(0.5 + point.x, 0.5 + point.y),
+            color: Color32::WHITE,
+        });
+        if index >= 2 {
+            mesh.add_triangle(0, index, index + 1);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 #[derive(Clone, Copy)]
@@ -569,7 +598,7 @@ mod tests {
                     if let Some(export) = layout.export {
                         assert!(
                             bounds.contains_rect(export)
-                                && !layout.center.unwrap().intersects(export)
+                                && layout.center.unwrap().intersects(export)
                         );
                         assert!(export.contains_rect(layout.export_material.unwrap()));
                         assert!(
@@ -578,7 +607,7 @@ mod tests {
                         );
                     }
                     if let Some(inspector) = layout.inspector {
-                        assert!(inspector.width() <= 402.);
+                        assert!(inspector.width() <= 470.);
                         assert!(inspector.left() >= layout.center.unwrap().right());
                         for (_, rects) in &c.inspectors.parameter_rects {
                             for rect in rects {

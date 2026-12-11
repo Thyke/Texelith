@@ -50,12 +50,19 @@ impl Controls {
             };
             let response = ui
                 .add_enabled_ui(self.session.snapshot().is_some(), |ui| {
-                    theme::segment(ui, selected, title)
+                    if self.active == DocumentFamily::Mix {
+                        theme::accent_segment(ui, selected, title, theme::RADIUS)
+                    } else {
+                        theme::segment(ui, selected, title)
+                    }
                 })
                 .inner;
             self.workspace.layout.mode_buttons[index] = Some(response.rect);
             if response.clicked() {
                 self.preview.split_view = split;
+                if split && self.viewing_bound_model() {
+                    self.set_paint_tool(None);
+                }
                 self.preview.fit_pending = mode == ViewMode::ThreeD;
                 self.preview.revision += 1;
                 self.action(UiAction::Request(CommandRequest::SetMode { mode }));
@@ -142,15 +149,6 @@ impl Controls {
                 ui.small(label(&format!("{key}-help")));
             }
         }
-    }
-
-    pub(crate) fn seam_heatmap_toggle(&mut self, ui: &mut egui::Ui) -> egui::Response {
-        let response = ui.selectable_label(
-            self.heatmap,
-            crate::material_ui::labels::text("Seam heatmap"),
-        );
-        self.handle_heatmap(&response);
-        response
     }
 
     fn handle_heatmap(&mut self, response: &egui::Response) {
@@ -262,19 +260,22 @@ impl Controls {
             return;
         }
         let view = self.session.view_state().clone();
+        let material = self.active == DocumentFamily::Material;
         ui.horizontal_wrapped(|ui| {
             if view.mode == ViewMode::ThreeD {
-                egui::ComboBox::from_id_salt("preview-mesh")
-                    .selected_text(text(match view.mesh {
-                        PreviewMesh::PreviewBall => "preview-ball",
-                        PreviewMesh::RoundedCube => "rounded-cube",
-                        PreviewMesh::Plane => "plane",
-                        PreviewMesh::Cube => "cube",
-                        PreviewMesh::Sphere => "sphere",
-                        PreviewMesh::Cylinder => "cylinder",
-                        _ => "custom",
-                    }))
-                    .show_ui(ui, |ui| self.preview_mesh_choices(ui));
+                if material {
+                    egui::ComboBox::from_id_salt("preview-mesh")
+                        .selected_text(text(match view.mesh {
+                            PreviewMesh::PreviewBall => "preview-ball",
+                            PreviewMesh::RoundedCube => "rounded-cube",
+                            PreviewMesh::Plane => "plane",
+                            PreviewMesh::Cube => "cube",
+                            PreviewMesh::Sphere => "sphere",
+                            PreviewMesh::Cylinder => "cylinder",
+                            _ => "custom",
+                        }))
+                        .show_ui(ui, |ui| self.preview_mesh_choices(ui));
+                }
                 ui.add_enabled_ui(
                     self.session.material_intent() == texelith_core::MaterialIntent::Tileable,
                     |ui| {
@@ -328,24 +329,26 @@ impl Controls {
         });
         if view.mode == ViewMode::ThreeD {
             egui::CollapsingHeader::new(text("assets")).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.preview.mesh_path)
-                            .hint_text(text("mesh-path"))
-                            .desired_width(220.),
-                    );
-                    if ui
-                        .button(crate::input_locale::labels::text("native-browse"))
-                        .clicked()
-                    {
-                        self.browse_preview_asset(true);
-                    }
-                    if ui.button(text("load-mesh")).clicked() {
-                        self.request_intent(crate::input_locale::DropIntent::Mesh(
-                            self.preview.mesh_path.clone().into(),
-                        ));
-                    }
-                });
+                if material {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.preview.mesh_path)
+                                .hint_text(text("mesh-path"))
+                                .desired_width(220.),
+                        );
+                        if ui
+                            .button(crate::input_locale::labels::text("native-browse"))
+                            .clicked()
+                        {
+                            self.browse_preview_asset(true);
+                        }
+                        if ui.button(text("load-mesh")).clicked() {
+                            self.request_intent(crate::input_locale::DropIntent::Mesh(
+                                self.preview.mesh_path.clone().into(),
+                            ));
+                        }
+                    });
+                }
                 if let Some(error) = &self.preview.mesh_error {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
@@ -479,8 +482,7 @@ impl Controls {
         self.reset_viewport_camera();
     }
     fn reset_viewport_camera(&mut self) {
-        let camera =
-            crate::compare::frame_camera(&self.session.view_state().mesh, self.preview.aspect);
+        let camera = crate::compare::frame_camera(self.mix_preview_mesh(), self.preview.aspect);
         self.action(UiAction::Request(CommandRequest::SetCamera { camera }));
     }
 }

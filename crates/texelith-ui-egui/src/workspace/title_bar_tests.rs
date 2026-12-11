@@ -48,6 +48,7 @@ impl Studio {
             std::env::temp_dir().join(format!("texelith-title-bar-{}", std::process::id()));
         let context = egui::Context::default();
         studio::theme(&context);
+        context.all_styles_mut(|style| style.animation_time = 0.);
         context.set_pixels_per_point(scale);
         let mut studio = Self {
             controls,
@@ -70,6 +71,10 @@ impl Studio {
             |root| {
                 control.show(root);
                 let center = center_slot(root, |ui| {
+                    if control.start_screen {
+                        control.show_start_screen(ui);
+                        return;
+                    }
                     if control.atlas_canvas(ui) {
                         return;
                     }
@@ -117,6 +122,16 @@ impl Studio {
                 repeat: false,
                 modifiers,
             }]);
+        }
+    }
+
+    fn open_property_section(&mut self, index: usize) {
+        self.settle();
+        let (section, open) = self.layout().property_sections[index].expect("property section");
+        if !open {
+            self.click(section.center());
+            self.settle();
+            assert!(self.layout().property_sections[index].unwrap().1);
         }
     }
 
@@ -214,26 +229,26 @@ fn file_menu_retains_open_save_export_and_batch_routes_and_closes_documents() {
     let mut studio = Studio::new([1280., 800.], 1.);
     let file = studio.section("menu-file");
     for key in [
-        "native-open-image",
-        "project-open",
-        "save",
-        "save-as",
-        "batch-title",
+        "file-new-material",
+        "file-new-mix",
+        "file-open-project",
+        "close-document",
     ] {
+        workspace_item(&file, key);
+    }
+    for key in ["save", "save-as", "batch-title"] {
         input_item(&file, key);
     }
-    workspace_item(&file, "close-document");
-    studio.click(input_item(&file, "native-open-image"));
-    assert!(
-        studio.controls.take_effects().is_empty(),
-        "headless native picker"
-    );
-
-    for key in ["project-open", "save", "save-as", "batch-title"] {
+    studio.click(workspace_item(&file, "file-new-material"));
+    assert!(studio.controls.take_effects().is_empty());
+    let file = studio.section("menu-file");
+    studio.click(workspace_item(&file, "file-open-project"));
+    assert!(studio.controls.input.project_picker);
+    studio.key(Key::Escape, Modifiers::NONE);
+    for key in ["save", "save-as", "batch-title"] {
         let file = studio.section("menu-file");
         studio.click(input_item(&file, key));
         match key {
-            "project-open" => assert!(studio.controls.input.project_picker),
             "batch-title" => assert!(studio.controls.projects.batch_open),
             _ => assert!(studio.controls.project_save_picker_open()),
         }
@@ -241,19 +256,17 @@ fn file_menu_retains_open_save_export_and_batch_routes_and_closes_documents() {
         studio.settle();
     }
 
-    let file = studio.section("menu-file");
-    studio.click(workspace_item(&file, "export-action"));
-    let menu_plan = export_plan(&mut studio.controls);
-    let mut title = Studio::new([1280., 800.], 1.);
-    title.click(title.layout().title_bar_export.unwrap().center());
-    let title_plan = export_plan(&mut title.controls);
-    let mut inspector = Studio::new([1280., 800.], 1.);
-    inspector.click(inspector.layout().workspace_tabs[3].unwrap().center());
-    inspector.settle();
-    inspector.click(inspector.layout().export_material.unwrap().center());
-    assert_eq!(title_plan, export_plan(&mut inspector.controls));
-    assert_eq!(menu_plan, title_plan);
-
+    studio.click(studio.layout().title_bar_export.unwrap().center());
+    studio.settle();
+    assert_eq!(
+        studio.controls.session.view_state().workspace,
+        texelith_core::WorkspaceMode::Generate
+    );
+    assert!(studio.controls.take_effects().is_empty());
+    studio.click(studio.layout().export_material.unwrap().center());
+    export_plan(&mut studio.controls);
+    studio.controls.workspace.export_open = false;
+    studio.settle();
     let file = studio.section("menu-file");
     studio.click(workspace_item(&file, "close-document"));
     if studio.controls.session().has_unsaved_project() {
@@ -391,7 +404,7 @@ fn texture_view_and_help_keep_their_controls_and_actions() {
     studio.click(workspace_item(&view, "map-channel"));
     assert_eq!(studio.controls.workspace.maps_open, Some(false));
     let view = studio.settle();
-    studio.click(workspace_item(&view, "layers"));
+    studio.click(workspace_item(&view, "show-right-panel"));
     assert_eq!(studio.controls.workspace.inspector_open, Some(false));
     for (label, mode, split) in [
         ("2D", ViewMode::TwoD, false),
@@ -415,7 +428,6 @@ fn texture_view_and_help_keep_their_controls_and_actions() {
     studio.settle();
 
     let help = studio.section("menu-help");
-    item(&help, "Türkçe");
     studio.click(workspace_item(&help, "about"));
     assert!(studio.controls.workspace.about);
 }
@@ -501,6 +513,27 @@ fn uv_texture_choice_hint_and_tile_controls_follow_document_intent() {
 }
 
 #[test]
+fn start_screen_opens_from_the_logo_and_can_start_a_mix() {
+    let mut studio = Studio::new([1920., 1080.], 1.);
+    let menu = studio.menu();
+    studio.click(workspace_item(&menu, "start-screen"));
+    let start = studio.settle();
+    workspace_item(&start, "start-heading");
+    workspace_item(&start, "start-open-project");
+    assert!(studio.layout().workspace_tabs.iter().all(Option::is_none));
+    assert!(studio.layout().start_cards.iter().all(Option::is_some));
+    assert!(!studio.layout().recent_items.is_empty());
+    studio.click(studio.layout().start_cards[1].unwrap().center());
+    studio.settle();
+    assert!(!studio.controls.start_screen);
+    assert!(studio.controls.session.has_document());
+    assert_eq!(
+        studio.controls.session.view_state().workspace,
+        WorkspaceMode::Mix
+    );
+}
+
+#[test]
 fn command_field_and_shortcut_open_the_same_palette() {
     let mut studio = Studio::new([1280., 800.], 1.);
     studio.click(studio.layout().command_field.unwrap().center());
@@ -515,7 +548,7 @@ fn hiding_interface_expands_the_viewport_and_restores_without_editing() {
     let mut studio = Studio::new([1280., 800.], 1.);
     let before = studio.layout().center.unwrap();
     let revision = studio.controls.session().document_revision();
-    studio.click(studio.layout().hide_ui.unwrap().center());
+    studio.key(Key::Tab, Modifiers::NONE);
     studio.settle();
     let layout = studio.layout();
     assert!(layout.title_bar.is_none());
@@ -535,7 +568,7 @@ fn hiding_interface_expands_the_viewport_and_restores_without_editing() {
     studio.click(layout.hide_ui.unwrap().center());
     studio.settle();
     assert_eq!(studio.layout().center, Some(before));
-    studio.click(studio.layout().hide_ui.unwrap().center());
+    studio.key(Key::Tab, Modifiers::NONE);
     studio.key(Key::Escape, Modifiers::NONE);
     studio.settle();
     assert_eq!(studio.layout().center, Some(before));
@@ -566,12 +599,7 @@ fn assert_title_bar_fits() {
                 layout.logo_menu,
                 layout.workspace_tabs[0],
                 layout.workspace_tabs[1],
-                layout.workspace_tabs[2],
-                // Mix is shown before Export but keeps the later slot.
-                layout.workspace_tab(WorkspaceMode::Mix),
-                layout.workspace_tab(WorkspaceMode::Export),
                 layout.command_field,
-                layout.hide_ui,
                 layout.title_bar_export,
                 layout.window_buttons[0],
                 layout.window_buttons[1],
@@ -582,10 +610,6 @@ fn assert_title_bar_fits() {
             .collect::<Vec<_>>();
             if let Some(document) = layout.document_name {
                 controls.insert(1, document);
-            } else {
-                assert!(
-                    title.width() <= crate::theme::CHROME_COMPACT_WIDTH + crate::theme::XL * 4.
-                );
             }
             for &control in &controls {
                 assert!(

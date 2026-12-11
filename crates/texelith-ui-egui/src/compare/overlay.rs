@@ -44,25 +44,19 @@ impl Controls {
             self.show_interface_pill(ui);
             return;
         }
-        if self.model_preview_active() {
-            self.model_viewport_controls(ui);
+        if self.active == DocumentFamily::Mix {
+            self.mix_viewport_controls(ui);
             return;
-        }
-        if self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix {
-            self.library_canvas_drop(ui);
-            if self.empty_mix() {
-                self.mix_start_card(ui);
-                return;
-            }
         }
         let bounds = ui.available_rect_before_wrap().shrink(theme::XS);
         let three_d = self.session.view_state().mode == ViewMode::ThreeD;
-        let pane_right = if three_d && self.preview.split_view {
+        let tiny = bounds.width() < theme::XL * 14.;
+        let pane_right = if three_d && self.preview.split_view && !tiny {
             bounds.center().x - theme::SM
         } else {
             bounds.right()
         };
-        let tiny = bounds.width() < theme::XL * 14.;
+        let fold_maps = tiny && bounds.height() < 160.;
         let seams = pill(
             ui,
             "seams",
@@ -87,17 +81,16 @@ impl Controls {
             cursor = next_row;
         }
         let view = pill(ui, "view", cursor, Align2::LEFT_TOP, |ui| {
-            if self.active == DocumentFamily::Mix {
-                ui.menu_button(label("model-preview-shape"), |ui| {
-                    self.preview_mesh_choices(ui)
-                });
-            }
             if tiny {
                 ui.menu_button(icon_atom(Icon::View), |ui| {
                     ui.horizontal(|ui| self.viewport_header(ui));
                     ui.horizontal(|ui| {
                         self.workspace.layout.tile_counts = Some(self.tile_counts(ui));
                     });
+                    if fold_maps && self.workspace.maps_open.unwrap_or(true) {
+                        let snapshot = self.session.snapshot();
+                        self.map_choices(ui, snapshot.as_ref(), true);
+                    }
                 })
                 .response
                 .on_hover_text(label("view"));
@@ -118,7 +111,7 @@ impl Controls {
             self.workspace.layout.tiling_pill = Some(tiles);
             cursor = tiles.right_top() + egui::vec2(theme::XS, 0.);
         }
-        if self.workspace.maps_open.unwrap_or(true) {
+        if !fold_maps && self.workspace.maps_open.unwrap_or(true) {
             let snapshot = self.session.snapshot();
             let selected = snapshot.as_ref().map(|s| s.graph.selected_output_ref());
             let mask = snapshot
@@ -247,6 +240,185 @@ impl Controls {
                 );
             }
         }
+    }
+
+    fn mix_viewport_controls(&mut self, ui: &mut Ui) {
+        self.library_canvas_drop(ui);
+        let bounds = ui.available_rect_before_wrap().shrink(theme::LG);
+        let empty = self.empty_mix();
+        if empty {
+            self.mix_start_card(ui);
+        } else {
+            let view = pill(
+                ui,
+                "mix-view-mode",
+                bounds.left_top(),
+                Align2::LEFT_TOP,
+                |ui| {
+                    self.viewport_header(ui);
+                },
+            );
+            self.workspace.layout.viewport_toolbar = Some(view);
+            self.mix_tool_strip(ui, view.left_bottom() + egui::vec2(0., theme::MD));
+            let three_d = self.session.view_state().mode == ViewMode::ThreeD;
+            let settings = pill(
+                ui,
+                "mix-view-settings",
+                bounds.right_top(),
+                Align2::RIGHT_TOP,
+                |ui| {
+                    ui.menu_button(icon_atom(Icon::Settings), |ui| {
+                        self.zoom_controls(ui, three_d);
+                        self.environment_controls(ui, three_d);
+                        ui.horizontal(|ui| {
+                            ui.label(label("tiling"));
+                            self.tile_counts(ui);
+                        });
+                        if self.workspace.maps_open.unwrap_or(true) {
+                            let snapshot = self.session.snapshot();
+                            self.map_choices(ui, snapshot.as_ref(), true);
+                        }
+                    })
+                    .response
+                    .on_hover_text(label("view-settings"));
+                },
+            );
+            if self.workspace.maps_open.unwrap_or(true)
+                && let Some(snapshot) = self.session.snapshot()
+                && let Some(node) = self.session.view_state().selected_layer
+                && let Some(output) = layer_mask(&snapshot.graph, node)
+            {
+                pill(
+                    ui,
+                    "mix-mask-view",
+                    settings.left_top() - egui::vec2(theme::XS, 0.),
+                    Align2::RIGHT_TOP,
+                    |ui| {
+                        self.mask_view_choice(
+                            ui,
+                            output,
+                            snapshot.graph.selected_output_ref() == output,
+                        );
+                    },
+                );
+            }
+        }
+        let preview = pill(
+            ui,
+            "mix-preview",
+            bounds.right_bottom(),
+            Align2::RIGHT_BOTTOM,
+            |ui| {
+                self.mix_preview_picker(ui, (bounds.width() - 54.).clamp(76., 228.));
+            },
+        );
+        if self.model_preview_active() {
+            let status_above = bounds.width() < 620.;
+            let pos = if status_above {
+                preview.right_top() - egui::vec2(0., theme::XS)
+            } else {
+                preview.left_bottom() - egui::vec2(theme::SM, 0.)
+            };
+            pill(ui, "mix-model-status", pos, Align2::RIGHT_BOTTOM, |ui| {
+                self.model_status(ui, status_above);
+            });
+            self.model_dialogs(ui);
+        }
+    }
+
+    fn mix_preview_picker(&mut self, ui: &mut Ui, label_width: f32) {
+        let shape = self.mix_preview_mesh().clone();
+        let model = self
+            .projects
+            .model
+            .as_ref()
+            .and_then(|model| model.path().file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .or_else(|| {
+                self.session
+                    .model_binding()
+                    .map(|binding| binding.mesh.relative_path.clone())
+            });
+        let primitives = [
+            (PreviewMesh::Plane, "plane"),
+            (PreviewMesh::Sphere, "sphere"),
+            (PreviewMesh::Cube, "cube"),
+            (PreviewMesh::Cylinder, "cylinder"),
+        ];
+        let current = primitives
+            .iter()
+            .find(|(mesh, _)| *mesh == shape)
+            .map(|(_, key)| text(key))
+            .or_else(|| model.clone())
+            .or_else(|| {
+                BUILTIN_MESHES
+                    .iter()
+                    .find(|(mesh, _)| *mesh == shape)
+                    .map(|(_, key)| text(key))
+            })
+            .unwrap_or_else(|| text("custom"));
+        let mut args = fluent_bundle::FluentArgs::new();
+        args.set("shape", current);
+        let title = crate::workspace::labels::format("preview-shape-value", Some(&args));
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let width = ui
+            .painter()
+            .layout_no_wrap(title.clone(), font, theme::TEXT)
+            .size()
+            .x
+            .max(108.)
+            .min(label_width);
+        let slot = egui::vec2(width, ui.text_style_height(&egui::TextStyle::Button));
+        let caption = title
+            .as_str()
+            .atom_size(slot)
+            .atom_max_size(slot)
+            .atom_align(Align2::LEFT_CENTER);
+        let button = ui
+            .add(egui::Button::new((caption, icon_atom(Icon::Chevron))))
+            .on_hover_text(&title);
+        self.workspace.layout.preview_shape = Some(button.rect);
+        let popup_id = egui::Id::unique("mix-preview-popup");
+        if self.workspace.preview_menu_requested {
+            egui::Popup::open_id(ui.ctx(), popup_id);
+            self.workspace.preview_menu_requested = false;
+        }
+        egui::Popup::menu(&button)
+            .id(popup_id)
+            .align(egui::RectAlign::TOP_END)
+            .show(|ui| {
+                ui.set_min_width(158.);
+                for (primitive, key) in primitives {
+                    if ui
+                        .add_enabled(
+                            self.session.has_document(),
+                            egui::Button::selectable(shape == primitive, text(key)),
+                        )
+                        .clicked()
+                    {
+                        self.set_mix_preview_shape(Some(primitive));
+                        ui.close();
+                        return;
+                    }
+                }
+                ui.separator();
+                if let Some(model) = model {
+                    let loaded = self.workspace.model.preview_shape.is_none();
+                    let name = if loaded {
+                        format!("✓ {model}")
+                    } else {
+                        model
+                    };
+                    if ui.selectable_label(loaded, name).clicked() {
+                        self.set_mix_preview_shape(None);
+                        ui.close();
+                    }
+                }
+                if ui.button(label("workspace-model-open")).clicked() {
+                    self.browse_preview_asset(true);
+                    ui.close();
+                }
+            });
     }
 
     fn mask_view_choice(&mut self, ui: &mut Ui, output: OutputRef, selected: bool) -> bool {

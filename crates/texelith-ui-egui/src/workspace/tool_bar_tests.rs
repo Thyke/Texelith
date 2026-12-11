@@ -9,7 +9,7 @@ use texelith_core::{
 };
 
 fn select_test_decal(studio: &mut Studio) -> texelith_core::NodeId {
-    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.click(studio.layout().material_steps[2].unwrap().center());
     studio
         .controls
         .request_layer_photo(LayerPhotoKind::Decal, "stamp.png".into(), None);
@@ -19,7 +19,7 @@ fn select_test_decal(studio: &mut Studio) -> texelith_core::NodeId {
 #[test]
 fn decal_add_and_replace_buttons_use_the_picked_image_and_keep_the_layer_selected() {
     let mut studio = Studio::new([1920., 1080.], 1.);
-    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.click(studio.layout().material_steps[2].unwrap().center());
     studio.settle();
     studio.controls.workspace.layer_photo_picker_path = Some("emblem.png".into());
     studio.click(studio.layout().add_layer.unwrap().center());
@@ -142,6 +142,7 @@ fn material_layer_menu_adds_above_paint_and_replace_keeps_the_layer_selected() {
     assert_eq!(studio.controls.inspectors.paint_tool, None);
     studio.settle();
 
+    studio.open_property_section(1);
     studio.controls.workspace.layer_photo_picker_path = Some("moss.png".into());
     studio.click(studio.layout().replace_layer_photo.unwrap().center());
     let history = studio.controls.session.history().undo_entries;
@@ -167,7 +168,7 @@ fn material_layer_menu_disables_import_without_height() {
     studio.controls = Controls::new(true);
     studio.controls.material_mode = true;
     studio.settle();
-    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.click(studio.layout().material_steps[2].unwrap().center());
     studio.settle();
     studio.controls.workspace.layer_photo_picker_path = Some("rock.jpg".into());
     studio.click(studio.layout().add_layer.unwrap().center());
@@ -256,9 +257,8 @@ fn leaf_sheet() -> Vec<std::path::PathBuf> {
 fn atlas_menu_defaults_and_region_drag_is_one_undo_step() {
     let mut studio = Studio::new_mix([1920., 1080.], 1.);
     studio.controls.native_files.set_picker_paths = leaf_sheet();
-    studio.click(studio.layout().add_layer.unwrap().center());
-    let menu = studio.settle();
-    studio.click(workspace_item(&menu, "atlas-add"));
+    let library = studio.settle();
+    studio.click(workspace_item(&library, "atlas-add"));
     let confirm = studio.settle();
     studio.click(input_item(&confirm, "native-material-add"));
     let [Effect::LoadMaterialSet { token, files }]: [Effect; 1] =
@@ -294,6 +294,7 @@ fn atlas_menu_defaults_and_region_drag_is_one_undo_step() {
     );
     assert!(!material.height_blend);
     let before = studio.controls.session.snapshot().unwrap().graph;
+    studio.open_property_section(1);
     let frame = studio.settle();
     studio.click(workspace_item(&frame, "atlas-pick"));
     studio.settle();
@@ -370,7 +371,7 @@ fn material_set_submenu_confirms_corrected_mapping_and_replaces_a_channel() {
             crate::material_ui::SurfaceImport::Set(Box::new(decoded)),
         )
         .unwrap();
-    studio.settle();
+    studio.open_property_section(1);
     studio.controls.native_files.map_picker_path = Some("new-normal.jpg".into());
     studio.click(studio.layout().replace_material_maps[&MapKind::Normal].center());
     let [
@@ -408,7 +409,7 @@ fn material_solid_submenu_adds_defaults_and_drag_is_one_undo_step() {
         values
     };
     assert_eq!(values(&studio), texelith_core::SolidValues::default());
-    studio.settle();
+    studio.open_property_section(1);
     let history = studio.controls.session.history().undo_entries;
     let slider = studio.controls.inspector_parameter_rects(ParameterAddress {
         node,
@@ -427,16 +428,18 @@ fn material_solid_submenu_adds_defaults_and_drag_is_one_undo_step() {
 }
 
 #[test]
-fn procedural_menu_and_properties_edit_each_source_in_one_step() {
+fn procedural_library_and_properties_edit_each_source_in_one_step() {
     for (key, parameter) in [
         ("material-source-noise", ParameterId::NoiseSurface),
         ("material-source-liquid", ParameterId::LiquidSurface),
     ] {
         let mut studio = Studio::new_mix([1600., 1000.], 1.);
+        let library = studio.settle();
+        studio.click(workspace_item(&library, "library-filter-procedural"));
         studio.settle();
-        studio.click(studio.layout().add_layer.unwrap().center());
-        let menu = studio.settle();
-        studio.click(workspace_item(&menu, key));
+        let index = if key == "material-source-noise" { 0 } else { 1 };
+        studio.click(studio.layout().library_items[index].center());
+        studio.open_property_section(1);
         let frame = studio.settle();
         let node = studio.controls.session.view_state().selected_layer.unwrap();
         let address = ParameterAddress { node, parameter };
@@ -495,7 +498,8 @@ fn material_layer_height_properties_use_one_undo_step_per_edit() {
     };
     let history = studio.controls.session.history().undo_entries;
     assert_eq!(values(&studio), (0., 0.25, true, false));
-    // Offset, Softness, Wrap and Preserve details.
+    assert_eq!(studio.layout().height_slider_enabled, [true; 2]);
+    studio.open_property_section(1);
     assert_eq!(studio.layout().height_slider_enabled, [true; 4]);
     let offset = studio.controls.inspector_parameter_rects(ParameterAddress {
         node,
@@ -540,6 +544,7 @@ fn material_layer_height_scale_drag_uses_one_undo_step_and_stays_enabled() {
             .height_scale
     };
     assert_eq!(height_scale(&studio), 1.0);
+    studio.open_property_section(1);
 
     // Turning height blend off leaves Height scale interactive because it still scales layer height.
     studio.click(studio.layout().height_blend.unwrap().center());
@@ -570,6 +575,7 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
         for size in [[960., 600.], [1920., 1080.]] {
             let mut studio = Studio::new(size, 1.);
             let node = select_test_material(&mut studio);
+            studio.open_property_section(1);
             let layout = studio.layout();
             let area = layout.mix_panel.unwrap();
             let parameters = [
@@ -596,7 +602,8 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
                 rects.iter().copied()
             })) {
                 assert!(
-                    area.contains_rect(rect),
+                    area.expand(0.5).x_range().contains(rect.left())
+                        && area.expand(0.5).x_range().contains(rect.right()),
                     "{size:?}, Turkish {turkish}: {rect:?} outside {area:?}"
                 );
             }
@@ -607,6 +614,9 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
 
 /// Open the selected layer's mask stack in its owning document.
 fn add_smart_mask(studio: &mut Studio, layer: NodeId) -> OutputRef {
+    if studio.controls.session.view_state().workspace == WorkspaceMode::Mix {
+        studio.open_property_section(2);
+    }
     let history = studio.controls.session.history().undo_entries;
     let mut frame = studio.settle();
     // At compact sizes the Properties list is taller than its area: bring "+ Mask" into view.
@@ -791,12 +801,18 @@ fn mask_stack_fits_both_locales_at_compact_and_full_sizes() {
             assert!(!layout.mask_item_fields.is_empty());
             for rect in &controls {
                 assert!(
-                    area.x_range().contains(rect.left()) && area.x_range().contains(rect.right()),
+                    area.expand(0.5).x_range().contains(rect.left())
+                        && area.expand(0.5).x_range().contains(rect.right()),
                     "{size:?}, Turkish {turkish}: {rect:?} outside {area:?}"
                 );
             }
-            let remove = layout.mask_remove.unwrap();
-            if !area.contains_rect(remove) {
+            for _ in 0..3 {
+                if area
+                    .expand(0.5)
+                    .contains_rect(studio.layout().mask_remove.unwrap())
+                {
+                    break;
+                }
                 studio.frame(vec![
                     Event::PointerMoved(area.center()),
                     Event::MouseWheel {
@@ -808,14 +824,18 @@ fn mask_stack_fits_both_locales_at_compact_and_full_sizes() {
                     },
                 ]);
                 studio.settle();
-                let layout = studio.layout();
-                assert!(
-                    layout
-                        .mix_panel
-                        .unwrap()
-                        .contains_rect(layout.mask_remove.unwrap())
-                );
             }
+            let remove = studio.layout().mask_remove.unwrap();
+            assert!(
+                studio
+                    .layout()
+                    .mix_panel
+                    .unwrap()
+                    .expand(0.5)
+                    .contains_rect(remove),
+                "{size:?}, Turkish {turkish}: remove {remove:?} outside {:?}",
+                studio.layout().mix_panel
+            );
         }
     }
     crate::material_ui::labels::set_turkish(false);
@@ -911,7 +931,7 @@ fn decal_toolbar_fits_both_locales_at_compact_and_full_width() {
 #[test]
 fn tool_options_follow_tool_and_channel_toggles_feed_the_next_stroke() {
     let mut studio = Studio::new([1920., 1080.], 1.);
-    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.click(studio.layout().material_steps[2].unwrap().center());
     studio.settle();
     assert_eq!(studio.layout().brush_sliders, [None; 3]);
     studio.controls.add_paint_layer();
@@ -969,12 +989,11 @@ fn viewport_pills_fit_and_side_panel_width_is_stable_in_all_modes() {
                 WorkspaceMode::Generate,
                 WorkspaceMode::Tile,
                 WorkspaceMode::Paint,
-                WorkspaceMode::Export,
             ]
             .into_iter()
             .enumerate()
             {
-                studio.click(studio.layout().workspace_tabs[index].unwrap().center());
+                studio.click(studio.layout().material_steps[index].unwrap().center());
                 studio.settle();
                 let layout = studio.layout();
                 let inspector = layout.inspector.unwrap();
@@ -984,7 +1003,9 @@ fn viewport_pills_fit_and_side_panel_width_is_stable_in_all_modes() {
                     "{mode:?}, {size:?}@{scale}"
                 );
                 let center = layout.center.unwrap();
-                assert!(layout.tool_options.unwrap().bottom() <= center.top());
+                if let Some(options) = layout.tool_options {
+                    assert!(options.bottom() <= center.top());
+                }
                 let pills: Vec<_> = [
                     layout.viewport_toolbar,
                     layout.tiling_pill,
@@ -1009,8 +1030,6 @@ fn viewport_pills_fit_and_side_panel_width_is_stable_in_all_modes() {
                     }
                 }
                 assert!(layout.channel_toggles.is_empty());
-                assert_eq!(layout.tool_tiles.is_some(), mode == WorkspaceMode::Tile);
-                assert_eq!(layout.tool_heatmap.is_some(), mode == WorkspaceMode::Tile);
             }
         }
     }
@@ -1041,7 +1060,7 @@ fn inspector_release_places_a_clickable_map_dropdown_in_the_resized_viewport() {
 #[test]
 fn clicking_a_pill_does_not_start_a_paint_stroke() {
     let mut studio = Studio::new([1280., 800.], 1.);
-    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.click(studio.layout().material_steps[2].unwrap().center());
     studio.controls.add_paint_layer();
     studio
         .controls

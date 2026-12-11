@@ -2,26 +2,23 @@
 
 ## Texturing a model in Mix
 
-1. Open **Mix** and select **Load a model…** from **Preview shape**, or drop an
-   OBJ, glTF, or FBX file with UV0 into the window. In an empty Mix, select
-   **1K**, **2K**, or **4K** before loading. Binding a model keeps existing layers
-   and adopts the mesh's UV space. Checkmarks in the model card show when the
-   automatic mesh-map bake is ready.
-2. Click or drag a material from the library to lay down a base, or use
-   **Add layer** to start from a photo or a solid. Select a material layer to
-   choose **UV** for the existing UV layout or **Box** for object-space
-   projection. Use **Seam softness** to blend the Box projection axes.
+1. Open **Mix** and select **Import model…** from **Preview**, or drop an
+   OBJ, glTF, GLB or FBX file with UV0 into the window. Binding a model keeps existing
+   layers and adopts the mesh’s UV space. **Mesh maps** shows the bake status.
+2. Click or drag a material from the library to lay down a base. Select a material
+   layer to choose **UV** for the existing UV layout or **Box** for object-space
+   projection. **Placement** includes **Seam softness** for blending the Box
+   projection axes.
 3. Add a smart material such as **Edge wear**, or add a mask and choose a
-   mesh component from **+ Component**. Click **UV view** or the UV inset to
+   mesh component from **+ Component**. Choose **2D** or click the UV inset to
    inspect the texture and wireframe. Select a Paint layer to edit the texture,
-   or open **Export** to write the active Mix document’s maps.
+   or click **Export** to write the active Mix document’s maps.
 
-**Replace model…** keeps the layers and bakes against the new geometry at
-the same resolution. Imported mesh maps are cleared when the geometry
-changes. Use **Bake…** to adjust AO samples and padding, or **Import…** to
-assign a file to a mesh-map slot. Choosing a primitive in **Preview shape**
-restores tileable evaluation. Projected strokes stay hidden until the original
-mesh is bound again.
+Use **Import model…** again to replace the model and bake against its geometry.
+Imported mesh maps are cleared when the geometry changes. **Rebake** opens the AO
+and padding controls, and **Mesh maps** provides the per-map import action.
+Choosing a primitive in **Preview** keeps the model bound so you can choose it
+again by name. The texture still evaluates in the model’s UV space.
 
 The cold 2K bake for a generated 49,392-triangle stepped mesh took **0.410 s**
 on an NVIDIA GeForce RTX 5070 Ti (DX12), using the defaults of 64 AO samples
@@ -69,7 +66,7 @@ Drag with the middle mouse button to orbit while a paint tool is active.
 To paint a mask, open the target layer's mask and select a Paint component.
 The 3D preview shows the resulting material as you paint. Fill applies to the
 UV island under the cursor. In a mask, click to reveal the island or Alt-click
-to hide it. Switch to **UV view** to check the islands or paint with the usual
+to hide it. Switch to **2D** to check the islands or paint with the usual
 2D brush and eraser.
 
 Undo or redo each stroke or fill as one edit. Projects save the brush samples

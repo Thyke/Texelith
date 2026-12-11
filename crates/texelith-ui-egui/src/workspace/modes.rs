@@ -3,44 +3,78 @@ use crate::{controls::Controls, material_ui, theme};
 use texelith_core::{MaterialNodeParams, ParameterAddress, ParameterId, WorkspaceMode};
 
 impl Controls {
-    pub(crate) fn show_mode_panel(
+    pub(crate) fn material_header(&mut self, root: &mut egui::Ui) {
+        egui::Panel::top("material-steps")
+            .exact_size(46.)
+            .resizable(false)
+            .show(root, |ui| {
+                ui.horizontal_centered(|ui| {
+                    let mode = self.session.view_state().workspace;
+                    for (i, (step, key, tip)) in [
+                        (
+                            WorkspaceMode::Generate,
+                            "workspace-generate",
+                            "workspace-generate-tip",
+                        ),
+                        (WorkspaceMode::Tile, "workspace-tile", "workspace-tile-tip"),
+                        (
+                            WorkspaceMode::Paint,
+                            "workspace-paint",
+                            "workspace-paint-tip",
+                        ),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let button = ui
+                            .add_enabled_ui(
+                                step != WorkspaceMode::Paint || self.session.has_document(),
+                                |ui| theme::segment(ui, mode == step, text(key)),
+                            )
+                            .inner
+                            .on_hover_text(text(tip));
+                        self.workspace.layout.material_steps[i] = Some(button.rect);
+                        if button.clicked() {
+                            self.workspace.inspector_open = Some(true);
+                            if mode != step {
+                                self.action(crate::command_adapter::UiAction::Request(
+                                    texelith_core::CommandRequest::SetWorkspace { mode: step },
+                                ));
+                            }
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let send = ui.add_enabled(
+                            self.can_send_to_mix(),
+                            egui::Button::new(crate::input_locale::labels::command(
+                                texelith_core::CommandId::SendToMix,
+                            )),
+                        );
+                        self.workspace.layout.send_to_mix = Some(send.rect);
+                        if send.clicked() {
+                            self.send_to_mix();
+                        }
+                    });
+                });
+            });
+    }
+
+    pub(crate) fn show_material_panel(
         &mut self,
         ui: &mut egui::Ui,
         inspector: impl FnOnce(&mut Self, &mut egui::Ui),
-        export: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
         let mode = self.session.view_state().workspace;
         self.inspectors.parameter_rects.clear();
-        if mode == WorkspaceMode::Export {
-            self.export_panel(ui, export);
-            return;
-        }
-        if matches!(mode, WorkspaceMode::Generate | WorkspaceMode::Tile)
-            && self.session.has_document()
-            && ui
-                .add_enabled(
-                    self.can_send_to_mix(),
-                    egui::Button::new(crate::input_locale::labels::command(
-                        texelith_core::CommandId::SendToMix,
-                    )),
-                )
-                .clicked()
-        {
-            self.send_to_mix();
-        }
         let scroll = egui::ScrollArea::vertical()
-            .id_salt(("mode-panel", mode as u8))
+            .id_salt(("material-step-panel", mode as u8))
             .show(ui, |ui| match mode {
-                WorkspaceMode::Generate => self.generate_panel(ui, inspector),
                 WorkspaceMode::Tile => self.tile_panel(ui),
                 WorkspaceMode::Paint => self.paint_panel(ui),
-                WorkspaceMode::Mix => self.mix_panel(ui),
-                WorkspaceMode::Export => unreachable!(),
+                _ => self.generate_panel(ui, inspector),
             });
-        match mode {
-            WorkspaceMode::Paint => self.workspace.layout.layer_list_area = Some(scroll.inner_rect),
-            WorkspaceMode::Mix => self.workspace.layout.mix_panel = Some(scroll.inner_rect),
-            _ => {}
+        if mode == WorkspaceMode::Paint {
+            self.workspace.layout.layer_list_area = Some(scroll.inner_rect);
         }
     }
 
@@ -124,22 +158,10 @@ impl Controls {
                 }
             }
         }
-        theme::separator(ui);
-        ui.horizontal(|ui| {
-            ui.label(text("tiling"));
-            self.tile_counts(ui);
-        });
-        self.seam_heatmap_toggle(ui);
     }
 
     fn paint_panel(&mut self, ui: &mut egui::Ui) {
         theme::section_label(ui, text("layers"));
         self.show_layers(ui);
-    }
-
-    fn export_panel(&mut self, ui: &mut egui::Ui, export: impl FnOnce(&mut Self, &mut egui::Ui)) {
-        self.workspace.layout.export = Some(ui.available_rect_before_wrap());
-        ui.heading(text("workspace-export"));
-        export(self, ui);
     }
 }

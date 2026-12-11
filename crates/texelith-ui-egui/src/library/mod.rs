@@ -73,7 +73,29 @@ pub(crate) struct Settings {
     pub folders: Vec<PathBuf>,
     pub recursive: bool,
     pub recent: Vec<PathBuf>,
-    pub model_tour_dismissed: bool,
+    pub skip_start_screen: bool,
+    pub ui_scale: UiScale,
+    pub turkish: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum UiScale {
+    #[default]
+    Normal,
+    Large,
+    ExtraLarge,
+}
+
+impl UiScale {
+    pub(crate) const ALL: [(Self, &str, f32); 3] = [
+        (Self::Normal, "100%", 1.),
+        (Self::Large, "125%", 1.25),
+        (Self::ExtraLarge, "150%", 1.5),
+    ];
+
+    pub(crate) fn factor(self) -> f32 {
+        Self::ALL[self as usize].2
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

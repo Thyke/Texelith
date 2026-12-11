@@ -10,6 +10,7 @@ mod library;
 pub(crate) mod model;
 mod modes;
 pub(crate) mod snapshots;
+mod start;
 pub(crate) mod studio;
 mod title_bar;
 #[cfg(test)]

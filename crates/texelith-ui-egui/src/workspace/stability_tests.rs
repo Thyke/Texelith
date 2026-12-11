@@ -444,7 +444,7 @@ fn review_controls_fit_at_native_150_percent_without_horizontal_scrolling() {
             }
             let export = before.title_bar_export.unwrap();
             assert!(before.title_bar.unwrap().contains_rect(export));
-            let tab = before.workspace_tabs[3].unwrap().center();
+            let tab = before.title_bar_export.unwrap().center();
             for pressed in [true, false] {
                 frame(&mut c, &ctx, size, pointer(tab, pressed));
             }
@@ -452,7 +452,7 @@ fn review_controls_fit_at_native_150_percent_without_horizontal_scrolling() {
                 frame(&mut c, &ctx, size, vec![]);
             }
             let layout = c.workspace_layout();
-            let inspector = layout.inspector.unwrap();
+            let inspector = layout.export.unwrap();
             assert_eq!(layout.title_bar_export, Some(export));
             for rect in [layout.destination.unwrap(), layout.export_material.unwrap()] {
                 assert!(
@@ -485,6 +485,8 @@ fn review_controls_fit_at_native_150_percent_without_horizontal_scrolling() {
                     .contains_rect(c.workspace_layout().open_export_folder.unwrap()),
                 "completion folder link remains visible even with advanced options open"
             );
+            c.workspace.export_open = false;
+            frame(&mut c, &ctx, size, vec![]);
             let pos = c.workspace_layout().heatmap.unwrap().center();
             for pressed in [true, false] {
                 frame(&mut c, &ctx, size, pointer(pos, pressed));

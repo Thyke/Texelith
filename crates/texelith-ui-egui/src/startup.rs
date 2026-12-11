@@ -144,6 +144,7 @@ pub struct Config {
     pub snapshot_mask_breakup: Option<f32>,
     pub studio_snapshots: bool,
     pub studio_snapshot_size: Option<[u32; 2]>,
+    pub studio_snapshot_only: Option<String>,
     pub debug_layers: bool,
     pub projects_smoke: bool,
     pub workflow_smoke: bool,
@@ -203,6 +204,7 @@ impl Default for Config {
             snapshot_mask_breakup: None,
             studio_snapshots: false,
             studio_snapshot_size: None,
+            studio_snapshot_only: None,
             debug_layers: false,
             projects_smoke: false,
             workflow_smoke: false,
@@ -451,6 +453,10 @@ impl Config {
                     }
                     config.snapshot_mask_breakup = Some(value);
                 }
+                "--studio-snapshot-only" => {
+                    config.studio_snapshot_only =
+                        Some(next_text(&mut args, "--studio-snapshot-only")?);
+                }
                 "--studio-snapshot-size" => {
                     config.studio_snapshot_size =
                         Some(
@@ -561,6 +567,9 @@ impl Config {
         }
         if config.studio_snapshots && config.ui_snapshot.is_none() {
             return Err("--studio-snapshots requires --ui-snapshot".into());
+        }
+        if config.studio_snapshot_only.is_some() && !config.studio_snapshots {
+            return Err("--studio-snapshot-only requires --studio-snapshots".into());
         }
         if config.studio_snapshot_size.is_some() && !config.studio_snapshots {
             return Err("--studio-snapshot-size requires --studio-snapshots".into());

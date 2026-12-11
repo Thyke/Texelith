@@ -263,7 +263,7 @@ fn export_and_center_stay_inside_the_window_at_all_required_scales() {
             let layout = controls.workspace_layout();
             visible(layout.title_bar_export.unwrap());
             assert_eq!(layout.inspector.is_none(), size[0] < 1000.);
-            let tab = layout.workspace_tabs[3].unwrap();
+            let tab = layout.title_bar_export.unwrap();
             visible(tab);
             click(&mut controls, &ctx, size, tab);
             for _ in 0..3 {
@@ -290,20 +290,18 @@ fn export_and_center_stay_inside_the_window_at_all_required_scales() {
                 center.width() > 0.0 && center.height() > 0.0,
                 "center: {physical:?}@{scale}"
             );
-            assert!(
-                !center.intersects(export) || layout.inspector.is_none(),
-                "{physical:?}@{scale} center={center:?} export={export:?}"
-            );
-            assert!(
-                layout.inspector.is_some(),
-                "selecting Export opens the panel"
+            assert!(center.intersects(export));
+            assert_eq!(layout.inspector.is_none(), size[0] < 1000.);
+            assert_eq!(
+                controls.session().view_state().workspace,
+                texelith_core::WorkspaceMode::Generate
             );
         }
     }
 }
 
 #[test]
-fn export_section_lives_in_the_right_layer_panel_at_1600_by_1000() {
+fn export_overlay_keeps_the_workspace_visible_at_1600_by_1000() {
     let mut controls = material(InputInterpretation::SrgbPhoto);
     controls.action(UiAction::Request(CommandRequest::SetWorkspace {
         mode: texelith_core::WorkspaceMode::Export,
@@ -314,13 +312,12 @@ fn export_section_lives_in_the_right_layer_panel_at_1600_by_1000() {
     }
     open_advanced(&mut controls, &ctx, [1600.0, 1000.0]);
     let layout = controls.workspace_layout();
-    assert!(
-        layout
-            .inspector
-            .unwrap()
-            .contains_rect(layout.export.unwrap())
+    assert!(layout.inspector.is_some());
+    assert!(layout.center.unwrap().intersects(layout.export.unwrap()));
+    assert_eq!(
+        controls.session().view_state().workspace,
+        texelith_core::WorkspaceMode::Generate
     );
-    assert!(!layout.center.unwrap().intersects(layout.export.unwrap()));
     assert!(layout.export_material.is_some());
     assert!(layout.naming_template.is_some());
     assert!(layout.destination.is_some());
@@ -534,7 +531,7 @@ fn inspector_exposes_key_controls_without_opening_advanced() {
     assert!(text.contains("Advanced"));
     assert!(!text.contains("Normal filter"), "Advanced starts collapsed");
     assert!(!text.contains("Preset formats"));
-    let options = controls.workspace_layout().workspace_tabs[3].unwrap();
+    let options = controls.workspace_layout().title_bar_export.unwrap();
     click(&mut controls, &ctx, [1280.0, 800.0], options);
     let output = frame(&mut controls, &ctx, [1280.0, 800.0], vec![]);
     assert!(!visible_text(&output.shapes).contains("Preset formats"));
@@ -552,7 +549,7 @@ fn application_can_attach_inspector_and_export_leaves_without_replacing_workspac
         texelith_core::WorkspaceMode::Export,
     ] {
         controls.action(UiAction::Request(CommandRequest::SetWorkspace { mode }));
-        for _ in 0..3 {
+        for pass in 0..3 {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     focused: true,
@@ -578,11 +575,11 @@ fn application_can_attach_inspector_and_export_leaves_without_replacing_workspac
                 },
             );
             output.textures_delta.clear();
+            if pass < 2 {
+                continue;
+            }
             let text = visible_text(&output.shapes);
-            assert_eq!(
-                text.contains("Attached inspector"),
-                mode == texelith_core::WorkspaceMode::Generate
-            );
+            assert!(text.contains("Attached inspector"));
             assert_eq!(
                 text.contains("Attached exporter"),
                 mode == texelith_core::WorkspaceMode::Export

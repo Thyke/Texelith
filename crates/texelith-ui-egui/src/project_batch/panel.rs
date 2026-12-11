@@ -5,25 +5,38 @@ impl Controls {
     pub(crate) fn studio_menu(&mut self, ui: &mut egui::Ui) {
         use crate::input_locale::InputAction;
         use crate::workspace::labels::text as label;
+        let start_key = if self.start_screen {
+            "return-to-workspace"
+        } else {
+            "start-screen"
+        };
+        if ui.button(label(start_key)).clicked() {
+            self.start_screen = !self.start_screen;
+            ui.close();
+        }
+        if ui.button(label("app-settings")).clicked() {
+            self.settings_open = true;
+            ui.close();
+        }
+        ui.separator();
         ui.menu_button(label("menu-file"), |ui| {
-            if ui
-                .button(crate::input_locale::labels::text(
-                    "command-document-new-mix",
-                ))
-                .clicked()
-            {
-                self.input_action(InputAction::NewMix);
-                ui.close();
+            for (key, shortcut, action) in [
+                ("file-new-material", "Ctrl+N", InputAction::NewMaterial),
+                ("file-new-mix", "Ctrl+Shift+N", InputAction::NewMix),
+                ("file-open-project", "Ctrl+O", InputAction::OpenProject),
+            ] {
+                if ui
+                    .add(egui::Button::new(label(key)).shortcut_text(shortcut))
+                    .clicked()
+                {
+                    self.input_action(action);
+                    ui.close();
+                }
             }
-            if ui
-                .button(crate::input_locale::labels::text("native-open-image"))
-                .clicked()
+            if self.active == crate::controls::DocumentFamily::Mix
+                && ui.button(label("workspace-model-open")).clicked()
             {
-                self.browse_image();
-                ui.close();
-            }
-            if ui.button(text("project-open")).clicked() {
-                self.input_action(InputAction::OpenProject);
+                self.browse_preview_asset(true);
                 ui.close();
             }
             for (key, save_as) in [("save", false), ("save-as", true)] {
@@ -65,16 +78,6 @@ impl Controls {
                 ui.close();
             }
             theme::separator(ui);
-            if ui
-                .add_enabled(
-                    self.session.snapshot().is_some() && !self.export_busy(),
-                    egui::Button::new(label("export-action")),
-                )
-                .clicked()
-            {
-                self.confirm_material_export();
-                ui.close();
-            }
             if ui.button(text("batch-title")).clicked() {
                 self.projects.batch_open = true;
                 ui.close();
@@ -144,10 +147,14 @@ impl Controls {
             let mut inspector = self
                 .workspace
                 .inspector_is_open(ui.ctx().content_rect().width());
-            let response = ui.checkbox(&mut inspector, label("layers"));
+            let response = ui.checkbox(&mut inspector, label("show-right-panel"));
             self.workspace.layout.inspector_toggle = Some(response.rect);
             if response.changed() {
                 self.workspace.inspector_open = Some(inspector);
+            }
+            if ui.button(label("hide-interface")).clicked() {
+                self.workspace.interface_hidden = true;
+                ui.close();
             }
             self.viewport_header(ui);
             if ui.button(label("view-settings")).clicked() {
@@ -161,16 +168,15 @@ impl Controls {
                 self.workspace.about = true;
                 ui.close();
             }
-            let mut turkish = crate::material_ui::labels::is_turkish();
-            if ui.checkbox(&mut turkish, "T\u{fc}rk\u{e7}e").changed() {
-                crate::material_ui::labels::set_turkish(turkish);
-            }
         });
     }
 
     pub(crate) fn studio_menu_dialogs(&mut self, root: &mut egui::Ui) {
         use crate::input_locale::InputAction;
         use crate::workspace::labels::text as label;
+        if self.settings_open {
+            self.app_settings(root);
+        }
         if self.workspace.about {
             egui::Window::new(label("about"))
                 .open(&mut self.workspace.about)
@@ -236,6 +242,7 @@ impl Controls {
         self.sync_adapter();
         self.workspace.clear_thumbnails();
         self.workspace.close_document = false;
+        self.workspace.export_open = false;
         self.new_project_document();
         self.projects.source_paths.clear();
         self.reset_mask_view();

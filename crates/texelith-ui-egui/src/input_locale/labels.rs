@@ -133,6 +133,8 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
                 "transform-status" => args.set("layer", "Decal 1"),
                 "mask-item-noise" => args.set("kind", "Perlin"),
                 "model-summary" => args.set("triangles", "12.4"),
+                "mix-mask-section-count" => args.set("count", 3),
+                "preview-shape-value" => args.set("shape", "Plane"),
                 "erasing-status" | "cloning-status" | "healing-status" => {
                     args.set("layer", "Paint 1")
                 }

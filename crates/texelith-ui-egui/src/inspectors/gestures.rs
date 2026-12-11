@@ -37,6 +37,9 @@ impl Controls {
 
     pub(crate) fn paint_tool_hint(&self, tool: PaintTool) -> Option<&'static str> {
         if self.model_preview_active() {
+            if !self.viewing_bound_model() || self.preview.split_view {
+                return Some("model-paint-needs-model-view");
+            }
             if matches!(tool, PaintTool::Clone | PaintTool::Transform) {
                 return Some("model-paint-unsupported");
             }
@@ -94,10 +97,7 @@ impl Controls {
         }
         match self.session.view_state().workspace {
             WorkspaceMode::Paint => {}
-            WorkspaceMode::Mix if self.model_preview_active() => {
-                self.workspace.model.projection_tool = false
-            }
-            WorkspaceMode::Mix if self.mix_tools_available() => {}
+            WorkspaceMode::Mix if self.model_preview_active() || self.mix_tools_available() => {}
             WorkspaceMode::Mix => {
                 // Stay in Mix: the tools belong to paint and decal layers there.
                 self.message = labels::text("mix-tools-need-layer");

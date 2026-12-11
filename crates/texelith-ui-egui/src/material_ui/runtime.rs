@@ -1133,17 +1133,14 @@ impl MaterialIntegration {
         }
         if c.session().snapshot().is_none() {
             ui.vertical_centered(|ui| {
-                ui.add_space(40.0);
+                ui.add_space(crate::theme::LG);
                 if ui
-                    .add(
-                        egui::Button::new(crate::input_locale::labels::text("native-open-image"))
-                            .min_size(egui::vec2(220.0, 56.0)),
-                    )
+                    .button(crate::input_locale::labels::text("native-open-image"))
                     .clicked()
                 {
                     c.browse_image();
                 }
-                ui.label(crate::input_locale::labels::text("native-drop-hint"));
+                ui.weak(crate::input_locale::labels::text("native-drop-hint"));
             });
             return;
         }

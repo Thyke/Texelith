@@ -11,14 +11,21 @@ pub struct Layout {
     pub title_bar: Option<egui::Rect>,
     pub logo_menu: Option<egui::Rect>,
     pub document_name: Option<egui::Rect>,
-    /// Indexed by `Layout::tab_slot`, not by position: Export keeps slot 3 so
-    /// older callers still find it; Mix, shown before Export, takes slot 4.
-    pub workspace_tabs: [Option<egui::Rect>; 5],
+    /// Material and Mix, in that order.
+    pub workspace_tabs: [Option<egui::Rect>; 2],
+    /// Generate, Tile and Paint, in that order.
+    pub material_steps: [Option<egui::Rect>; 3],
+    pub send_to_mix: Option<egui::Rect>,
+    pub start_cards: [Option<egui::Rect>; 2],
+    pub recent_items: Vec<egui::Rect>,
+    pub preview_shape: Option<egui::Rect>,
+    pub mix_tools: [Option<egui::Rect>; 4],
+    pub property_sections: [Option<(egui::Rect, bool)>; 3],
     pub command_field: Option<egui::Rect>,
     pub title_bar_export: Option<egui::Rect>,
     /// Minimize, maximize/restore, and close, in visual order.
     pub window_buttons: [Option<egui::Rect>; 3],
-    /// Title-bar toggle or floating restore button, whichever is visible.
+    /// Floating button for restoring the hidden interface.
     pub hide_ui: Option<egui::Rect>,
     pub viewport_toolbar: Option<egui::Rect>,
     pub view_bar: Option<egui::Rect>,
@@ -28,8 +35,6 @@ pub struct Layout {
     pub(crate) decal_fields: BTreeMap<u8, egui::Rect>,
     #[cfg(test)]
     pub(crate) decal_options: Vec<egui::Rect>,
-    pub tool_tiles: Option<[egui::Rect; 3]>,
-    pub tool_heatmap: Option<egui::Rect>,
     pub brush_sliders: [Option<egui::Rect>; 3],
     #[cfg(test)]
     pub(crate) brush_presets: Option<egui::Rect>,
@@ -160,6 +165,7 @@ pub(crate) struct Workspace {
     pub layer_photo_picker_path: Option<std::path::PathBuf>,
     #[cfg(test)]
     pub preview_picker_path: Option<std::path::PathBuf>,
+    pub preview_menu_requested: bool,
     #[cfg(test)]
     pub requested_mesh_picker: bool,
     pub interface_hidden: bool,
@@ -169,7 +175,6 @@ pub(crate) struct Workspace {
     pub inspector_toggle_id: Option<egui::Id>,
     /// Mix library panel; open unless the person hid it (L or the chevron).
     pub library_open: Option<bool>,
-    pub mix_swatch: usize,
     pub mix_extent: Option<u32>,
     pub library_query: String,
     pub library_filter: super::library::LibraryFilter,
@@ -195,24 +200,20 @@ pub(crate) struct Workspace {
     pub about: bool,
     pub view_settings: bool,
     pub last_width: Option<f32>,
+    pub export_open: bool,
     pub export_maps: Option<std::collections::BTreeSet<MapKind>>,
 }
 
 impl Layout {
-    /// Slot of a workspace tab in `workspace_tabs`.
-    pub fn tab_slot(mode: texelith_core::WorkspaceMode) -> usize {
+    pub fn workspace_tab(&self, mode: texelith_core::WorkspaceMode) -> Option<egui::Rect> {
         use texelith_core::WorkspaceMode::*;
         match mode {
-            Generate => 0,
-            Tile => 1,
-            Paint => 2,
-            Export => 3,
-            Mix => 4,
+            Generate => self.material_steps[0],
+            Tile => self.material_steps[1],
+            Paint => self.material_steps[2],
+            Export => None,
+            Mix => self.workspace_tabs[1],
         }
-    }
-
-    pub fn workspace_tab(&self, mode: texelith_core::WorkspaceMode) -> Option<egui::Rect> {
-        self.workspace_tabs[Self::tab_slot(mode)]
     }
 }
 

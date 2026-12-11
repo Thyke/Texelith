@@ -164,7 +164,8 @@ fn failed_export_renders_a_specific_message_beside_export_and_tooltip_detail() {
     assert_eq!(c.session.view_state().workspace, WorkspaceMode::Generate);
     c.export_options.material_name = "bad:name".into();
     c.confirm_material_export();
-    assert_eq!(c.session.view_state().workspace, WorkspaceMode::Export);
+    assert_eq!(c.session.view_state().workspace, WorkspaceMode::Generate);
+    assert!(c.workspace.export_open);
     let ctx = egui::Context::default();
     ctx.all_styles_mut(|style| {
         style.animation_time = 0.;
@@ -208,7 +209,8 @@ fn failed_export_renders_a_specific_message_beside_export_and_tooltip_detail() {
         error: Some("Normal: Folder is not writable\nDestination: captured-set\nAccess denied (os error 5)".into()),
         cancel_requested: false,
     }), false);
-    assert_eq!(c.session.view_state().workspace, WorkspaceMode::Export);
+    assert_eq!(c.session.view_state().workspace, WorkspaceMode::Paint);
+    assert!(c.workspace.export_open);
     assert!(c.export_detail.contains("captured-set"));
     assert!(c.export_detail.contains("os error 5"));
     let summary = "Normal: Folder is not writable";

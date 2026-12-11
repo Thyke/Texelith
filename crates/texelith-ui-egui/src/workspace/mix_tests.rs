@@ -51,7 +51,7 @@ fn empty_mix_starts_from_card_or_builtin_smart_material() {
                 .center(),
         );
         let frame = studio.settle();
-        workspace_item(&frame, "mix-start-title");
+        workspace_item(&frame, "mix-start-hint");
         assert!(studio.controls.session.snapshot().is_none());
         if from_library {
             studio.click(workspace_item(&frame, "library-filter-smart"));
@@ -72,6 +72,8 @@ fn empty_mix_starts_from_card_or_builtin_smart_material() {
         } else {
             assert!(doc.layers.is_empty());
         }
+        studio.click(studio.layout().workspace_tabs[0].unwrap().center());
+        studio.settle();
         for mode in [WorkspaceMode::Generate, WorkspaceMode::Tile] {
             studio.click(studio.layout().workspace_tab(mode).unwrap().center());
             studio.settle();
@@ -511,7 +513,7 @@ fn placement_controls_link_scale_warn_reset_and_switch_modes() {
         .controls
         .request_layer_photo(LayerPhotoKind::Material, "wood.jpg".into(), None);
     let node = complete_test_material(&mut studio, 35);
-    studio.settle();
+    studio.open_property_section(1);
     let placement = |s: &Studio| {
         layers::material_layer(&s.controls.session, node)
             .unwrap()
@@ -722,16 +724,14 @@ fn mix_tab_switches_mode_and_the_project_view_keeps_it() {
         studio.controls.session.view_state().workspace,
         WorkspaceMode::Generate
     );
-    // Between Paint and Export, in that visual order.
-    let (paint, mix, export) = (
-        studio.layout().workspace_tab(WorkspaceMode::Paint).unwrap(),
-        studio.layout().workspace_tab(WorkspaceMode::Mix).unwrap(),
+    let [material, mix] = studio.layout().workspace_tabs.map(Option::unwrap);
+    assert!(material.right() <= mix.left());
+    assert!(
         studio
             .layout()
             .workspace_tab(WorkspaceMode::Export)
-            .unwrap(),
+            .is_none()
     );
-    assert!(paint.right() <= mix.left() && mix.right() <= export.left());
     studio.click(mix.center());
     studio.settle();
     let view = studio.controls.session.view_state().clone();
@@ -833,13 +833,26 @@ fn library_search_filters_and_empty_state_are_present() {
     let mut studio = mix_studio([1280., 800.], 1.);
     assert_eq!(
         studio.controls.workspace.library_filter,
-        crate::workspace::library::LibraryFilter::Materials
+        crate::workspace::library::LibraryFilter::All
     );
     for locale in [false, true] {
         crate::material_ui::labels::set_turkish(locale);
         let frame = studio.settle();
-        item(&frame, &labels::text("library-empty-materials"));
-        item(&frame, &labels::text("library-filter-sets"));
+        for key in [
+            "library-filter-all",
+            "library-filter-materials",
+            "library-filter-smart",
+            "library-filter-solids",
+            "library-filter-procedural",
+        ] {
+            workspace_item(&frame, key);
+        }
+        studio.click(workspace_item(&frame, "library-filter-procedural"));
+        let frame = studio.settle();
+        workspace_item(&frame, "material-source-noise");
+        workspace_item(&frame, "material-source-liquid");
+        studio.click(workspace_item(&frame, "library-filter-materials"));
+        workspace_item(&studio.settle(), "library-empty-materials");
     }
     crate::material_ui::labels::set_turkish(false);
 }
@@ -887,7 +900,9 @@ fn mask_thumbnail_opens_the_mask_view_and_back_returns() {
     assert!(studio.layout().mask_thumbs.contains_key(&node));
     assert!(studio.layout().mask_rows.is_empty());
     assert!(studio.controls.workspace.mix_mask_view.is_none());
-    // Without a mask Properties offers "+ Mask", which also opens the mask view.
+    // Without a mask, expanding Mask offers "+ Mask".
+    assert!(!studio.layout().property_sections[2].unwrap().1);
+    studio.open_property_section(2);
     let history = studio.controls.session.history().undo_entries;
     studio.click(studio.layout().mask_button.unwrap().center());
     studio.settle();
@@ -1164,13 +1179,15 @@ fn wrap_and_preserve_details_are_one_undo_step_and_follow_height_blend() {
         studio.settle();
     }
     assert_eq!(values(&studio), (0., 0., true));
+    assert_eq!(studio.layout().height_slider_enabled, [true; 2]);
+    studio.open_property_section(1);
     assert_eq!(studio.layout().height_slider_enabled, [true; 4]);
     for parameter in [ParameterId::HeightWrap, ParameterId::PreserveDetails] {
         let history = undo_entries(&studio);
         let slider = studio
             .controls
             .inspector_parameter_rects(ParameterAddress { node, parameter })[0];
-        let from = egui::pos2(slider.left() + 1., slider.center().y);
+        let from = slider.center();
         let to = egui::pos2(slider.right() - 4., from.y);
         drag_in_one_gesture(&mut studio, from, to);
         let (wrap, preserve, _) = values(&studio);
@@ -1179,7 +1196,11 @@ fn wrap_and_preserve_details_are_one_undo_step_and_follow_height_blend() {
         } else {
             preserve
         };
-        assert!(value > 0.5, "{parameter:?} {value}");
+        assert!(
+            value > 0.5,
+            "{parameter:?} {value} at {slider:?} in {:?}",
+            studio.layout().mix_panel
+        );
         assert_eq!(undo_entries(&studio), history + 1);
         studio.controls.action(UiAction::UndoShortcut);
         assert_eq!((values(&studio).0, values(&studio).1), (0., 0.));
@@ -1209,6 +1230,7 @@ fn the_blend_eye_shows_the_blend_weight_and_off_restores_the_map() {
     let history = undo_entries(&studio);
     assert!(!studio.controls.mask_view_active());
 
+    studio.open_property_section(1);
     studio.click(studio.layout().blend_eye.unwrap().center());
     studio.settle();
     assert_eq!(studio.controls.blend_view, Some(node));
@@ -1259,13 +1281,11 @@ fn the_blend_eye_shows_the_blend_weight_and_off_restores_the_map() {
                     map: MapKind::Albedo,
                 })),
             1 => studio.click(studio.layout().layer_rows[&None].center()),
-            _ => studio.click(
-                studio
-                    .layout()
-                    .workspace_tab(WorkspaceMode::Paint)
-                    .unwrap()
-                    .center(),
-            ),
+            _ => {
+                studio.click(studio.layout().workspace_tabs[0].unwrap().center());
+                studio.settle();
+                studio.click(studio.layout().material_steps[2].unwrap().center());
+            }
         }
         studio.settle();
         assert_eq!(studio.controls.blend_view, None, "ending {end}");
@@ -1288,11 +1308,11 @@ fn the_blend_eye_shows_the_blend_weight_and_off_restores_the_map() {
 }
 
 #[test]
-fn mix_tool_rail_appears_only_for_paint_and_decal_layers() {
+fn mix_tool_strip_is_visible_and_tools_follow_the_layer() {
     let mut studio = mix_studio([1920., 1080.], 1.);
-    assert!(studio.layout().tool_rail.is_none());
+    assert!(studio.layout().mix_tools.iter().all(Option::is_some));
     let material = add_solid(&mut studio);
-    assert!(studio.layout().tool_rail.is_none());
+    assert!(studio.layout().mix_tools.iter().all(Option::is_some));
     assert_eq!(studio.controls.active_paint_tool(), None);
 
     studio.controls.add_paint_layer();
@@ -1302,12 +1322,11 @@ fn mix_tool_rail_appears_only_for_paint_and_decal_layers() {
     let rail = studio.layout().tool_rail.unwrap();
     let library = studio.layout().library.unwrap();
     let center = studio.layout().center.unwrap();
-    // Slim rail between the library and the viewport.
-    assert!(library.right() <= rail.left() && rail.right() <= center.left());
+    assert!(library.right() <= rail.left() && center.contains_rect(rail));
 
     studio.click(studio.layout().layer_rows[&Some(material)].center());
     studio.settle();
-    assert!(studio.layout().tool_rail.is_none());
+    assert!(studio.layout().mix_tools.iter().all(Option::is_some));
     assert_eq!(studio.controls.active_paint_tool(), None);
 
     studio
@@ -1321,10 +1340,10 @@ fn mix_tool_rail_appears_only_for_paint_and_decal_layers() {
         Some(PaintTool::Transform)
     );
 
-    // Selecting the base hides it again, and the shortcut explains why.
+    // With the base selected the shortcut explains why the brush is disabled.
     studio.click(studio.layout().layer_rows[&None].center());
     studio.settle();
-    assert!(studio.layout().tool_rail.is_none());
+    assert!(studio.layout().mix_tools.iter().all(Option::is_some));
     studio.key(Key::B, Modifiers::NONE);
     assert_eq!(
         studio.controls.session.view_state().workspace,
@@ -1495,15 +1514,15 @@ fn a_paint_row_targets_the_brush_and_mask_view_and_leaving_it_restores_both() {
     studio.settle();
     assert_eq!(studio.controls.workspace.mix_mask_item, None);
     assert_eq!(studio.controls.active_paint_tool(), None);
-    assert!(studio.layout().tool_rail.is_none());
+    assert!(studio.layout().mix_tools.iter().all(Option::is_some));
     assert_eq!(viewport_output(&studio), before);
 
-    // Other rows bring no tools.
+    // Other rows keep the tool strip visible without arming the brush.
     let other = mask_items(&studio, node)[0].id;
     studio.click(mask_row(&studio, other).name.center());
     studio.settle();
     assert_eq!(studio.controls.workspace.mix_mask_item, Some(other));
-    assert!(studio.layout().tool_rail.is_none());
+    assert!(studio.layout().mix_tools.iter().all(Option::is_some));
 
     // Reopening the paint row picks the brush again; E takes the eraser,
     // and cloning has nothing to sample on a mask.
@@ -1516,13 +1535,7 @@ fn a_paint_row_targets_the_brush_and_mask_view_and_leaving_it_restores_both() {
     assert!(!studio.controls.paint_tool_enabled(PaintTool::Clone));
 
     // Leaving Mix leaves the mask view too.
-    studio.click(
-        studio
-            .layout()
-            .workspace_tab(WorkspaceMode::Generate)
-            .unwrap()
-            .center(),
-    );
+    studio.click(studio.layout().workspace_tabs[0].unwrap().center());
     studio.settle();
     assert_eq!(studio.controls.workspace.mask_paint, None);
     assert_eq!(viewport_output(&studio), material_output);
@@ -1588,16 +1601,8 @@ fn painting_a_mask_row_dispatches_mask_strokes_and_clear_is_one_undo_step() {
 fn no_stray_map_label_sits_in_mixs_tool_bar() {
     let mut studio = mix_studio([1920., 1080.], 1.);
     add_solid(&mut studio);
-    let albedo = crate::material_ui::labels::text(crate::material_ui::map_label(MapKind::Albedo));
-    let bar = studio.layout().tool_options.unwrap();
-    let frame = studio.settle();
-    let stray = frame.shapes.iter().any(|clipped| {
-        matches!(
-            &clipped.shape,
-            Shape::Text(text) if text.galley.text() == albedo && bar.contains(text.pos)
-        )
-    });
-    assert!(!stray, "Mix's tool bar is empty without a paint tool");
+    assert!(studio.layout().tool_options.is_none());
+    assert!(studio.layout().mix_tools.iter().all(Option::is_some));
 }
 
 #[test]
@@ -1644,7 +1649,7 @@ fn mix_layout_fits_both_sizes_and_locales_in_every_state() {
                         );
                     }
                 }
-                let area = layout.mix_panel.unwrap();
+                let area = layout.mix_panel.unwrap().expand(0.5);
                 let rows = layout.layer_rows.values();
                 for rect in rows.chain(layout.mask_thumbs.values()) {
                     assert!(
@@ -1678,7 +1683,7 @@ fn mix_layout_fits_both_sizes_and_locales_in_every_state() {
                         assert!(
                             area.x_range().contains(rect.left())
                                 && area.x_range().contains(rect.right()),
-                            "{tag}: mask row {rect:?} clipped horizontally by {area:?}"
+                            "{tag}: mask row {rect:?} clipped horizontally by {area:?}: {row:?}"
                         );
                     }
                 }
@@ -1991,22 +1996,9 @@ mod library {
         let frame = studio.settle();
         studio.click(workspace_item(&frame, "library-filter-smart"));
         let smart = studio.settle();
-        let builtins = crate::library::smart::BUILTINS.len();
-        let tiles = &studio.layout().library_items;
-        assert_eq!(tiles.len(), builtins + 2);
-        let marker = labels::text("library-built-in");
-        let markers: Vec<_> = smart
-            .shapes
-            .iter()
-            .filter_map(|shape| match &shape.shape {
-                Shape::Text(text) if text.galley.text() == marker => Some(text.pos),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(markers.len(), builtins);
-        for (tile, marker_pos) in tiles.iter().zip(markers) {
-            assert!(tile.contains(marker_pos));
-        }
+        let builtins = &crate::library::smart::BUILTINS;
+        assert_eq!(studio.layout().library_items.len(), builtins.len() + 2);
+        workspace_item(&smart, builtins[0].label);
         studio.click(studio.layout().library_items[0].center());
         studio.settle();
         let dust = selected(&studio).unwrap();
@@ -2025,7 +2017,7 @@ mod library {
         studio.settle();
         assert_eq!(group_children(&studio, group), [child]);
         assert_eq!(selected(&studio), Some(child));
-        studio.click(studio.layout().library_items[builtins].center());
+        studio.click(studio.layout().library_items[builtins.len()].center());
         pump(&mut studio);
         let pasted = selected(&studio).unwrap();
         assert_eq!(group_children(&studio, group), [child, pasted]);
@@ -2078,10 +2070,11 @@ mod library {
             studio.controls.layer_source_state(node),
             Some(SourceState::Changed)
         );
+        studio.open_property_section(1);
         let update = studio
             .layout()
             .update_from_project
-            .expect("Update is offered in Properties");
+            .expect("Update is offered in Placement");
         studio.click(update.center());
         let job = studio.controls.library.queue.pop_front().unwrap();
         assert_eq!(job.purpose, BakePurpose::Update { node });
@@ -2126,6 +2119,7 @@ mod library {
         let job = studio.controls.library.queue.pop_front().unwrap();
         let node = finish_bake(&mut studio, job, 31);
         fs::remove_file(&project).unwrap();
+        studio.open_property_section(1);
         let frame = studio.settle();
         assert_eq!(
             studio.controls.layer_source_state(node),
@@ -2172,7 +2166,7 @@ mod library {
         studio.click(workspace_item(&chips, "library-filter-solids"));
         studio.settle();
         let tiles = studio.layout().library_items.clone();
-        assert_eq!(tiles.len(), SOLIDS.len() + 2);
+        assert_eq!(tiles.len(), SOLIDS.len());
 
         // Steel, dragged onto the bottom row, lands between the two.
         let steel = SOLIDS

@@ -69,12 +69,16 @@ impl Controls {
         &mut self,
         root: &mut egui::Ui,
         inspector: impl FnOnce(&mut Self, &mut egui::Ui),
-        export: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
-        use crate::workspace::studio::{self, Icon};
         // Follow selection, row and workspace changes made since the last frame.
         self.sync_mask_paint();
-        if !self.model_preview_active() || self.active_paint_tool().is_some() {
+        let in_mix = self.active == crate::controls::DocumentFamily::Mix;
+        if !in_mix {
+            self.material_header(root);
+        }
+        if self.session.view_state().workspace == texelith_core::WorkspaceMode::Paint
+            || (in_mix && self.active_paint_tool().is_some())
+        {
             self.tool_options_bar(root);
         }
         self.workspace.layout.update_from_project = None;
@@ -181,7 +185,7 @@ impl Controls {
             self.workspace.inspector_open = Some(!self.workspace.inspector_is_open(width));
         }
         let inspector_open = self.workspace.inspector_is_open(width);
-        let expanded_width = (width * 0.26).clamp(280., 400.);
+        let expanded_width = (width * 0.227).clamp(228., 470.);
         let panel_width = if inspector_open { expanded_width } else { 42. };
         if self.workspace.last_width != Some(width) {
             let id = root.scope_id().with("material_inspector");
@@ -210,16 +214,16 @@ impl Controls {
         .show(root, |ui| {
             workspace::bounded_panel_contents(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = theme::XS;
-                let toggle = if inspector_open {
-                    ui.small_button("\u{bb}").on_hover_text(label("inspector"))
-                } else {
-                    studio::small_button(ui, Icon::Batch, &label("inspector"), false)
-                };
-                self.workspace.inspector_toggle_id = Some(toggle.id);
-                self.workspace.layout.inspector_toggle = Some(toggle.rect);
+                if !in_mix || !inspector_open {
+                    self.inspector_toggle(ui, inspector_open);
+                }
                 if inspector_open {
-                    theme::separator(ui);
-                    self.show_mode_panel(ui, inspector, export);
+                    if in_mix {
+                        self.show_mix_panel(ui);
+                    } else {
+                        theme::separator(ui);
+                        self.show_material_panel(ui, inspector);
+                    }
                 }
             });
         });
@@ -232,11 +236,25 @@ impl Controls {
         if matches!(mode, texelith_core::WorkspaceMode::Mix) {
             self.show_library(root);
         }
-        if mode == texelith_core::WorkspaceMode::Paint
-            || (mode == texelith_core::WorkspaceMode::Mix && self.mix_tools_available())
-        {
+        if mode == texelith_core::WorkspaceMode::Paint {
             self.show_tool_rail(root);
         }
+    }
+
+    pub(crate) fn inspector_toggle(&mut self, ui: &mut egui::Ui, open: bool) {
+        let toggle = if open {
+            ui.small_button("»")
+                .on_hover_text(label("show-right-panel"))
+        } else {
+            workspace::studio::small_button(
+                ui,
+                workspace::studio::Icon::Batch,
+                &label("show-right-panel"),
+                false,
+            )
+        };
+        self.workspace.inspector_toggle_id = Some(toggle.id);
+        self.workspace.layout.inspector_toggle = Some(toggle.rect);
     }
 
     /// Default export content; the application can replace this leaf via `show_workspace_with`.

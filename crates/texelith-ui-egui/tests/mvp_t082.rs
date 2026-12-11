@@ -246,7 +246,7 @@ fn export_bar_click_captures_selected_options_and_keeps_legacy_save_available() 
             frame(c, vec![]);
         }
     };
-    let options = c.workspace_layout().workspace_tabs[3].unwrap();
+    let options = c.workspace_layout().title_bar_export.unwrap();
     click(&mut c, options);
     let advanced = c.workspace_layout().export_advanced.unwrap();
     click(&mut c, advanced);

@@ -742,13 +742,15 @@ impl Controls {
                 ui.close();
                 self.browse_layer_photo(LayerPhotoKind::Decal, None);
             }
-            if ui
-                .add_enabled(
-                    self.material_layer_available(),
-                    egui::Button::new(label("atlas-add")),
-                )
-                .on_disabled_hover_text(self.material_layer_unavailable_hint())
-                .clicked()
+            let in_mix = self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix;
+            if !in_mix
+                && ui
+                    .add_enabled(
+                        self.material_layer_available(),
+                        egui::Button::new(label("atlas-add")),
+                    )
+                    .on_disabled_hover_text(self.material_layer_unavailable_hint())
+                    .clicked()
             {
                 ui.close();
                 self.browse_atlas();
@@ -772,16 +774,18 @@ impl Controls {
                     .response
                 })
                 .inner;
-            for (key, entry) in super::library::PROCEDURAL_TILES {
-                if ui
-                    .add_enabled(
-                        self.material_layer_available(),
-                        egui::Button::new(label(key)),
-                    )
-                    .clicked()
-                {
-                    self.add_library_entry(entry, None);
-                    ui.close();
+            if !in_mix {
+                for (key, entry) in super::library::PROCEDURAL_TILES {
+                    if ui
+                        .add_enabled(
+                            self.material_layer_available(),
+                            egui::Button::new(label(key)),
+                        )
+                        .clicked()
+                    {
+                        self.add_library_entry(entry, None);
+                        ui.close();
+                    }
                 }
             }
             let material = material.on_disabled_hover_text(self.material_layer_unavailable_hint());
@@ -1017,9 +1021,6 @@ impl Controls {
     }
 
     pub(crate) fn expand_inserted_group(&mut self) {
-        if self.session.model_binding().is_some() {
-            self.workspace.model.smart_applied = true;
-        }
         if let Some(group) = self.session.view_state().selected_layer {
             self.workspace.layer_tree.collapsed.remove(&group);
             self.workspace.layer_tree.select_single(Some(group));
@@ -1425,7 +1426,43 @@ impl Controls {
         node: NodeId,
         material: MaterialLayer,
     ) {
-        match &material.source {
+        if self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix {
+            if !matches!(material.source, MaterialPropertiesSource::Liquid(_)) {
+                self.height_blend_controls(ui, node, &material);
+            }
+            self.channel_properties(ui, node, material.channels);
+            let section = egui::CollapsingHeader::new(label("placement"))
+                .id_salt("mix-placement")
+                .show(ui, |ui| {
+                    self.blend_eye(ui, node);
+                    self.material_source_properties(ui, node, &material.source);
+                    if !matches!(material.source, MaterialPropertiesSource::Solid(_)) {
+                        self.placement_properties(ui, node, material.placement);
+                        if self.model_preview_active() {
+                            self.model_seam_softness(ui, node, material.placement);
+                        }
+                    }
+                    if !matches!(material.source, MaterialPropertiesSource::Liquid(_)) {
+                        self.height_blend_details(ui, node, &material);
+                    }
+                });
+            self.workspace.layout.property_sections[1] = Some((
+                section.header_response.rect,
+                section.body_returned.is_some(),
+            ));
+            return;
+        }
+        self.material_source_properties(ui, node, &material.source);
+        self.material_blend_properties(ui, node, &material, ui.clip_rect().height() < 640.0);
+    }
+
+    fn material_source_properties(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        source: &MaterialPropertiesSource,
+    ) {
+        match source {
             MaterialPropertiesSource::Photo(photo) => {
                 self.layer_photo_properties(ui, node, LayerPhotoKind::Material, photo)
             }
@@ -1433,18 +1470,6 @@ impl Controls {
             MaterialPropertiesSource::Solid(values) => self.solid_properties(ui, node, *values),
             MaterialPropertiesSource::Noise(v) => self.noise_properties(ui, node, *v),
             MaterialPropertiesSource::Liquid(v) => self.liquid_properties(ui, node, *v),
-        }
-        let mix = matches!(
-            self.session.view_state().workspace,
-            texelith_core::WorkspaceMode::Mix
-        );
-        let compact = ui.clip_rect().height() < 640.0;
-        if mix && !compact {
-            self.channel_properties(ui, node, material.channels);
-        }
-        self.material_blend_properties(ui, node, &material, compact);
-        if mix && compact {
-            self.channel_properties(ui, node, material.channels);
         }
     }
 
@@ -1490,6 +1515,12 @@ impl Controls {
             }
             ui.strong(label("mix-blend-section"));
         }
+        self.height_blend_controls(ui, node, material);
+        self.height_blend_details(ui, node, material);
+        self.blend_eye(ui, node);
+    }
+
+    fn height_blend_controls(&mut self, ui: &mut egui::Ui, node: NodeId, material: &MaterialLayer) {
         let height_blend = ui
             .horizontal(|ui| {
                 let text = label("material-height-blend");
@@ -1531,6 +1562,9 @@ impl Controls {
                 self.layer_slider(ui, ParameterAddress { node, parameter }, key, value, range);
             }
         });
+    }
+
+    fn height_blend_details(&mut self, ui: &mut egui::Ui, node: NodeId, material: &MaterialLayer) {
         self.layer_slider(
             ui,
             ParameterAddress {
@@ -1555,6 +1589,7 @@ impl Controls {
                     theme::TEXT
                 });
                 let button = egui::Button::selectable(selected, text)
+                    .truncate()
                     .frame_when_inactive(true)
                     .fill(if selected {
                         theme::ACCENT
@@ -1597,7 +1632,6 @@ impl Controls {
                 );
             }
         });
-        self.blend_eye(ui, node);
     }
 
     fn blend_eye(&mut self, ui: &mut egui::Ui, node: NodeId) {
@@ -1608,7 +1642,8 @@ impl Controls {
             let text = label("mix-show-blend");
             let eye = studio::small_button(ui, Icon::Eye, &text, showing)
                 .on_hover_text(label("mix-show-blend-tip"));
-            ui.label(&text);
+            ui.add(egui::Label::new(&text).truncate())
+                .on_hover_text(&text);
             #[cfg(test)]
             {
                 self.workspace.layout.blend_eye = Some(eye.rect);
@@ -1625,11 +1660,11 @@ impl Controls {
             parameter: ParameterId::LayerChannels,
         };
         let section = egui::CollapsingHeader::new(label("layer-channels"))
-            .id_salt((node, "channels"))
+            .id_salt("mix-channels")
             .open(ui.data_mut(|d| {
                 d.remove_temp::<bool>(egui::Id::unique((node, "open-channel-section")))
             }));
-        section.show(ui, |ui| {
+        let section = section.show(ui, |ui| {
             for (i, port) in LayerChannels::CHANNELS.into_iter().enumerate() {
                 let name = match port {
                     OutputPort::Normal => label("channel-detail-normal"),
@@ -1782,6 +1817,10 @@ impl Controls {
                 });
             }
         });
+        self.workspace.layout.property_sections[0] = Some((
+            section.header_response.rect,
+            section.body_returned.is_some(),
+        ));
     }
 
     fn placement_properties(&mut self, ui: &mut egui::Ui, node: NodeId, placement: Placement) {
@@ -2301,8 +2340,7 @@ impl Controls {
                     studio::paint_icon(ui, icon, rect.center(), theme::ICON, theme::TEXT);
                 }
                 let mask_open = node.is_some() && self.workspace.mix_mask_view == node;
-                let mask_rect = mask.map(|has_mask| mix_mask_thumbnail(ui, mask_open, has_mask));
-                let (grip, more_left) = ui
+                let (grip, more_left, mask_rect) = ui
                     .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let grip = node.map(|_| {
                             ui.allocate_exact_size(
@@ -2313,7 +2351,9 @@ impl Controls {
                         });
                         let more_left =
                             position.map(|position| self.layer_more_menu(ui, position).rect.left());
-                        if node.is_some() || !mix {
+                        let mask_rect =
+                            mask.map(|has_mask| mix_mask_thumbnail(ui, mask_open, has_mask));
+                        if !mix {
                             ui.weak(format!("{:.0}%", opacity * 100.));
                         }
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -2341,7 +2381,7 @@ impl Controls {
                                 ui.add(egui::Label::new(&name).truncate());
                             }
                         });
-                        (grip, more_left)
+                        (grip, more_left, mask_rect)
                     })
                     .inner;
                 RowParts {
@@ -2728,7 +2768,7 @@ struct RowParts {
     clip: Option<(egui::Response, Option<&'static str>)>,
 }
 
-const MIX_THUMB: f32 = theme::XL;
+const MIX_THUMB: f32 = 36.;
 
 /// Placeholder thumbnail: a solid layer shows its colour, others a kind icon.
 /// Real previews arrive with the library thumbnails (F-8b).

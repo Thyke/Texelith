@@ -5,37 +5,41 @@ use egui::{
 use std::path::Path;
 use texelith_core::{CommandRequest, WorkspaceMode};
 
-use super::{Layout, labels::text, studio};
+use super::{labels::text, studio};
 use crate::{controls::Controls, theme};
 
 impl Controls {
     pub(crate) fn show_title_bar(&mut self, root: &mut Ui) {
         let maximized = root.input(|input| input.viewport().maximized.unwrap_or(false));
+        let start = self.start_screen;
         let bar = egui::Panel::top("studio-title-bar")
-            .exact_size(theme::TITLE_BAR_HEIGHT)
+            .exact_size(if start { 36. } else { theme::TITLE_BAR_HEIGHT })
             .resizable(false)
             .frame(egui::Frame::new().fill(theme::BACKGROUND))
             .show(root, |ui| {
                 let bounds = ui.max_rect();
-                let compact = bounds.width() < theme::CHROME_COMPACT_WIDTH * 2.;
-                if compact {
-                    ui.spacing_mut().item_spacing.x = theme::XS;
-                    ui.spacing_mut().button_padding.x = theme::XS;
-                }
+                let compact = bounds.width() < 1000.;
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(theme::SM);
-                    let icon_export = self.title_bar_commands(ui, maximized, compact);
+                    self.window_commands(ui, maximized);
+                    if !start {
+                        self.title_bar_commands(ui, compact);
+                    }
                     ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
                         ui.add_space(theme::SM);
                         let menu_label = text("app-menu");
+                        let wordmark =
+                            RichText::new(if compact && !start { "" } else { "Texelith" })
+                                .font(theme::semibold(ui, 20.));
                         let menu = ui
                             .add(chrome_button((
                                 Atom::paint(Vec2::splat(theme::XL), |ui, args| {
                                     studio::paint_logo(ui, args.rect);
                                 }),
+                                wordmark,
                                 chrome_icon(ChromeIcon::Chevron),
                             )))
-                            .on_hover_text(format!("{menu_label}\n{}", self.title_document_name()));
+                            .on_hover_text(&menu_label);
                         menu.widget_info(|| {
                             egui::WidgetInfo::labeled(egui::Role::Button, true, &menu_label)
                         });
@@ -43,92 +47,41 @@ impl Controls {
                         egui::Popup::menu(&menu)
                             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                             .show(|ui| self.studio_menu(ui));
-
-                        theme::separator(ui);
-                        self.document_and_workspace_tabs(ui, bounds, icon_export);
+                        if !start {
+                            self.document_and_workspace_tabs(ui, bounds);
+                        }
                     });
                 });
+                ui.painter().hline(
+                    bounds.x_range(),
+                    bounds.bottom(),
+                    Stroke::new(1., theme::SEPARATOR),
+                );
                 self.title_bar_drag(ui, bounds, maximized);
             });
-        let mut bounds = bar.response.rect;
-        if self.workspace.layout.document_name.is_none() {
-            let caption = egui::Panel::top("studio-document-caption")
-                .exact_size(20.)
-                .resizable(false)
-                .show(root, |ui| self.title_bar_document(ui, ui.available_width()));
-            bounds = bounds.union(caption.response.rect);
-        }
-        self.workspace.layout.title_bar = Some(bounds);
+        self.workspace.layout.title_bar = Some(bar.response.rect);
     }
 
-    fn document_and_workspace_tabs(&mut self, ui: &mut Ui, bounds: Rect, icon_export: bool) {
+    fn document_and_workspace_tabs(&mut self, ui: &mut Ui, bounds: Rect) {
+        use crate::controls::DocumentFamily;
         let end = ui.max_rect().right();
-        let modes = [
-            (
-                WorkspaceMode::Generate,
-                "workspace-generate",
-                "workspace-generate-tip",
-            ),
-            (WorkspaceMode::Tile, "workspace-tile", "workspace-tile-tip"),
-            (
-                WorkspaceMode::Paint,
-                "workspace-paint",
-                "workspace-paint-tip",
-            ),
-            (WorkspaceMode::Mix, "workspace-mix", "workspace-mix-tip"),
-            (
-                WorkspaceMode::Export,
-                "workspace-export",
-                "workspace-export-tip",
-            ),
-        ];
-        let names = modes.map(|(_, key, _)| text(key));
-        let font = theme::semibold(ui, theme::BODY);
-        let text_widths = names.each_ref().map(|name| {
-            ui.painter()
-                .layout_no_wrap(name.clone(), font.clone(), theme::TEXT)
-                .size()
-                .x
-        });
-        let available = (end - ui.cursor().left() - theme::XS).max(0.);
-        let mut pad = theme::SM;
-        let mut widths = text_widths.map(|w| (w + pad * 2.).ceil().max(theme::XL * 3.));
-        if icon_export && widths.iter().sum::<f32>() > available {
-            pad = theme::XS;
-            widths = text_widths.map(|w| (w + pad * 2.).ceil().max(theme::XL));
-        }
-        if widths.iter().sum::<f32>() > available {
-            pad = theme::XS / 2.;
-            widths = text_widths.map(|w| (w + pad * 2.).ceil().max(theme::XL));
-        }
-        let ideal_width = widths.iter().sum::<f32>();
-        if ideal_width > available {
-            widths = widths.map(|width| (width * available / ideal_width).floor());
-        }
-        let width: f32 = widths.iter().sum();
+        let cursor = ui.cursor().left();
+        let width = ((end - cursor) * 0.75)
+            .clamp(76., 216.)
+            .min((end - cursor).max(1.));
         let left = (bounds.center().x - width / 2.)
-            .min(end - width - theme::XS)
-            .max(ui.cursor().left());
-        let spinner_width = if self.project_busy() {
-            theme::XL + theme::SM
-        } else {
-            0.
-        };
-        let document_width = (left - ui.cursor().left() - theme::SM - spinner_width).max(0.);
-        if !icon_export && document_width >= theme::XL {
+            .min(end - width)
+            .max(cursor);
+        let document_width = left - cursor - theme::SM;
+        if document_width >= theme::XL {
             self.title_bar_document(ui, document_width);
-            if self.project_busy() {
-                let spinner = ui.spinner();
-                let layout = &mut self.workspace.layout;
-                layout.document_name = layout.document_name.map(|rect| rect.union(spinner.rect));
-            }
         }
         let rect = Rect::from_min_size(pos2(left, bounds.top()), vec2(width, bounds.height()));
         ui.painter().rect(
             Rect::from_center_size(rect.center(), vec2(width, theme::CHROME_CONTROL_HEIGHT)),
             theme::RADIUS,
             theme::PANEL,
-            Stroke::new(ui.visuals().window_stroke.width, theme::SEPARATOR),
+            Stroke::new(1., theme::SEPARATOR),
             egui::StrokeKind::Inside,
         );
         let mut tabs = ui.new_child(
@@ -137,42 +90,37 @@ impl Controls {
                 .layout(egui::Layout::left_to_right(Align::Center)),
         );
         tabs.spacing_mut().item_spacing.x = 0.;
-        tabs.spacing_mut().button_padding.x = pad;
-        let active_has_document = self.session.has_document();
-        let material_has_document = self.docs[crate::controls::DocumentFamily::Material as usize]
-            .session
-            .has_document();
-        for (index, (mode, _, tooltip)) in modes.into_iter().enumerate() {
-            let selected = self.session.view_state().workspace == mode;
-            let label = &names[index];
-            let title = if selected {
-                RichText::new(label).font(font.clone()).color(theme::ACCENT)
+        tabs.spacing_mut().button_padding.x = theme::XS;
+        for (index, (family, key)) in [
+            (DocumentFamily::Material, "workspace-material"),
+            (DocumentFamily::Mix, "workspace-mix"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let selected = self.active == family;
+            let title = RichText::new(text(key)).color(if selected {
+                theme::ON_ACCENT
             } else {
-                RichText::new(label)
-            };
-            let mut button = Button::new(title)
-                .selected(selected)
+                theme::TEXT
+            });
+            let button = Button::selectable(selected, title)
                 .frame_when_inactive(selected)
-                .truncate();
-            if selected {
-                button = button.fill(theme::RAISED);
-            }
-            let response = tabs
-                .add_enabled_ui(
-                    match mode {
-                        WorkspaceMode::Paint => material_has_document,
-                        WorkspaceMode::Export => active_has_document,
-                        WorkspaceMode::Generate | WorkspaceMode::Tile | WorkspaceMode::Mix => true,
-                    },
-                    |ui| ui.add_sized(vec2(widths[index], theme::CHROME_CONTROL_HEIGHT), button),
-                )
-                .inner
-                .on_hover_text(text(tooltip));
-            self.workspace.layout.workspace_tabs[Layout::tab_slot(mode)] = Some(response.rect);
-            if response.clicked() {
-                if selected {
-                    self.workspace.inspector_open = Some(true);
-                }
+                .truncate()
+                .fill(if selected {
+                    theme::ACCENT
+                } else {
+                    theme::PANEL
+                });
+            let response = tabs.add_sized(vec2(width / 2., theme::CHROME_CONTROL_HEIGHT), button);
+            self.workspace.layout.workspace_tabs[index] = Some(response.rect);
+            if response.clicked() && !selected {
+                let mode = match family {
+                    DocumentFamily::Material => {
+                        self.docs[family as usize].session.view_state().workspace
+                    }
+                    DocumentFamily::Mix => WorkspaceMode::Mix,
+                };
                 self.action(crate::command_adapter::UiAction::Request(
                     CommandRequest::SetWorkspace { mode },
                 ));
@@ -180,7 +128,7 @@ impl Controls {
         }
     }
 
-    fn title_bar_commands(&mut self, ui: &mut Ui, maximized: bool, compact: bool) -> bool {
+    fn window_commands(&mut self, ui: &mut Ui, maximized: bool) {
         let (maximize_key, maximize_icon) = if maximized {
             ("window-restore", ChromeIcon::Restore)
         } else {
@@ -207,38 +155,24 @@ impl Controls {
                 ui.ctx().send_viewport_cmd(command);
             }
         }
-        // Reserve the logo, search and interface buttons, and five full-width tabs.
-        // Keep the Export label as long as they fit with the document hidden.
-        let gap = ui.spacing().item_spacing.x;
-        let label_width = ui
-            .painter()
-            .layout_no_wrap(
-                text("export-action"),
-                theme::semibold(ui, theme::TITLE),
-                theme::TEXT,
-            )
-            .size()
-            .x
-            + ui.spacing().button_padding.x * 2.;
-        let logo_width = theme::XL + theme::LG + gap + ui.spacing().button_padding.x * 2.;
-        let reserved = theme::SM * 2.
-            + logo_width
-            + theme::CHROME_CONTROL_HEIGHT * 2.
-            + theme::XL * 15.
-            + gap * 6.;
-        let icon_export =
-            compact && ui.available_width() < reserved + label_width.max(theme::XL * 2.);
-        let style = if icon_export {
+    }
+
+    fn title_bar_commands(&mut self, ui: &mut Ui, compact: bool) {
+        let style = if ui.available_width() < 445. {
             theme::PrimaryButtonStyle::Icon
         } else {
             theme::PrimaryButtonStyle::Title
         };
-        let export = self.primary_export_button(ui, style);
+        let export = theme::primary_button(
+            ui,
+            text("export-action"),
+            self.session.has_document(),
+            studio::Icon::Export,
+            style,
+        );
         self.workspace.layout.title_bar_export = Some(export.rect);
-        let hide = glyph_button(ui, ChromeIcon::Interface, "hide-interface");
-        self.workspace.layout.hide_ui = Some(hide.rect);
-        if hide.clicked() {
-            self.workspace.interface_hidden = true;
+        if export.clicked() {
+            self.workspace.export_open = true;
         }
         let search = Atom::paint(Vec2::splat(theme::ICON), |ui, args| {
             studio::paint_icon(
@@ -249,32 +183,23 @@ impl Controls {
                 theme::SECONDARY,
             );
         });
+        let title = text("command-field");
         let field = if compact {
-            let title = text("command-field");
-            let response = ui.add(chrome_button(search)).on_hover_text(&title);
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &title));
-            response
+            ui.add(chrome_button(search)).on_hover_text(&title)
         } else {
             ui.add(
-                Button::new((
-                    search,
-                    RichText::new(text("command-field")).color(theme::SECONDARY),
-                ))
-                .shortcut_text(RichText::new(text("command-field-shortcut")).size(theme::SMALL))
-                .min_size(vec2(theme::XL * 8., theme::CHROME_CONTROL_HEIGHT)),
+                Button::new((search, RichText::new(&title).color(theme::SECONDARY)))
+                    .min_size(vec2(theme::XL * 9., theme::CHROME_CONTROL_HEIGHT)),
             )
         };
+        field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &title));
         self.workspace.layout.command_field = Some(field.rect);
         if field.clicked() {
             self.open_palette();
         }
-        icon_export
     }
 
     fn title_document_path(&self) -> Option<&Path> {
-        if let Some(model) = &self.projects.model {
-            return Some(model.path());
-        }
         self.projects
             .path
             .as_deref()
@@ -283,8 +208,7 @@ impl Controls {
 
     fn title_document_name(&self) -> String {
         self.title_document_path()
-            .and_then(Path::file_name)
-            .map(|name| name.to_string_lossy().into_owned())
+            .map(crate::library::project_name)
             .unwrap_or_else(|| text("untitled"))
     }
 

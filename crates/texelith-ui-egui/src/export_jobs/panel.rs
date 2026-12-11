@@ -12,6 +12,32 @@ pub(super) enum ExportField {
 }
 
 impl Controls {
+    pub(crate) fn show_export_overlay(
+        &mut self,
+        root: &mut egui::Ui,
+        export: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        if !self.workspace.export_open || !self.session.has_document() {
+            return;
+        }
+        let available = root.ctx().content_rect().size();
+        let mut open = true;
+        let response = egui::Window::new(crate::workspace::labels::text("workspace-export"))
+            .id(egui::Id::unique(("document-export", self.active as u8)))
+            .anchor(
+                egui::Align2::RIGHT_TOP,
+                egui::vec2(-theme::LG, theme::TITLE_BAR_HEIGHT + theme::SM),
+            )
+            .default_width((available.x - 2. * theme::LG).clamp(180., 465.))
+            .max_height((available.y - 100.).max(100.))
+            .collapsible(false)
+            .open(&mut open)
+            .vscroll(true)
+            .show(root, |ui| export(self, ui));
+        self.workspace.layout.export = response.map(|response| response.response.rect);
+        self.workspace.export_open = open;
+    }
+
     pub(crate) fn export_preset_label(&self) -> String {
         preset_name(&self.export_options.preset)
     }

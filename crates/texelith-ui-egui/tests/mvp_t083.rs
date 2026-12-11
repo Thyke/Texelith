@@ -315,7 +315,7 @@ fn pointer_opens_editor_and_changes_inversion_without_mutating_graph() {
         frame(&mut c, vec![]);
     }
     assert!(c.packing_layout().open.is_none());
-    let tab = c.workspace_layout().workspace_tabs[3].unwrap();
+    let tab = c.workspace_layout().title_bar_export.unwrap();
     click(&mut c, tab);
     for _ in 0..4 {
         frame(&mut c, vec![]);

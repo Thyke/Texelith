@@ -10,36 +10,36 @@ use crate::{
 };
 use texelith_core::{NodeId, WorkspaceMode};
 
-const LIBRARY_MIN_WIDTH: f32 = 220.;
-const LIBRARY_MAX_WIDTH: f32 = 300.;
-/// Wide enough for the chevron that brings the library back.
 const LIBRARY_COLLAPSED_WIDTH: f32 = theme::XL + theme::XS;
-const COLUMNS: usize = 2;
 
-/// Which kind of library entry the chips show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum LibraryFilter {
     #[default]
+    All,
     Materials,
-    PbrSets,
     Smart,
     Solids,
+    Procedural,
 }
 
 impl LibraryFilter {
-    const ALL: [(Self, &'static str); 4] = [
+    const ALL: [(Self, &'static str); 5] = [
+        (Self::All, "library-filter-all"),
         (Self::Materials, "library-filter-materials"),
-        (Self::PbrSets, "library-filter-sets"),
-        (Self::Solids, "library-filter-solids"),
         (Self::Smart, "library-filter-smart"),
+        (Self::Solids, "library-filter-solids"),
+        (Self::Procedural, "library-filter-procedural"),
     ];
+
+    fn includes(self, group: Self) -> bool {
+        self == Self::All || self == group
+    }
 
     fn empty_state(self) -> &'static str {
         match self {
             Self::Smart => "library-empty-smart",
             Self::Materials => "library-empty-materials",
-            Self::PbrSets => "library-empty-sets",
-            Self::Solids => "library-empty-other",
+            _ => "library-empty-other",
         }
     }
 }
@@ -88,9 +88,8 @@ impl Controls {
 
     pub(crate) fn show_library(&mut self, root: &mut egui::Ui) {
         self.keep_library_current(root.ctx());
-        let is_model = self.model_preview_active();
         let is_open = self.library_is_open();
-        if !is_open && !is_model {
+        if !is_open {
             let strip = egui::Panel::left("mix-library-collapsed")
                 .exact_size(LIBRARY_COLLAPSED_WIDTH)
                 .resizable(false)
@@ -106,29 +105,13 @@ impl Controls {
             self.workspace.layout.library = Some(strip.response.rect);
             return;
         }
-        let width =
-            (root.ctx().content_rect().width() * 0.2).clamp(LIBRARY_MIN_WIDTH, LIBRARY_MAX_WIDTH);
+        let width = (root.ctx().content_rect().width() * 0.197).clamp(158., 430.);
         let panel = egui::Panel::left("mix-library")
             .exact_size(width)
             .resizable(false)
             .show(root, |ui| {
                 super::bounded_panel_contents(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("mix-library-scroll")
-                        .show(ui, |ui| {
-                            if is_model {
-                                self.model_card(ui);
-                            }
-                            if is_open {
-                                self.library_contents(ui);
-                            } else {
-                                let show = ui.button(label("library-show"));
-                                self.workspace.layout.library_toggle = Some(show.rect);
-                                if show.clicked() {
-                                    self.workspace.library_open = Some(true);
-                                }
-                            }
-                        });
+                    self.library_contents(ui);
                 })
             });
         self.workspace.layout.library = Some(panel.response.rect);
@@ -136,7 +119,7 @@ impl Controls {
 
     /// Scan when the library is first shown and whenever the window gets
     /// focus back, so files saved elsewhere appear without a manual refresh.
-    fn keep_library_current(&mut self, ctx: &egui::Context) {
+    pub(super) fn keep_library_current(&mut self, ctx: &egui::Context) {
         let focused = ctx.input(|i| i.focused);
         let regained = focused && !self.library.focused;
         self.library.focused = focused;
@@ -154,7 +137,7 @@ impl Controls {
     fn library_contents(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = theme::SM;
         ui.horizontal(|ui| {
-            theme::section_label(ui, label("library"));
+            ui.heading(label("library"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let hide = ui
                     .small_button("\u{2039}")
@@ -172,25 +155,49 @@ impl Controls {
                 .desired_width(f32::INFINITY),
         );
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().button_padding.x = theme::LG;
             for (filter, key) in LibraryFilter::ALL {
-                if theme::segment(ui, self.workspace.library_filter == filter, label(key)).clicked()
+                if theme::accent_segment(
+                    ui,
+                    self.workspace.library_filter == filter,
+                    label(key),
+                    14,
+                )
+                .clicked()
                 {
                     self.workspace.library_filter = filter;
                 }
             }
         });
-        if self.model_preview_active() {
-            self.library_actions(ui);
-        }
-        self.library_items(ui);
+        ui.add_space(theme::SM);
+        let footer = if ui.available_width() < 255. {
+            136.
+        } else {
+            96.
+        };
+        egui::ScrollArea::vertical()
+            .id_salt(("mix-library-swatches", self.workspace.library_filter as u8))
+            .max_height((ui.available_height() - footer).max(44.))
+            .show(ui, |ui| self.library_items(ui));
         if let Some(saved) = &self.library.smart.saved {
             ui.label(saved);
         }
         if !self.library.feedback.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.library.feedback);
         }
-        if !self.model_preview_active() {
-            self.library_actions(ui);
+        self.library_actions(ui);
+        if self
+            .workspace
+            .library_filter
+            .includes(LibraryFilter::Materials)
+        {
+            let can_import = self.empty_mix() || self.material_layer_available();
+            if ui
+                .add_enabled(can_import, egui::Button::new(label("atlas-add")))
+                .clicked()
+            {
+                self.browse_atlas();
+            }
         }
     }
 
@@ -259,75 +266,73 @@ impl Controls {
     fn library_tiles(&self) -> Vec<Tile> {
         let query = self.workspace.library_query.trim().to_lowercase();
         let matches = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
-        match self.workspace.library_filter {
-            LibraryFilter::Solids => SOLIDS
-                .iter()
-                .enumerate()
-                .map(|(index, (key, values))| (index, label(key), values))
-                .filter(|(_, name, _)| matches(name))
-                .map(|(index, name, values)| {
-                    let [r, g, b] = values
-                        .albedo
-                        .map(|v| (v.clamp(0., 1.).powf(1. / 2.2) * 255.) as u8);
-                    Tile {
-                        entry: LibraryDrag::Solid(index),
-                        tip: name.clone(),
-                        name,
-                        color: Some(egui::Color32::from_rgb(r, g, b)),
-                        warning: None,
-                    }
+        let filter = self.workspace.library_filter;
+        let items = self
+            .library
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                let group = match item.kind {
+                    library::ItemKind::Smart { .. } => LibraryFilter::Smart,
+                    _ => LibraryFilter::Materials,
+                };
+                (filter.includes(group) && matches(&item.name)).then(|| Tile {
+                    entry: LibraryDrag::Item(index),
+                    name: item.name.clone(),
+                    tip: item.path.display().to_string(),
+                    color: None,
+                    warning: match &item.kind {
+                        library::ItemKind::Smart { warning } => warning.clone(),
+                        _ => None,
+                    },
                 })
-                .chain(PROCEDURAL_TILES.into_iter().filter_map(|(key, entry)| {
-                    let name = label(key);
-                    matches(&name).then(|| Tile {
-                        entry,
-                        tip: name.clone(),
-                        name,
-                        color: None,
-                        warning: None,
-                    })
-                }))
-                .collect(),
-            filter => {
-                let builtins = smart::BUILTINS
-                    .iter()
-                    .enumerate()
-                    .filter(|_| filter == LibraryFilter::Smart)
-                    .map(|(index, builtin)| (index, label(builtin.label)))
-                    .filter(|(_, name)| matches(name))
-                    .map(|(index, name)| Tile {
-                        entry: LibraryDrag::BuiltinSmart(index),
-                        tip: name.clone(),
-                        name,
-                        color: None,
-                        warning: smart::builtin_manifest(index).err().map(str::to_owned),
-                    });
-                let items = self
-                    .library
-                    .items
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, item)| match filter {
-                        LibraryFilter::Materials => item.is_project(),
-                        LibraryFilter::PbrSets => matches!(item.kind, library::ItemKind::Set(_)),
-                        LibraryFilter::Smart => {
-                            matches!(item.kind, library::ItemKind::Smart { .. })
-                        }
-                        LibraryFilter::Solids => false,
-                    })
-                    .filter(|(_, item)| matches(&item.name))
-                    .map(|(index, item)| Tile {
-                        entry: LibraryDrag::Item(index),
-                        name: item.name.clone(),
-                        tip: item.path.display().to_string(),
-                        color: None,
-                        warning: match &item.kind {
-                            library::ItemKind::Smart { warning } => warning.clone(),
-                            _ => None,
-                        },
-                    });
-                builtins.chain(items).collect()
-            }
+            });
+        let builtins = smart::BUILTINS
+            .iter()
+            .enumerate()
+            .filter_map(|(index, builtin)| {
+                let name = label(builtin.label);
+                (filter.includes(LibraryFilter::Smart) && matches(&name)).then(|| Tile {
+                    entry: LibraryDrag::BuiltinSmart(index),
+                    tip: name.clone(),
+                    name,
+                    color: None,
+                    warning: smart::builtin_manifest(index).err().map(str::to_owned),
+                })
+            });
+        let solids = SOLIDS
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (key, values))| {
+                let name = label(key);
+                let [r, g, b] = values.albedo.map(egui::ecolor::gamma_u8_from_linear_f32);
+                (filter.includes(LibraryFilter::Solids) && matches(&name)).then(|| Tile {
+                    entry: LibraryDrag::Solid(index),
+                    tip: name.clone(),
+                    name,
+                    color: Some(egui::Color32::from_rgb(r, g, b)),
+                    warning: None,
+                })
+            });
+        let procedural = PROCEDURAL_TILES.into_iter().filter_map(|(key, entry)| {
+            let name = label(key);
+            (filter.includes(LibraryFilter::Procedural) && matches(&name)).then(|| Tile {
+                entry,
+                tip: name.clone(),
+                name,
+                color: None,
+                warning: None,
+            })
+        });
+        if filter == LibraryFilter::Smart {
+            builtins.chain(items).collect()
+        } else {
+            items
+                .chain(builtins)
+                .chain(procedural)
+                .chain(solids)
+                .collect()
         }
     }
 
@@ -350,16 +355,17 @@ impl Controls {
         let available = self.empty_mix() || self.material_layer_available();
         let hint = (!available).then(|| self.material_layer_unavailable_hint());
         let spacing = theme::SM;
-        let edge = ((ui.available_width() - spacing * (COLUMNS - 1) as f32) / COLUMNS as f32)
-            .floor()
-            .max(theme::XL * 2.);
-        for row in tiles.chunks(COLUMNS) {
+        let columns = if ui.available_width() >= 235. { 3 } else { 2 };
+        let edge =
+            ((ui.available_width() - spacing * (columns - 1) as f32) / columns as f32).floor();
+        for row in tiles.chunks(columns) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = spacing;
                 for tile in row {
                     self.library_tile(ui, tile, edge, available, hint.as_deref());
                 }
             });
+            ui.add_space(theme::XS);
         }
     }
 
@@ -390,33 +396,25 @@ impl Controls {
             LibraryDrag::Solid(_) | LibraryDrag::Noise | LibraryDrag::Liquid => None,
         };
         if let Some(texture) = texture {
-            painter.image(
-                texture,
-                image_rect,
-                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                egui::Color32::WHITE,
-            );
+            super::studio::paint_round_texture(&painter, texture, image_rect);
         } else {
-            painter.rect_filled(
-                image_rect,
-                theme::RADIUS,
+            painter.circle_filled(
+                image_rect.center(),
+                edge / 2.,
                 tile.color.unwrap_or(theme::RAISED),
             );
             if tile.color.is_none() {
-                // Neutral placeholder until a thumbnail exists.
-                let initial = tile
-                    .name
-                    .chars()
-                    .next()
-                    .unwrap_or('?')
-                    .to_uppercase()
-                    .to_string();
-                painter.text(
+                let icon = if matches!(tile.entry, LibraryDrag::Liquid) {
+                    super::studio::Icon::Fill
+                } else {
+                    super::studio::Icon::Layers
+                };
+                super::studio::paint_icon(
+                    ui,
+                    icon,
                     image_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    initial,
-                    egui::FontId::proportional(edge * 0.35),
-                    theme::DISABLED,
+                    edge * 0.4,
+                    theme::SECONDARY,
                 );
             }
         }
@@ -427,29 +425,12 @@ impl Controls {
             }
             _ => None,
         };
-        if let Some(marker) = &builtin_marker {
-            let galley = painter.layout_no_wrap(
-                marker.clone(),
-                egui::FontId::proportional(theme::SMALL),
-                theme::TEXT,
-            );
-            let badge = egui::Rect::from_min_size(
-                image_rect.left_bottom() + egui::vec2(theme::XS, -galley.size().y - theme::SM),
-                galley.size() + egui::vec2(theme::SM, theme::XS),
-            );
-            painter.rect_filled(badge, theme::RADIUS, egui::Color32::from_black_alpha(190));
-            painter.galley(
-                badge.min + egui::vec2(theme::XS, theme::XS / 2.),
-                galley,
-                theme::TEXT,
-            );
-        }
         let baking = matches!(tile.entry, LibraryDrag::Item(index)
             if self.library.items.get(index).is_some_and(|item| self.library_baking(&item.path)));
         if baking {
-            painter.rect_filled(
-                image_rect,
-                theme::RADIUS,
+            painter.circle_filled(
+                image_rect.center(),
+                edge / 2.,
                 egui::Color32::from_black_alpha(120),
             );
             egui::Spinner::new().paint_at(
@@ -473,7 +454,7 @@ impl Controls {
                 egui::Color32::BLACK,
             );
         }
-        painter.rect_stroke(image_rect, theme::RADIUS, stroke, egui::StrokeKind::Inside);
+        painter.circle_stroke(image_rect.center(), edge / 2. - 0.5, stroke);
         let name_rect =
             egui::Rect::from_min_max(egui::pos2(rect.left(), image_rect.bottom()), rect.max);
         let mut job = egui::text::LayoutJob::simple_singleline(
@@ -484,7 +465,7 @@ impl Controls {
         job.wrap = egui::text::TextWrapping::truncate_at_width(edge);
         let galley = ui.painter().layout_job(job);
         let text_pos = egui::pos2(
-            name_rect.left(),
+            name_rect.center().x - galley.size().x / 2.,
             name_rect.center().y - galley.size().y / 2.,
         );
         painter
@@ -509,7 +490,11 @@ impl Controls {
         }
     }
 
-    fn library_texture(&mut self, ctx: &egui::Context, index: usize) -> Option<egui::TextureId> {
+    pub(super) fn library_texture(
+        &mut self,
+        ctx: &egui::Context,
+        index: usize,
+    ) -> Option<egui::TextureId> {
         let item = self.library.items.get_mut(index)?;
         let thumb = item.thumb.as_ref()?;
         let name = format!("library-{}", item.path.display());

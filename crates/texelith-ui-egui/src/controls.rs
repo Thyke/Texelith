@@ -128,6 +128,8 @@ impl Default for DocumentState {
 }
 
 pub struct Controls {
+    pub(crate) start_screen: bool,
+    pub(crate) settings_open: bool,
     pub(crate) active: DocumentFamily,
     pub(crate) docs: [DocumentState; 2],
     pub(crate) slot_revision: u64,
@@ -181,6 +183,8 @@ impl std::ops::DerefMut for Controls {
 impl Controls {
     pub fn new(diagnostic: bool) -> Self {
         let mut s = Self {
+            start_screen: false,
+            settings_open: false,
             active: DocumentFamily::Material,
             docs: Default::default(),
             slot_revision: 0,
@@ -242,7 +246,7 @@ impl Controls {
     pub fn new_material() -> Self {
         let mut controls = Self::new(false);
         let mix = &mut controls.docs[DocumentFamily::Mix as usize];
-        mix.preview.split_view = true;
+        mix.preview.background_visible = false;
         mix.workspace.inspector_open = Some(true);
         mix.session
             .dispatch(CommandRequest::SetWorkspace {
@@ -508,6 +512,19 @@ impl Controls {
     }
 
     pub fn action(&mut self, action: UiAction) {
+        if self.material_mode
+            && matches!(
+                action,
+                UiAction::Request(CommandRequest::SetWorkspace {
+                    mode: texelith_core::WorkspaceMode::Export
+                })
+            )
+        {
+            if self.session.has_document() {
+                self.workspace.export_open = true;
+            }
+            return;
+        }
         if matches!(
             action,
             UiAction::Request(CommandRequest::SetWorkspace { .. })

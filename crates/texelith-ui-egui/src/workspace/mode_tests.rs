@@ -93,23 +93,31 @@ fn tabs_route_panels_and_keep_export_reachable_at_each_density() {
             );
             let view = studio.controls.session().view_state().clone();
             let initial_preset = studio.controls.export_options().preset.clone();
-            for (index, mode) in [
+            for mode in [
                 WorkspaceMode::Generate,
                 WorkspaceMode::Tile,
                 WorkspaceMode::Paint,
-                WorkspaceMode::Export,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                studio.click(studio.layout().workspace_tabs[index].unwrap().center());
+            ] {
+                studio.click(studio.layout().workspace_tab(mode).unwrap().center());
                 studio.settle();
                 let layout = studio.layout().clone();
                 assert_eq!(studio.controls.session().view_state().workspace, mode);
                 let title = layout.title_bar.unwrap();
-                for tab in layout.workspace_tabs {
-                    assert!(title.contains_rect(tab.unwrap()));
-                }
+                assert!(
+                    layout
+                        .workspace_tabs
+                        .into_iter()
+                        .flatten()
+                        .all(|tab| title.contains_rect(tab))
+                );
+                assert!(
+                    layout
+                        .material_steps
+                        .into_iter()
+                        .flatten()
+                        .all(|step| step.top() >= title.bottom())
+                );
+                assert!(layout.send_to_mix.is_some());
                 assert_eq!(
                     layout.map_properties.is_some(),
                     mode == WorkspaceMode::Generate
@@ -120,28 +128,24 @@ fn tabs_route_panels_and_keep_export_reachable_at_each_density() {
                     layout.layer_list_area.is_some(),
                     mode == WorkspaceMode::Paint
                 );
-                assert_eq!(layout.export.is_some(), mode == WorkspaceMode::Export);
-                assert!(layout.naming_template.is_none());
-                if mode == WorkspaceMode::Export {
-                    assert!(studio.controls.packing_layout().channel_sources.is_empty());
-                    studio.click(layout.export_advanced.unwrap().center());
-                    studio.settle();
-                    assert!(studio.layout().naming_template.is_some());
-                    assert!(!studio.controls.packing_layout().channel_sources.is_empty());
-                    assert_eq!(studio.controls.export_options().preset, initial_preset);
-                }
-                assert!(
-                    layout.maps.is_some()
-                        && layout.viewport_toolbar.is_some()
-                        && layout.view_bar.is_some()
-                );
+                assert!(layout.export.is_none());
+                assert!(layout.workspace_tab(WorkspaceMode::Export).is_none());
                 assert_eq!(studio.controls.session().view_state().mode, view.mode);
                 assert_eq!(studio.controls.session().view_state().tiles, view.tiles);
-                let export = layout.title_bar_export.unwrap();
-                assert!(title.contains_rect(export));
-                studio.click(export.center());
-                export_plan(&mut studio.controls);
             }
+            studio.click(studio.layout().title_bar_export.unwrap().center());
+            studio.settle();
+            assert!(studio.layout().export.is_some());
+            assert_eq!(
+                studio.controls.session().view_state().workspace,
+                WorkspaceMode::Paint
+            );
+            assert!(studio.layout().naming_template.is_none());
+            studio.click(studio.layout().export_advanced.unwrap().center());
+            studio.settle();
+            assert!(studio.layout().naming_template.is_some());
+            assert!(!studio.controls.packing_layout().channel_sources.is_empty());
+            assert_eq!(studio.controls.export_options().preset, initial_preset);
         }
     }
 }
@@ -149,14 +153,14 @@ fn tabs_route_panels_and_keep_export_reachable_at_each_density() {
 #[test]
 fn leaving_paint_commits_the_live_stroke_once() {
     let mut studio = Studio::new([1280., 800.], 1.);
-    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.click(studio.layout().material_steps[2].unwrap().center());
     assert!(studio.controls.active_paint_tool().is_none());
     studio.controls.add_paint_layer();
     let history = studio.controls.session().history().undo_entries;
     studio.controls.paint_at([0.2, 0.3], PaintPhase::Begin);
     studio.controls.paint_at([0.4, 0.5], PaintPhase::Append);
     assert!(studio.controls.session().history().active_stroke.is_some());
-    studio.click(studio.layout().workspace_tabs[0].unwrap().center());
+    studio.click(studio.layout().material_steps[0].unwrap().center());
     assert_eq!(
         studio.controls.session().view_state().workspace,
         WorkspaceMode::Generate

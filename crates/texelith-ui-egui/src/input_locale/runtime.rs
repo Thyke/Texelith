@@ -109,6 +109,11 @@ impl Controls {
             }
             InputAction::SaveProject { save_as } => self.project_save_intent(save_as),
             InputAction::SelectPaintTool(tool) => self.select_paint_tool_shortcut(tool),
+            InputAction::SelectMixTool => {
+                if self.active == DocumentFamily::Mix {
+                    self.set_paint_tool(None);
+                }
+            }
             InputAction::AdjustBrush { increase, hardness } => {
                 self.adjust_brush(increase, hardness);
             }
@@ -278,8 +283,23 @@ impl Controls {
 
     fn execute_intent(&mut self, captured: crate::input_locale::CapturedIntent) {
         self.input.feedback = None;
+        if matches!(
+            &captured.intent,
+            DropIntent::NewMix
+                | DropIntent::Image(_)
+                | DropIntent::Project(_)
+                | DropIntent::Mesh(_)
+        ) {
+            self.start_screen = false;
+        }
         match captured.intent {
-            DropIntent::NewMix => self.start_mix(crate::library::SOLIDS[0].1, 2048),
+            DropIntent::NewMix => {
+                let extent = self.docs[DocumentFamily::Mix as usize]
+                    .workspace
+                    .mix_extent
+                    .unwrap_or(2048);
+                self.start_mix(crate::library::SOLIDS[0].1, extent);
+            }
             DropIntent::Image(path) if self.material_mode && self.active == DocumentFamily::Mix => {
                 self.request_layer_photo(LayerPhotoKind::Material, path, None);
             }
@@ -361,6 +381,7 @@ impl Controls {
             let active = self.session.history().active_gesture.is_some()
                 || self.session.history().active_stroke.is_some()
                 || self.inspectors.armed.is_some();
+            let packing_open = self.packing.open;
             self.action(UiAction::Escape);
             if !active {
                 if self.projects.save_picker {
@@ -373,6 +394,14 @@ impl Controls {
                     self.resolve_dirty(DirtyChoice::Cancel);
                 } else if self.projects.batch_open {
                     self.projects.batch_open = false;
+                } else if self.settings_open {
+                    self.settings_open = false;
+                } else if self.workspace.export_open
+                    && !packing_open
+                    && !self.palette
+                    && !egui::Popup::is_any_open(ctx)
+                {
+                    self.workspace.export_open = false;
                 } else if self.workspace.interface_hidden
                     && !self.palette
                     && !self.input.project_picker
@@ -415,6 +444,7 @@ impl Controls {
                     && matches!(
                         action,
                         InputAction::SelectPaintTool(_)
+                            | InputAction::SelectMixTool
                             | InputAction::AdjustBrush { .. }
                             | InputAction::ToggleInterface
                             | InputAction::ToggleLibrary
@@ -425,6 +455,9 @@ impl Controls {
                     continue;
                 }
                 if action == InputAction::ToggleInterface {
+                    if self.start_screen {
+                        continue;
+                    }
                     // egui reads Tab for traversal before panel code can consume the key.
                     // Clear that request only when the shortcut owns Tab in an unfocused UI.
                     ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
@@ -435,13 +468,7 @@ impl Controls {
                 ctx.input_mut(|i| {
                     i.consume_key(modifiers, key);
                 });
-                // The native application uses Ctrl+O for its primary image flow;
-                // embedded/headless hosts retain the existing project action.
-                if action == InputAction::OpenProject && self.native_files.enabled {
-                    self.browse_image();
-                } else {
-                    self.input_action(action);
-                }
+                self.input_action(action);
             }
         }
         let paths = ctx.input(|i| {

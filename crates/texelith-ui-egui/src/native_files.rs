@@ -356,6 +356,20 @@ impl Controls {
         self.load_library_settings(crate::library::settings_file());
     }
 
+    pub(crate) fn browse_photo(&mut self) {
+        if self.native_files.enabled
+            && let Some(path) = rfd::FileDialog::new()
+                .set_title(crate::workspace::labels::text("start-open-photo"))
+                .add_filter("PNG / JPEG", &["png", "jpg", "jpeg"])
+                .pick_file()
+        {
+            let material = &mut self.docs[DocumentFamily::Material as usize];
+            material.import_kind = crate::material_ui::ImportKind::Photo;
+            material.linear_height = false;
+            self.request_image(path);
+        }
+    }
+
     pub(crate) fn browse_image(&mut self) {
         if !self.native_files.enabled {
             return;
