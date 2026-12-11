@@ -120,6 +120,13 @@ impl LayerDoc {
                         "placement requires a material layer",
                     ));
                 }
+                if !matches!(layer.kind, LayerKind::Material { .. })
+                    && !layer.channels.is_identity()
+                {
+                    return Err(CoreError::InvalidMaterial(
+                        "channel controls require a material layer",
+                    ));
+                }
                 if index == 0 && layer.clip_to_below {
                     return Err(CoreError::InvalidMaterial(
                         "clipped layer requires a base in its stack",
@@ -260,6 +267,10 @@ pub struct Layer {
     pub id: LayerId,
     #[serde(default, skip_serializing_if = "Placement::is_identity")]
     pub placement: Placement,
+    #[serde(default, skip_serializing_if = "LayerChannels::is_identity")]
+    pub channels: LayerChannels,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<TagColour>,
     /// One-based display ordinal, counted per layer kind.
     pub ordinal: u32,
     pub visible: bool,
@@ -275,6 +286,110 @@ pub struct Layer {
     /// Material, decal and group layers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask: Option<MaskStack>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TagColour {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Teal,
+    Blue,
+    Purple,
+    Pink,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AlbedoAdjustment {
+    pub tint: [f32; 3],
+    pub brightness: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub hue: f32,
+}
+
+impl Default for AlbedoAdjustment {
+    fn default() -> Self {
+        Self {
+            tint: [1.; 3],
+            brightness: 0.,
+            contrast: 1.,
+            saturation: 1.,
+            hue: 0.,
+        }
+    }
+}
+
+/// Enable flags follow the order in [Self::CHANNELS].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LayerChannels {
+    pub enabled: [bool; 6],
+    pub albedo: AlbedoAdjustment,
+    pub roughness: [f32; 2],
+    pub invert_roughness: bool,
+    pub metallic: [f32; 2],
+    pub height_contrast: f32,
+    pub normal_strength: f32,
+    pub ao_strength: f32,
+}
+
+impl Default for LayerChannels {
+    fn default() -> Self {
+        Self {
+            enabled: [true; 6],
+            albedo: Default::default(),
+            roughness: [0., 1.],
+            invert_roughness: false,
+            metallic: [0., 1.],
+            height_contrast: 1.,
+            normal_strength: 1.,
+            ao_strength: 1.,
+        }
+    }
+}
+
+impl LayerChannels {
+    pub const CHANNELS: [crate::OutputPort; 6] = crate::layers::STACK_CHANNELS;
+
+    pub fn is_identity(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn contributes(&self, port: crate::OutputPort) -> bool {
+        Self::CHANNELS
+            .iter()
+            .position(|p| *p == port)
+            .is_none_or(|i| self.enabled[i])
+            && !(port == crate::OutputPort::Normal && self.normal_strength == 0.)
+            && !(port == crate::OutputPort::Ao && self.ao_strength == 0.)
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), CoreError> {
+        let a = self.albedo;
+        let unit = 0.0..=1.0;
+        let double = 0.0..=2.0;
+        if a.tint.iter().all(|v| unit.contains(v))
+            && (-1.0..=1.0).contains(&a.brightness)
+            && double.contains(&a.contrast)
+            && double.contains(&a.saturation)
+            && (-180.0..=180.0).contains(&a.hue)
+            && [self.roughness, self.metallic]
+                .iter()
+                .all(|[lo, hi]| unit.contains(lo) && unit.contains(hi) && lo <= hi)
+            && double.contains(&self.height_contrast)
+            && double.contains(&self.normal_strength)
+            && unit.contains(&self.ao_strength)
+        {
+            Ok(())
+        } else {
+            Err(CoreError::InvalidMaterial(
+                "invalid material channel adjustment",
+            ))
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1071,6 +1186,7 @@ impl Layer {
             } => P::MaterialLayer {
                 surface: source.binding(),
                 placement: self.placement,
+                channels: self.channels,
                 ordinal,
                 opacity,
                 visible,
@@ -1173,9 +1289,11 @@ impl Layer {
                     preserve_details,
                     surface,
                     placement,
+                    channels,
                 },
             ) => {
                 self.placement = placement;
+                self.channels = channels;
                 if let (SurfaceSource::Solid(values), SurfaceBinding::Solid(next)) =
                     (source, surface)
                 {

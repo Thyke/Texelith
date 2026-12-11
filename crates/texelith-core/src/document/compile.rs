@@ -144,7 +144,7 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
 #[derive(Clone, Copy)]
 struct DetailStack {
     heads: [Option<OutputRef>; 2],
-    /// A hidden group introduced this optional channel over a neutral base.
+    /// A hidden group or disabled detail channel introduced a port over a neutral base.
     /// Its port can still be inspected, but final maps retain their original
     /// single-input graph and key until a visible layer writes detail.
     hidden: [bool; 2],
@@ -262,7 +262,11 @@ fn compile_level(
                                 if finals[i].is_none() {
                                     continue;
                                 }
-                                if layer.visible && layer.opacity > 0.0 {
+                                // Keep the owned map addressable, even when the layer
+                                // contributes no detail to the final normal or AO.
+                                if !layer.channels.contributes(port) {
+                                    detail.hidden[i] |= detail.heads[i].is_none();
+                                } else if layer.visible && layer.opacity > 0.0 {
                                     detail.hidden[i] = false;
                                 }
                                 detail.heads[i] = Some(OutputRef {

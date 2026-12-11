@@ -36,6 +36,7 @@ pub(super) fn scratch(
         return Ok(128 + proxies);
     }
     let MaterialNodeParams::MaterialLayer {
+        channels,
         visible,
         opacity,
         extent: tile,
@@ -59,8 +60,13 @@ pub(super) fn scratch(
     } else {
         0
     };
-    let placement_scratch = if placement.resamples(surface) {
-        u64::from(extent.width) * u64::from(extent.height) * 16 + 128
+    let needs_adjustment = texelith_core::LayerChannels::CHANNELS.into_iter().any(|p| {
+        node.has_output(p) && channels.contributes(p) && adjustment(channels, p, extent).is_some()
+    });
+    let placement_scratch = if placement.resamples(surface) || needs_adjustment {
+        u64::from(extent.width) * u64::from(extent.height) * 16
+            + 128
+            + u64::from(needs_adjustment) * 128
     } else {
         0
     };
@@ -229,6 +235,42 @@ fn group(
     mix_pass(runtime, context, below, above, params, true)
 }
 
+/// Pack only the settings for the requested source channel.
+fn adjustment(
+    channels: texelith_core::LayerChannels,
+    port: OutputPort,
+    extent: Extent,
+) -> Option<NodeUniform> {
+    let mut u = NodeUniform::new(extent, extent);
+    match port {
+        OutputPort::Albedo if channels.albedo != Default::default() => {
+            let a = channels.albedo;
+            u.flags[0] = 1;
+            u.parameters = [a.brightness, a.contrast, a.saturation, a.hue / 360.];
+            u.reserved[..3].copy_from_slice(&a.tint.map(f32::to_bits));
+        }
+        OutputPort::Roughness if channels.roughness != [0., 1.] || channels.invert_roughness => {
+            u.flags[0] = 2;
+            u.flags[1] = u32::from(channels.invert_roughness);
+            u.parameters[..2].copy_from_slice(&channels.roughness);
+        }
+        OutputPort::Metallic if channels.metallic != [0., 1.] => {
+            u.flags[0] = 2;
+            u.parameters[..2].copy_from_slice(&channels.metallic);
+        }
+        OutputPort::Normal if channels.normal_strength != 1. => {
+            u.flags[0] = 3;
+            u.parameters[0] = channels.normal_strength;
+        }
+        OutputPort::Ao if channels.ao_strength != 1. => {
+            u.flags[0] = 4;
+            u.parameters[0] = channels.ao_strength;
+        }
+        _ => return None,
+    }
+    Some(u)
+}
+
 pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Result<Lease> {
     if let MaterialNodeParams::GroupLayer {
         visible,
@@ -255,6 +297,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         preserve_details,
         surface,
         placement,
+        channels,
         visible,
         ..
     } = context.node.params
@@ -300,28 +343,38 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     } else {
         wgpu::TextureFormat::R32Float
     };
-    let place = visible && opacity > 0.0 && placement.resamples(surface);
+    let active = visible && opacity > 0. && channels.contributes(port);
+    let adjust = adjustment(channels, port, extent);
+    let place = placement.resamples(surface);
+    let prepare = active && (place || adjust.is_some());
     let mut allocations = vec![
         texture_desc(extent, format),
         AllocationDesc::Buffer { bytes: 64 },
         AllocationDesc::Staging { bytes: 64 },
     ];
-    if place {
+    if prepare {
         allocations.extend([
             texture_desc(extent, wgpu::TextureFormat::Rgba32Float),
             AllocationDesc::Buffer { bytes: 64 },
             AllocationDesc::Staging { bytes: 64 },
         ]);
+        if adjust.is_some() {
+            allocations.extend([
+                AllocationDesc::Buffer { bytes: 64 },
+                AllocationDesc::Staging { bytes: 64 },
+            ]);
+        }
     }
     let mut leases = runtime.allocate(&allocations)?;
 
     let mut params = NodeUniform::new(extent, extent);
     params.parameters = [
-        if visible { opacity } else { 0.0 },
+        if active { opacity } else { 0.0 },
         offset,
         (softness * 0.5).max(1e-4),
         height_scale,
     ];
+    params.dimensions[2] = channels.height_contrast.to_bits();
     let values = match surface {
         texelith_core::SurfaceBinding::Solid(values) => values,
         _ => Default::default(),
@@ -379,15 +432,31 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     ];
     let mut encoder = runtime.device.create_command_encoder(&Default::default());
     let state = &mut runtime.nodes.material_layer;
-    if place {
+    if prepare {
         let pipeline = state.placement.get_or_insert_with(|| {
             crate::material_layer::pipeline(&runtime.device, wgpu::TextureFormat::Rgba32Float)
         });
-        let transform = crate::material_layer::placement_uniform(extent, placement);
+        let mut transform = crate::material_layer::placement_uniform(extent, placement);
+        transform.flags[0] = u32::from(place);
+        transform.flags[2] = u32::from(adjust.is_some());
+        // Placement alone reuses its transform buffer for the unused adjustment binding.
+        let adjustment_buffer = if let Some(settings) = adjust {
+            let buffer = leases[6].buffer();
+            runtime
+                .queue
+                .write_buffer(buffer, 0, bytemuck::bytes_of(&settings));
+            buffer
+        } else {
+            leases[4].buffer()
+        };
         let mut extra = Vec::from(texture_bindings(views));
         extra.push(wgpu::BindGroupEntry {
             binding: 5,
             resource: leases[1].buffer().as_entire_binding(),
+        });
+        extra.push(wgpu::BindGroupEntry {
+            binding: 6,
+            resource: adjustment_buffer.as_entire_binding(),
         });
         Blend {
             pipeline,

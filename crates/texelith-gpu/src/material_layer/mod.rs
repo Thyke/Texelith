@@ -48,8 +48,8 @@ pub(crate) fn pipeline(
         })
         .collect();
     if format == wgpu::TextureFormat::Rgba32Float {
-        entries.push(wgpu::BindGroupLayoutEntry {
-            binding: 5,
+        entries.extend([5, 6].map(|binding| wgpu::BindGroupLayoutEntry {
+            binding,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
@@ -57,7 +57,7 @@ pub(crate) fn pipeline(
                 min_binding_size: None,
             },
             count: None,
-        });
+        }));
     }
     let extra = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label,

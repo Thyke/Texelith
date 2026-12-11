@@ -70,9 +70,12 @@ pub fn material_node_cache_key(
         return Ok(inputs[channel_index(node, output)]);
     }
     if let MaterialNodeParams::MaterialLayer {
-        visible, opacity, ..
+        visible,
+        opacity,
+        channels,
+        ..
     } = &node.params
-        && (!visible || *opacity == 0.0)
+        && (!visible || *opacity == 0.0 || !channels.contributes(output))
         && node
             .inputs
             .iter()
@@ -330,12 +333,49 @@ fn encode(
         preserve_details,
         surface,
         placement,
+        channels,
         opacity,
         visible,
         ..
     } = &node.params
     {
         bytes.extend([u8::from(*visible), u8::from(*height_blend)]);
+        if !channels.contributes(output) {
+            // A first detail writer may have no lower texture to alias.
+            bytes.extend_from_slice(b"neutral-channel");
+        }
+        if (*height_blend || output == OutputPort::Height) && channels.height_contrast != 1. {
+            bytes.extend_from_slice(b"height-contrast");
+            float_bytes(&mut bytes, channels.height_contrast);
+        }
+        match output {
+            OutputPort::Albedo if channels.albedo != Default::default() => {
+                let a = channels.albedo;
+                bytes.extend_from_slice(b"adjust-albedo");
+                floats(&mut bytes, &a.tint);
+                floats(&mut bytes, &[a.brightness, a.contrast, a.saturation, a.hue]);
+            }
+            OutputPort::Roughness
+                if channels.roughness != [0., 1.] || channels.invert_roughness =>
+            {
+                bytes.extend_from_slice(b"adjust-roughness");
+                floats(&mut bytes, &channels.roughness);
+                bytes.push(u8::from(channels.invert_roughness));
+            }
+            OutputPort::Metallic if channels.metallic != [0., 1.] => {
+                bytes.extend_from_slice(b"adjust-metallic");
+                floats(&mut bytes, &channels.metallic);
+            }
+            OutputPort::Normal if channels.normal_strength != 1. => {
+                bytes.extend_from_slice(b"adjust-normal");
+                float_bytes(&mut bytes, channels.normal_strength);
+            }
+            OutputPort::Ao if channels.ao_strength != 1. => {
+                bytes.extend_from_slice(b"adjust-ao");
+                float_bytes(&mut bytes, channels.ao_strength);
+            }
+            _ => {}
+        }
         if placement.resamples(*surface) {
             bytes.extend_from_slice(b"placement-v1");
             bytes.push(u8::from(placement.mode == crate::PlacementMode::Freeform));

@@ -24,6 +24,11 @@ struct StrokeDiff<T> {
 enum HistoryDiff {
     /// A layer inserted, removed, moved, or changed in place (its mask).
     Layer(Box<LayerDiff>),
+    Tag {
+        node: LayerId,
+        before: Option<crate::TagColour>,
+        after: Option<crate::TagColour>,
+    },
     Arrangement {
         start: usize,
         before: Box<Arrangement>,
@@ -71,7 +76,7 @@ impl HistoryDiff {
     fn byte_count(&self) -> usize {
         size_of::<Self>()
             + match self {
-                Self::MaterialOptions { .. } => 0,
+                Self::MaterialOptions { .. } | Self::Tag { .. } => 0,
                 Self::Layer(diff) => diff.byte_count(),
                 Self::Arrangement { before, after, .. } => {
                     2 * size_of::<Arrangement>()
@@ -557,7 +562,7 @@ impl Session {
             CommandId::SelectLayer => self.document.as_ref().is_some_and(|d| d.graph.is_material()),
             CommandId::UngroupLayer => self.gesture.is_none() && self.stroke.is_none()
                 && self.material.as_ref().is_some_and(|m| m.layers.layers.iter().any(|l| matches!(l.kind, LayerKind::Group { .. }))),
-            CommandId::RemoveLayer | CommandId::MoveLayer | CommandId::GroupLayers | CommandId::SetClip => self.gesture.is_none() && self.stroke.is_none()
+            CommandId::RemoveLayer | CommandId::MoveLayer | CommandId::GroupLayers | CommandId::SetClip | CommandId::SetLayerTag => self.gesture.is_none() && self.stroke.is_none()
                 && self.material.as_ref().is_some_and(|m| !m.layers.is_empty()),
             CommandId::BeginPaintStroke =>
                 self.gesture.is_none() && self.stroke.is_none() && self.document.as_ref()
@@ -976,6 +981,27 @@ impl Session {
                 self.view.selected_layer = Some(id);
                 true
             }
+            CommandRequest::SetLayerTag { node, tag } => {
+                if self.gesture.is_some() || self.stroke.is_some() {
+                    return Err(CommandError::GestureAlreadyActive);
+                }
+                let id = LayerId(node.0);
+                let layer = self
+                    .material
+                    .as_mut()
+                    .and_then(|m| m.layers.layer_mut(id))
+                    .ok_or(CoreError::MissingNode(node))?;
+                let before = std::mem::replace(&mut layer.tag, tag);
+                document_changed = before != tag;
+                if document_changed {
+                    self.commit_diff(HistoryDiff::Tag {
+                        node: id,
+                        before,
+                        after: tag,
+                    });
+                }
+                false
+            }
             CommandRequest::GroupLayers { .. }
             | CommandRequest::UngroupLayer { .. }
             | CommandRequest::SetClip { .. }
@@ -1085,16 +1111,16 @@ impl Session {
                 changed
             }
             CommandRequest::Undo => {
-                let (result, is_map, is_export) = self.replay(false)?;
-                document_changed = (is_map || is_export) && result;
+                let (result, is_map, metadata_only) = self.replay(false)?;
+                document_changed = (is_map || metadata_only) && result;
                 preview_changed = is_map && result;
-                result && !is_map && !is_export
+                result && !is_map && !metadata_only
             }
             CommandRequest::Redo => {
-                let (result, is_map, is_export) = self.replay(true)?;
-                document_changed = (is_map || is_export) && result;
+                let (result, is_map, metadata_only) = self.replay(true)?;
+                document_changed = (is_map || metadata_only) && result;
                 preview_changed = is_map && result;
-                result && !is_map && !is_export
+                result && !is_map && !metadata_only
             }
             CommandRequest::SelectOutput { output } => {
                 let document = self.document.as_mut().ok_or(CommandError::NoDocument)?;
@@ -2059,12 +2085,26 @@ impl Session {
                 } => *visible && *opacity > 0.0,
                 _ => false,
             };
-            if writes_detail(&old) != writes_detail(&params)
-                && material
-                    .layers
-                    .layers
-                    .iter()
-                    .any(|l| matches!(l.kind, LayerKind::Group { .. }))
+            let imported_detail = |params: &MaterialNodeParams| match params {
+                MaterialNodeParams::MaterialLayer {
+                    surface: crate::SurfaceBinding::Imported { normal, ao },
+                    channels,
+                    ..
+                } => [
+                    normal.is_some() && channels.contributes(crate::OutputPort::Normal),
+                    ao.is_some() && channels.contributes(crate::OutputPort::Ao),
+                ],
+                _ => [false; 2],
+            };
+            let detail = imported_detail(&params);
+            if imported_detail(&old) != detail
+                || (writes_detail(&old) != writes_detail(&params)
+                    && (detail.contains(&true)
+                        || material
+                            .layers
+                            .layers
+                            .iter()
+                            .any(|l| matches!(l.kind, LayerKind::Group { .. }))))
             {
                 // Crossing zero may add or remove a final normal/AO detail edge.
                 let mut candidate = material.clone();
@@ -2083,22 +2123,13 @@ impl Session {
     /// Undo `write_material_parameter` results, newest first.
     fn restore_material_params(&mut self, previous: Vec<(NodeId, MaterialNodeParams)>) {
         let material = self.material.as_mut().expect("material document");
-        let graph = &mut self.document.as_mut().expect("material document").graph;
         for (node, params) in previous.into_iter().rev() {
-            crate::document::write(material, node, params.clone()).expect("restored node");
-            graph
-                .set_material_params(node, params)
-                .expect("restored node");
+            crate::document::write(material, node, params).expect("restored node");
         }
-        if material
-            .layers
-            .layers
-            .iter()
-            .any(|l| matches!(l.kind, LayerKind::Group { .. }))
-        {
-            *graph = Graph::try_from(material.compile().expect("restored document"))
+        // A failed multi-parameter replay can also have changed the final detail edges.
+        self.document.as_mut().expect("material document").graph =
+            Graph::try_from(material.compile().expect("restored document"))
                 .expect("restored graph");
-        }
     }
 
     /// Keep the document's selection with the compiled graph's.
@@ -2147,7 +2178,10 @@ impl Session {
         }
         .expect("enabled history command");
         let is_map = matches!(diff, HistoryDiff::Map { .. });
-        let is_export = matches!(diff, HistoryDiff::ExportSettings { .. });
+        let metadata_only = matches!(
+            diff,
+            HistoryDiff::ExportSettings { .. } | HistoryDiff::Tag { .. }
+        );
         let changed = self.change_diff(&diff, redo)?;
         self.commit_gesture();
         // The graph may already have been undone; use the captured diff instead
@@ -2167,7 +2201,7 @@ impl Session {
             self.redo.push(diff);
             self.redo_bytes += bytes;
         }
-        Ok((changed, is_map, is_export))
+        Ok((changed, is_map, metadata_only))
     }
 
     fn insert_above_selection(&mut self, layer: crate::Layer) -> Result<(), CommandError> {
@@ -2673,6 +2707,18 @@ impl Session {
 
     fn change_diff(&mut self, diff: &HistoryDiff, redo: bool) -> Result<bool, CommandError> {
         match diff {
+            HistoryDiff::Tag {
+                node,
+                before,
+                after,
+            } => {
+                self.material
+                    .as_mut()
+                    .and_then(|doc| doc.layers.layer_mut(*node))
+                    .ok_or(CoreError::MissingNode(node.node()))?
+                    .tag = if redo { *after } else { *before };
+                Ok(true)
+            }
             HistoryDiff::Arrangement {
                 start,
                 before,

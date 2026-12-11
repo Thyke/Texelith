@@ -18,6 +18,20 @@ pub(crate) const ACCENT: Color32 = Color32::from_rgb(233, 151, 58);
 pub(crate) const ON_ACCENT: Color32 = BACKGROUND;
 pub(crate) const SUCCESS: Color32 = Color32::from_rgb(76, 175, 106);
 
+pub(crate) fn layer_tag_colour(tag: texelith_core::TagColour) -> Color32 {
+    use texelith_core::TagColour::*;
+    match tag {
+        Red => Color32::from_rgb(221, 79, 76),
+        Orange => Color32::from_rgb(235, 142, 65),
+        Yellow => Color32::from_rgb(222, 195, 72),
+        Green => Color32::from_rgb(104, 178, 94),
+        Teal => Color32::from_rgb(67, 183, 172),
+        Blue => Color32::from_rgb(84, 152, 219),
+        Purple => Color32::from_rgb(160, 126, 216),
+        Pink => Color32::from_rgb(220, 125, 170),
+    }
+}
+
 pub(crate) const XS: f32 = 4.;
 pub(crate) const SM: f32 = 8.;
 pub(crate) const MD: f32 = 12.;

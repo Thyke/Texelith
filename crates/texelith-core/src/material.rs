@@ -303,6 +303,8 @@ pub enum MaterialNodeParams {
     MaterialLayer {
         #[serde(default, skip_serializing_if = "crate::Placement::is_identity")]
         placement: crate::Placement,
+        #[serde(default, skip_serializing_if = "crate::LayerChannels::is_identity")]
+        channels: crate::LayerChannels,
         #[serde(default, skip_serializing_if = "crate::SurfaceBinding::is_generated")]
         surface: crate::SurfaceBinding,
         ordinal: u32,
@@ -714,9 +716,11 @@ impl MaterialNodeParams {
                 preserve_details,
                 surface,
                 placement,
+                channels,
                 ..
             } => {
                 placement.validate()?;
+                channels.validate()?;
                 if let crate::SurfaceBinding::Solid(v) = surface {
                     v.validate()?;
                 }
@@ -872,6 +876,7 @@ impl MaterialNode {
                 .inputs
                 .iter()
                 .any(|e| e.port == InputPort::LayerChannel(port))
+                || matches!(self.params, MaterialNodeParams::MaterialLayer { channels, .. } if !channels.contributes(port))
                 || matches!(
                     self.params,
                     MaterialNodeParams::GroupLayer { visible: false, .. }

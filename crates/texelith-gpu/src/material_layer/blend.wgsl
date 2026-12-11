@@ -40,11 +40,51 @@ struct NodeUniform {
 @group(1) @binding(4) var clipping_base: texture_2d<f32>;
 @group(1) @binding(5) var<uniform> blend: NodeUniform; // placement pass only
 
+@group(1) @binding(6) var<uniform> adjustment: NodeUniform;
+
 fn flag(bits: u32) -> bool { return (u.flags.z & bits) != 0u; }
+
+// Rotate hue in HSV while preserving the input chroma and minimum.
+fn shift_hue(rgb: vec3<f32>, turns: f32) -> vec3<f32> {
+    let high = max(rgb.r, max(rgb.g, rgb.b));
+    let low = min(rgb.r, min(rgb.g, rgb.b));
+    let chroma = high - low;
+    if chroma == 0.0 || turns == 0.0 { return rgb; }
+    var sector = (rgb.g - rgb.b) / chroma;
+    if high != rgb.r {
+        sector = select(4.0 + (rgb.r - rgb.g) / chroma, 2.0 + (rgb.b - rgb.r) / chroma, high == rgb.g);
+    }
+    let phase = fract(vec3<f32>(sector / 6.0 + turns) + vec3<f32>(0.0, 2.0/3.0, 1.0/3.0));
+    return low + chroma * clamp(abs(phase * 6.0 - 3.0) - 1.0, vec3<f32>(0), vec3<f32>(1));
+}
+
+fn adjusted(rgb: vec3<f32>) -> vec3<f32> {
+    let a = adjustment.parameters;
+    switch adjustment.flags.x {
+        case 1u: {
+            let tinted = rgb * bitcast<vec3<f32>>(adjustment.reserved.xyz);
+            let value = (tinted - 0.5) * a.y + 0.5 + a.x;
+            let luma = dot(value, vec3<f32>(0.2126, 0.7152, 0.0722));
+            return clamp(shift_hue(mix(vec3<f32>(luma), value, a.z), a.w), vec3<f32>(0), vec3<f32>(1));
+        }
+        case 2u: {
+            let value = select(rgb.r, 1.0 - rgb.r, adjustment.flags.y != 0u);
+            return vec3<f32>(mix(a.x, a.y, clamp(value, 0.0, 1.0)));
+        }
+        case 3u: {
+            let normal = vec3<f32>(rgb.xy * a.x, rgb.z);
+            return select(vec3<f32>(0, 0, 1), normalize(normal), dot(normal, normal) > 1e-12);
+        }
+        case 4u: { return vec3<f32>(mix(1.0, rgb.r, a.x)); }
+        default: { return rgb; }
+    }
+}
 
 // Return the effective layer height and its blend weight before opacity and masks.
 fn height_weight(p: vec2<i32>, h: f32, settings: NodeUniform) -> vec2<f32> {
-    let scaled = h * settings.parameters.w;
+    let contrast = bitcast<f32>(settings.dimensions.z);
+    let shaped = select(clamp((h - 0.5) * contrast + 0.5, 0.0, 1.0), h, contrast == 1.0);
+    let scaled = shaped * settings.parameters.w;
     if settings.flags.x == 0u { return vec2<f32>(scaled, 1.0); }
     let cover = settings.flags.y != 0u;
     let offset = settings.parameters.y;
@@ -62,27 +102,33 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= u.dimensions.xy) { return; }
     let uv = placed_uv(id.xy);
     let repeat = u.flags.y == 0u;
-    if !repeat && (any(uv < vec2<f32>(0)) || any(uv >= vec2<f32>(1))) {
+    let placed = u.flags.x != 0u;
+    if placed && !repeat && (any(uv < vec2<f32>(0)) || any(uv >= vec2<f32>(1))) {
         textureStore(output, id.xy, vec4<f32>(0));
         return;
     }
-    var rgb = vec3<f32>(0);
+    var rgb = bitcast<vec3<f32>>(blend.reserved.xyz);
     var hw = vec2<f32>(0.0, 1.0);
     if blend.flags.x != 0u || blend.flags.w == 1u {
         var h = bitcast<f32>(blend.reserved.w);
-        if (blend.flags.z & 4u) != 0u { h = sample_uv(layer_height, uv, repeat).r; }
+        if (blend.flags.z & 4u) != 0u {
+            if placed { h = sample_uv(layer_height, uv, repeat).r; }
+            else { h = textureLoad(layer_height, id.xy, 0).r; }
+        }
         hw = height_weight(vec2<i32>(id.xy), h, blend);
     }
     if blend.flags.w == 1u {
         rgb.r = hw.x;
     } else if (blend.flags.z & 2u) != 0u {
-        rgb = sample_uv(layer, uv, repeat).rgb;
+        if placed { rgb = sample_uv(layer, uv, repeat).rgb; }
+        else { rgb = textureLoad(layer, id.xy, 0).rgb; }
     }
-    if blend.flags.w == 2u {
+    if placed && blend.flags.w == 2u {
         var cs = bitcast<vec2<f32>>(u.reserved.xy);
         if (blend.flags.z & 32u) != 0u { cs.y = -cs.y; }
         rgb = vec3<f32>(rotate_xy(rgb.xy, cs), rgb.z);
     }
+    if u.flags.z != 0u { rgb = adjusted(rgb); }
     textureStore(output, id.xy, vec4<f32>(rgb, hw.y));
 }
 
@@ -167,7 +213,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         if u.flags.w == 2u { below = vec3<f32>(0.0, 0.0, 1.0); }
         if flag(8u) { below = textureLoad(base, p, 0).rgb; }
         var above = bitcast<vec3<f32>>(u.reserved.xyz);
-        if flag(2u) { above = textureLoad(layer, p, 0).rgb; }
+        if flag(2u) || flag(256u) { above = textureLoad(layer, p, 0).rgb; }
         if flag(16u) { below.y = -below.y; }
         if flag(32u) { above.y = -above.y; }
         var rgb = mix(below, above, weight);

@@ -85,6 +85,10 @@ pub struct Layout {
     #[cfg(test)]
     pub(crate) height_blend: Option<egui::Rect>,
     #[cfg(test)]
+    pub(crate) channel_enable: [Option<egui::Rect>; 6],
+    #[cfg(test)]
+    pub(crate) tag_swatches: Vec<(texelith_core::TagColour, egui::Rect)>,
+    #[cfg(test)]
     pub(crate) height_directions: [Option<egui::Rect>; 2],
     #[cfg(test)]
     pub(crate) height_slider_enabled: Vec<bool>,

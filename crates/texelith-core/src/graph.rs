@@ -221,6 +221,7 @@ pub enum ParameterId {
     PreserveDetails,
     BaseSolid,
     LayerPlacement,
+    LayerChannels,
     SolidAlbedo,
     SolidRoughness,
     SolidMetallic,

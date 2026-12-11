@@ -263,6 +263,25 @@ fn smart_material_preserves_surface_placement_and_mask_projection() {
         gesture: None,
     })
     .unwrap();
+    let channels = LayerChannels {
+        enabled: [true, false, true, true, false, true],
+        metallic: [0.1, 0.9],
+        ..Default::default()
+    };
+    s.dispatch(CommandRequest::SetParameter {
+        address: ParameterAddress {
+            node,
+            parameter: ParameterId::LayerChannels,
+        },
+        value: ParameterValue::LayerChannels(channels),
+        gesture: None,
+    })
+    .unwrap();
+    s.dispatch(CommandRequest::SetLayerTag {
+        node,
+        tag: Some(TagColour::Orange),
+    })
+    .unwrap();
     let projection = MaskItemKind::Modifier(MaskModifier::Projection {
         scale: [4., 1.],
         offset: [0.1, 0.],
@@ -311,6 +330,8 @@ fn smart_material_preserves_surface_placement_and_mask_projection() {
         .unwrap();
     let layer = &children(&destination.layer_document().unwrap().layers.layers[0])[0];
     assert_eq!(layer.placement, placement);
+    assert_eq!(layer.channels, channels);
+    assert_eq!(layer.tag, Some(TagColour::Orange));
     assert_eq!(layer.mask.as_ref().unwrap().items[1].kind, projection);
 }
 

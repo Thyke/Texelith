@@ -53,6 +53,8 @@ pub enum CommandId {
     UngroupLayer,
     #[serde(rename = "layer.set_clip")]
     SetClip,
+    #[serde(rename = "layer.set_tag")]
+    SetLayerTag,
     #[serde(rename = "layer.select")]
     SelectLayer,
     #[serde(rename = "layer.begin_paint_stroke")]
@@ -165,6 +167,7 @@ impl CommandId {
             Self::GroupLayers => "layer.group",
             Self::UngroupLayer => "layer.ungroup",
             Self::SetClip => "layer.set_clip",
+            Self::SetLayerTag => "layer.set_tag",
             Self::SelectLayer => "layer.select",
             Self::BeginPaintStroke => "layer.begin_paint_stroke",
             Self::ConfigureMaterial => "material.configure",
@@ -268,6 +271,7 @@ pub enum MaskItemEdit {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ParameterValue {
     Placement(crate::Placement),
+    LayerChannels(crate::LayerChannels),
     Solid(crate::SolidValues),
     Float(f32),
     UInt(u32),
@@ -391,6 +395,11 @@ pub enum CommandRequest {
     UngroupLayer { node: NodeId },
     #[serde(rename = "layer.set_clip")]
     SetClip { node: NodeId, clip: bool },
+    #[serde(rename = "layer.set_tag")]
+    SetLayerTag {
+        node: NodeId,
+        tag: Option<crate::TagColour>,
+    },
     #[serde(rename = "layer.select")]
     SelectLayer { node: Option<NodeId> },
     #[serde(rename = "layer.begin_paint_stroke")]
@@ -580,6 +589,7 @@ impl CommandRequest {
             Self::GroupLayers { .. } => CommandId::GroupLayers,
             Self::UngroupLayer { .. } => CommandId::UngroupLayer,
             Self::SetClip { .. } => CommandId::SetClip,
+            Self::SetLayerTag { .. } => CommandId::SetLayerTag,
             Self::SelectLayer { .. } => CommandId::SelectLayer,
             Self::BeginPaintStroke { .. } => CommandId::BeginPaintStroke,
             Self::ConfigureMaterial { .. } => CommandId::ConfigureMaterial,
@@ -641,6 +651,7 @@ pub enum PayloadSchema {
     LayerMove,
     LayerList,
     LayerClip,
+    LayerTag,
     LayerSelection,
     BeginPaintStroke,
     MaterialOptions,
@@ -842,6 +853,13 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             id: C::UngroupLayer,
             label: "layer.ungroup",
             payload: P::Layer,
+            availability: A::Layer,
+            undo_policy: U::LayerDiff,
+        },
+        CommandDescriptor {
+            id: C::SetLayerTag,
+            label: "layer.set_tag",
+            payload: P::LayerTag,
             availability: A::Layer,
             undo_policy: U::LayerDiff,
         },

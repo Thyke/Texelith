@@ -45,6 +45,7 @@ command-layer-remove = Remove layer
 command-layer-group = Group layers
 command-layer-ungroup = Ungroup layers
 command-layer-set-clip = Clip to layer below
+command-layer-set-tag = Set layer colour tag
 command-layer-move = Move layer
 command-layer-select = Select layer
 command-layer-begin-paint-stroke = Begin paint stroke

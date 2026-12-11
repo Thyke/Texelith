@@ -16,6 +16,20 @@ Each asset has a package-local integer `id`, a slash-separated `relative_path` u
 
 The writer copies linked decal images, generator photos, and imported maps. File names use the hexadecimal decoded hash and the image extension. References that share an image identity reuse its copy. A normal map uses the OpenGL or DirectX convention recorded in its imported set. That convention contributes to the decoded hash, so the same file used with both conventions produces two assets. Baked sets travel with their images and without links to the originating project.
 
+Every layer, including a group, can carry a `tag` with one of eight values: `Red`, `Orange`, `Yellow`, `Green`, `Teal`, `Blue`, `Purple`, or `Pink`. Omission means no colour tag. Tags affect only the layer list.
+
+Material layers can store a `channels` object. Its six `enabled` booleans correspond to Albedo, Height, Roughness, Metallic, detail Normal and detail AO, in that order. A disabled channel keeps the underlying value. Height blending still samples the layer height to compute coverage.
+
+| Channel field | Meaning | Default |
+| --- | --- | --- |
+| `albedo` | Linear RGB `tint` multiplier, `brightness` (−1 to 1), `contrast` and `saturation` (0 to 2), and `hue` in degrees (−180 to 180) | White, 0, 1, 1, 0 |
+| `roughness`, `invert_roughness` | Output minimum and maximum in [0, 1]. Inversion precedes remapping. | [0, 1], false |
+| `metallic` | Output minimum and maximum in [0, 1] | [0, 1] |
+| `height_contrast` | Contrast around 0.5, applied before height scale | 1 |
+| `normal_strength`, `ao_strength` | Detail strengths in [0, 2] and [0, 1] respectively | 1, 1 |
+
+The writer omits `channels` when all six channels are enabled with identity adjustments. Readers supply these defaults for older manifests.
+
 ## Applying a package
 
 A material layer can store a `placement` object. Its `scale` contains X and Y repeat counts from 0.1 to 32. The sampler scales canvas UVs, applies `rotation` in degrees (−180 to 180), then adds the two-component UV `offset`. With `mode` set to `Tiling`, the sampler wraps. With `Freeform`, coverage is zero outside one copy. Tangent-space normals rotate with the surface. The writer omits the default one-to-one placement. All placement values survive insertion at a different resolution.

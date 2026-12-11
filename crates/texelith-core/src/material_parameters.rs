@@ -11,6 +11,7 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum ParameterSchema {
     Placement,
+    LayerChannels,
     SolidValues,
     Float {
         min: f32,
@@ -146,7 +147,8 @@ const fn smart_mask(id: ParameterId, value_schema: ParameterSchema) -> MaterialP
     }
 }
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 67] = [
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 68] = [
+    material_layer(ParameterId::LayerChannels, ParameterSchema::LayerChannels),
     MaterialParameterDescriptor {
         id: ParameterId::LayerPlacement,
         node_kinds: &["MaterialLayer"],
@@ -522,6 +524,7 @@ material_parameters! {
     fields:
     (SolidSource, values, BaseSolid, Solid),
     (MaterialLayer, placement, LayerPlacement, Placement),
+    (MaterialLayer, channels, LayerChannels, LayerChannels),
     (SmartMask, invert, Invert, Bool),
     (SmartMask, detail, MaskDetail, Float),
     (SmartMask, low, MaskLow, Float),

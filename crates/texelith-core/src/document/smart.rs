@@ -49,6 +49,7 @@ impl SmartMaterial {
         let (_, recovered) = decompile(graph.material.as_ref().expect("typed graph"))?;
         let mut normalized = layers;
         normalized.layers[0].normalize();
+        normalized.visit_mut(|layer| layer.tag = None);
         if recovered != normalized {
             return Err(CoreError::InvalidMaterial(
                 "invalid smart material layer document",

@@ -282,6 +282,42 @@ fn imported_six_maps_share_coverage_and_resample_across_tile_boundary() {
             near(pixel, [n[0], n[1], n[2], 1.0]);
         }
 
+        let mut channels = LayerChannels {
+            normal_strength: 0.,
+            ao_strength: 0.5,
+            ..Default::default()
+        };
+        channels.enabled[1] = false;
+        set(
+            &mut s,
+            node,
+            ParameterId::LayerChannels,
+            ParameterValue::LayerChannels(channels),
+        );
+        let neutral_graph = s.snapshot().unwrap().graph;
+        let final_normal = neutral_graph.material_outputs().unwrap()[&MapKind::Normal].node;
+        assert!(
+            !neutral_graph
+                .material_node(final_normal)
+                .unwrap()
+                .inputs
+                .iter()
+                .any(|e| e.port == InputPort::DetailNormal)
+        );
+        let neutral = full(&f, &neutral_graph, &[MapKind::Normal, MapKind::Ao], 3);
+        for (actual, original) in
+            read(gpu, &neutral, MapKind::Ao)
+                .into_iter()
+                .zip(read(gpu, &result, MapKind::Ao))
+        {
+            near(actual, mix([1., 0., 0., 1.], original, 0.5));
+        }
+        assert_eq!(
+            read(gpu, &neutral, MapKind::Normal),
+            read(gpu, &base, MapKind::Normal)
+        );
+        s.dispatch(CommandRequest::Undo).unwrap();
+
         // These are the stack's detail channels, before final height-derived
         // normal composition and AO multiplication.
         let details = |graph: &Graph, node, id| {
@@ -291,7 +327,7 @@ fn imported_six_maps_share_coverage_and_resample_across_tile_boundary() {
             }
             f.evaluate(request)
         };
-        let child = details(&graph, node, 3);
+        let child = details(&graph, node, 4);
         s.dispatch(CommandRequest::GroupLayers { nodes: vec![node] })
             .unwrap();
         let group = layer_stack(&s.snapshot().unwrap().graph)[0];
@@ -301,7 +337,7 @@ fn imported_six_maps_share_coverage_and_resample_across_tile_boundary() {
             ParameterId::LayerOpacity,
             ParameterValue::Float(0.5),
         );
-        let grouped = details(&s.snapshot().unwrap().graph, group, 4);
+        let grouped = details(&s.snapshot().unwrap().graph, group, 5);
         for (map, neutral) in [
             (MapKind::Normal, [0., 0., 1., 1.]),
             (MapKind::Ao, [1., 0., 0., 1.]),
@@ -809,6 +845,85 @@ fn paint_coverage_uses_maximum_channel_alpha() {
         let p = coverage_pixels(&f, gpu, &graph, layer_stack(&graph)[0], 1);
         assert_eq!(p[16 * 32 + 16][0], 0.375);
         assert_eq!(p[0][0], 0.0);
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn channel_controls_adjust_linear_values_while_height_only_drives_coverage() {
+    with_gpu(|gpu| {
+        let f = ramp(gpu, 32, 32);
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: f.base.clone(),
+        });
+        s.dispatch(CommandRequest::AddMaterialSolid {
+            values: SolidValues {
+                albedo: [0.8, 0.4, 0.2],
+                height: 0.625,
+                roughness: 0.25,
+                metallic: 0.75,
+            },
+        })
+        .unwrap();
+        let node = s.view_state().selected_layer.unwrap();
+        set(
+            &mut s,
+            node,
+            ParameterId::HeightSoftness,
+            ParameterValue::Float(0.),
+        );
+        let channels = LayerChannels {
+            enabled: [true, false, true, true, true, true],
+            albedo: AlbedoAdjustment {
+                tint: [0.5, 0.5, 0.5],
+                contrast: 0.5,
+                brightness: 0.1,
+                saturation: 0.5,
+                hue: 120.,
+            },
+            height_contrast: 2.,
+            roughness: [0.2, 0.8],
+            invert_roughness: true,
+            metallic: [0.1, 0.5],
+            ..Default::default()
+        };
+        set(
+            &mut s,
+            node,
+            ParameterId::LayerChannels,
+            ParameterValue::LayerChannels(channels),
+        );
+        let graph = s.snapshot().unwrap().graph;
+        let maps = [
+            MapKind::Albedo,
+            MapKind::Height,
+            MapKind::Roughness,
+            MapKind::Metallic,
+        ];
+        let lower = full(&f, &f.base, &maps, 1);
+        let upper = full(&f, &graph, &maps, 2);
+        let weights = coverage_pixels(&f, gpu, &graph, node, 3);
+        let luma = 0.2126 * 0.55 + 0.7152 * 0.45 + 0.0722 * 0.40;
+        // A positive third-turn sends R to G, G to B, and B to R.
+        let rgb = [0.40, 0.55, 0.45].map(|v| (luma + v) * 0.5);
+        for (kind, adjusted) in [
+            (MapKind::Albedo, [rgb[0], rgb[1], rgb[2], 1.]),
+            (MapKind::Roughness, [0.65, 0., 0., 1.]),
+            (MapKind::Metallic, [0.4, 0., 0., 1.]),
+        ] {
+            let base = read(gpu, &lower, kind);
+            for (i, pixel) in read(gpu, &upper, kind).into_iter().enumerate() {
+                // Contrast doubles the distance from 0.5, giving an effective height of 0.75.
+                let covered = i % 32 < 24;
+                assert_eq!(weights[i][0], if covered { 1. } else { 0. });
+                near(pixel, if covered { adjusted } else { base[i] });
+            }
+        }
+        assert_eq!(
+            read(gpu, &upper, MapKind::Height),
+            read(gpu, &lower, MapKind::Height)
+        );
         f.worker.join().unwrap();
     });
 }

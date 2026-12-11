@@ -185,6 +185,8 @@ fn common(id: u64, ordinal: u32, extent: Extent, kind: LayerKind) -> Layer {
     Layer {
         id: LayerId(id),
         placement: Default::default(),
+        channels: Default::default(),
+        tag: None,
         ordinal,
         visible: true,
         clip_to_below: false,

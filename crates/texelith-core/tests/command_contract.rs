@@ -263,6 +263,8 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
                 group: Box::new(texelith_core::Layer {
                     id: texelith_core::LayerId(1),
                     placement: Default::default(),
+                    channels: Default::default(),
+                    tag: None,
                     ordinal: 1,
                     visible: true,
                     opacity: 1.,
@@ -405,6 +407,14 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             CommandRequest::UngroupLayer { node: NodeId(2) },
             "layer.ungroup",
             PayloadSchema::Layer,
+        ),
+        (
+            CommandRequest::SetLayerTag {
+                node: NodeId(2),
+                tag: Some(texelith_core::TagColour::Teal),
+            },
+            "layer.set_tag",
+            PayloadSchema::LayerTag,
         ),
         (
             CommandRequest::SetClip {

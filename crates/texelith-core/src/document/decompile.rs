@@ -357,6 +357,8 @@ fn layer(index: &Index, node: &MaterialNode) -> Result<Layer, CoreError> {
     let mut layer = Layer {
         id: LayerId(node.id.0),
         placement: Default::default(),
+        channels: Default::default(),
+        tag: None,
         ordinal: 0,
         visible: true,
         clip_to_below: node.inputs.iter().any(|edge| edge.port == InputPort::Clip),

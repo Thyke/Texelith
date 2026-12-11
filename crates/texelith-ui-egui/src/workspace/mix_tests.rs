@@ -347,6 +347,91 @@ fn drag_in_one_gesture(studio: &mut Studio, from: egui::Pos2, to: egui::Pos2) {
 }
 
 #[test]
+fn channel_controls_toggle_and_tag_the_selected_layer() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let node = add_solid(&mut studio);
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "layer-channels"));
+    studio.settle();
+    let before = undo_entries(&studio);
+    studio.click(studio.layout().channel_enable[1].unwrap().center());
+    assert!(
+        !layers::material_layer(&studio.controls.session, node)
+            .unwrap()
+            .channels
+            .enabled[1]
+    );
+    assert_eq!(undo_entries(&studio), before + 1);
+    studio.settle();
+    let albedo = studio.layout().channel_enable[0].unwrap();
+    studio.click(egui::pos2(albedo.left() - 6., albedo.center().y));
+    studio.settle();
+    let slider = studio
+        .controls
+        .inspectors
+        .parameter_rects
+        .iter()
+        .find(|(a, rects)| a.parameter == ParameterId::LayerChannels && rects.len() == 2)
+        .expect("expanded brightness row")
+        .1[0];
+    drag_in_one_gesture(
+        &mut studio,
+        slider.center(),
+        egui::pos2(slider.left() + 2., slider.center().y),
+    );
+    assert_eq!(undo_entries(&studio), before + 2);
+    assert!(
+        layers::material_layer(&studio.controls.session, node)
+            .unwrap()
+            .channels
+            .albedo
+            .brightness
+            < 0.
+    );
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "channel-reset"));
+    assert_eq!(
+        layers::material_layer(&studio.controls.session, node)
+            .unwrap()
+            .channels
+            .albedo,
+        Default::default()
+    );
+    studio.settle();
+    let grip = studio.layout().layer_grips[&node];
+    studio.click(egui::pos2(
+        grip.left() - crate::theme::XS - 11.,
+        grip.center().y,
+    ));
+    let menu = studio.settle();
+    studio.click(workspace_item(&menu, "colour-tag"));
+    studio.settle();
+    let swatch = studio
+        .layout()
+        .tag_swatches
+        .iter()
+        .find(|(tag, _)| *tag == texelith_core::TagColour::Teal)
+        .unwrap()
+        .1;
+    studio.click(swatch.center());
+    let frame = studio.settle();
+    let layer = studio
+        .controls
+        .session
+        .layer_document()
+        .unwrap()
+        .layers
+        .layer(LayerId(node.0))
+        .unwrap();
+    assert_eq!(layer.tag, Some(texelith_core::TagColour::Teal));
+    let row = studio.layout().layer_rows[&Some(node)];
+    assert!(frame.shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::LineSegment { points, stroke }
+            if stroke.color == egui::Color32::from_rgb(67, 183, 172)
+                && points.iter().all(|p| row.contains(*p)))));
+}
+
+#[test]
 fn placement_controls_link_scale_warn_reset_and_switch_modes() {
     use texelith_core::{Placement, PlacementMode};
     let mut studio = mix_studio([1920., 1080.], 1.);

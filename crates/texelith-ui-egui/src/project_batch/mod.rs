@@ -336,20 +336,19 @@ impl Controls {
                         .ok_or_else(|| text("export-no-material"))?,
                     view,
                 };
-                // The schema-1 graph cannot carry the provenance of baked
-                // sets; the worker puts it back after migration.
-                let provenance = self
+                // Restore document-only layer metadata after graph migration.
+                let metadata = self
                     .session
                     .layer_document()
                     .into_iter()
                     .flat_map(|doc| doc.layers.walk())
-                    .filter_map(|layer| Some((layer.id, layer.provenance()?.clone())))
+                    .filter_map(worker::LayerMetadata::from_layer)
                     .collect();
                 self.project_enqueue(worker::Task::Save {
                     path,
                     old: self.projects.path.clone(),
                     document: Box::new(document),
-                    provenance,
+                    metadata,
                     source_paths: self.projects.source_paths.clone(),
                     revision: self.session.document_revision(),
                     view_revision: self.session.view_revision(),

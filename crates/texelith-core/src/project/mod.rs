@@ -226,7 +226,14 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
     // The stored document must be what the compiled graph decompiles to, up to
     // the normalization every graph receives (reduced decal rotations and
     // Detail-derived mask settings).
-    let (base, layers) = crate::decompile(graph.material.as_ref().expect("material"))?;
+    let (base, mut layers) = crate::decompile(graph.material.as_ref().expect("material"))?;
+    // Colour tags exist only in the document. Restore them before comparing the graph-derived fields.
+    let tags: BTreeMap<_, _> = dto
+        .layers
+        .walk()
+        .filter_map(|l| Some((l.id, l.tag?)))
+        .collect();
+    layers.visit_mut(|layer| layer.tag = tags.get(&layer.id).copied());
     let mut stored = std::mem::take(&mut dto.layers);
     // Provenance of baked sets is host metadata the graph does not carry.
     let provenance = stored.take_provenance();

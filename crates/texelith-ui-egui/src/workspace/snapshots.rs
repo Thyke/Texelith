@@ -172,7 +172,10 @@ impl Driver {
             return self.linked_masks(ctx, c, settled, path, captures);
         }
         if let Some(path) = &config.snapshot_placement {
-            return self.placement(ctx, c, settled, path, captures);
+            return self.surface_controls(ctx, c, settled, path, captures, false);
+        }
+        if let Some(path) = &config.snapshot_channels {
+            return self.surface_controls(ctx, c, settled, path, captures, true);
         }
         let material = config.input.is_some();
         let requested_size = config.studio_snapshot_size;
@@ -594,13 +597,14 @@ impl Driver {
         false
     }
 
-    fn placement(
+    fn surface_controls(
         &mut self,
         ctx: &egui::Context,
         c: &mut Controls,
         settled: bool,
         image: &std::path::Path,
         captures: &Captures,
+        channels: bool,
     ) -> bool {
         if self.stage == 3 {
             return true;
@@ -630,10 +634,12 @@ impl Driver {
             return false;
         }
         let node = doc.layers.layers[1].id.node();
-        let name = if self.stage == 1 {
-            "placement-tiling"
-        } else {
-            "placement-freeform"
+        let rock = doc.layers.layers[0].id.node();
+        let name = match (channels, self.stage) {
+            (true, 1) => "material-channels",
+            (true, _) => "layer-colour-tags",
+            (false, 1) => "placement-tiling",
+            (false, _) => "placement-freeform",
         };
         if self.requested && captures.lock().unwrap().contains_key(name) {
             self.requested = false;
@@ -661,12 +667,36 @@ impl Driver {
                 rotation: 30.,
                 offset: [-0.049038, -1.549038],
             };
-            for (parameter, value) in [
-                (ParameterId::HeightBlend, ParameterValue::Bool(false)),
+            let edit = if channels {
+                let mut settings = LayerChannels::default();
+                settings.enabled[1] = false;
+                settings.albedo.tint = [0.76, 0.85, 1.0];
+                settings.albedo.brightness = -0.055;
+                for (layer, tag) in [(rock, TagColour::Teal), (node, TagColour::Orange)] {
+                    c.action(UiAction::Request(CommandRequest::SetLayerTag {
+                        node: layer,
+                        tag: Some(tag),
+                    }));
+                }
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::unique((node, "open-channel-section")),
+                        self.stage == 1,
+                    )
+                });
+                (
+                    ParameterId::LayerChannels,
+                    ParameterValue::LayerChannels(settings),
+                )
+            } else {
                 (
                     ParameterId::LayerPlacement,
                     ParameterValue::Placement(placement),
-                ),
+                )
+            };
+            for (parameter, value) in [
+                (ParameterId::HeightBlend, ParameterValue::Bool(channels)),
+                edit,
             ] {
                 c.action(UiAction::Change {
                     address: ParameterAddress { node, parameter },

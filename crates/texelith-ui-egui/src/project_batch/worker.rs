@@ -2,6 +2,23 @@ use super::*;
 use crossbeam_channel::{Receiver, Sender, bounded, select};
 use texelith_io::project_io as io;
 
+pub(super) struct LayerMetadata {
+    id: LayerId,
+    tag: Option<TagColour>,
+    provenance: Option<SurfaceProvenance>,
+}
+
+impl LayerMetadata {
+    pub(super) fn from_layer(layer: &Layer) -> Option<Self> {
+        let provenance = layer.provenance().cloned();
+        (layer.tag.is_some() || provenance.is_some()).then_some(Self {
+            id: layer.id,
+            tag: layer.tag,
+            provenance,
+        })
+    }
+}
+
 pub(super) enum Task {
     Open {
         token: ProjectOpenToken,
@@ -14,8 +31,7 @@ pub(super) enum Task {
         path: PathBuf,
         old: Option<PathBuf>,
         document: Box<ProjectFile>,
-        /// Provenance of baked sets, by layer; restored after migration.
-        provenance: Vec<(LayerId, SurfaceProvenance)>,
+        metadata: Vec<LayerMetadata>,
         source_paths: SourcePaths,
         revision: u64,
         view_revision: u64,
@@ -47,7 +63,7 @@ impl Worker {
             let _reservation = crate::batch_jobs::memory::reserve();
             let result = match task {
                 Task::Open { token, path, overrides, accepted, source_quota } => Reply::Opened(token, open(token,path,overrides,accepted,source_quota).map(Box::new)),
-                Task::Save { path, old, document, provenance, source_paths, revision, view_revision } => Reply::Saved(save(path,old,*document,&provenance,source_paths,revision,view_revision)),
+                Task::Save { path, old, document, metadata, source_paths, revision, view_revision } => Reply::Saved(save(path,old,*document,&metadata,source_paths,revision,view_revision)),
             };
             select! { recv(stopped) -> _ => break, send(reply,result) -> r => if r.is_err() { break } }
         }).map_err(|e| e.to_string())?;
@@ -271,18 +287,21 @@ fn relative(base: &std::path::Path, target: &std::path::Path) -> Result<String, 
 }
 /// Put each baked set's provenance back, with its source located relative
 /// to the folder the project is saved in (absent across volumes).
-fn restore_provenance(
+fn restore_metadata(
     document: &mut ProjectFile,
-    provenance: &[(LayerId, SurfaceProvenance)],
+    metadata: &[LayerMetadata],
     folder: &std::path::Path,
 ) {
     document.layers.visit_mut(|layer| {
-        let saved = provenance.iter().find(|(id, _)| *id == layer.id);
+        let Some(saved) = metadata.iter().find(|m| m.id == layer.id) else {
+            return;
+        };
+        layer.tag = saved.tag;
         if let LayerKind::Material {
             source: SurfaceSource::Imported(maps),
             ..
         } = &mut layer.kind
-            && let Some((_, saved)) = saved
+            && let Some(saved) = &saved.provenance
         {
             let mut saved = saved.clone();
             let source =
@@ -297,7 +316,7 @@ fn save(
     path: PathBuf,
     old: Option<PathBuf>,
     mut document: ProjectFile,
-    provenance: &[(LayerId, SurfaceProvenance)],
+    metadata: &[LayerMetadata],
     source_paths: SourcePaths,
     revision: u64,
     view_revision: u64,
@@ -354,7 +373,7 @@ fn save(
         document = io::rebase_project(&document, &base, &path).map_err(err)?;
     }
     let mut document = validate_project(document).map_err(err)?.into_document();
-    restore_provenance(&mut document, provenance, path.parent().unwrap());
+    restore_metadata(&mut document, metadata, path.parent().unwrap());
     let warning = match io::save_project(&path, &document).map_err(err)? {
         io::SaveOutcome::Committed => None,
         io::SaveOutcome::CommittedWithCleanup { error, .. } => Some(error.to_string()),
@@ -495,25 +514,40 @@ mod tests {
                 .unwrap(),
             view: ViewState::default().into(),
         };
-        let provenance: Vec<_> = s
+        let group = s.layer_document().unwrap().layers.layers[0].id.node();
+        s.dispatch(CommandRequest::SetLayerTag {
+            node: group,
+            tag: Some(TagColour::Blue),
+        })
+        .unwrap();
+        let metadata: Vec<_> = s
             .layer_document()
             .unwrap()
             .layers
             .walk()
-            .filter_map(|layer| Some((layer.id, layer.provenance()?.clone())))
+            .filter_map(LayerMetadata::from_layer)
             .collect();
-        assert_eq!(provenance.len(), 1);
+        assert_eq!(metadata.len(), 2);
         let saved = save(
             root.join("surface.texelith.json"),
             None,
             doc,
-            &provenance,
+            &metadata,
             paths.clone(),
             1,
             1,
         )
         .unwrap();
         let stored = io::read_project(&fs::read(&saved.path).unwrap()).unwrap();
+        assert_eq!(
+            stored
+                .document()
+                .layers
+                .layer(LayerId(group.0))
+                .unwrap()
+                .tag,
+            Some(TagColour::Blue)
+        );
         let linked: Vec<_> = stored
             .document()
             .layers

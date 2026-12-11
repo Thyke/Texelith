@@ -138,6 +138,7 @@ fn photo_import_preserves_base_ids_and_generates_the_same_private_pipeline() {
         P::MaterialLayer {
             surface: SurfaceBinding::Generated,
             placement: Placement::default(),
+            channels: Default::default(),
             ordinal: 1,
             extent: photo(1).extent,
             opacity: 1.0,
@@ -371,6 +372,91 @@ fn ranged_parameters_group_and_replacement_preserves_edits_and_ids() {
 fn key(node: &MaterialNode, port: OutputPort, inputs: &[CacheKey]) -> CacheKey {
     let extent = photo(1).extent;
     material_node_cache_key(node, port, inputs, extent, extent, CacheRevisions::CURRENT).unwrap()
+}
+
+#[test]
+fn channel_controls_keep_legacy_keys_and_undo_one_gesture() {
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let node = add(&mut s, 2);
+    let original = graph(&s);
+    let layer = original.material_node(node).unwrap();
+    let legacy = serde_json::to_string(layer).unwrap();
+    assert!(!legacy.contains("\"channels\""));
+    let decoded: MaterialNode = serde_json::from_str(&legacy).unwrap();
+    let keys: Vec<_> = (0..layer.inputs.len())
+        .map(|i| CacheKey([i as u8; 32]))
+        .collect();
+    // Schema-2 fixture bytes for the default generated layer at 40 x 20.
+    // Include the historical port tags, height settings and edge order independently of the encoder.
+    for (port, tag, format, parents) in [
+        (OutputPort::Albedo, 0, 1, &[0, 1, 4, 5, 6, 7][..]),
+        (OutputPort::Height, 1, 0, &[1, 4, 5, 6, 7]),
+        (OutputPort::Roughness, 7, 0, &[2, 1, 4, 5, 6, 7]),
+        (OutputPort::Metallic, 8, 0, &[3, 1, 4, 5, 6, 7]),
+        (OutputPort::BlendMask, 10, 0, &[1, 5]),
+    ] {
+        let mut bytes = b"texelith.node-cache\0".to_vec();
+        bytes.extend([2u32, 1, 1].into_iter().flat_map(u32::to_le_bytes));
+        bytes.extend([18, tag, format, 1, 1]);
+        bytes.extend([1f32, 0., 0.25].into_iter().flat_map(f32::to_le_bytes));
+        bytes.push(0);
+        bytes.extend(1f32.to_le_bytes());
+        for &parent in parents {
+            bytes.extend([parent; 32]);
+        }
+        bytes.extend(
+            [40u32, 20, 40, 20, 40, 20]
+                .into_iter()
+                .flat_map(u32::to_le_bytes),
+        );
+        let golden = CacheKey(*blake3::hash(&bytes).as_bytes());
+        assert_eq!(key(layer, port, &keys), golden, "{port:?}");
+        assert_eq!(key(&decoded, port, &keys), golden);
+    }
+    let gesture = GestureId(19);
+    let parameter = ParameterId::LayerChannels;
+    s.dispatch(CommandRequest::BeginGesture {
+        gesture,
+        address: ParameterAddress { node, parameter },
+    })
+    .unwrap();
+    let mut channels = LayerChannels::default();
+    channels.enabled[1] = false;
+    for value in [0.25, 0.75] {
+        channels.albedo.brightness = value;
+        s.dispatch(set(
+            node,
+            parameter,
+            ParameterValue::LayerChannels(channels),
+            Some(gesture),
+        ))
+        .unwrap();
+    }
+    s.dispatch(CommandRequest::CommitGesture { gesture })
+        .unwrap();
+    let edited = graph(&s);
+    let changed = edited.material_node(node).unwrap();
+    let below = changed
+        .inputs
+        .iter()
+        .position(|e| e.port == InputPort::Height)
+        .unwrap();
+    assert_eq!(key(changed, OutputPort::Height, &keys), keys[below]);
+    for port in [
+        OutputPort::BlendMask,
+        OutputPort::Roughness,
+        OutputPort::Metallic,
+    ] {
+        assert_eq!(key(layer, port, &keys), key(changed, port, &keys));
+    }
+    assert_ne!(
+        key(changed, OutputPort::Albedo, &keys),
+        key(layer, OutputPort::Albedo, &keys)
+    );
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), original);
+    s.dispatch(CommandRequest::Redo).unwrap();
+    assert_eq!(graph(&s), edited);
 }
 
 #[test]
@@ -1043,7 +1129,25 @@ fn placement_wrap_and_preserve_details_survive_a_project_round_trip() {
         None,
     ))
     .unwrap();
+    let mut channels = texelith_core::LayerChannels::default();
+    channels.albedo.hue = 95.;
+    channels.roughness = [0.2, 0.8];
+    s.dispatch(set(
+        id,
+        LayerChannels,
+        ParameterValue::LayerChannels(channels),
+        None,
+    ))
+    .unwrap();
     let edited = graph(&s);
+    let revision = s.document_revision();
+    s.dispatch(CommandRequest::SetLayerTag {
+        node: id,
+        tag: Some(TagColour::Purple),
+    })
+    .unwrap();
+    assert_eq!(graph(&s), edited);
+    assert_eq!(s.document_revision(), revision + 1);
     let doc = s.layer_document().unwrap();
     let file = ProjectFile {
         format: "texelith.project".into(),

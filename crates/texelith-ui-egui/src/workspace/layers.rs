@@ -9,10 +9,10 @@ use labels::text as label;
 use std::collections::BTreeSet;
 use studio::Icon;
 use texelith_core::{
-    CloneMode, CommandId, CommandRequest, Extent, Graph, InputPort, LayerBlend, LayerId, LayerKind,
-    LayerMoveTarget, MapKind, MaterialNodeParams, NodeId, OutputPort, OutputRef, PaintStroke,
-    ParameterAddress, ParameterId, ParameterSchema, ParameterValue, Placement, PlacementMode,
-    SolidValues, SourceDescriptor, SurfaceMaps, SurfaceSource,
+    CloneMode, CommandId, CommandRequest, Extent, Graph, InputPort, LayerBlend, LayerChannels,
+    LayerId, LayerKind, LayerMoveTarget, MapKind, MaterialNodeParams, NodeId, OutputPort,
+    OutputRef, PaintStroke, ParameterAddress, ParameterId, ParameterSchema, ParameterValue,
+    Placement, PlacementMode, SolidValues, SourceDescriptor, SurfaceMaps, SurfaceSource, TagColour,
 };
 
 mod mix;
@@ -237,6 +237,7 @@ impl MaterialPropertiesSource {
 
 pub(crate) struct MaterialLayer {
     pub placement: Placement,
+    pub channels: LayerChannels,
     pub ordinal: u32,
     pub opacity: f32,
     pub visible: bool,
@@ -274,6 +275,7 @@ pub(crate) fn material_layer(
     };
     Some(MaterialLayer {
         placement: layer.placement,
+        channels: layer.channels,
         ordinal: layer.ordinal,
         opacity: layer.opacity,
         visible: layer.visible,
@@ -387,12 +389,24 @@ impl<'a> LayerRow<'a> {
     }
 }
 
+const TAG_SWATCHES: [(TagColour, &str); 8] = [
+    (TagColour::Red, "tag-red"),
+    (TagColour::Orange, "tag-orange"),
+    (TagColour::Yellow, "tag-yellow"),
+    (TagColour::Green, "tag-green"),
+    (TagColour::Teal, "tag-teal"),
+    (TagColour::Blue, "tag-blue"),
+    (TagColour::Purple, "tag-purple"),
+    (TagColour::Pink, "tag-pink"),
+];
+
 const MAX_GROUP_DEPTH: usize = 3;
 
 /// The part of the document tree needed during layout, without copying layer
 /// sources or paint strokes. The session can change as a row handles input.
 struct LayerEntry {
     node: NodeId,
+    tag: Option<TagColour>,
     clipped: bool,
     children: Option<Vec<Self>>,
 }
@@ -404,6 +418,7 @@ impl LayerEntry {
             .map(|layer| Self {
                 node: layer.id.node(),
                 clipped: layer.clip_to_below,
+                tag: layer.tag,
                 children: match &layer.kind {
                     LayerKind::Group { children } => Some(Self::read(children)),
                     _ => None,
@@ -994,6 +1009,42 @@ impl Controls {
                 self.library.smart.naming = Some((node, self.session.document_revision(), name));
                 ui.close();
             }
+            ui.menu_button(label("colour-tag"), |ui| {
+                ui.horizontal(|ui| {
+                    for (tag, name) in TAG_SWATCHES {
+                        let selected = position.entry().tag == Some(tag);
+                        let response = ui
+                            .add(
+                                egui::Button::new(if selected { "✓" } else { " " })
+                                    .fill(theme::layer_tag_colour(tag))
+                                    .min_size(egui::vec2(19., 20.)),
+                            )
+                            .on_hover_text(label(name));
+                        #[cfg(test)]
+                        self.workspace
+                            .layout
+                            .tag_swatches
+                            .push((tag, response.rect));
+                        if response.clicked() {
+                            self.action(UiAction::Request(CommandRequest::SetLayerTag {
+                                node,
+                                tag: Some(tag),
+                            }));
+                            ui.close();
+                        }
+                    }
+                });
+                if ui
+                    .selectable_label(position.entry().tag.is_none(), label("tag-none"))
+                    .clicked()
+                {
+                    self.action(UiAction::Request(CommandRequest::SetLayerTag {
+                        node,
+                        tag: None,
+                    }));
+                    ui.close();
+                }
+            });
             let clipped = position.entry().clipped;
             if layer_menu_button(ui, clip_label(clipped), self.clip_disabled(position)) {
                 self.toggle_clip(position);
@@ -1317,8 +1368,26 @@ impl Controls {
             MaterialPropertiesSource::Set(maps) => self.material_map_properties(ui, node, maps),
             MaterialPropertiesSource::Solid(values) => self.solid_properties(ui, node, *values),
         }
+        let mix = self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix;
+        let compact = ui.clip_rect().height() < 640.0;
+        if mix && !compact {
+            self.channel_properties(ui, node, material.channels);
+        }
+        self.material_blend_properties(ui, node, &material, compact);
+        if mix && compact {
+            self.channel_properties(ui, node, material.channels);
+        }
+    }
+
+    fn material_blend_properties(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        material: &MaterialLayer,
+        compact: bool,
+    ) {
         let has_placement = !matches!(material.source, MaterialPropertiesSource::Solid(_));
-        if has_placement && ui.clip_rect().height() < 640.0 {
+        if has_placement && compact {
             // Share the heading row so both sections are reachable in a short inspector.
             let tab = ui.make_persistent_id((node, "placement-tab"));
             let mut show_placement = ui.data(|data| data.get_temp::<bool>(tab)).unwrap_or(false);
@@ -1464,6 +1533,171 @@ impl Controls {
             }
             if eye.clicked() {
                 self.blend_view = (!showing).then_some(node);
+            }
+        });
+    }
+
+    fn channel_properties(&mut self, ui: &mut egui::Ui, node: NodeId, channels: LayerChannels) {
+        let address = ParameterAddress {
+            node,
+            parameter: ParameterId::LayerChannels,
+        };
+        let section = egui::CollapsingHeader::new(label("layer-channels"))
+            .id_salt((node, "channels"))
+            .open(ui.data_mut(|d| {
+                d.remove_temp::<bool>(egui::Id::unique((node, "open-channel-section")))
+            }));
+        section.show(ui, |ui| {
+            for (i, port) in LayerChannels::CHANNELS.into_iter().enumerate() {
+                let name = match port {
+                    OutputPort::Normal => label("channel-detail-normal"),
+                    OutputPort::Ao => label("channel-detail-ao"),
+                    _ => material_ui::labels::text(material_ui::map_label(port.map_kind())),
+                };
+                let id = ui.make_persistent_id((node, i, "channel-row"));
+                let mut next = channels;
+                egui::collapsing_header::CollapsingState::load_with_default_open(
+                    ui.ctx(),
+                    id,
+                    port == OutputPort::Albedo && channels.albedo != Default::default(),
+                )
+                .show_header(ui, |ui| {
+                    let check = ui.checkbox(&mut next.enabled[i], name);
+                    #[cfg(test)]
+                    {
+                        self.workspace.layout.channel_enable[i] = Some(check.rect);
+                    }
+                    if check.changed() {
+                        self.action(UiAction::Change {
+                            address,
+                            value: ParameterValue::LayerChannels(next),
+                        });
+                    }
+                    if port == OutputPort::Height {
+                        check.on_hover_text(label("channel-height-tip"));
+                    }
+                })
+                .body(|ui| {
+                    ui.add_enabled_ui(next.enabled[i], |ui| {
+                        // Each response carries the full typed value so the standard
+                        // parameter gesture commits all intermediate slider changes once.
+                        let slider =
+                            |ui: &mut egui::Ui,
+                             key: &str,
+                             value: &mut f32,
+                             range: std::ops::RangeInclusive<f32>| {
+                                let mut responses = Vec::new();
+                                ui.push_id(key, |ui| {
+                                    rows::float_range(
+                                        ui,
+                                        &label(key),
+                                        value,
+                                        range.clone(),
+                                        range,
+                                        &mut responses,
+                                    )
+                                });
+                                responses
+                            };
+                        let mut fields = Vec::new();
+                        match port {
+                            OutputPort::Albedo => {
+                                let a = &mut next.albedo;
+                                let tint = ui
+                                    .horizontal(|ui| {
+                                        ui.label(label("channel-tint"));
+                                        ui.color_edit_button_rgb(&mut a.tint)
+                                    })
+                                    .inner;
+                                let tint_value = ParameterValue::LayerChannels(LayerChannels {
+                                    albedo: *a,
+                                    ..channels
+                                });
+                                self.apply_picker_response(ui, address, tint_value, tint);
+                                fields.push(slider(
+                                    ui,
+                                    "channel-brightness",
+                                    &mut a.brightness,
+                                    -1.0..=1.0,
+                                ));
+                                fields.push(slider(
+                                    ui,
+                                    "channel-contrast",
+                                    &mut a.contrast,
+                                    0.0..=2.0,
+                                ));
+                                fields.push(slider(
+                                    ui,
+                                    "channel-saturation",
+                                    &mut a.saturation,
+                                    0.0..=2.0,
+                                ));
+                                fields.push(slider(ui, "channel-hue", &mut a.hue, -180.0..=180.0));
+                            }
+                            OutputPort::Height => fields.push(slider(
+                                ui,
+                                "channel-contrast",
+                                &mut next.height_contrast,
+                                0.0..=2.0,
+                            )),
+                            OutputPort::Roughness | OutputPort::Metallic => {
+                                let [lo, hi] = if port == OutputPort::Roughness {
+                                    &mut next.roughness
+                                } else {
+                                    &mut next.metallic
+                                };
+                                fields.push(slider(ui, "channel-min", lo, 0.0..=*hi));
+                                fields.push(slider(ui, "channel-max", hi, *lo..=1.0));
+                                if port == OutputPort::Roughness {
+                                    fields.push(vec![ui.checkbox(
+                                        &mut next.invert_roughness,
+                                        label("channel-invert"),
+                                    )]);
+                                }
+                            }
+                            OutputPort::Normal => fields.push(slider(
+                                ui,
+                                "channel-strength",
+                                &mut next.normal_strength,
+                                0.0..=2.0,
+                            )),
+                            OutputPort::Ao => fields.push(slider(
+                                ui,
+                                "channel-strength",
+                                &mut next.ao_strength,
+                                0.0..=1.0,
+                            )),
+                            _ => unreachable!("layer channel"),
+                        }
+                        for responses in fields {
+                            self.apply_parameter_responses(
+                                ui,
+                                address,
+                                ParameterValue::LayerChannels(next),
+                                &responses,
+                            );
+                        }
+                    });
+                    if ui.small_button(label("channel-reset")).clicked() {
+                        next.enabled[i] = true;
+                        match port {
+                            OutputPort::Albedo => next.albedo = Default::default(),
+                            OutputPort::Height => next.height_contrast = 1.,
+                            OutputPort::Roughness => {
+                                next.roughness = [0., 1.];
+                                next.invert_roughness = false;
+                            }
+                            OutputPort::Metallic => next.metallic = [0., 1.],
+                            OutputPort::Normal => next.normal_strength = 1.,
+                            OutputPort::Ao => next.ao_strength = 1.,
+                            _ => unreachable!("layer channel"),
+                        }
+                        self.action(UiAction::Change {
+                            address,
+                            value: ParameterValue::LayerChannels(next),
+                        });
+                    }
+                });
             }
         });
     }
@@ -1917,6 +2151,14 @@ impl Controls {
                 rect.left() + 1.,
                 rect.y_range().shrink(2.),
                 egui::Stroke::new(2., theme::ACCENT),
+            );
+        }
+        if let Some(tag) = position.and_then(|p| p.entry().tag) {
+            let rect = row.response.rect.shrink(1.);
+            ui.painter().vline(
+                rect.left() + 1.,
+                rect.y_range().shrink(2.),
+                egui::Stroke::new(3., theme::layer_tag_colour(tag)),
             );
         }
         let mut select_rect = row.response.rect;

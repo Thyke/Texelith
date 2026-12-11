@@ -153,6 +153,15 @@ pub(crate) fn reads_input(
     output: OutputPort,
     edge: &texelith_core::InputEdge,
 ) -> bool {
+    if let MaterialNodeParams::MaterialLayer { channels, .. } = node.params
+        && !channels.contributes(output)
+        && node
+            .inputs
+            .iter()
+            .any(|e| Some(e.port) == output.stack_input())
+    {
+        return Some(edge.port) == output.stack_input();
+    }
     let MaterialNodeParams::GroupLayer {
         visible, opacity, ..
     } = node.params
@@ -316,7 +325,8 @@ impl MaterialPlan {
             {
                 last_use.insert(edge.source.into(), index);
             }
-            if node.detail_passthrough(output.port)
+            if matches!(node.params, MaterialNodeParams::MaterialLayer { channels, .. } if !channels.contributes(output.port))
+                || node.detail_passthrough(output.port)
                 || matches!(node.params, MaterialNodeParams::GroupLayer { .. })
             {
                 for edge in node

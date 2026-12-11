@@ -509,6 +509,39 @@ impl Controls {
         self.apply_parameter_responses(ui, address, value, &responses);
     }
 
+    /// The colour button reports changes from its popup, while the popup owns the drag.
+    pub(crate) fn apply_picker_response(
+        &mut self,
+        ui: &egui::Ui,
+        address: ParameterAddress,
+        value: ParameterValue,
+        response: egui::Response,
+    ) {
+        let drag = response.id.with("picker-drag");
+        if response.changed()
+            && ui.input(|i| i.pointer.primary_down())
+            && self.parameter_input_allowed(ui, address)
+        {
+            if self.adapter.active_address().is_none() {
+                self.action(UiAction::DragBegin { address });
+            }
+            ui.data_mut(|d| d.insert_temp(drag, true));
+        }
+        self.apply_parameter_responses(ui, address, value, &[response]);
+        if ui.input(|i| i.pointer.primary_released())
+            && ui.data_mut(|d| d.remove_temp::<bool>(drag)).is_some()
+            && self.adapter.active_address() == Some(address)
+        {
+            self.action(UiAction::DragRelease);
+        }
+    }
+
+    fn parameter_input_allowed(&self, ui: &egui::Ui, address: ParameterAddress) -> bool {
+        !self.import_interrupted_drag
+            && self.suppressed_slider != Some(address)
+            && (self.scripted || ui.input(|i| i.focused && !i.key_pressed(egui::Key::Escape)))
+    }
+
     pub(crate) fn apply_parameter_responses(
         &mut self,
         ui: &egui::Ui,
@@ -527,13 +560,7 @@ impl Controls {
             response.request_focus();
             self.focus = None;
         }
-        let allowed = !self.import_interrupted_drag
-            && self.suppressed_slider != Some(address)
-            && (self.scripted
-                || ui
-                    .ctx()
-                    .input(|i| i.focused && !i.key_pressed(egui::Key::Escape)));
-        if !allowed {
+        if !self.parameter_input_allowed(ui, address) {
             return;
         }
         let numeric_edit = ui.ctx().egui_wants_keyboard_input()

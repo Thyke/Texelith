@@ -45,6 +45,7 @@ command-layer-remove = Katmanı kaldır
 command-layer-group = Katmanları grupla
 command-layer-ungroup = Grubu çöz
 command-layer-set-clip = Alttaki katmana kırp
+command-layer-set-tag = Katmanın renk etiketini ayarla
 command-layer-move = Katmanı taşı
 command-layer-select = Katmanı seç
 command-layer-begin-paint-stroke = Fırça darbesini başlat
