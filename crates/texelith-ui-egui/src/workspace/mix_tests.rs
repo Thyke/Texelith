@@ -221,6 +221,75 @@ fn open_mask_menu(studio: &mut Studio, component: bool, entry: &str) {
     studio.settle();
 }
 
+#[test]
+fn mix_imports_mask_image_and_lists_only_earlier_layers() {
+    let mut studio = mix_studio([1920., 1400.], 1.);
+    let lower = add_solid(&mut studio);
+    let node = masked_solid(&mut studio);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/smart/edge-wear.png");
+    studio.controls.workspace.layer_photo_picker_path = Some(path.clone());
+    open_mask_menu(&mut studio, true, "mask-image");
+    let [
+        Effect::LoadMaterialMap {
+            token,
+            channel: texelith_core::OutputPort::Mask,
+            ..
+        },
+    ]: [Effect; 1] = studio.controls.take_effects().try_into().unwrap()
+    else {
+        panic!("expected mask image import")
+    };
+    let upload = crate::material_ui::decode_source(
+        &path,
+        crate::material_ui::ImportKind::Height,
+        texelith_core::NormalConvention::OpenGl,
+        true,
+    )
+    .unwrap();
+    studio
+        .controls
+        .complete_material_surface(
+            token,
+            crate::material_ui::SurfaceImport::Map {
+                channel: texelith_core::OutputPort::Mask,
+                convention: None,
+                item: (path, upload.descriptor),
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        mask_items(&studio, node).last().unwrap().kind,
+        MaskItemKind::Component {
+            source: MaskComponent::TextureMap { .. },
+            ..
+        }
+    ));
+    studio.settle();
+    open_mask_menu(&mut studio, true, "mask-from-layer");
+    let targets = &studio.layout().mask_targets;
+    assert_eq!(
+        targets.keys().copied().collect::<Vec<_>>(),
+        [LayerId(lower.0)]
+    );
+    studio.click(targets[&LayerId(lower.0)].center());
+    studio.settle();
+    assert_eq!(
+        mask_items(&studio, node)
+            .last()
+            .unwrap()
+            .kind
+            .layer_target(),
+        Some(LayerId(lower.0))
+    );
+    studio
+        .controls
+        .action(UiAction::Request(CommandRequest::RemoveLayer {
+            node: lower,
+        }));
+    let frame = studio.settle();
+    workspace_item(&frame, "mask-layer-unavailable");
+}
+
 /// Drags a slider from `from` to `to` and checks that nothing is committed before the release.
 fn drag_in_one_gesture(studio: &mut Studio, from: egui::Pos2, to: egui::Pos2) {
     let history = undo_entries(studio);

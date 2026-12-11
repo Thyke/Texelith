@@ -97,7 +97,14 @@ pub fn compile(base: &MaterialGraphDto, doc: &LayerDoc) -> Result<MaterialGraphD
         heads: base_detail,
         hidden: [false; 2],
     };
-    compile_level(&doc.layers, &mut dto, &mut detail, finals, &mut temporary)?;
+    compile_level(
+        doc,
+        &doc.layers,
+        &mut dto,
+        &mut detail,
+        finals,
+        &mut temporary,
+    )?;
     let top_height = dto.outputs.get(&MapKind::Height).copied();
     if let (Some(before), Some(after)) = (base_height, top_height)
         && before != after
@@ -144,6 +151,7 @@ struct DetailStack {
 }
 
 fn compile_level(
+    doc: &LayerDoc,
     layers: &[Layer],
     dto: &mut MaterialGraphDto,
     detail: &mut DetailStack,
@@ -177,7 +185,7 @@ fn compile_level(
             LayerKind::Group { children } => {
                 // The group reads the saved entering edges and the final child heads.
                 let entering = *detail;
-                compile_level(children, dto, detail, finals, temporary)?;
+                compile_level(doc, children, dto, detail, finals, temporary)?;
                 for port in CHANNELS {
                     if let Some(&source) = dto.outputs.get(&port.map_kind()) {
                         inputs.push(InputEdge {
@@ -294,7 +302,7 @@ fn compile_level(
             base = Some(layer.id.node());
         }
         if let Some(mask) = &layer.mask {
-            let id = compile_mask(&mut dto.graph, layer, mask, incoming_height, temporary)?;
+            let id = compile_mask(doc, &mut dto.graph, layer, mask, incoming_height, temporary)?;
             inputs.push(edge(InputPort::Mask, id, OutputPort::Mask));
         }
         dto.graph.push(MaterialNode {
@@ -369,6 +377,7 @@ fn photo_pipeline(
 /// Fuse representable stacks or emit their scalar stages. Each height-derived
 /// field reads the height entering the layer.
 fn compile_mask(
+    doc: &LayerDoc,
     graph: &mut Vec<MaterialNode>,
     layer: &Layer,
     stack: &MaskStack,
@@ -381,6 +390,19 @@ fn compile_mask(
         ));
     }
     stack.validate()?;
+    // Project saving and pinning enumerate source nodes even for dormant components.
+    for image in stack.images() {
+        let params = if image.source.interpretation == crate::InputInterpretation::SrgbPhoto {
+            P::ColorSource(image.source.clone())
+        } else {
+            P::HeightSource(image.source.clone())
+        };
+        graph.push(MaterialNode {
+            id: image.node,
+            inputs: Vec::new(),
+            params,
+        });
+    }
     let start = graph.len();
     if let Some((mask, derived)) = stack.fused() {
         let P::SmartMask { source, .. } = mask.params else {
@@ -395,12 +417,34 @@ fn compile_mask(
     for item in stack.evaluated() {
         match item.kind {
             I::Component {
-                source,
+                ref source,
                 op,
                 opacity,
             } => {
-                let inputs = match source {
+                let inputs = match *source {
                     C::Height => branch_inputs(graph, start, MaskSource::Height, &[], height)?,
+                    C::Layer {
+                        layer: target,
+                        channel,
+                    } => {
+                        if !doc.valid_mask_target(layer.id, target)
+                            || !graph
+                                .iter()
+                                .any(|n| n.id == target.node() && n.has_output(channel.port()))
+                        {
+                            continue;
+                        }
+                        vec![edge(InputPort::Mask, target.node(), channel.port())]
+                    }
+                    C::TextureMap { ref image, .. } => vec![edge(
+                        InputPort::DecalImage,
+                        image.node,
+                        if image.source.interpretation == crate::InputInterpretation::SrgbPhoto {
+                            OutputPort::Albedo
+                        } else {
+                            OutputPort::Height
+                        },
+                    )],
                     C::AmbientOcclusion { .. } => branch_inputs(
                         graph,
                         start,
@@ -433,7 +477,7 @@ fn compile_mask(
                     graph,
                     temporary(),
                     layer.extent,
-                    K::Generate(source),
+                    K::Generate(source.clone()),
                     inputs,
                 );
                 if op == MaskOp::Normal && opacity == 1.0 {
@@ -453,7 +497,9 @@ fn compile_mask(
                 }
             }
             I::Modifier(modifier) => {
-                let below = value.unwrap_or_else(|| zero(graph, temporary(), layer.extent));
+                let Some(below) = value else {
+                    continue;
+                };
                 value = Some(push_stage(
                     graph,
                     temporary(),

@@ -584,7 +584,17 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams, output: OutputPo
                 // The strokes are keyed by the PaintMask input; only the
                 // white start inverts the stage.
                 K::Generate(C::Paint { white }) => bytes.extend([10, u8::from(white)]),
-                K::Generate(C::TextureMap) => unreachable!("validated mask"),
+                K::Generate(C::TextureMap {
+                    channel,
+                    tiling,
+                    offset,
+                    ..
+                }) => {
+                    bytes.extend([11, channel as u8]);
+                    u32_bytes(bytes, tiling);
+                    floats(bytes, &offset);
+                }
+                K::Generate(C::Layer { channel, .. }) => bytes.extend([12, channel as u8]),
                 K::Combine { op, opacity } => {
                     bytes.extend([5, op as u8]);
                     float_bytes(bytes, opacity);

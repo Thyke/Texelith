@@ -22,7 +22,9 @@ mod export_controls;
 
 #[path = "native_files.rs"]
 mod native_files;
-pub(crate) use native_files::{default_export_folder, detect_material_set};
+pub(crate) use native_files::{
+    default_export_folder, detect_map, detect_material_set, is_material_map,
+};
 
 #[derive(Clone, Copy)]
 pub(crate) enum LayerPhotoKind {
@@ -574,6 +576,25 @@ impl Controls {
             for (_, locator) in files.iter() {
                 self.take_path(locator.clone());
             }
+        }
+    }
+
+    pub(crate) fn request_mask_image(
+        &mut self,
+        node: texelith_core::NodeId,
+        replace: Option<u64>,
+        path: std::path::PathBuf,
+    ) {
+        let token = self.next_import_token();
+        let source = self.locator(path);
+        self.action(UiAction::Request(CommandRequest::ImportMaskImage {
+            node,
+            replace,
+            token,
+            source: source.clone(),
+        }));
+        if self.batch_interactive_import != Some(token) {
+            self.take_path(source);
         }
     }
 

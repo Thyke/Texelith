@@ -435,6 +435,7 @@ impl Controls {
             return None;
         }
         let upload = opened.uploads.pop_front()?;
+        self.workspace.remember_mask_image(&upload);
         self.projects.uploading = Some((opened.token, upload.descriptor.content_hash));
         Some(upload)
     }

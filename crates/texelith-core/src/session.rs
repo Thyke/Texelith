@@ -208,6 +208,11 @@ fn restore_address(mut address: ParameterAddress, value: &ParameterValue) -> Par
 
 #[derive(Clone, Debug, PartialEq)]
 enum ImportPurpose {
+    MaskImage {
+        node: NodeId,
+        replace: Option<u64>,
+        revision: u64,
+    },
     Group {
         group: Box<crate::Layer>,
         above: Option<NodeId>,
@@ -921,6 +926,30 @@ impl Session {
                 }
             }
             CommandRequest::EditMaskItem { node, edit } => self.edit_mask_item(node, edit)?,
+            CommandRequest::ImportMaskImage {
+                node,
+                replace,
+                token,
+                source,
+            } => {
+                self.require_surface_edit(CommandId::EditMaskItem)?;
+                self.pending_import = Some((
+                    token,
+                    ImportPurpose::MaskImage {
+                        node,
+                        replace,
+                        revision: self.document_revision,
+                    },
+                ));
+                self.pending_project_open = None;
+                effects.push(Effect::LoadMaterialMap {
+                    token,
+                    source,
+                    channel: crate::OutputPort::Mask,
+                    convention: None,
+                });
+                false
+            }
             CommandRequest::AddPaintLayer {} => {
                 let graph = &self.require_document()?.graph;
                 let material = self
@@ -1553,6 +1582,79 @@ impl Session {
         token: ImportToken,
         source: SourceDescriptor,
     ) -> Result<CommandOutcome, CommandError> {
+        if let Some((
+            pending,
+            ImportPurpose::MaskImage {
+                node,
+                replace,
+                revision,
+            },
+        )) = self.pending_import
+        {
+            if pending != token || revision != self.document_revision {
+                return Err(CommandError::StaleImport(token));
+            }
+            let owner = self
+                .material
+                .as_ref()
+                .and_then(|d| d.layers.layer(LayerId(node.0)))
+                .ok_or(CoreError::MissingNode(node))?;
+            let items = owner.mask.as_ref().map_or(&[][..], |s| s.items.as_slice());
+            let edit = if let Some(id) = replace {
+                let mut kind = items
+                    .iter()
+                    .find(|i| i.id == id)
+                    .ok_or(CoreError::InvalidMaterial("unknown mask item"))?
+                    .kind
+                    .clone();
+                let crate::MaskItemKind::Component {
+                    source: crate::MaskComponent::TextureMap { image, .. },
+                    ..
+                } = &mut kind
+                else {
+                    return Err(CoreError::InvalidMaterial("expected an image mask").into());
+                };
+                image.source = source;
+                crate::MaskItemEdit::Set {
+                    id,
+                    kind,
+                    gesture: None,
+                }
+            } else {
+                let first = !items
+                    .iter()
+                    .any(|i| matches!(i.kind, crate::MaskItemKind::Component { .. }));
+                crate::MaskItemEdit::Add {
+                    id: items
+                        .iter()
+                        .map(|i| i.id)
+                        .max()
+                        .unwrap_or(0)
+                        .checked_add(1)
+                        .ok_or(CoreError::InvalidMaterial("mask item IDs exhausted"))?,
+                    index: items.len(),
+                    kind: crate::MaskItemKind::Component {
+                        source: crate::MaskComponent::TextureMap {
+                            image: crate::ImageSource {
+                                node: NodeId(0),
+                                source,
+                            },
+                            channel: crate::MaskChannel::default(),
+                            tiling: 1,
+                            offset: [0.0; 2],
+                        },
+                        op: if first {
+                            crate::MaskOp::Normal
+                        } else {
+                            crate::MaskOp::Multiply
+                        },
+                        opacity: 1.0,
+                    },
+                }
+            };
+            let changed = self.edit_mask_item(node, edit)?;
+            return Ok(self.finish_surface_import(changed));
+        }
         let Some((pending, ImportPurpose::Map { node, channel })) = self.pending_import else {
             return Err(CommandError::StaleImport(token));
         };
@@ -2172,7 +2274,7 @@ impl Session {
             layer: layer.clone(),
             changed: None,
         };
-        match (edit, &self.gesture) {
+        match (edit.clone(), &self.gesture) {
             (E::BeginGesture { id, gesture }, None) => {
                 if !layer
                     .mask

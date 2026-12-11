@@ -150,6 +150,11 @@ fn decode_surface(
         let kind = match channel {
             OutputPort::Albedo => ImportKind::Photo,
             OutputPort::Normal => ImportKind::Normal,
+            // Named diffuse/albedo photos use the same transfer as a decal.
+            // Numeric masks use the linear height decoder, including PNG16/EXR.
+            OutputPort::Mask if crate::controls::detect_map(path).0 == Some(OutputPort::Albedo) => {
+                ImportKind::Photo
+            }
             _ => ImportKind::Height,
         };
         match decode_source(path, kind, convention, true) {
@@ -929,6 +934,15 @@ impl MaterialIntegration {
         match self.gpu.install_typed_source(upload.clone()) {
             Ok(()) => {
                 install.uploading_path = Some(path);
+                if matches!(
+                    install.result,
+                    SurfaceImport::Map {
+                        channel: OutputPort::Mask,
+                        ..
+                    } | SurfaceImport::Group(_)
+                ) {
+                    c.workspace.remember_mask_image(&upload);
+                }
                 self.pending_upload = Some(PendingUpload {
                     token,
                     source: upload.descriptor,

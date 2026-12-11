@@ -59,6 +59,44 @@ impl SmartMaterial {
 }
 
 impl Layer {
+    /// Replace references outside this package with an unbound package-local ID.
+    /// The document being edited keeps its original references.
+    pub fn detach_external_mask_targets(&mut self) -> bool {
+        fn collect(layer: &Layer, ids: &mut BTreeSet<LayerId>) {
+            ids.insert(layer.id);
+            for child in layer.children() {
+                collect(child, ids);
+            }
+        }
+        fn detach(layer: &mut Layer, ids: &BTreeSet<LayerId>, unbound: LayerId) -> bool {
+            let mut changed = false;
+            for item in layer.mask.iter_mut().flat_map(|s| &mut s.items) {
+                if let MaskItemKind::Component {
+                    source: MaskComponent::Layer { layer: target, .. },
+                    ..
+                } = &mut item.kind
+                    && !ids.contains(target)
+                {
+                    *target = unbound;
+                    changed = true;
+                }
+            }
+            if let LayerKind::Group { children } = &mut layer.kind {
+                for child in children {
+                    changed |= detach(child, ids, unbound);
+                }
+            }
+            changed
+        }
+        let mut ids = BTreeSet::new();
+        collect(self, &mut ids);
+        let unbound = (0..)
+            .map(LayerId)
+            .find(|id| !ids.contains(id))
+            .expect("bounded layer count");
+        detach(self, &ids, unbound)
+    }
+
     /// Image decoders needed for this subtree, including imported normal convention.
     pub fn smart_sources(&self) -> Vec<(&SourceDescriptor, NormalConvention)> {
         fn collect<'a>(layer: &'a Layer, out: &mut Vec<(&'a SourceDescriptor, NormalConvention)>) {

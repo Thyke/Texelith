@@ -153,6 +153,99 @@ fn item(session: &mut Session, node: NodeId, edit: MaskItemEdit) {
 }
 
 #[test]
+fn linked_mask_samples_image_tiles_and_layer_outputs() {
+    with_gpu(|gpu| {
+        let f = height_field(gpu, 16, 8, |x| x);
+        let (mut s, lower) = layer(&f, false, 180);
+        s.dispatch(CommandRequest::AddMaterialSolid {
+            values: SolidValues::default(),
+        })
+        .unwrap();
+        let node = s.view_state().selected_layer.unwrap();
+        let pixels = TypedSourcePixels::Rgba8 {
+            pixels: vec![24, 188, 99, 35, 168, 11, 66, 213].into(),
+            interpretation: InputInterpretation::LinearHeight,
+        };
+        let source = pixels.descriptor(Extent::new(2, 1).unwrap()).unwrap();
+        f.worker
+            .install_typed_source(TypedSourceUpload {
+                descriptor: source.clone(),
+                pixels,
+            })
+            .unwrap();
+        assert!(matches!(
+            wait(|| f.worker.try_event()),
+            WorkerEvent::SourceReady { .. }
+        ));
+        let kind = |source| MaskItemKind::Component {
+            source,
+            op: MaskOp::Normal,
+            opacity: 1.0,
+        };
+        item(
+            &mut s,
+            node,
+            MaskItemEdit::Add {
+                id: 1,
+                index: 0,
+                kind: kind(MaskComponent::TextureMap {
+                    image: ImageSource {
+                        node: NodeId(0),
+                        source,
+                    },
+                    channel: MaskChannel::Red,
+                    tiling: 2,
+                    offset: [0.; 2],
+                }),
+            },
+        );
+        let output = mask_output(&s, node);
+        for (i, actual) in read_mask(gpu, &f, &s, output, 1).into_iter().enumerate() {
+            near(
+                actual,
+                if i % 8 < 4 { 24. / 255. } else { 168. / 255. },
+                1e-6,
+            );
+        }
+        for (i, channel) in [LayerMaskChannel::Coverage, LayerMaskChannel::Height]
+            .into_iter()
+            .enumerate()
+        {
+            item(
+                &mut s,
+                node,
+                MaskItemEdit::Set {
+                    id: 1,
+                    gesture: None,
+                    kind: kind(MaskComponent::Layer {
+                        layer: LayerId(lower.0),
+                        channel,
+                    }),
+                },
+            );
+            let graph = s.snapshot().unwrap().graph;
+            let mut request = f.request(&graph, &[], 2 + i as u64 * 2, Quality::Full);
+            let map = channel.port().map_kind();
+            request.outputs.insert(
+                map,
+                OutputRef {
+                    node: lower,
+                    port: channel.port(),
+                },
+            );
+            let expected = read(gpu, &f.evaluate(request), map);
+            for (actual, expected) in read_mask(gpu, &f, &s, output, 3 + i as u64 * 2)
+                .into_iter()
+                .zip(expected)
+            {
+                near(actual, expected[0], 1e-6);
+            }
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
 fn expanded_blends_opacity_modifiers_and_bypass() {
     use MaskItemEdit as E;
     use MaskItemKind::{Component, Modifier};

@@ -38,7 +38,26 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         allocations.push(texture_desc(Extent::new(1, 1)?, format));
     }
     let mut leases = runtime.allocate(&allocations)?;
-    if !noise {
+    let mut uniform = kernel::uniform(extent, context.source_extent, &context.node.params);
+    if let MaterialNodeParams::MaskStage {
+        kernel:
+            texelith_core::MaskKernel::Generate(texelith_core::MaskComponent::TextureMap {
+                ref image,
+                ..
+            }),
+        ..
+    } = context.node.params
+    {
+        let upload = runtime
+            .sources
+            .iter()
+            .find(|(s, _, _)| *s == image.source)
+            .ok_or_else(|| crate::GpuError("mask image is not installed".into()))?
+            .1
+            .clone();
+        uniform.reserved[0] = u32::from(upload.texture().format() == wgpu::TextureFormat::R32Float);
+        leases.push(upload);
+    } else if !noise {
         leases.push(context.input());
     }
     let pipeline = runtime.nodes.smart_mask.0[usize::from(expanded)]
@@ -91,7 +110,6 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         }
         pass.dispatch_workgroups(extent.width.div_ceil(8), extent.height.div_ceil(8), 1);
     }
-    let uniform = kernel::uniform(extent, context.source_extent, &context.node.params);
     paint_layer::current(runtime, context.work)?;
     runtime
         .queue

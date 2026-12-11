@@ -165,6 +165,9 @@ impl Driver {
         config: &crate::startup::Config,
         captures: &Captures,
     ) -> bool {
+        if let Some(path) = &config.snapshot_mask_image {
+            return self.linked_masks(ctx, c, settled, path, captures);
+        }
         let material = config.input.is_some();
         let requested_size = config.studio_snapshot_size;
         let map_states = 4 + crate::material_ui::MAPS.len();
@@ -533,6 +536,138 @@ impl Driver {
             let captures = captures.clone();
             ctx.request_screenshot(move |image| {
                 captures.lock().unwrap().insert(name, image);
+            });
+            self.requested = true;
+        }
+        false
+    }
+
+    fn linked_masks(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        image: &std::path::Path,
+        captures: &Captures,
+    ) -> bool {
+        if self.stage == 2 {
+            return true;
+        }
+        let name = ["image-mask", "layer-coverage-mask"][self.stage];
+        if self.requested && captures.lock().unwrap().contains_key(name) {
+            self.stage += 1;
+            self.requested = false;
+            self.started = None;
+            if self.stage == 1 {
+                let node = c.session().view_state().selected_layer.unwrap();
+                c.action(UiAction::Request(CommandRequest::RemoveLayer { node }));
+                c.request_layer_photo(LayerPhotoKind::Material, image.to_owned(), None);
+            }
+            return false;
+        }
+        if !settled || c.batch_interactive_import.is_some() || c.session().snapshot().is_none() {
+            return false;
+        }
+        if self.started.is_none() {
+            let wood = c.session().view_state().selected_layer;
+            if self.stage == 1 {
+                let wood = wood.expect("wood layer");
+                c.action(UiAction::Change {
+                    address: ParameterAddress {
+                        node: wood,
+                        parameter: ParameterId::LayerOpacity,
+                    },
+                    value: ParameterValue::Float(0.55),
+                });
+                // A partial wood coverage, so the green layer visibly follows it.
+                for (id, kind) in [
+                    MaskItemKind::Component {
+                        source: MaskComponent::Noise {
+                            kind: NoiseKind::Perlin,
+                            scale: 3,
+                            octaves: 3,
+                            seed: 7,
+                        },
+                        op: MaskOp::Normal,
+                        opacity: 1.0,
+                    },
+                    MaskItemKind::Modifier(MaskModifier::Levels {
+                        low: 0.45,
+                        high: 0.55,
+                    }),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    c.action(UiAction::Request(CommandRequest::EditMaskItem {
+                        node: wood,
+                        edit: MaskItemEdit::Add {
+                            id: id as u64 + 1,
+                            index: id,
+                            kind,
+                        },
+                    }));
+                }
+            }
+            c.close_palette();
+            c.action(UiAction::Request(CommandRequest::SetWorkspace {
+                mode: WorkspaceMode::Mix,
+            }));
+            c.workspace.library_open = Some(false);
+            c.workspace.inspector_open = Some(true);
+            c.action(UiAction::Request(CommandRequest::AddMaterialSolid {
+                values: SolidValues {
+                    albedo: [0.08, 0.50, 0.035],
+                    ..Default::default()
+                },
+            }));
+            let node = c.session().view_state().selected_layer.unwrap();
+            c.action(UiAction::Change {
+                address: ParameterAddress {
+                    node,
+                    parameter: ParameterId::HeightBlend,
+                },
+                value: ParameterValue::Bool(false),
+            });
+            if self.stage == 0 {
+                c.request_mask_image(node, None, image.to_owned());
+            } else {
+                c.action(UiAction::Request(CommandRequest::EditMaskItem {
+                    node,
+                    edit: MaskItemEdit::Add {
+                        id: 1,
+                        index: 0,
+                        kind: MaskItemKind::Component {
+                            source: MaskComponent::Layer {
+                                layer: LayerId(wood.expect("wood source layer").0),
+                                channel: LayerMaskChannel::Coverage,
+                            },
+                            op: MaskOp::Normal,
+                            opacity: 1.0,
+                        },
+                    },
+                }));
+            }
+            c.workspace.mix_mask_view = Some(node);
+            c.workspace.mix_mask_item = Some(1);
+            c.action(UiAction::Request(CommandRequest::SelectMap {
+                map: MapKind::Albedo,
+            }));
+            c.action(UiAction::Request(CommandRequest::SetMode {
+                mode: ViewMode::TwoD,
+            }));
+            self.started = Some(Instant::now());
+        } else if c.workspace.mix_mask_view.is_none() {
+            c.workspace.mix_mask_view = c.session().view_state().selected_layer;
+            c.workspace.mix_mask_item = Some(1);
+        } else if !self.requested
+            && self
+                .started
+                .is_some_and(|t| t.elapsed() > Duration::from_millis(800))
+        {
+            let captures = captures.clone();
+            ctx.request_screenshot(move |image| {
+                captures.lock().unwrap().insert(name.into(), image);
             });
             self.requested = true;
         }

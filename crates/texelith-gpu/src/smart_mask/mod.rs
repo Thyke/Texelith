@@ -7,10 +7,10 @@ pub(crate) fn uniform(
     source_extent: Extent,
     params: &MaterialNodeParams,
 ) -> NodeUniform {
-    if let MaterialNodeParams::MaskStage { kernel, .. } = *params {
+    if let MaterialNodeParams::MaskStage { kernel, .. } = params {
         use texelith_core::{MaskComponent as C, MaskKernel as K, MaskModifier as M};
         let mut u = NodeUniform::new(extent, source_extent);
-        u.flags[0] = match kernel {
+        u.flags[0] = match *kernel {
             K::Generate(C::Height | C::Curvature { .. } | C::Paint { white: false }) => 0,
             // A white Paint component's raster holds what its strokes hid.
             K::Generate(C::Paint { white: true }) => 6,
@@ -32,6 +32,27 @@ pub(crate) fn uniform(
                 u.parameters[0] = value;
                 3
             }
+            K::Generate(C::Layer { channel, .. }) => {
+                if channel == texelith_core::LayerMaskChannel::AlbedoLuminance {
+                    9
+                } else {
+                    0
+                }
+            }
+            K::Generate(C::TextureMap {
+                ref image,
+                channel,
+                tiling,
+                offset,
+            }) => {
+                u.flags[1] = channel as u32;
+                u.flags[2] = tiling;
+                u.flags[3] = u32::from(
+                    image.source.interpretation == texelith_core::InputInterpretation::SrgbPhoto,
+                );
+                u.parameters[..2].copy_from_slice(&offset.map(|v| v.rem_euclid(1.0)));
+                10
+            }
             K::Combine { op, opacity } => {
                 u.flags[1] = op as u32;
                 u.parameters[0] = opacity;
@@ -50,7 +71,6 @@ pub(crate) fn uniform(
                 u.parameters = [min, max, 0.0, 0.0];
                 8
             }
-            _ => unreachable!("validated GPU mask kernel"),
         };
         return u;
     }

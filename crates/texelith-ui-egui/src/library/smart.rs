@@ -419,6 +419,7 @@ impl Controls {
             }
         }
         unlink(&mut group);
+        let detached_masks = group.detach_external_mask_targets();
         let mut assets: Vec<AssetRef> = Vec::new();
         let mut sources = Vec::new();
         for (source, _) in group.smart_sources() {
@@ -475,7 +476,11 @@ impl Controls {
             sources,
             albedo,
             height,
-        })))
+        })))?;
+        if detached_masks {
+            self.message = text("mask-external-save");
+        }
+        Ok(())
     }
 
     pub(super) fn open_smart(&mut self, path: PathBuf, above: Option<NodeId>) {

@@ -99,6 +99,82 @@ fn request(package: &SmartMaterial, above: Option<NodeId>) -> CommandRequest {
 }
 
 #[test]
+fn mask_package_remaps_internal_targets_and_detaches_external_ones() {
+    let mut s = session(32);
+    let external = solid(&mut s);
+    let internal = solid(&mut s);
+    let consumer = solid(&mut s);
+    let source = photo(8, 23);
+    for (index, component) in [
+        MaskComponent::TextureMap {
+            image: ImageSource {
+                source: source.clone(),
+                node: NodeId(0),
+            },
+            channel: MaskChannel::Blue,
+            tiling: 2,
+            offset: [0.0; 2],
+        },
+        MaskComponent::Layer {
+            layer: LayerId(internal.0),
+            channel: LayerMaskChannel::Height,
+        },
+        MaskComponent::Layer {
+            layer: LayerId(external.0),
+            channel: LayerMaskChannel::Coverage,
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.dispatch(CommandRequest::EditMaskItem {
+            node: consumer,
+            edit: MaskItemEdit::Add {
+                id: index as u64 + 1,
+                index,
+                kind: MaskItemKind::Component {
+                    source: component,
+                    op: MaskOp::Add,
+                    opacity: 1.0,
+                },
+            },
+        })
+        .unwrap();
+    }
+    let mut saved = group(&mut s, vec![internal, consumer]);
+    assert!(saved.detach_external_mask_targets());
+    let package = SmartMaterial {
+        format: SmartMaterial::FORMAT.into(),
+        version: 1,
+        name: "Linked".into(),
+        group: saved,
+        assets: vec![AssetRef {
+            id: 42,
+            relative_path: "assets/mask.png".into(),
+            decoded_hash: source.content_hash,
+            interpretation: source.interpretation,
+        }],
+    };
+    let package: SmartMaterial =
+        serde_json::from_slice(&serde_json::to_vec(&package).unwrap()).unwrap();
+    package.validate().unwrap();
+    s.dispatch(request(&package, None)).unwrap();
+    s.complete_group_import(ImportToken(9), &[(42, source)].into())
+        .unwrap();
+    let doc = &s.layer_document().unwrap().layers;
+    let inserted = doc
+        .layer(LayerId(s.view_state().selected_layer.unwrap().0))
+        .unwrap();
+    let layers = children(inserted);
+    let items = &layers[1].mask.as_ref().unwrap().items;
+    assert_ne!(layers[0].id, LayerId(internal.0));
+    assert_eq!(items[1].kind.layer_target(), Some(layers[0].id));
+    let dangling = items[2].kind.layer_target().unwrap();
+    assert!(doc.layer(dangling).is_none());
+    assert!(solid(&mut s).0 > dangling.0);
+}
+
+#[test]
 fn round_trip_and_insert_nested_group_at_double_resolution() {
     let original = package();
     let package: SmartMaterial =

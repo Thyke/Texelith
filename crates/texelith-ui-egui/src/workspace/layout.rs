@@ -67,6 +67,9 @@ pub struct Layout {
     /// Properties row that adds a mask or opens the mask view.
     pub mask_button: Option<egui::Rect>,
     pub mask_back: Option<egui::Rect>,
+    pub mask_drop: Option<egui::Rect>,
+    #[cfg(test)]
+    pub mask_targets: BTreeMap<texelith_core::LayerId, egui::Rect>,
     #[cfg(test)]
     pub(crate) mask_thumbs: BTreeMap<texelith_core::NodeId, egui::Rect>,
     #[cfg(test)]
@@ -168,6 +171,7 @@ pub(crate) struct Workspace {
     pub mix_mask_view: Option<texelith_core::NodeId>,
     /// The one mask item whose parameters are open in the mask stack.
     pub mix_mask_item: Option<u64>,
+    pub mask_images: BTreeMap<[u8; 32], egui::ColorImage>,
     /// The Paint mask item the brush currently targets (layer, item), as of
     /// the last `sync_mask_paint`.
     pub mask_paint: Option<(texelith_core::NodeId, u64)>,
@@ -208,6 +212,38 @@ impl Layout {
 }
 
 impl Workspace {
+    /// Keep a tiny preview while the decoded upload is already in memory.
+    pub(crate) fn remember_mask_image(&mut self, upload: &texelith_gpu::TypedSourceUpload) {
+        use texelith_gpu::TypedSourcePixels::*;
+        let hash = upload.descriptor.content_hash;
+        if self.mask_images.contains_key(&hash) {
+            return;
+        }
+        let extent = upload.descriptor.extent;
+        let w = extent.width as usize;
+        let h = extent.height as usize;
+        let edge = w.max(h);
+        let size = [(32 * w).div_ceil(edge), (32 * h).div_ceil(edge)];
+        let mut pixels = Vec::with_capacity(size[0] * size[1]);
+        for y in 0..size[1] {
+            for x in 0..size[0] {
+                let i = (y * h / size[1]) * w + x * w / size[0];
+                pixels.push(match &upload.pixels {
+                    Rgba8 { pixels, .. } => egui::Color32::from_rgba_unmultiplied(
+                        pixels[i * 4],
+                        pixels[i * 4 + 1],
+                        pixels[i * 4 + 2],
+                        pixels[i * 4 + 3],
+                    ),
+                    HeightF32(p) => egui::Color32::from_gray((p[i].clamp(0., 1.) * 255.) as u8),
+                    HeightU16(p) => egui::Color32::from_gray((p[i] >> 8) as u8),
+                    NormalRgb8 { .. } => return,
+                });
+            }
+        }
+        self.mask_images
+            .insert(hash, egui::ColorImage::new(size, pixels));
+    }
     pub fn inspector_is_open(&self, logical_width: f32) -> bool {
         self.inspector_open.unwrap_or(logical_width >= 1000.)
     }

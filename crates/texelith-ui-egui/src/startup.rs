@@ -124,6 +124,7 @@ pub struct Config {
     pub snapshot_smart: Option<usize>,
     pub mix_snapshots: bool,
     pub snapshot_mask: bool,
+    pub snapshot_mask_image: Option<PathBuf>,
     pub snapshot_mask_source: Option<MaskSource>,
     pub snapshot_mask_breakup: Option<f32>,
     pub studio_snapshots: bool,
@@ -172,6 +173,7 @@ impl Default for Config {
             snapshot_smart: None,
             mix_snapshots: false,
             snapshot_mask: false,
+            snapshot_mask_image: None,
             snapshot_mask_source: None,
             snapshot_mask_breakup: None,
             studio_snapshots: false,
@@ -338,6 +340,12 @@ impl Config {
                     );
                 }
                 "--snapshot-mask" => config.snapshot_mask = true,
+                "--snapshot-mask-image" => {
+                    config.snapshot_mask_image =
+                        Some(args.next().ok_or("missing mask image path")?.into());
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1280, 800]);
+                }
                 "--snapshot-mask-source" => {
                     let source = match next_text(&mut args, "--snapshot-mask-source")?.as_str() {
                         "edges" => MaskSource::Edges,
@@ -443,6 +451,9 @@ impl Config {
                 "--readme-snapshots requires --input, --ui-snapshot and scale 1.0 at 1920x1080"
                     .into(),
             );
+        }
+        if config.snapshot_mask_image.is_some() && config.input.is_none() {
+            return Err("--snapshot-mask-image requires a base --input".into());
         }
         if config.studio_snapshots && config.ui_snapshot.is_none() {
             return Err("--studio-snapshots requires --ui-snapshot".into());

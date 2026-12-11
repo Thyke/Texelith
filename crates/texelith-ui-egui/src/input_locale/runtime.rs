@@ -328,6 +328,18 @@ impl Controls {
                 .collect::<Vec<_>>()
         });
         if !paths.is_empty() {
+            if let [path] = paths.as_slice()
+                && crate::controls::is_material_map(path)
+                && let Some(node) = self.workspace.mix_mask_view
+                && self
+                    .workspace
+                    .layout
+                    .mask_drop
+                    .is_some_and(|rect| ctx.pointer_latest_pos().is_some_and(|p| rect.contains(p)))
+            {
+                self.request_mask_image(node, None, path.clone());
+                return;
+            }
             self.drop_paths(paths);
         }
     }

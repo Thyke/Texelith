@@ -379,7 +379,7 @@ pub enum MaterialNodeParams {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MaskKernel {
     Generate(crate::MaskComponent),
     Combine { op: crate::MaskOp, opacity: f32 },
@@ -387,9 +387,9 @@ pub enum MaskKernel {
 }
 
 impl MaskKernel {
-    pub(crate) fn validate(self) -> Result<(), CoreError> {
+    pub(crate) fn validate(&self) -> Result<(), CoreError> {
         use crate::{MaskComponent as C, MaskModifier as M};
-        match self {
+        match *self {
             Self::Generate(C::Curvature { detail, .. } | C::AmbientOcclusion { detail }) => {
                 range(detail, 0.0, 1.0)
             }
@@ -399,7 +399,20 @@ impl MaskKernel {
             {
                 Err(invalid("invalid mask noise scale or octaves"))
             }
-            Self::Generate(C::TextureMap) => Err(invalid("unsupported mask source")),
+            Self::Generate(C::TextureMap {
+                ref image,
+                tiling,
+                offset,
+                ..
+            }) => {
+                if !(1..=16).contains(&tiling)
+                    || !offset.into_iter().all(f32::is_finite)
+                    || image.source.interpretation == InputInterpretation::LinearNormal
+                {
+                    return Err(invalid("invalid mask texture parameters"));
+                }
+                image.source.extent.validate()
+            }
             Self::Combine { opacity, .. } => range(opacity, 0.0, 1.0),
             Self::Modify(M::Levels { low, high }) => {
                 range(low, 0.0, 1.0)?;
@@ -993,7 +1006,7 @@ impl MaterialNode {
                     Err(invalid("incorrect group inputs"))
                 };
             }
-            P::MaskStage { kernel, .. } => {
+            P::MaskStage { ref kernel, .. } => {
                 use crate::{CurvatureMode, MaskComponent as C};
                 let matches_input = |i: usize, port, source| {
                     self.inputs
@@ -1002,7 +1015,7 @@ impl MaterialNode {
                 };
                 let valid = match kernel {
                     MaskKernel::Generate(source) => {
-                        let input = match source {
+                        let input = match *source {
                             C::Height => Some((InputPort::Height, OutputPort::Height)),
                             C::Curvature { mode, .. } => Some((
                                 InputPort::Mask,
@@ -1014,6 +1027,15 @@ impl MaterialNode {
                             )),
                             C::AmbientOcclusion { .. } => Some((InputPort::Mask, OutputPort::Ao)),
                             C::Paint { .. } => Some((InputPort::Mask, OutputPort::Mask)),
+                            C::Layer { channel, .. } => Some((InputPort::Mask, channel.port())),
+                            C::TextureMap { ref image, .. } => Some((
+                                InputPort::DecalImage,
+                                if image.source.interpretation == InputInterpretation::SrgbPhoto {
+                                    OutputPort::Albedo
+                                } else {
+                                    OutputPort::Height
+                                },
+                            )),
                             _ => None,
                         };
                         match input {

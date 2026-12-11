@@ -217,6 +217,25 @@ fn stack_main(@builtin(global_invocation_id) id: vec3<u32>) {
         case 6u: { result = 1.0 - textureLoad(input, id.xy, 0).r; }
         case 7u: { result = blur(id.xy); }
         case 8u: { result = clamp(textureLoad(input, id.xy, 0).r, u.parameters.x, u.parameters.y); }
+        case 9u: { result = dot(textureLoad(input, id.xy, 0).rgb, vec3<f32>(0.2126, 0.7152, 0.0722)); }
+        case 10u: {
+            let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(u.dimensions.xy);
+            let tiled = fract(uv * f32(u.flags.z) + u.parameters.xy);
+            let size = textureDimensions(input);
+            let pixel = min(vec2<u32>(tiled * vec2<f32>(size)), size - vec2<u32>(1u));
+            let sample = textureLoad(input, pixel, 0);
+            var rgb = select(sample.rgb, vec3<f32>(sample.r), u.reserved.x != 0u);
+            if u.flags.w != 0u {
+                rgb = select(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb > vec3<f32>(0.04045));
+            }
+            switch u.flags.y {
+                case 1u: { result = rgb.r; }
+                case 2u: { result = rgb.g; }
+                case 3u: { result = rgb.b; }
+                case 4u: { result = sample.a; }
+                default: { result = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722)); }
+            }
+        }
         default: { result = textureLoad(input, id.xy, 0).r; }
     }
     textureStore(output, id.xy, vec4<f32>(clamp(result, 0.0, 1.0)));

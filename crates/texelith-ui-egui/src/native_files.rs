@@ -18,7 +18,7 @@ pub(crate) struct MaterialSetPicker {
     convention: NormalConvention,
 }
 
-fn detect_map(path: &Path) -> (Option<OutputPort>, Option<NormalConvention>) {
+pub(crate) fn detect_map(path: &Path) -> (Option<OutputPort>, Option<NormalConvention>) {
     use OutputPort::*;
     let stem = path
         .file_stem()
@@ -57,7 +57,7 @@ pub(crate) fn detect_material_set(mut paths: Vec<PathBuf>) -> Option<SurfaceMaps
     (maps.iter().count() >= 2).then_some(maps)
 }
 
-fn is_material_map(path: &Path) -> bool {
+pub(crate) fn is_material_map(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| {

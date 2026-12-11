@@ -260,10 +260,18 @@ impl Layer {
         self.image()
             .into_iter()
             .chain(maps.into_iter().flat_map(|m| m.iter().map(|(_, v)| v)))
+            .chain(self.mask.iter().flat_map(super::MaskStack::images))
     }
 
     pub(crate) fn images_mut(&mut self) -> impl Iterator<Item = &mut ImageSource> {
-        let (single, maps) = match &mut self.kind {
+        Self::surface_images_mut(&mut self.kind)
+            .chain(self.mask.iter_mut().flat_map(super::MaskStack::images_mut))
+    }
+
+    pub(super) fn surface_images_mut(
+        kind: &mut LayerKind,
+    ) -> impl Iterator<Item = &mut ImageSource> {
+        let (single, maps) = match kind {
             LayerKind::Decal { image, .. }
             | LayerKind::Material {
                 source: SurfaceSource::Generated { photo: image, .. },

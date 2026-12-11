@@ -217,6 +217,17 @@ fn required_outputs(request: &MaterialRequest) -> Vec<OutputKey> {
 fn layer_sources(graph: &Graph) -> BTreeSet<NodeId> {
     let mut sources = BTreeSet::new();
     for layer in graph.material_nodes() {
+        if let MaterialNodeParams::MaskStage {
+            kernel:
+                texelith_core::MaskKernel::Generate(texelith_core::MaskComponent::TextureMap {
+                    ref image,
+                    ..
+                }),
+            ..
+        } = layer.params
+        {
+            sources.insert(image.node);
+        }
         let MaterialNodeParams::MaterialLayer { surface, .. } = layer.params else {
             continue;
         };

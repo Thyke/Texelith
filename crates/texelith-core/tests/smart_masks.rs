@@ -8,6 +8,118 @@ fn photo(hash: u8) -> SourceDescriptor {
     }
 }
 
+#[test]
+fn linked_mask_sources_round_trip_and_follow_structural_edits() {
+    let mut s = session();
+    let lower = add_layer(&mut s, true);
+    let upper = add_layer(&mut s, false);
+    let add = |node, id, index, source| CommandRequest::EditMaskItem {
+        node,
+        edit: MaskItemEdit::Add {
+            id,
+            index,
+            kind: MaskItemKind::Component {
+                source,
+                op: MaskOp::Normal,
+                opacity: 1.0,
+            },
+        },
+    };
+    let target = |n: NodeId| MaskComponent::Layer {
+        layer: LayerId(n.0),
+        channel: LayerMaskChannel::Coverage,
+    };
+    assert!(s.dispatch(add(upper, 1, 0, target(upper))).is_err());
+    assert!(s.dispatch(add(lower, 1, 0, target(upper))).is_err());
+    let image = MaskComponent::TextureMap {
+        image: ImageSource {
+            node: NodeId(0),
+            source: photo(3),
+        },
+        channel: MaskChannel::Red,
+        tiling: 2,
+        offset: [-0.25, 0.5],
+    };
+    edit(&mut s, add(upper, 1, 0, image));
+    let valid = edit(&mut s, add(upper, 2, 1, target(lower)));
+    let mask = input(&valid, upper, InputPort::Mask);
+    assert_eq!(
+        input(&valid, mask.node, InputPort::Mask),
+        OutputRef {
+            node: lower,
+            port: OutputPort::BlendMask
+        }
+    );
+    let doc = s.layer_document().unwrap();
+    let file = ProjectFile {
+        format: "texelith.project".into(),
+        schema_version: PROJECT_SCHEMA_VERSION,
+        graph: doc.base.clone(),
+        layers: doc.layers.clone(),
+        view: s.view_state().clone().into(),
+        export: plan(&valid),
+        assets: (1..=3)
+            .map(|n| AssetRef {
+                id: u64::from(n),
+                relative_path: format!("{n}.png"),
+                decoded_hash: photo(n).content_hash,
+                interpretation: photo(n).interpretation,
+            })
+            .collect(),
+    };
+    let json = serde_json::to_vec(&file).unwrap();
+    assert_eq!(
+        validate_project(serde_json::from_slice(&json).unwrap())
+            .unwrap()
+            .graph(),
+        &valid
+    );
+    // A reopened project has no undo history to reserve the missing target.
+    let mut dangling = file;
+    let stack = dangling.layers.layers[1].mask.as_mut().unwrap();
+    let MaskItemKind::Component {
+        source: MaskComponent::Layer { layer, .. },
+        ..
+    } = &mut stack.items[1].kind
+    else {
+        panic!("expected a layer reference");
+    };
+    *layer = LayerId(10_000);
+    let mut reopened = Session::from_snapshot(EvaluationSnapshot {
+        generation: 1,
+        graph: validate_project(dangling).unwrap().graph().clone(),
+    });
+    assert!(add_layer(&mut reopened, true).0 > 10_000);
+    let moved = edit(
+        &mut s,
+        CommandRequest::MoveLayer {
+            node: lower,
+            index: 1,
+        },
+    );
+    assert!(matches!(
+        moved.material_node(mask.node).unwrap().params,
+        MaterialNodeParams::MaskStage {
+            kernel: MaskKernel::Generate(MaskComponent::TextureMap { .. }),
+            ..
+        }
+    ));
+    assert_eq!(edit(&mut s, CommandRequest::Undo), valid);
+    let deleted = edit(&mut s, CommandRequest::RemoveLayer { node: lower });
+    assert!(matches!(
+        deleted.material_node(mask.node).unwrap().params,
+        MaterialNodeParams::MaskStage {
+            kernel: MaskKernel::Generate(MaskComponent::TextureMap { .. }),
+            ..
+        }
+    ));
+    assert_eq!(edit(&mut s, CommandRequest::Undo), valid);
+    edit(&mut s, CommandRequest::GroupLayers { nodes: vec![upper] });
+    let group = s.view_state().selected_layer.unwrap();
+    assert!(s.dispatch(add(upper, 3, 2, target(group))).is_err());
+    assert!(s.dispatch(add(group, 1, 0, target(upper))).is_err());
+}
+
 fn session() -> Session {
     Session::from_snapshot(EvaluationSnapshot {
         generation: 1,

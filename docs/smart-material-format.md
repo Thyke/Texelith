@@ -18,6 +18,10 @@ The writer copies linked decal images, generator photos, and imported maps. File
 
 ## Applying a package
 
+Image mask components use the same asset records as decal images. Each component retains its selected channel, tile count and UV offset. Saving a group detaches mask references to layers outside the group and warns the author. The detached components stay visible as inactive rows.
+
 Insert assigns new layer and private-node IDs and per-kind ordinals. Layer and paint-mask extents take the destination stack's pixel dimensions. Decal center and size, stroke points, clone offsets, and brush radius use normalized UV units and retain their values. Linked images retain their original decoded dimensions.
 
 The group lands above the target at the same sibling level, or at the top of the root stack when there is no target. Masks read the channels entering their layer in that stack. Normal project limits apply, including three levels of groups, a clipping base in the same sibling list, and at most 1,024 compiled nodes. A successful insertion is one undoable edit.
+
+On insertion, a mask that references a layer inside the group receives that layer's new ID. Coverage reads its blend mask. The other channels read the stack output at that layer. A detached reference stays inactive even if the destination already contains a layer with the original ID.

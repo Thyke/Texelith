@@ -228,7 +228,7 @@ pub struct ParameterAddress {
 
 /// Item IDs are local to the mask on the addressed layer. A grouped Set is
 /// closed by the ordinary CommitGesture or CancelGesture command.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum MaskItemEdit {
     Add {
@@ -316,6 +316,14 @@ pub enum CommandRequest {
     },
     #[serde(rename = "mask.edit_item")]
     EditMaskItem { node: NodeId, edit: MaskItemEdit },
+    /// Adds an image mask component, or replaces the image of item `replace`.
+    #[serde(rename = "mask.import_image")]
+    ImportMaskImage {
+        node: NodeId,
+        replace: Option<u64>,
+        token: ImportToken,
+        source: OpaqueLocator,
+    },
     #[serde(rename = "layer.add_paint")]
     AddPaintLayer {},
     #[serde(rename = "layer.add_material")]
@@ -551,7 +559,7 @@ impl CommandRequest {
             Self::AddMask { .. } => CommandId::AddMask,
             Self::RemoveMask { .. } => CommandId::RemoveMask,
             Self::SetMaskSource { .. } => CommandId::SetMaskSource,
-            Self::EditMaskItem { .. } => CommandId::EditMaskItem,
+            Self::EditMaskItem { .. } | Self::ImportMaskImage { .. } => CommandId::EditMaskItem,
             Self::AddMaterialLayer { .. } => CommandId::AddMaterialLayer,
             Self::AddMaterialSet { .. } => CommandId::AddMaterialSet,
             Self::InsertGroup { .. } => CommandId::InsertGroup,

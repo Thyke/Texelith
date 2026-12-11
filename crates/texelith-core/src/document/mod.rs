@@ -139,6 +139,18 @@ impl LayerDoc {
         self.walk().position(|layer| layer.id == id)
     }
 
+    /// Only earlier layers outside the consumer's ancestry have a finished output.
+    pub fn mask_targets(&self, consumer: LayerId) -> impl Iterator<Item = &Layer> {
+        let exists = self.layer(consumer).is_some();
+        self.walk()
+            .take_while(move |layer| exists && layer.id != consumer)
+            .filter(move |layer| !layer.contains_layer(consumer))
+    }
+
+    pub fn valid_mask_target(&self, consumer: LayerId, target: LayerId) -> bool {
+        self.mask_targets(consumer).any(|layer| layer.id == target)
+    }
+
     pub(crate) fn at(&self, index: usize) -> &Layer {
         self.walk().nth(index).expect("known layer position")
     }
@@ -206,17 +218,22 @@ impl LayerDoc {
         self.walk().map(|layer| layer.id.node()).collect()
     }
 
-    /// All linked decal and surface images. The base material's sources are
+    /// All linked decal, surface and mask images. The base material's sources are
     /// nodes of the base graph.
     pub fn sources_mut(&mut self) -> impl Iterator<Item = &mut SourceDescriptor> {
         fn collect<'a>(layers: &'a mut [Layer], sources: &mut Vec<&'a mut SourceDescriptor>) {
             for layer in layers {
-                if !matches!(layer.kind, LayerKind::Group { .. }) {
-                    sources.extend(layer.images_mut().map(|image| &mut image.source));
-                    continue;
-                }
-                if let LayerKind::Group { children } = &mut layer.kind {
-                    collect(children, sources);
+                sources.extend(
+                    layer
+                        .mask
+                        .iter_mut()
+                        .flat_map(MaskStack::images_mut)
+                        .map(|image| &mut image.source),
+                );
+                match &mut layer.kind {
+                    LayerKind::Group { children } => collect(children, sources),
+                    kind => sources
+                        .extend(Layer::surface_images_mut(kind).map(|image| &mut image.source)),
                 }
             }
         }
@@ -390,7 +407,42 @@ pub enum NoiseKind {
     Worley = 2,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MaskChannel {
+    #[default]
+    Luminance,
+    Red,
+    Green,
+    Blue,
+    Alpha,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LayerMaskChannel {
+    #[default]
+    Coverage,
+    Height,
+    AlbedoLuminance,
+    Roughness,
+    Metallic,
+}
+
+impl LayerMaskChannel {
+    pub fn port(self) -> crate::OutputPort {
+        use crate::OutputPort;
+        match self {
+            Self::Coverage => OutputPort::BlendMask,
+            Self::Height => OutputPort::Height,
+            Self::AlbedoLuminance => OutputPort::Albedo,
+            Self::Roughness => OutputPort::Roughness,
+            Self::Metallic => OutputPort::Metallic,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum MaskComponent {
     Curvature {
@@ -419,8 +471,18 @@ pub enum MaskComponent {
     Paint {
         white: bool,
     },
-    /// Reserved for imported masks.
-    TextureMap,
+    TextureMap {
+        image: ImageSource,
+        #[serde(default)]
+        channel: MaskChannel,
+        tiling: u32,
+        offset: [f32; 2],
+    },
+    Layer {
+        layer: LayerId,
+        #[serde(default)]
+        channel: LayerMaskChannel,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -432,7 +494,7 @@ pub enum MaskModifier {
     Clamp { min: f32, max: f32 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum MaskItemKind {
     Component {
@@ -466,6 +528,18 @@ impl MaskItem {
 
     pub(crate) fn active(&self) -> bool {
         self.enabled && !matches!(self.kind, MaskItemKind::Component { opacity: 0.0, .. })
+    }
+}
+
+impl MaskItemKind {
+    pub fn layer_target(&self) -> Option<LayerId> {
+        match *self {
+            Self::Component {
+                source: MaskComponent::Layer { layer, .. },
+                ..
+            } => Some(layer),
+            _ => None,
+        }
     }
 }
 
@@ -506,6 +580,27 @@ impl<'de> Deserialize<'de> for MaskStack {
 }
 
 impl MaskStack {
+    pub(crate) fn images(&self) -> impl Iterator<Item = &ImageSource> {
+        self.items.iter().filter_map(|item| match &item.kind {
+            MaskItemKind::Component {
+                source: MaskComponent::TextureMap { image, .. },
+                ..
+            } => Some(image),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn images_mut(&mut self) -> impl Iterator<Item = &mut ImageSource> {
+        self.items
+            .iter_mut()
+            .filter_map(|item| match &mut item.kind {
+                MaskItemKind::Component {
+                    source: MaskComponent::TextureMap { image, .. },
+                    ..
+                } => Some(image),
+                _ => None,
+            })
+    }
     pub(crate) fn evaluated(&self) -> impl Iterator<Item = &MaskItem> {
         self.items
             .iter()
@@ -530,11 +625,11 @@ impl MaskStack {
             }
             let branch_valid = match item.kind {
                 MaskItemKind::Component {
-                    source,
+                    ref source,
                     op,
                     opacity,
                 } => {
-                    MaskKernel::Generate(source).validate()?;
+                    MaskKernel::Generate(source.clone()).validate()?;
                     MaskKernel::Combine { op, opacity }.validate()?;
                     match (source, item.derived.as_slice()) {
                         (MaskComponent::Curvature { .. }, [curve, normal]) => {
@@ -586,7 +681,7 @@ impl MaskStack {
             source,
             op: MaskOp::Normal,
             opacity: 1.0,
-        } = first.kind
+        } = first.kind.clone()
         else {
             return None;
         };
@@ -736,7 +831,7 @@ impl MaskStack {
             },
             MaskSource::AmbientOcclusion => MaskComponent::AmbientOcclusion { detail },
             MaskSource::Height => MaskComponent::Height,
-            MaskSource::Noise => noise,
+            MaskSource::Noise => noise.clone(),
         };
         let mut first = MaskItem::new(
             1,
@@ -777,14 +872,14 @@ impl MaskStack {
     /// node is compiled only while the item is evaluated.
     pub fn paint_node(&self, item: u64) -> Option<(&PrivateNode, bool)> {
         let item = self.items.iter().find(|i| i.id == item)?;
-        match (item.kind, item.derived.as_slice()) {
+        match (&item.kind, item.derived.as_slice()) {
             (
                 MaskItemKind::Component {
                     source: MaskComponent::Paint { white },
                     ..
                 },
                 [paint],
-            ) => Some((paint, white)),
+            ) => Some((paint, *white)),
             _ => None,
         }
     }
@@ -820,6 +915,10 @@ impl MaskStack {
 }
 
 impl Layer {
+    fn contains_layer(&self, id: LayerId) -> bool {
+        self.id == id || self.children().iter().any(|l| l.contains_layer(id))
+    }
+
     pub(crate) fn children(&self) -> &[Layer] {
         match &self.kind {
             LayerKind::Group { children } => children,
@@ -1104,6 +1203,12 @@ impl Layer {
                 .iter()
                 .flat_map(MaskStack::nodes)
                 .map(|node| node.id)
+                .chain(
+                    self.mask
+                        .iter()
+                        .flat_map(MaskStack::images)
+                        .map(|image| image.node),
+                )
                 .collect()
         }
     }
@@ -1117,6 +1222,12 @@ impl Layer {
             .into_iter()
             .map(|id| id.0)
             .chain([self.id.0])
+            .chain(
+                self.mask
+                    .iter()
+                    .flat_map(|stack| &stack.items)
+                    .filter_map(|i| i.kind.layer_target().map(|id| id.0)),
+            )
             .max()
             .expect("layer node")
     }

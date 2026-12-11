@@ -150,9 +150,35 @@ pub(crate) fn prepare_group(
         }
         Ok(())
     }
-    let mut group = layers.layers.pop().expect("one group");
-    prepare(&mut group, extent, &mut ordinals, &mut allocate)?;
-    Ok(group)
+    let original = layers.ids();
+    prepare(&mut layers.layers[0], extent, &mut ordinals, &mut allocate)?;
+    let remap: std::collections::BTreeMap<_, _> = original.into_iter().zip(layers.ids()).collect();
+    let external = layers
+        .walk()
+        .flat_map(|layer| &layer.mask)
+        .flat_map(|s| &s.items)
+        .filter_map(|i| i.kind.layer_target())
+        .any(|target| !remap.contains_key(&target.node()));
+    let dangling = external.then(&mut allocate).transpose()?;
+    layers.visit_mut(|layer| {
+        for item in layer.mask.iter_mut().flat_map(|stack| &mut stack.items) {
+            if let crate::MaskItemKind::Component {
+                source: crate::MaskComponent::Layer { layer, .. },
+                ..
+            } = &mut item.kind
+            {
+                *layer = LayerId(
+                    remap
+                        .get(&layer.node())
+                        .copied()
+                        .or(dangling)
+                        .expect("mapped reference")
+                        .0,
+                );
+            }
+        }
+    });
+    Ok(layers.layers.pop().expect("one group"))
 }
 
 fn common(id: u64, ordinal: u32, extent: Extent, kind: LayerKind) -> Layer {
@@ -636,6 +662,21 @@ pub(crate) fn edit_item(
             .ok_or(CoreError::InvalidMaterial("unknown mask item"))
     };
     let index_error = CoreError::InvalidMaterial("mask item index out of range");
+    let new_target = match &edit {
+        E::Add { kind, .. } => kind.layer_target(),
+        E::Set { id, kind, .. } => {
+            let previous = stack.items[position(*id)?].kind.layer_target();
+            kind.layer_target()
+                .filter(|target| Some(*target) != previous)
+        }
+        _ => None,
+    };
+    if new_target.is_some_and(|target| !doc.layers.valid_mask_target(owner.id, target)) {
+        return Err(CoreError::InvalidMaterial(
+            "mask target must be an earlier layer outside the consumer's ancestry",
+        ));
+    }
+    let adding = matches!(edit, E::Add { .. });
     let update = match edit {
         E::Add { id, index, kind } => {
             if position(id).is_ok() {
@@ -644,7 +685,9 @@ pub(crate) fn edit_item(
             if index > stack.items.len() {
                 return Err(index_error);
             }
-            stack.items.insert(index, crate::MaskItem::new(id, kind));
+            stack
+                .items
+                .insert(index, crate::MaskItem::new(id, kind.clone()));
             Some((index, kind))
         }
         E::Set { id, kind, .. } => Some((position(id)?, kind)),
@@ -676,7 +719,7 @@ pub(crate) fn edit_item(
                     ..
                 },
                 [paint],
-            ) = (item.kind, item.derived.as_mut_slice())
+            ) = (&item.kind, item.derived.as_mut_slice())
             else {
                 return Err(CoreError::InvalidMaterial("not a paint mask item"));
             };
@@ -695,12 +738,29 @@ pub(crate) fn edit_item(
             return Err(CoreError::InvalidMaterial("expected a mask item edit"));
         }
     };
-    if let Some((index, kind)) = update {
+    if let Some((index, mut kind)) = update {
         let item = &mut stack.items[index];
+        if let I::Component {
+            source: C::TextureMap { image, .. },
+            ..
+        } = &mut kind
+        {
+            image.node = match item.kind {
+                I::Component {
+                    source:
+                        C::TextureMap {
+                            image: ref previous,
+                            ..
+                        },
+                    ..
+                } if !adding => previous.node,
+                _ => allocate()?,
+            };
+        }
         item.kind = kind;
-        let branch = match kind {
+        let branch = match &item.kind {
             I::Component { source, .. } => {
-                MaskKernel::Generate(source).validate()?;
+                MaskKernel::Generate(source.clone()).validate()?;
                 match source {
                     C::Curvature { .. } => Some(Branch::Smart(MaskSource::Edges)),
                     C::AmbientOcclusion { .. } => Some(Branch::Smart(MaskSource::AmbientOcclusion)),
@@ -868,7 +928,7 @@ pub(crate) fn edit_stack_parameter(
                 ..
             } = &mut stack.items[first].kind
             {
-                *source = noise;
+                *source = noise.clone();
             }
             // Prefer the active breakup over any authored zero-opacity copies.
             let slot = stack
