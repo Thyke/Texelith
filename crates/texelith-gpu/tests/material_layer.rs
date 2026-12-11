@@ -184,9 +184,10 @@ fn flatten_group_and_all_preserve_1k_composite_and_undo() {
             let token = ImportToken(id);
             s.dispatch(CommandRequest::AddMaterialSet {
                 token,
-                files: maps
-                    .try_map(|_, _| Ok::<_, ()>(OpaqueLocator("baked".into())))
-                    .unwrap(),
+                files: Box::new(
+                    maps.try_map(|_, _| Ok::<_, ()>(OpaqueLocator("baked".into())))
+                        .unwrap(),
+                ),
             })
             .unwrap();
             let revision = s.document_revision();
@@ -338,6 +339,8 @@ fn imported_six_maps_share_coverage_and_resample_across_tile_boundary() {
             metallic: Some("m"),
             normal: Some(("n", convention)),
             ao: Some("ao"),
+            opacity: None,
+            region: None,
             coverage: None,
             provenance: None,
         };
@@ -354,6 +357,8 @@ fn imported_six_maps_share_coverage_and_resample_across_tile_boundary() {
                 convention,
             )),
             ao: Some(scalar([0.2, 0.8])),
+            opacity: None,
+            region: None,
             coverage: None,
             provenance: None,
         };
@@ -364,9 +369,11 @@ fn imported_six_maps_share_coverage_and_resample_across_tile_boundary() {
         let token = ImportToken(1);
         s.dispatch(CommandRequest::AddMaterialSet {
             token,
-            files: files
-                .try_map(|_, v| Ok::<_, ()>(OpaqueLocator((*v).into())))
-                .unwrap(),
+            files: Box::new(
+                files
+                    .try_map(|_, v| Ok::<_, ()>(OpaqueLocator((*v).into())))
+                    .unwrap(),
+            ),
         })
         .unwrap();
         s.complete_material_set_import(token, maps).unwrap();
@@ -536,6 +543,76 @@ fn coverage_pixels(f: &Fixture, gpu: &Gpu, graph: &Graph, node: NodeId, id: u64)
 }
 
 #[test]
+fn atlas_region_opacity_footprint_and_height_weight() {
+    with_gpu(|gpu| {
+        let f = Fixture::with_sources(gpu, Extent::new(32, 32).unwrap(), |_| [0, 0, 0, 255], 0.5);
+        // Select one native texel column from a sheet four times wider than the canvas.
+        let sheet = install(&f, 128, 32, |x, _| {
+            if x != 71 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 255, 0, 128]
+            }
+        });
+        let maps = SurfaceMaps {
+            albedo: Some(sheet.clone()),
+            opacity: Some(sheet),
+            region: Some([71. / 128., 0., 72. / 128., 1.]),
+            ..Default::default()
+        };
+        let mut s = Session::from_snapshot(EvaluationSnapshot {
+            generation: 1,
+            graph: f.base.clone(),
+        });
+        let token = ImportToken(1);
+        s.dispatch(CommandRequest::AddMaterialSet {
+            token,
+            files: Box::new(
+                maps.try_map(|p, _| Ok::<_, ()>(OpaqueLocator(format!("{p:?}"))))
+                    .unwrap(),
+            ),
+        })
+        .unwrap();
+        s.complete_material_set_import(token, maps).unwrap();
+        let node = s.view_state().selected_layer.unwrap();
+        set(
+            &mut s,
+            node,
+            ParameterId::LayerPlacement,
+            ParameterValue::Placement(Placement {
+                mode: PlacementMode::Freeform,
+                scale: [2.; 2],
+                offset: [-0.5; 2],
+                rotation: 0.,
+            }),
+        );
+        for (id, blend) in [(1, false), (3, true)] {
+            set(
+                &mut s,
+                node,
+                ParameterId::HeightBlend,
+                ParameterValue::Bool(blend),
+            );
+            let graph = s.snapshot().unwrap().graph;
+            let mask = coverage_pixels(&f, gpu, &graph, node, id);
+            let color = read(gpu, &full(&f, &graph, &ALBEDO, id + 1), MapKind::Albedo);
+            for y in 0..32 {
+                for x in 0..32 {
+                    let inside = (8..24).contains(&x) && (8..24).contains(&y);
+                    let weight = if inside {
+                        (128. / 255.) * if blend { 0.5 } else { 1. }
+                    } else {
+                        0.
+                    };
+                    near(mask[y * 32 + x], [weight, 0., 0., 1.]);
+                    near(color[y * 32 + x], [0., weight, 0., 1.]);
+                }
+            }
+        }
+    });
+}
+
+#[test]
 fn placement_repeats_rotates_and_limits_coverage() {
     with_gpu(|gpu| {
         let f = ramp(gpu, 32, 32);
@@ -572,9 +649,10 @@ fn placement_repeats_rotates_and_limits_coverage() {
             let token = ImportToken(1);
             s.dispatch(CommandRequest::AddMaterialSet {
                 token,
-                files: maps
-                    .try_map(|p, _| Ok::<_, ()>(OpaqueLocator(format!("{p:?}.png"))))
-                    .unwrap(),
+                files: Box::new(
+                    maps.try_map(|p, _| Ok::<_, ()>(OpaqueLocator(format!("{p:?}.png"))))
+                        .unwrap(),
+                ),
             })
             .unwrap();
             s.complete_material_set_import(token, maps).unwrap();
@@ -1328,10 +1406,10 @@ fn ao_only_surface_uses_uniform_defaults_and_hidden_first_writer_is_neutral() {
         });
         s.dispatch(CommandRequest::AddMaterialSet {
             token,
-            files: SurfaceMaps {
+            files: Box::new(SurfaceMaps {
                 ao: Some(OpaqueLocator("ao.png".into())),
                 ..Default::default()
-            },
+            }),
         })
         .unwrap();
         let pixels = TypedSourcePixels::HeightF32(vec![0.35; 32 * 32].into());

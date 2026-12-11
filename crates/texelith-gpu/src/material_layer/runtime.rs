@@ -63,18 +63,29 @@ pub(super) fn scratch(
     let needs_adjustment = texelith_core::LayerChannels::CHANNELS.into_iter().any(|p| {
         node.has_output(p) && channels.contributes(p) && adjustment(channels, p, extent).is_some()
     });
-    let procedural = matches!(
+    let needs_source_uniform = matches!(
         surface,
-        texelith_core::SurfaceBinding::Noise(_) | texelith_core::SurfaceBinding::Liquid(_)
-    );
-    let placement_scratch = if placement.resamples(surface) || needs_adjustment || procedural {
-        u64::from(extent.width) * u64::from(extent.height) * 16
-            + 128
-            + u64::from(needs_adjustment) * 128
-            + u64::from(procedural) * 128
-    } else {
-        0
-    };
+        texelith_core::SurfaceBinding::Imported {
+            region: Some(_),
+            ..
+        }
+    ) || node
+        .inputs
+        .iter()
+        .any(|e| e.port == InputPort::LayerChannel(OutputPort::Mask))
+        || matches!(
+            surface,
+            texelith_core::SurfaceBinding::Noise(_) | texelith_core::SurfaceBinding::Liquid(_)
+        );
+    let placement_scratch =
+        if placement.resamples(surface) || needs_adjustment || needs_source_uniform {
+            u64::from(extent.width) * u64::from(extent.height) * 16
+                + 128
+                + u64::from(needs_adjustment) * 128
+                + u64::from(needs_source_uniform) * 128
+        } else {
+            0
+        };
     base_proxy
         .checked_add(128 + placement_scratch)
         .ok_or(MaterialError::Overflow)
@@ -385,7 +396,53 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     let active = visible && opacity > 0. && channels.contributes(port);
     let adjust = adjustment(channels, port, extent);
     let place = placement.resamples(surface);
-    let source = source_uniform(surface, port, extent);
+    let opacity_edge = edge(InputPort::LayerChannel(OutputPort::Mask));
+    let mut atlas_views = [None, None, None];
+    let source = if let texelith_core::SurfaceBinding::Imported { region, .. } = surface
+        && (opacity_edge.is_some() || region.is_some())
+    {
+        // Crop the original uploads. A canvas-sized intermediate can already
+        // have averaged several tiny elements before the rectangle is chosen.
+        for (slot, channel) in
+            atlas_views
+                .iter_mut()
+                .zip([port, OutputPort::Height, OutputPort::Mask])
+        {
+            let Some(input) = edge(InputPort::LayerChannel(channel)) else {
+                continue;
+            };
+            let descriptor = context
+                .work
+                .request
+                .snapshot
+                .graph
+                .material_node(input.source.node)
+                .and_then(crate::builtin::source_descriptor)
+                .ok_or_else(|| GpuError("invalid atlas source".into()))?;
+            *slot = Some(
+                runtime
+                    .sources
+                    .iter()
+                    .find(|(s, _, _)| s == descriptor)
+                    .map(|(_, lease, _)| lease.clone())
+                    .ok_or_else(|| GpuError("atlas source is not installed".into()))?,
+            );
+        }
+        let mut settings = NodeUniform::new(extent, extent);
+        settings.flags[0] = 3;
+        settings.flags[1] =
+            u32::from(opacity_edge.is_some_and(|e| e.source.port == OutputPort::Albedo));
+        settings.flags[2] = match port {
+            OutputPort::Albedo => 1,
+            OutputPort::Normal => 2,
+            _ => 0,
+        };
+        settings.flags[3] = u32::from(opacity_edge.is_some());
+        settings.parameters = region.unwrap_or([0., 0., 1., 1.]);
+        Some(settings)
+    } else {
+        source_uniform(surface, port, extent)
+    };
     let prepare = active && (place || adjust.is_some() || source.is_some());
     let mut allocations = vec![
         texture_desc(extent, format),
@@ -507,7 +564,13 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             leases[4].buffer()
         };
         transform.flags[3] = source.map_or(0, |s| s.flags[0]);
-        let mut extra = Vec::from(texture_bindings(views));
+        let mut placed_views = views;
+        for (index, upload) in [0, 2, 3].into_iter().zip(&atlas_views) {
+            if let Some(upload) = upload {
+                placed_views[index] = upload.view();
+            }
+        }
+        let mut extra = Vec::from(texture_bindings(placed_views));
         extra.push(wgpu::BindGroupEntry {
             binding: 5,
             resource: leases[1].buffer().as_entire_binding(),
@@ -550,6 +613,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     leases.push(base_height);
     leases.extend(layer);
     leases.extend(layer_height);
+    leases.extend(atlas_views.into_iter().flatten());
     leases.extend(mask);
     leases.extend(clip);
     paint_layer::submit(runtime, context.work, encoder, &leases)?;

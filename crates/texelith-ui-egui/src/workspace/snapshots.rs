@@ -171,6 +171,9 @@ impl Driver {
         if config.snapshot_flatten {
             return self.flatten(ctx, c, settled, captures);
         }
+        if let Some(folder) = &config.snapshot_atlas {
+            return self.atlas(ctx, c, settled, folder, captures);
+        }
         if let Some(path) = &config.snapshot_mask_image {
             return self.linked_masks(ctx, c, settled, path, captures);
         }
@@ -597,6 +600,111 @@ impl Driver {
                     && c.session.view_state().selected_layer.is_some())
         {
             c.workspace.inspector_open = Some(true);
+            let captures = captures.clone();
+            ctx.request_screenshot(move |image| {
+                captures.lock().unwrap().insert(name.into(), image);
+            });
+            self.requested = true;
+        }
+        false
+    }
+
+    fn atlas(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        folder: &std::path::Path,
+        captures: &Captures,
+    ) -> bool {
+        if !settled || c.document_busy() {
+            return false;
+        }
+        let Some(node) = c.session.view_state().selected_layer else {
+            return false;
+        };
+        if self.stage == 0 {
+            c.action(UiAction::Change {
+                address: ParameterAddress {
+                    node,
+                    parameter: ParameterId::HeightBlend,
+                },
+                value: ParameterValue::Bool(false),
+            });
+            c.request_snapshot_material_set(folder)
+                .expect("snapshot atlas maps");
+            self.stage = 1;
+            return false;
+        }
+        let Some(super::layers::MaterialLayer {
+            source: super::layers::MaterialPropertiesSource::Set(maps),
+            ..
+        }) = super::layers::material_layer(&c.session, node)
+        else {
+            return false;
+        };
+        let name = if self.stage == 1 {
+            "brick-atlas"
+        } else {
+            "atlas-region-picker"
+        };
+        if self.requested && captures.lock().unwrap().contains_key(name) {
+            if self.stage == 2 {
+                return true;
+            }
+            self.stage += 1;
+            self.requested = false;
+            self.started = None;
+        } else if self.started.is_none() {
+            if self.stage == 1 {
+                c.close_palette();
+                c.workspace.library_open = Some(false);
+                c.workspace.inspector_open = Some(true);
+                c.preview.split_view = false;
+                c.action(UiAction::Request(CommandRequest::SetMode {
+                    mode: ViewMode::TwoD,
+                }));
+                c.action(UiAction::Request(CommandRequest::SelectMap {
+                    map: MapKind::Albedo,
+                }));
+                c.open_atlas(ctx, node, &maps);
+                let region = c
+                    .workspace
+                    .atlas
+                    .take()
+                    .expect("decoded atlas sheet")
+                    .first_island()
+                    .expect("atlas island");
+                for (parameter, value) in [
+                    (
+                        ParameterId::AtlasRegion,
+                        ParameterValue::AtlasRegion(Some(region)),
+                    ),
+                    (
+                        ParameterId::LayerPlacement,
+                        ParameterValue::Placement(Placement {
+                            mode: PlacementMode::Freeform,
+                            scale: [2.8, 4.],
+                            offset: [-0.007, -1.888],
+                            rotation: 23.,
+                        }),
+                    ),
+                ] {
+                    c.action(UiAction::Change {
+                        address: ParameterAddress { node, parameter },
+                        value,
+                    });
+                }
+            } else {
+                c.open_atlas(ctx, node, &maps);
+                c.workspace
+                    .atlas
+                    .as_mut()
+                    .expect("decoded atlas sheet")
+                    .detect();
+            }
+            self.started = Some(Instant::now());
+        } else if !self.requested && self.started.unwrap().elapsed() > Duration::from_millis(800) {
             let captures = captures.clone();
             ctx.request_screenshot(move |image| {
                 captures.lock().unwrap().insert(name.into(), image);

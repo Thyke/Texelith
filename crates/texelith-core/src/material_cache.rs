@@ -408,6 +408,13 @@ fn encode(
         if !surface.is_generated() {
             bytes.extend_from_slice(b"surface-v1");
             match surface {
+                crate::SurfaceBinding::Imported {
+                    region: Some(region),
+                    ..
+                } => {
+                    bytes.extend_from_slice(b"atlas-region");
+                    floats(&mut bytes, region);
+                }
                 crate::SurfaceBinding::Noise(v) => {
                     bytes.extend_from_slice(b"noise-v1");
                     bytes.push(v.kind as u8);
@@ -454,6 +461,9 @@ fn encode(
             bytes.extend_from_slice(&inputs[channel_index(node, OutputPort::Height)].0);
         }
         let reads_channel = |port: OutputPort| {
+            if port == OutputPort::Mask {
+                return true;
+            }
             if output == OutputPort::BlendMask {
                 // A baked group contributes original coverage in addition to its blend weight.
                 port == OutputPort::BlendMask || (*height_blend && port == OutputPort::Height)

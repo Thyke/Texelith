@@ -153,6 +153,7 @@ pub(crate) struct Thumbnail {
 #[derive(Default)]
 pub(crate) struct Workspace {
     pub layout: Layout,
+    pub(super) atlas: Option<super::atlas::Picker>,
     pub(super) layer_tree: super::layers::LayerTreeState,
     #[cfg(test)]
     pub layer_photo_picker_path: Option<std::path::PathBuf>,

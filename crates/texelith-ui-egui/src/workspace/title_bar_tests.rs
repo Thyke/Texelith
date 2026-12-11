@@ -70,6 +70,9 @@ impl Studio {
             |root| {
                 control.show(root);
                 let center = center_slot(root, |ui| {
+                    if control.atlas_canvas(ui) {
+                        return;
+                    }
                     control.viewport_controls(ui);
                     ui.allocate_space(ui.available_size());
                 });

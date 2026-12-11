@@ -222,6 +222,7 @@ pub enum ParameterId {
     BaseSolid,
     NoiseSurface,
     LiquidSurface,
+    AtlasRegion,
     LayerPlacement,
     LayerChannels,
     SolidAlbedo,

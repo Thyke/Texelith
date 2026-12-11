@@ -2,7 +2,7 @@ use super::{HeightBlend, ImageSource, Layer, LayerKind, PhotoGenerator};
 use crate::{NormalConvention, OutputPort};
 use serde::{Deserialize, Deserializer, Serialize};
 
-/// The same six slots identify files at the host boundary and images in a layer.
+/// The same map slots identify files at the host boundary and images in a layer.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SurfaceMaps<T> {
@@ -15,6 +15,12 @@ pub struct SurfaceMaps<T> {
     /// Original group coverage, exposed independently of the surface blend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coverage: Option<T>,
+    /// Linear opacity, or the alpha of a photo shared with albedo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<T>,
+    /// Normalized sheet rectangle in top-left image coordinates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<[f32; 4]>,
     /// The saved project these maps were baked from. Host metadata only: it
     /// never reaches the compiled graph, so it has no evaluation effect.
     /// Boxed so command values carrying a set stay small.
@@ -32,6 +38,8 @@ impl<T> Default for SurfaceMaps<T> {
             metallic: None,
             ao: None,
             coverage: None,
+            opacity: None,
+            region: None,
             provenance: None,
         }
     }
@@ -96,6 +104,7 @@ impl<T> SurfaceMaps<T> {
             (Normal, self.normal.as_ref().map(|(v, _)| v)),
             (Ao, self.ao.as_ref()),
             (BlendMask, self.coverage.as_ref()),
+            (Mask, self.opacity.as_ref()),
         ]
         .into_iter()
         .filter_map(|(p, v)| Some((p, v?)))
@@ -110,6 +119,7 @@ impl<T> SurfaceMaps<T> {
             self.normal.as_mut().map(|(v, _)| v),
             self.ao.as_mut(),
             self.coverage.as_mut(),
+            self.opacity.as_mut(),
         ]
         .into_iter()
         .flatten()
@@ -140,6 +150,8 @@ impl<T> SurfaceMaps<T> {
                 .as_ref()
                 .map(|v| f(BlendMask, v))
                 .transpose()?,
+            opacity: self.opacity.as_ref().map(|v| f(Mask, v)).transpose()?,
+            region: self.region,
             provenance: self.provenance.clone(),
         })
     }
@@ -323,6 +335,8 @@ pub enum SurfaceBinding {
     Imported {
         normal: Option<crate::NodeId>,
         ao: Option<crate::NodeId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        region: Option<[f32; 4]>,
     },
     Solid(SolidValues),
 }
@@ -343,6 +357,7 @@ impl SurfaceSource {
             Self::Imported(m) => SurfaceBinding::Imported {
                 normal: m.normal.as_ref().map(|(image, _)| image.node),
                 ao: m.ao.as_ref().map(|image| image.node),
+                region: m.region,
             },
         }
     }

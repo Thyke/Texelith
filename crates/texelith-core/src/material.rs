@@ -767,6 +767,17 @@ impl MaterialNodeParams {
                 placement.validate()?;
                 channels.validate()?;
                 match surface {
+                    crate::SurfaceBinding::Imported {
+                        region: Some([u0, v0, u1, v1]),
+                        ..
+                    } if ![u0, v0, u1, v1]
+                        .into_iter()
+                        .all(|v| (0.0..=1.0).contains(v))
+                        || u0 >= u1
+                        || v0 >= v1 =>
+                    {
+                        return Err(invalid("invalid atlas region"));
+                    }
                     crate::SurfaceBinding::Solid(v) => v.validate()?,
                     crate::SurfaceBinding::Noise(v) => v.validate()?,
                     crate::SurfaceBinding::Liquid(v) => {
@@ -1182,6 +1193,10 @@ impl MaterialNode {
                     private.next_if(|e| {
                         e.port == InputPort::LayerChannel(OutputPort::BlendMask)
                             && e.source.port == OutputPort::Height
+                    });
+                    private.next_if(|e| {
+                        e.port == InputPort::LayerChannel(OutputPort::Mask)
+                            && matches!(e.source.port, OutputPort::Height | OutputPort::Albedo)
                     });
                 }
                 if channels.next().is_some()

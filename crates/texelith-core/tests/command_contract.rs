@@ -156,7 +156,10 @@ fn first_imported_set_covers_the_solid_base_and_later_sets_keep_their_height_ble
             .try_map(|_, _| Ok::<_, ()>(OpaqueLocator("image".into())))
             .unwrap();
         session
-            .dispatch(CommandRequest::AddMaterialSet { token, files })
+            .dispatch(CommandRequest::AddMaterialSet {
+                token,
+                files: Box::new(files),
+            })
             .unwrap();
         session
             .complete_material_set_import(token, maps.clone())

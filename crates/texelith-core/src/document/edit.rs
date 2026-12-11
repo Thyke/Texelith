@@ -364,17 +364,18 @@ pub(crate) fn new_surface(
     let (id, ordinal, extent) = defaults(doc, graph, Kind::Material)?;
     let source = surface(id)?;
     let liquid = matches!(source, super::SurfaceSource::Liquid(_));
+    let atlas = matches!(&source, super::SurfaceSource::Imported(maps) if maps.opacity.is_some());
     let first_import = doc.layers.is_empty()
         && doc.base_solid().is_some()
         && matches!(source, super::SurfaceSource::Imported(_));
-    Ok(common(
+    let mut layer = common(
         id,
         ordinal,
         extent,
         LayerKind::Material {
             source,
             height_blend: HeightBlend {
-                enabled: !first_import && !liquid,
+                enabled: !atlas && !first_import && !liquid,
                 offset: 0.0,
                 softness: 0.25,
                 cover_from_above: false,
@@ -383,7 +384,11 @@ pub(crate) fn new_surface(
                 preserve_details: 0.0,
             },
         },
-    ))
+    );
+    if atlas {
+        layer.placement.mode = super::PlacementMode::Freeform;
+    }
+    Ok(layer)
 }
 
 pub(crate) fn imported_surface(

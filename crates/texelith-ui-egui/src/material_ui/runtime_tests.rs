@@ -172,6 +172,41 @@ fn height_upload(offset: f32) -> TypedSourceUpload {
 }
 
 #[test]
+fn atlas_library_detection_prefers_separate_opacity_and_reuses_albedo_alpha() {
+    use texelith_io::encoders::{PngChannels, PngColorIntent, encode_png8};
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/verify/atlas-fixture/alpha-case");
+    std::fs::create_dir_all(&folder).unwrap();
+    let albedo = folder.join("test_albedo.png");
+    let mask = folder.join("test_cutout.png");
+    let write = |alpha| {
+        let rgba = [80, 120, 40, alpha].repeat(16 * 16);
+        std::fs::write(
+            &albedo,
+            encode_png8(16, 16, PngChannels::Rgba, PngColorIntent::Srgb, &rgba).unwrap(),
+        )
+        .unwrap();
+    };
+    write(255);
+    assert!(crate::controls::detect_material_set(vec![albedo.clone()]).is_none());
+    write(110);
+    let files = crate::controls::detect_material_set(vec![albedo.clone()]).unwrap();
+    let SurfaceImport::Set(maps) = decode_surface(
+        &SurfaceImport::Set(Box::new(files)),
+        source_quota(256 << 20),
+    )
+    .unwrap() else {
+        panic!("imported set");
+    };
+    assert_eq!(
+        maps.opacity.unwrap().1.descriptor,
+        maps.albedo.unwrap().1.descriptor
+    );
+    let files = crate::controls::detect_material_set(vec![albedo, mask.clone()]).unwrap();
+    assert_eq!(files.opacity, Some(mask));
+}
+
+#[test]
 fn material_set_with_a_failed_decode_leaves_the_document_untouched() {
     if gpu_availability::skip_if_no_gpu() {
         return;

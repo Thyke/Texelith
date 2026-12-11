@@ -99,6 +99,31 @@ fn height_weight(p: vec2<i32>, h: f32, settings: NodeUniform) -> vec2<f32> {
     return vec2<f32>(effective, smoothstep(-s, s, d));
 }
 
+fn sheet_texel(tex: texture_2d<f32>, p: vec2<i32>, kind: u32) -> vec4<f32> {
+    let value = textureLoad(tex, p, 0);
+    if kind == 1u {
+        return vec4<f32>(select(pow((value.rgb + 0.055) / 1.055, vec3<f32>(2.4)), value.rgb / 12.92, value.rgb <= vec3<f32>(0.04045)), value.a);
+    }
+    if kind == 2u { return vec4<f32>(normalize(value.rgb * 2.0 - 1.0), 1.0); }
+    return value;
+}
+
+// Clamp inside the selected rectangle so bilinear taps cannot pull in a neighbour.
+fn sample_sheet(tex: texture_2d<f32>, uv: vec2<f32>, repeat: bool, kind: u32) -> vec4<f32> {
+    if u.flags.w != 3u { return sample_uv(tex, uv, repeat); }
+    let region = source.parameters;
+    let n = vec2<f32>(textureDimensions(tex));
+    let local = select(uv, fract(uv), repeat);
+    let first = clamp(ceil(region.xy * n - 0.5), vec2<f32>(0), n - 1.0);
+    let last = clamp(ceil(region.zw * n - 0.5) - 1.0, first, n - 1.0);
+    let p = clamp(mix(region.xy, region.zw, local) * n - 0.5, first, last);
+    let i = vec2<i32>(floor(p));
+    let j = min(i + 1, vec2<i32>(last));
+    let f = fract(p);
+    return mix(mix(sheet_texel(tex, i, kind), sheet_texel(tex, vec2<i32>(j.x,i.y), kind), f.x),
+               mix(sheet_texel(tex, vec2<i32>(i.x,j.y), kind), sheet_texel(tex, j, kind), f.x), f.y);
+}
+
 // Alpha carries the footprint and height comparison. Masking and clipping
 // still operate on the canvas in the subsequent blend.
 @compute @workgroup_size(8, 8)
@@ -139,7 +164,7 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
         if blend.flags.x != 0u || blend.flags.w == 1u {
             var h = bitcast<f32>(blend.reserved.w);
             if (blend.flags.z & 4u) != 0u {
-                if placed { h = sample_uv(layer_height, uv, repeat).r; }
+                if placed || u.flags.w == 3u { h = sample_sheet(layer_height, uv, repeat, 0u).r; }
                 else { h = textureLoad(layer_height, id.xy, 0).r; }
             }
             let hw = height_weight(vec2<i32>(id.xy), h, blend);
@@ -147,9 +172,13 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
             if blend.flags.w == 1u { rgb.r = hw.x; }
         }
         if blend.flags.w != 1u && (blend.flags.z & 2u) != 0u {
-            if placed { rgb = sample_uv(layer, uv, repeat).rgb; }
+            if placed || u.flags.w == 3u { rgb = sample_sheet(layer, uv, repeat, source.flags.z).rgb; }
             else { rgb = textureLoad(layer, id.xy, 0).rgb; }
         }
+    }
+    if u.flags.w == 3u && source.flags.w != 0u {
+        let opacity = sample_sheet(mask, uv, repeat, 0u);
+        coverage *= clamp(select(opacity.r, opacity.a, source.flags.y != 0u), 0.0, 1.0);
     }
     if placed && blend.flags.w == 2u {
         var cs = bitcast<vec2<f32>>(u.reserved.xy);

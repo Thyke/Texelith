@@ -797,7 +797,7 @@ impl Controls {
             .unwrap();
         self.action(UiAction::Request(CommandRequest::AddMaterialSet {
             token,
-            files: files.clone(),
+            files: Box::new(files.clone()),
         }));
         if self.batch_interactive_import != Some(token) {
             for (_, locator) in files.iter() {

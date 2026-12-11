@@ -135,6 +135,7 @@ pub struct Config {
     pub snapshot_weathering: bool,
     pub snapshot_flatten: bool,
     pub snapshot_surface: Option<SnapshotSurface>,
+    pub snapshot_atlas: Option<PathBuf>,
     pub snapshot_placement: Option<PathBuf>,
     pub snapshot_channels: Option<PathBuf>,
     pub snapshot_mask_source: Option<MaskSource>,
@@ -190,6 +191,7 @@ impl Default for Config {
             snapshot_weathering: false,
             snapshot_flatten: false,
             snapshot_surface: None,
+            snapshot_atlas: None,
             snapshot_placement: None,
             snapshot_channels: None,
             snapshot_mask_source: None,
@@ -394,6 +396,11 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1600, 1000]);
                 }
+                "--snapshot-atlas" => {
+                    config.snapshot_atlas = Some(args.next().ok_or("missing atlas folder")?.into());
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1280, 800]);
+                }
                 "--snapshot-placement" => {
                     config.snapshot_placement =
                         Some(args.next().ok_or("missing placement photo")?.into());
@@ -520,6 +527,9 @@ impl Config {
         }
         if config.snapshot_channels.is_some() && config.input.is_none() {
             return Err("--snapshot-channels requires a base --input".into());
+        }
+        if config.snapshot_atlas.is_some() && config.input.is_none() {
+            return Err("--snapshot-atlas requires a base --input".into());
         }
         if config.snapshot_placement.is_some() && config.input.is_none() {
             return Err("--snapshot-placement requires a base --input".into());

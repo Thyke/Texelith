@@ -526,10 +526,87 @@ fn import_set(s: &mut Session, token: ImportToken, maps: SurfaceMaps<SourceDescr
     let files = maps
         .try_map(|p, _| Ok::<_, ()>(OpaqueLocator(format!("{p:?}.png"))))
         .unwrap();
-    s.dispatch(CommandRequest::AddMaterialSet { token, files })
-        .unwrap();
+    s.dispatch(CommandRequest::AddMaterialSet {
+        token,
+        files: Box::new(files),
+    })
+    .unwrap();
     s.complete_material_set_import(token, maps).unwrap();
     s.view_state().selected_layer.unwrap()
+}
+
+#[test]
+fn atlas_region_and_opacity_survive_compile_and_history() {
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let maps = SurfaceMaps {
+        albedo: Some(photo(2)),
+        opacity: Some(SourceDescriptor {
+            interpretation: InputInterpretation::LinearHeight,
+            ..photo(3)
+        }),
+        ..Default::default()
+    };
+    let id = import_set(&mut s, ImportToken(1), maps);
+    let before = graph(&s);
+    let region = Some([0.25, 0., 0.75, 1.]);
+    s.dispatch(set(
+        id,
+        ParameterId::AtlasRegion,
+        ParameterValue::AtlasRegion(region),
+        None,
+    ))
+    .unwrap();
+    let doc = s.layer_document().unwrap();
+    let layer = &doc.layers.layers[0];
+    assert_eq!(layer.placement.mode, PlacementMode::Freeform);
+    let LayerKind::Material {
+        source: SurfaceSource::Imported(m),
+        height_blend,
+    } = &layer.kind
+    else {
+        panic!("atlas");
+    };
+    assert!(!height_blend.enabled);
+    assert_eq!(m.region, region);
+    let compiled = doc.compile().unwrap();
+    assert_eq!(decompile(&compiled).unwrap().1, doc.layers);
+    let saved = serde_json::to_vec(&doc.layers).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<LayerDoc>(&saved).unwrap(),
+        doc.layers
+    );
+    s.dispatch(CommandRequest::Undo).unwrap();
+    assert_eq!(graph(&s), before);
+}
+
+#[test]
+fn atlas_absent_preserves_legacy_surface_encoding_and_keys() {
+    let maps = SurfaceMaps {
+        albedo: Some(photo(2)),
+        ..Default::default()
+    };
+    let legacy = serde_json::json!({ "albedo": photo(2), "height": null, "roughness": null, "metallic": null, "normal": null, "ao": null });
+    assert_eq!(serde_json::to_value(&maps).unwrap(), legacy);
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let id = import_set(
+        &mut s,
+        ImportToken(1),
+        serde_json::from_value(legacy).unwrap(),
+    );
+    let g = graph(&s);
+    let n = g.material_node(id).unwrap();
+    let keys = vec![CacheKey([1; 32]); n.inputs.len()];
+    assert_eq!(
+        CHANNELS.map(|port| blake3::Hash::from(key(n, port, &keys).0)
+            .to_hex()
+            .to_string()),
+        [
+            "d064b26ceb77d502a3212fd4c6c44b26c644a3dd3610c2284d2d145187f8fe77",
+            "6baf1aeac688b6b04d258cfd362e016805911241a74841a46b5208f27d744fb1",
+            "f99a2f44c3190f19f8ea7ddf2eb104f835f199af4521e5f9a83fb22cc0f1006d",
+            "2df108517ff3d3ff1bd6a363af91e34d9206c20d03821693cdd153e990778d7c",
+        ]
+    );
 }
 
 #[test]
@@ -659,7 +736,7 @@ fn set_import_requires_the_requested_channels_and_allows_retry_without_partial_e
     assert!(
         s.dispatch(CommandRequest::AddMaterialSet {
             token,
-            files: SurfaceMaps::default()
+            files: Box::default()
         })
         .is_err()
     );
@@ -668,8 +745,11 @@ fn set_import_requires_the_requested_channels_and_allows_retry_without_partial_e
         ao: Some(OpaqueLocator("ao.png".into())),
         ..Default::default()
     };
-    s.dispatch(CommandRequest::AddMaterialSet { token, files })
-        .unwrap();
+    s.dispatch(CommandRequest::AddMaterialSet {
+        token,
+        files: Box::new(files),
+    })
+    .unwrap();
     let mut maps = SurfaceMaps {
         albedo: Some(photo(2)),
         ..Default::default()
@@ -1453,7 +1533,7 @@ fn update_material_set_replaces_maps_and_provenance_in_one_undo_step() {
     s.dispatch(CommandRequest::UpdateMaterialSet {
         node: id,
         token: ImportToken(2),
-        files,
+        files: Box::new(files),
     })
     .unwrap();
     // A completion with other channels than requested is stale.
@@ -1496,10 +1576,10 @@ fn update_material_set_replaces_maps_and_provenance_in_one_undo_step() {
         s.dispatch(CommandRequest::UpdateMaterialSet {
             node: solid,
             token: ImportToken(3),
-            files: SurfaceMaps {
+            files: Box::new(SurfaceMaps {
                 albedo: Some(OpaqueLocator("a.png".into())),
                 ..Default::default()
-            },
+            }),
         })
         .is_err()
     );

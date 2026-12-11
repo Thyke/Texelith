@@ -11,6 +11,79 @@ pub use environment::{
     decode_environment_bytes_with_limit,
 };
 
+/// Match a material map and its normal convention from filename tokens.
+pub fn detect_map(
+    path: &Path,
+) -> (
+    Option<texelith_core::OutputPort>,
+    Option<texelith_core::NormalConvention>,
+) {
+    use texelith_core::{NormalConvention, OutputPort::*};
+    let stem = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    let tokens: Vec<_> = stem
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let channel = tokens.iter().rev().find_map(|token| {
+        Some(match *token {
+            "occlusion" | "ao" | "ambientocclusion" => Ao,
+            "albedo" | "basecolor" | "diffuse" | "diff" | "color" | "col" => Albedo,
+            "normal" | "nor" | "nrm" | "norm" | "normalgl" | "normaldx" => Normal,
+            "opacity" | "alpha" | "mask" | "cutout" => Mask,
+            "height" | "disp" | "displacement" | "bump" => Height,
+            "roughness" | "rough" | "rgh" => Roughness,
+            "metallic" | "metalness" | "metal" | "mtl" => Metallic,
+            _ => return None,
+        })
+    });
+    let convention = tokens.iter().rev().find_map(|token| match *token {
+        "gl" | "opengl" | "normalgl" => Some(NormalConvention::OpenGl),
+        "dx" | "directx" | "normaldx" => Some(NormalConvention::DirectX),
+        _ => None,
+    });
+    (channel, convention.filter(|_| channel == Some(Normal)))
+}
+
+impl DecodedImage {
+    pub fn has_transparency(&self) -> bool {
+        self.rgba8.as_chunks::<4>().0.iter().any(|p| p[3] < 255)
+    }
+}
+
+#[cfg(test)]
+mod atlas_tests {
+    use super::*;
+
+    #[test]
+    fn atlas_opacity_names_and_nonopaque_alpha() {
+        for name in [
+            "Leaf_Opacity.PNG",
+            "leaf-alpha.png",
+            "Leaf_Mask_2K.png",
+            "leaf.cutout.png",
+        ] {
+            assert_eq!(
+                detect_map(Path::new(name)).0,
+                Some(texelith_core::OutputPort::Mask)
+            );
+        }
+        use crate::encoders::{PngChannels, PngColorIntent, encode_png8};
+        for (channels, pixels, expected) in [
+            (PngChannels::Rgb, &[0, 128, 255][..], false),
+            (PngChannels::Rgba, &[0, 128, 255, 255][..], false),
+            (PngChannels::Rgba, &[0, 128, 255, 254][..], true),
+        ] {
+            let png = encode_png8(1, 1, channels, PngColorIntent::Srgb, pixels).unwrap();
+            let decoded = decode_bytes(&png, ColorIntent::PhotoSrgb).unwrap();
+            assert_eq!(decoded.has_transparency(), expected);
+        }
+    }
+}
+
 mod source;
 mod typed;
 pub use typed::{NormalConvention, TypedImage, TypedIntent, decode_typed_bytes};
@@ -29,7 +102,7 @@ pub enum ColorIntent {
     LinearHeight,
 }
 
-/// Unassociated RGBA8 pixels. ICC and EXIF are ignored; downstream processing ignores alpha.
+/// Unassociated RGBA8 pixels. ICC and EXIF are ignored.
 /// Photo RGB is interpreted as sRGB; linear-height input uses the red channel directly.
 #[derive(Debug)]
 pub struct DecodedImage {

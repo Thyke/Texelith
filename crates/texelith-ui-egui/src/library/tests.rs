@@ -113,6 +113,11 @@ fn smart_package_deduplicates_images_verifies_both_normal_conventions_and_marks_
         EvaluationSnapshot, ImportToken, NormalConvention, OpaqueLocator, Session, SmartMaterial,
     };
     let root = root("smart-assets");
+    let cutout = root.join("leaves-opacity.png");
+    png(&cutout, [160; 3]);
+    let opacity = decode_source(&cutout, ImportKind::Height, NormalConvention::OpenGl, true)
+        .unwrap()
+        .descriptor;
     let path = root.join("normal.png");
     png(&path, [128, 128, 255]);
     let mut c = Controls::new_material();
@@ -142,10 +147,11 @@ fn smart_package_deduplicates_images_verifies_both_normal_conventions_and_marks_
         c.session
             .dispatch(CommandRequest::AddMaterialSet {
                 token,
-                files: SurfaceMaps {
+                files: Box::new(SurfaceMaps {
                     normal: Some((OpaqueLocator("normal".into()), convention)),
+                    opacity: Some(OpaqueLocator("opacity".into())),
                     ..Default::default()
-                },
+                }),
             })
             .unwrap();
         c.session
@@ -153,6 +159,8 @@ fn smart_package_deduplicates_images_verifies_both_normal_conventions_and_marks_
                 token,
                 SurfaceMaps {
                     normal: Some((source.clone(), convention)),
+                    opacity: Some(opacity.clone()),
+                    region: Some([0.2, 0., 0.9, 1.]),
                     ..Default::default()
                 },
             )
@@ -174,6 +182,7 @@ fn smart_package_deduplicates_images_verifies_both_normal_conventions_and_marks_
             &egui::ColorImage::filled([8, 8], egui::Color32::GRAY),
         );
     }
+    c.record_project_source(&opacity, cutout.clone());
     c.save_smart(group, "Normal detail").unwrap();
     let io = crate::io_worker::IoWorker::spawn().unwrap();
     let deadline = Instant::now() + std::time::Duration::from_secs(20);
@@ -185,9 +194,15 @@ fn smart_package_deduplicates_images_verifies_both_normal_conventions_and_marks_
     let folder = root.join("Smart materials/Normal detail.texelith-smart");
     let p: SmartMaterial =
         serde_json::from_slice(&fs::read(folder.join("smart.json")).unwrap()).unwrap();
-    assert_eq!(p.assets.len(), 2);
+    assert_eq!(p.assets.len(), 3);
+    assert!(
+        p.assets
+            .iter()
+            .any(|asset| asset.decoded_hash == opacity.content_hash)
+    );
     assert_ne!(p.assets[0].decoded_hash, p.assets[1].decoded_hash);
-    assert_eq!(fs::read_dir(folder.join("assets")).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(folder.join("assets")).unwrap().count(), 3);
+    fs::remove_file(cutout).unwrap();
     fs::remove_file(path).unwrap();
     assert!(smart::load(&folder).is_ok());
     let asset = folder.join(&p.assets[0].relative_path);

@@ -1948,6 +1948,10 @@ fn target_label(layer: &texelith_core::Layer) -> (String, Icon) {
             source: SurfaceSource::Liquid(_),
             ..
         } => ("liquid-layer-name", Icon::Layers),
+        LayerKind::Material {
+            source: SurfaceSource::Imported(ref maps),
+            ..
+        } if maps.opacity.is_some() => ("atlas-layer-name", Icon::Layers),
         LayerKind::Material { .. } => ("material-layer-name", Icon::Layers),
     };
     (layer_name(layer.ordinal, key), icon)

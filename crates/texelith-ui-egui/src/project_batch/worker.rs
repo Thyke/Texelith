@@ -472,6 +472,8 @@ mod tests {
             )),
             ao: Some(image("ao.png", scalar(4000), ImportKind::Height, gl)),
             coverage: None,
+            opacity: Some(image("opacity.png", scalar(12345), ImportKind::Height, gl)),
+            region: Some([0.25, 0., 0.75, 1.]),
             // A set baked from a library project keeps its link on save.
             provenance: Some(Box::new(SurfaceProvenance {
                 flattened_from: None,
@@ -498,8 +500,11 @@ mod tests {
             let files = maps
                 .try_map(|p, _| Ok::<_, ()>(OpaqueLocator(format!("{p:?}"))))
                 .unwrap();
-            s.dispatch(CommandRequest::AddMaterialSet { token, files })
-                .unwrap();
+            s.dispatch(CommandRequest::AddMaterialSet {
+                token,
+                files: Box::new(files),
+            })
+            .unwrap();
             s.complete_material_set_import(token, maps).unwrap();
         }
         let nodes = layer_stack(&s.snapshot().unwrap().graph);
@@ -580,7 +585,7 @@ mod tests {
         )
         .unwrap();
         assert!(opened.issues.is_empty());
-        assert_eq!(opened.uploads.len(), 8);
+        assert_eq!(opened.uploads.len(), 9);
         assert!(
             opened
                 .document

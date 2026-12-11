@@ -146,18 +146,35 @@ fn decode_surface(
     let mut seen = HashSet::new();
     let mut bytes = 0;
     let mut errors = Vec::new();
+    let shared_alpha =
+        matches!(paths, SurfaceImport::Set(m) if m.opacity.is_some() && m.opacity == m.albedo);
+    let mut albedo = None;
     let decoded = paths.try_map(|channel, convention, path| {
         let kind = match channel {
             OutputPort::Albedo => ImportKind::Photo,
             OutputPort::Normal => ImportKind::Normal,
             // Named diffuse/albedo photos use the same transfer as a decal.
             // Numeric masks use the linear height decoder, including PNG16/EXR.
-            OutputPort::Mask if crate::controls::detect_map(path).0 == Some(OutputPort::Albedo) => {
+            OutputPort::Mask
+                if match paths {
+                    SurfaceImport::Set(maps) => maps.albedo.as_ref() == Some(path),
+                    _ => crate::controls::detect_map(path).0 == Some(OutputPort::Albedo),
+                } =>
+            {
                 ImportKind::Photo
             }
             _ => ImportKind::Height,
         };
-        match decode_source(path, kind, convention, true) {
+        // The albedo slot is visited first. Keep its decoded pixels for embedded alpha.
+        let decoded = if shared_alpha && channel == OutputPort::Mask {
+            albedo.take().expect("shared alpha has an albedo slot")
+        } else {
+            decode_source(path, kind, convention, true)
+        };
+        if shared_alpha && channel == OutputPort::Albedo {
+            albedo = Some(decoded.clone());
+        }
+        match decoded {
             Ok(upload) => {
                 if seen.insert(upload.descriptor.content_hash) {
                     let extent = upload.descriptor.extent;

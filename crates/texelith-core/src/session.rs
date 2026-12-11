@@ -267,7 +267,9 @@ fn set_purpose<T>(maps: &crate::SurfaceMaps<T>) -> Result<ImportPurpose, CoreErr
         return Err(CoreError::InvalidMaterial("empty imported surface"));
     }
     Ok(ImportPurpose::Set {
-        channels: channels | (u8::from(maps.coverage.is_some()) << 6),
+        channels: channels
+            | (u8::from(maps.coverage.is_some()) << 6)
+            | (u8::from(maps.opacity.is_some()) << 7),
         convention: maps.normal.as_ref().map(|(_, c)| *c),
     })
 }
@@ -873,7 +875,10 @@ impl Session {
                 let purpose = set_purpose(&files)?;
                 self.pending_import = Some((token, purpose));
                 self.pending_project_open = None;
-                effects.push(Effect::LoadMaterialSet { token, files });
+                effects.push(Effect::LoadMaterialSet {
+                    token,
+                    files: *files,
+                });
                 false
             }
             CommandRequest::UpdateMaterialSet { node, token, files } => {
@@ -895,7 +900,10 @@ impl Session {
                     },
                 ));
                 self.pending_project_open = None;
-                effects.push(Effect::LoadMaterialSet { token, files });
+                effects.push(Effect::LoadMaterialSet {
+                    token,
+                    files: *files,
+                });
                 false
             }
             CommandRequest::ReplaceMaterialMap {
@@ -2231,7 +2239,7 @@ impl Session {
             };
             let imported_detail = |params: &MaterialNodeParams| match params {
                 MaterialNodeParams::MaterialLayer {
-                    surface: crate::SurfaceBinding::Imported { normal, ao },
+                    surface: crate::SurfaceBinding::Imported { normal, ao, .. },
                     channels,
                     ..
                 } => [

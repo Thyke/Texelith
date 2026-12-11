@@ -400,8 +400,13 @@ impl Controls {
                 );
             }
         }
-        let builtin_marker =
-            matches!(tile.entry, LibraryDrag::BuiltinSmart(_)).then(|| label("library-built-in"));
+        let builtin_marker = match tile.entry {
+            LibraryDrag::BuiltinSmart(_) => Some(label("library-built-in")),
+            LibraryDrag::Item(i) if matches!(&self.library.items[i].kind, library::ItemKind::Set(m) if m.opacity.is_some()) => {
+                Some(label("atlas-type"))
+            }
+            _ => None,
+        };
         if let Some(marker) = &builtin_marker {
             let galley = painter.layout_no_wrap(
                 marker.clone(),

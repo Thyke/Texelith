@@ -18,6 +18,10 @@ The writer copies linked decal images, generator photos, and imported maps. File
 
 Every layer, including a group, can carry a `tag` with one of eight values: `Red`, `Orange`, `Yellow`, `Green`, `Teal`, `Blue`, `Purple`, or `Pink`. Omission means no colour tag. Tags affect only the layer list.
 
+**Atlas layers.** In Mix, choose **+ Layer → Atlas…** and select the maps for one sheet. The importer recognizes `opacity`, `alpha`, `mask`, and `cutout` filename tokens. A separate opacity map takes precedence. An albedo PNG supplies its own alpha when any decoded pixel has alpha below 255. PBR set tiles with opacity carry an Atlas badge.
+
+An atlas starts in Freeform placement with height blending off. **Pick region…** lets you drag a rectangle or click an island after **Auto-detect islands**. The detector uses four connected neighbours, a 0.5 opacity threshold and a four-pixel minimum on a preview up to 1024 pixels per side. The normalized `region` rectangle selects the same part of every map. Omitting it selects the full sheet. Opacity multiplies the placement footprint, layer opacity, mask, clipping and optional height comparison. BlendMask exposes the resulting coverage. Projects and smart materials retain the opacity asset and region.
+
 Material layers can store a `channels` object. Its six `enabled` booleans correspond to Albedo, Height, Roughness, Metallic, detail Normal and detail AO, in that order. A disabled channel keeps the underlying value. Height blending still samples the layer height to compute coverage.
 
 | Channel field | Meaning | Default |

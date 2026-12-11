@@ -281,6 +281,7 @@ pub enum ParameterValue {
     Solid(crate::SolidValues),
     Noise(crate::NoiseSurface),
     Liquid(crate::LiquidSurface),
+    AtlasRegion(Option<[f32; 4]>),
     Float(f32),
     UInt(u32),
     Bool(bool),
@@ -350,7 +351,7 @@ pub enum CommandRequest {
     #[serde(rename = "layer.add_material_set")]
     AddMaterialSet {
         token: ImportToken,
-        files: crate::SurfaceMaps<OpaqueLocator>,
+        files: Box<crate::SurfaceMaps<OpaqueLocator>>,
     },
     #[serde(rename = "layer.insert_group")]
     InsertGroup {
@@ -378,7 +379,7 @@ pub enum CommandRequest {
     UpdateMaterialSet {
         node: NodeId,
         token: ImportToken,
-        files: crate::SurfaceMaps<OpaqueLocator>,
+        files: Box<crate::SurfaceMaps<OpaqueLocator>>,
     },
     #[serde(rename = "layer.replace_material_map")]
     ReplaceMaterialMap {

@@ -178,6 +178,143 @@ fn material_layer_menu_disables_import_without_height() {
     assert!(studio.controls.workspace.layer_photo_picker_path.is_some());
 }
 
+/// Deterministic three-leaf sheet, also used by the native atlas snapshot.
+fn leaf_sheet() -> Vec<std::path::PathBuf> {
+    use texelith_io::encoders::{PngChannels, PngColorIntent, encode_png8};
+    let folder =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/verify/atlas-fixture");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (width, height) = (384, 256);
+    let mut color = Vec::new();
+    let mut opacity = Vec::new();
+    let mut relief = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let mut rgb = [0; 3];
+            let mut alpha = 0;
+            let mut h = 0;
+            for (cx, cy, length, radius, angle, tint) in [
+                (88., 75., 71., 35., -0.48_f32, [130., 153., 39.]),
+                (280., 85., 68., 28., 0.74, [197., 118., 38.]),
+                (178., 193., 79., 32., -0.16, [74., 137., 67.]),
+            ] {
+                let (sin, cos) = angle.sin_cos();
+                let dx = x as f32 - cx;
+                let dy = y as f32 - cy;
+                let u = (dx * cos + dy * sin) / length;
+                let v = (dy * cos - dx * sin) / radius;
+                let edge = (1. - u * u) * (1. - 0.08 * (17. * u).cos().abs());
+                if v.abs() < edge {
+                    let rib = (1. - 13. * v.abs()).max(0.);
+                    let veins =
+                        (1. - ((u * 7. - v.abs() * 2.).fract().abs() - 0.5).abs() * 14.).max(0.);
+                    let shade = 0.63 + 0.24 * (1. - v.abs()) + 0.42 * rib + 0.18 * veins;
+                    rgb = tint.map(|c| (c * shade) as u8);
+                    alpha = ((edge - v.abs()) * radius * 255.).min(255.) as u8;
+                    h = (110. + 82. * rib + 30. * veins) as u8;
+                }
+            }
+            color.extend_from_slice(&rgb);
+            opacity.push(alpha);
+            relief.push(h);
+        }
+    }
+    [
+        (
+            "leaves_albedo.png",
+            PngChannels::Rgb,
+            PngColorIntent::Srgb,
+            color,
+        ),
+        (
+            "leaves_opacity.png",
+            PngChannels::Scalar,
+            PngColorIntent::Linear,
+            opacity,
+        ),
+        (
+            "leaves_height.png",
+            PngChannels::Scalar,
+            PngColorIntent::Linear,
+            relief,
+        ),
+    ]
+    .into_iter()
+    .map(|(name, channels, intent, data)| {
+        let path = folder.join(name);
+        std::fs::write(
+            &path,
+            encode_png8(width, height, channels, intent, &data).unwrap(),
+        )
+        .unwrap();
+        path
+    })
+    .collect()
+}
+
+#[test]
+fn atlas_menu_defaults_and_region_drag_is_one_undo_step() {
+    let mut studio = Studio::new_mix([1920., 1080.], 1.);
+    studio.controls.native_files.set_picker_paths = leaf_sheet();
+    studio.click(studio.layout().add_layer.unwrap().center());
+    let menu = studio.settle();
+    studio.click(workspace_item(&menu, "atlas-add"));
+    let confirm = studio.settle();
+    studio.click(input_item(&confirm, "native-material-add"));
+    let [Effect::LoadMaterialSet { token, files }]: [Effect; 1] =
+        studio.controls.take_effects().try_into().unwrap()
+    else {
+        panic!("atlas import");
+    };
+    let decoded = files
+        .try_map(|port, locator| {
+            let path = studio.controls.take_path(locator.clone()).unwrap();
+            let kind = if port == texelith_core::OutputPort::Albedo {
+                ImportKind::Photo
+            } else {
+                ImportKind::Height
+            };
+            let upload =
+                crate::material_ui::decode_source(&path, kind, NormalConvention::OpenGl, true)?;
+            Ok::<_, String>((path, upload.descriptor))
+        })
+        .unwrap();
+    studio
+        .controls
+        .complete_material_surface(
+            token,
+            crate::material_ui::SurfaceImport::Set(Box::new(decoded)),
+        )
+        .unwrap();
+    let node = studio.controls.session.view_state().selected_layer.unwrap();
+    let material = layers::material_layer(&studio.controls.session, node).unwrap();
+    assert_eq!(
+        material.placement.mode,
+        texelith_core::PlacementMode::Freeform
+    );
+    assert!(!material.height_blend);
+    let before = studio.controls.session.snapshot().unwrap().graph;
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "atlas-pick"));
+    studio.settle();
+    assert!(studio.controls.workspace.atlas.is_some());
+    let rect = studio.layout().center.unwrap();
+    let start = rect.center() - egui::vec2(95., 65.);
+    let end = rect.center() + egui::vec2(100., 75.);
+    studio.press(start, true);
+    studio.frame(vec![Event::PointerMoved(end)]);
+    assert_eq!(studio.controls.session.snapshot().unwrap().graph, before);
+    studio.press(end, false);
+    let after = studio.controls.session.snapshot().unwrap().graph;
+    assert_ne!(after, before);
+    studio
+        .controls
+        .action(crate::command_adapter::UiAction::Request(
+            CommandRequest::Undo,
+        ));
+    assert_eq!(studio.controls.session.snapshot().unwrap().graph, before);
+}
+
 #[test]
 fn material_set_submenu_confirms_corrected_mapping_and_replaces_a_channel() {
     use texelith_core::{NormalConvention, OutputPort};

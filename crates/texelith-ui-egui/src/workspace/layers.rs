@@ -231,6 +231,7 @@ impl MaterialPropertiesSource {
     fn label(&self) -> &'static str {
         match self {
             Self::Photo(_) => "material-source-photo",
+            Self::Set(maps) if maps.opacity.is_some() => "atlas-type",
             Self::Set(_) => "material-source-set",
             Self::Solid(_) => "material-source-solid",
             Self::Noise(_) => "material-source-noise",
@@ -374,7 +375,10 @@ impl<'a> LayerRow<'a> {
                 Some(Icon::Image),
             ),
             Self::Material(data) => (
-                match data.source {
+                match &data.source {
+                    MaterialPropertiesSource::Set(maps) if maps.opacity.is_some() => {
+                        "atlas-layer-name"
+                    }
                     MaterialPropertiesSource::Noise(_) => "noise-layer-name",
                     MaterialPropertiesSource::Liquid(_) => "liquid-layer-name",
                     _ => "material-layer-name",
@@ -737,6 +741,17 @@ impl Controls {
             if ui.button(label("decal-layer-type")).clicked() {
                 ui.close();
                 self.browse_layer_photo(LayerPhotoKind::Decal, None);
+            }
+            if ui
+                .add_enabled(
+                    self.material_layer_available(),
+                    egui::Button::new(label("atlas-add")),
+                )
+                .on_disabled_hover_text(self.material_layer_unavailable_hint())
+                .clicked()
+            {
+                ui.close();
+                self.browse_atlas();
             }
             let material = ui
                 .add_enabled_ui(self.material_layer_available(), |ui| {
@@ -1811,7 +1826,20 @@ impl Controls {
         if maps.provenance.is_some() {
             self.project_source_properties(ui, node);
         }
-        ui.weak(label("material-source-set"));
+        if let Some(opacity) = &maps.opacity {
+            let available = self
+                .project_source_path(opacity)
+                .is_some_and(|p| p.is_file());
+            if ui
+                .add_enabled(available, egui::Button::new(label("atlas-pick")))
+                .on_disabled_hover_text(label("atlas-missing"))
+                .clicked()
+            {
+                self.open_atlas(ui.ctx(), node, maps);
+            }
+        } else {
+            ui.weak(label("material-source-set"));
+        }
         for (channel, source) in maps.iter() {
             if channel == OutputPort::BlendMask {
                 ui.weak(format!(
@@ -1821,8 +1849,11 @@ impl Controls {
                 ));
                 continue;
             }
-            let channel_name =
-                material_ui::labels::text(material_ui::map_label(channel.map_kind()));
+            let channel_name = if channel == OutputPort::Mask {
+                crate::input_locale::labels::text("atlas-opacity")
+            } else {
+                material_ui::labels::text(material_ui::map_label(channel.map_kind()))
+            };
             let filename = self.source_filename(source);
             let mut args = FluentArgs::new();
             args.set("channel", channel_name);

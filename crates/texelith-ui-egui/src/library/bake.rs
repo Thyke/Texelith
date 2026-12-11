@@ -103,6 +103,8 @@ pub(super) fn baked_files(folder: &Path) -> SurfaceMaps<PathBuf> {
     let file = |name: &str| Some(folder.join(format!("{name}.png"))).filter(|p| p.is_file());
     SurfaceMaps {
         coverage: None,
+        opacity: None,
+        region: None,
         albedo: file("albedo"),
         normal: file("normal").map(|p| (p, NormalConvention::OpenGl)),
         height: file("height"),

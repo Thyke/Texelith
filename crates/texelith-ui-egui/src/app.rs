@@ -649,6 +649,9 @@ impl eframe::App for Shell {
             }
         }
         let center = crate::workspace::center_slot(ui, |ui| {
+            if self.controls.atlas_canvas(ui) {
+                return;
+            }
             if self.controls.material_mode {
                 self.controls.viewport_controls(ui);
             }
@@ -952,6 +955,7 @@ fn run_inner(
                 if app_config.snapshot_mask_image.is_some()
                     || app_config.snapshot_weathering
                     || app_config.snapshot_surface.is_some()
+                    || app_config.snapshot_atlas.is_some()
                     || app_config.snapshot_placement.is_some()
                     || app_config.snapshot_channels.is_some()
                 {

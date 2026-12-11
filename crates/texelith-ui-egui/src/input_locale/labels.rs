@@ -107,6 +107,7 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
                 "paint-layer-name"
                 | "decal-layer-name"
                 | "material-layer-name"
+                | "atlas-layer-name"
                 | "noise-layer-name"
                 | "liquid-layer-name"
                 | "group-layer-name" => args.set("ordinal", 1),

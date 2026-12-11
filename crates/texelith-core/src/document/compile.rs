@@ -251,7 +251,13 @@ fn compile_level(
                             let source = image.source.clone();
                             let params = match port {
                                 OutputPort::Albedo => P::ColorSource(source),
-                                OutputPort::Height | OutputPort::BlendMask => {
+                                OutputPort::Mask
+                                    if source.interpretation
+                                        == crate::InputInterpretation::SrgbPhoto =>
+                                {
+                                    P::ColorSource(source)
+                                }
+                                OutputPort::Height | OutputPort::BlendMask | OutputPort::Mask => {
                                     P::HeightSource(source)
                                 }
                                 OutputPort::Normal => P::NormalSource {
@@ -260,11 +266,13 @@ fn compile_level(
                                 },
                                 channel => P::ScalarSource { source, channel },
                             };
-                            dto.graph.push(MaterialNode {
+                            let map_node = MaterialNode {
                                 id: image.node,
                                 inputs: Vec::new(),
                                 params,
-                            });
+                            };
+                            let source_port = map_node.primary_output();
+                            dto.graph.push(map_node);
                             if let Some(i) = DETAIL_CHANNELS.iter().position(|p| *p == port) {
                                 if finals[i].is_none() {
                                     continue;
@@ -281,11 +289,6 @@ fn compile_level(
                                     port,
                                 });
                             }
-                            let source_port = if port == OutputPort::BlendMask {
-                                OutputPort::Height
-                            } else {
-                                port
-                            };
                             inputs.push(edge(
                                 InputPort::LayerChannel(port),
                                 image.node,

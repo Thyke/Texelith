@@ -3,50 +3,25 @@ use crate::input_locale::labels::text;
 use std::path::{Path, PathBuf};
 use texelith_core::{NodeId, NormalConvention, OutputPort, SurfaceMaps};
 
-const CHANNELS: [OutputPort; 6] = [
+const CHANNELS: [OutputPort; 7] = [
     OutputPort::Albedo,
     OutputPort::Normal,
     OutputPort::Height,
     OutputPort::Roughness,
     OutputPort::Metallic,
     OutputPort::Ao,
+    OutputPort::Mask,
 ];
 
 #[derive(Debug)]
 pub(crate) struct MaterialSetPicker {
     rows: Vec<(PathBuf, Option<OutputPort>)>,
+    alpha: std::collections::HashMap<PathBuf, bool>,
+    require_opacity: bool,
     convention: NormalConvention,
 }
 
-pub(crate) fn detect_map(path: &Path) -> (Option<OutputPort>, Option<NormalConvention>) {
-    use OutputPort::*;
-    let stem = path
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_ascii_lowercase();
-    let tokens: Vec<_> = stem
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
-    let channel = tokens.iter().rev().find_map(|token| {
-        Some(match *token {
-            "occlusion" | "ao" | "ambientocclusion" => Ao,
-            "albedo" | "basecolor" | "diffuse" | "diff" | "color" | "col" => Albedo,
-            "normal" | "nor" | "nrm" | "norm" | "normalgl" | "normaldx" => Normal,
-            "height" | "disp" | "displacement" | "bump" => Height,
-            "roughness" | "rough" | "rgh" => Roughness,
-            "metallic" | "metalness" | "metal" | "mtl" => Metallic,
-            _ => return None,
-        })
-    });
-    let convention = tokens.iter().rev().find_map(|token| match *token {
-        "gl" | "opengl" | "normalgl" => Some(NormalConvention::OpenGl),
-        "dx" | "directx" | "normaldx" => Some(NormalConvention::DirectX),
-        _ => None,
-    });
-    (channel, convention.filter(|_| channel == Some(Normal)))
-}
+pub(crate) use texelith_io::detect_map;
 
 /// The set a folder's images form by filename matching, when at least two
 /// channels match unambiguously; the library lists such folders as PBR sets.
@@ -69,6 +44,9 @@ pub(crate) fn is_material_map(path: &Path) -> bool {
 }
 
 fn channel_label(channel: Option<OutputPort>) -> String {
+    if channel == Some(OutputPort::Mask) {
+        return text("atlas-opacity");
+    }
     channel.map_or_else(
         || text("native-material-ignore"),
         |port| crate::material_ui::labels::text(crate::material_ui::map_label(port.map_kind())),
@@ -90,10 +68,15 @@ impl MaterialSetPicker {
                 (path, channel)
             })
             .collect();
-        Self { rows, convention }
+        Self {
+            rows,
+            convention,
+            alpha: Default::default(),
+            require_opacity: false,
+        }
     }
 
-    fn maps(&self) -> Option<SurfaceMaps<PathBuf>> {
+    fn maps(&mut self) -> Option<SurfaceMaps<PathBuf>> {
         let mut maps = SurfaceMaps::default();
         let mut used = std::collections::HashSet::new();
         for (path, channel) in &self.rows {
@@ -107,11 +90,26 @@ impl MaterialSetPicker {
                 OutputPort::Height => maps.height = Some(path.clone()),
                 OutputPort::Roughness => maps.roughness = Some(path.clone()),
                 OutputPort::Metallic => maps.metallic = Some(path.clone()),
+                OutputPort::Mask => maps.opacity = Some(path.clone()),
                 OutputPort::Ao => maps.ao = Some(path.clone()),
                 _ => unreachable!("material set channel"),
             }
         }
-        (!used.is_empty()).then_some(maps)
+        if maps.opacity.is_none()
+            && let Some(path) = &maps.albedo
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+            && *self.alpha.entry(path.clone()).or_insert_with(|| {
+                texelith_io::decode_path(path, texelith_io::ColorIntent::PhotoSrgb)
+                    .is_ok_and(|image| image.has_transparency())
+            })
+        {
+            maps.opacity = Some(path.clone());
+        }
+        let valid = maps.iter().any(|(port, _)| port != OutputPort::Mask)
+            && (!self.require_opacity || maps.opacity.is_some());
+        valid.then_some(maps)
     }
 }
 
@@ -174,6 +172,16 @@ impl Controls {
         }
     }
 
+    pub(crate) fn browse_atlas(&mut self) {
+        #[cfg(test)]
+        let paths = std::mem::take(&mut self.native_files.set_picker_paths);
+        #[cfg(not(test))]
+        let paths = Vec::new();
+        let mut picker = MaterialSetPicker::new(paths);
+        picker.require_opacity = true;
+        self.native_files.material_set = Some(picker);
+    }
+
     pub(crate) fn browse_material_map(&mut self, node: NodeId, channel: OutputPort) {
         #[cfg(test)]
         if let Some(path) = self.native_files.map_picker_path.take() {
@@ -229,7 +237,44 @@ impl Controls {
         };
         let modal = egui::Modal::new(egui::Id::unique("confirm-material-set")).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.heading(text("native-material-set"));
+            ui.heading(text(if picker.require_opacity {
+                "atlas-title"
+            } else {
+                "native-material-set"
+            }));
+            if picker.require_opacity && self.native_files.enabled {
+                ui.horizontal(|ui| {
+                    let files = if ui.button(text("atlas-files")).clicked() {
+                        rfd::FileDialog::new()
+                            .add_filter("PNG / JPEG / EXR", &["png", "jpg", "jpeg", "exr"])
+                            .pick_files()
+                    } else if ui.button(text("atlas-folder")).clicked() {
+                        rfd::FileDialog::new().pick_folder().and_then(|folder| {
+                            match std::fs::read_dir(folder) {
+                                Ok(entries) => {
+                                    let mut paths: Vec<_> = entries
+                                        .filter_map(Result::ok)
+                                        .map(|entry| entry.path())
+                                        .filter(|p| p.is_file() && is_material_map(p))
+                                        .collect();
+                                    paths.sort();
+                                    Some(paths)
+                                }
+                                Err(e) => {
+                                    self.message = e.to_string();
+                                    None
+                                }
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(paths) = files {
+                        *picker = MaterialSetPicker::new(paths);
+                        picker.require_opacity = true;
+                    }
+                });
+            }
             egui::ScrollArea::vertical()
                 .max_height(250.0)
                 .show(ui, |ui| {
@@ -266,7 +311,11 @@ impl Controls {
             }
             let mapping = picker.maps();
             if mapping.is_none() {
-                ui.weak(text("native-material-map-unique"));
+                ui.weak(text(if picker.require_opacity {
+                    "atlas-needs-opacity"
+                } else {
+                    "native-material-map-unique"
+                }));
             }
             ui.horizontal(|ui| {
                 let add = ui

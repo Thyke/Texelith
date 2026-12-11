@@ -1431,6 +1431,9 @@ impl Layer {
                 self.placement = placement;
                 self.channels = channels;
                 match (source, surface) {
+                    (SurfaceSource::Imported(maps), SurfaceBinding::Imported { region, .. }) => {
+                        maps.region = region
+                    }
                     (SurfaceSource::Solid(v), SurfaceBinding::Solid(next)) => *v = next,
                     (SurfaceSource::Noise(v), SurfaceBinding::Noise(next)) => *v = next,
                     (SurfaceSource::Liquid(v), SurfaceBinding::Liquid(next)) => *v = next,
