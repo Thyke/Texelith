@@ -19,6 +19,10 @@ pub enum AllocationDesc {
     MipTexture {
         extent: Extent,
     },
+    /// Full-precision scalar viewport copy with a complete mip chain.
+    ScalarMipTexture {
+        extent: Extent,
+    },
     Buffer {
         bytes: u64,
     },
@@ -52,7 +56,12 @@ impl AllocationDesc {
                     .checked_mul(u64::from(extent.height))
                     .and_then(|n| n.checked_mul(bpp))
             }
-            Self::MipTexture { extent } => {
+            Self::MipTexture { extent } | Self::ScalarMipTexture { extent } => {
+                let bpp = if matches!(self, Self::ScalarMipTexture { .. }) {
+                    4
+                } else {
+                    8
+                };
                 if extent.width == 0 || extent.height == 0 {
                     return Err(PoolError::InvalidDescriptor);
                 }
@@ -60,7 +69,7 @@ impl AllocationDesc {
                 (0..levels).try_fold(0u64, |total, level| {
                     u64::from((extent.width >> level).max(1))
                         .checked_mul(u64::from((extent.height >> level).max(1)))
-                        .and_then(|pixels| pixels.checked_mul(8))
+                        .and_then(|pixels| pixels.checked_mul(bpp))
                         .and_then(|bytes| total.checked_add(bytes))
                 })
             }
@@ -201,7 +210,14 @@ impl ResourcePool {
                             let view = texture.create_view(&Default::default());
                             Resource::Texture { texture, view }
                         }
-                        AllocationDesc::MipTexture { extent } => {
+                        AllocationDesc::MipTexture { extent }
+                        | AllocationDesc::ScalarMipTexture { extent } => {
+                            let format = if matches!(desc, AllocationDesc::ScalarMipTexture { .. })
+                            {
+                                wgpu::TextureFormat::R32Float
+                            } else {
+                                wgpu::TextureFormat::Rgba16Float
+                            };
                             let texture = device.create_texture(&wgpu::TextureDescriptor {
                                 label: Some("viewport filtered material"),
                                 size: wgpu::Extent3d {
@@ -212,7 +228,7 @@ impl ResourcePool {
                                 mip_level_count: extent.width.max(extent.height).ilog2() + 1,
                                 sample_count: 1,
                                 dimension: wgpu::TextureDimension::D2,
-                                format: wgpu::TextureFormat::Rgba16Float,
+                                format,
                                 usage: wgpu::TextureUsages::TEXTURE_BINDING
                                     | wgpu::TextureUsages::STORAGE_BINDING
                                     | wgpu::TextureUsages::COPY_SRC,

@@ -2,6 +2,9 @@ use super::*;
 use texelith_core::{BrushStroke, MaskMode, MeshData, ProjectedFootprint, ProjectionCamera};
 
 const SEGMENTS_PER_BATCH: usize = 64;
+const NEAR: f64 = 0.01;
+const FAR: f64 = 2_000_000.;
+const DEPTH_SCALE: f32 = (FAR / (FAR - NEAR)) as f32;
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
@@ -13,6 +16,15 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 
 /// Matches the perspective and clip planes in the PBR vertex shader.
 pub fn projection_camera(camera: texelith_core::Camera, viewport: Extent) -> ProjectionCamera {
+    projection_camera_with_fov(camera, viewport, 45.)
+}
+
+/// Projection used by the rendered viewport and its screen-space tools.
+pub fn projection_camera_with_fov(
+    camera: texelith_core::Camera,
+    viewport: Extent,
+    vertical_fov: f32,
+) -> ProjectionCamera {
     let (s, c) = camera.yaw.sin_cos();
     let (t, u) = camera.pitch.clamp(-1.56, 1.56).sin_cos();
     let back = [s * u, t, c * u];
@@ -26,21 +38,42 @@ pub fn projection_camera(camera: texelith_core::Camera, viewport: Extent) -> Pro
         [x, y, z, offset - dot([x, y, z], eye)]
     };
     let aspect = viewport.width as f32 / viewport.height as f32;
-    let fov = 1.0 / (std::f32::consts::FRAC_PI_8).tan();
+    let fov = 1.0 / (vertical_fov.to_radians() * 0.5).tan();
     let forward = back.map(|v| -v);
-    let near = 0.01;
-    let far = 2_000_000.;
-    let scale = far / (far - near);
     ProjectionCamera {
         clip_rows: [
             row(right, fov / aspect, 0.),
             row(up, fov, 0.),
-            row(forward, scale, -near * scale),
+            row(forward, DEPTH_SCALE, -(NEAR as f32) * DEPTH_SCALE),
             row(forward, 1., 0.),
         ],
         eye,
         viewport,
     }
+}
+
+/// Convert a sample of the visible depth buffer into a world-space surface point.
+pub(crate) fn point_at_depth(
+    camera: ProjectionCamera,
+    uv: [f32; 2],
+    depth: f32,
+) -> Option<[f32; 3]> {
+    if !(0.0..1.0).contains(&depth) {
+        return None;
+    }
+    // Perspective depth = far/(far-near) * (1 - near/view_z).
+    let distance = (NEAR as f32 * DEPTH_SCALE) / (DEPTH_SCALE - depth);
+    let direction = pointer_ray(camera, uv);
+    Some(std::array::from_fn(|i| {
+        camera.eye[i] + distance * direction[i]
+    }))
+}
+
+fn pointer_ray(camera: ProjectionCamera, uv: [f32; 2]) -> [f32; 3] {
+    let [x, y, _, forward] = camera.clip_rows.map(|[x, y, z, _]| [x, y, z]);
+    std::array::from_fn(|i| {
+        forward[i] + x[i] * (2. * uv[0] - 1.) / dot(x, x) + y[i] * (1. - 2. * uv[1]) / dot(y, y)
+    })
 }
 
 /// One label per triangle, in mesh index order. Geometry must pass mesh validation.
@@ -55,11 +88,8 @@ pub fn pick_island(
     camera: ProjectionCamera,
     uv: [f32; 2],
 ) -> Option<u32> {
-    let [x, y, _, forward] = camera.clip_rows.map(|[x, y, z, _]| [x, y, z]);
-    let direction = std::array::from_fn(|i| {
-        forward[i] + x[i] * (2. * uv[0] - 1.) / dot(x, x) + y[i] * (1. - 2. * uv[1]) / dot(y, y)
-    });
-    let mut closest = 2_000_000.;
+    let direction = pointer_ray(camera, uv);
+    let mut closest = FAR as f32;
     let mut hit = None;
     for (triangle, &island) in mesh.indices.as_chunks::<3>().0.iter().zip(islands) {
         let [a, b, c] = triangle.map(|i| mesh.vertices[i as usize].position);
@@ -75,7 +105,7 @@ pub fn pick_island(
         let q = geometry::cross(offset, ab);
         let v = dot(direction, q) / determinant;
         let depth = dot(ac, q) / determinant;
-        if u >= 0. && v >= 0. && u + v <= 1. && depth >= 0.01 && depth < closest {
+        if u >= 0. && v >= 0. && u + v <= 1. && depth >= NEAR as f32 && depth < closest {
             closest = depth;
             hit = Some(island);
         }

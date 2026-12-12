@@ -10,8 +10,9 @@ fn weld(@builtin(global_invocation_id) id: vec3<u32>) {
     let count = seams[offset].x;
     // Average signed heights so a constant at the midlevel gives exact zero.
     var height = 0.0;
+    let level = displacement_mip();
     for (var i = 0u; i < count; i++) {
-        height += vertex_height(bitcast<vec2<f32>>(seams[offset + 3u + i])) - material.metal_normal.w;
+        height += vertex_height(bitcast<vec2<f32>>(seams[offset + 3u + i]), level) - material.metal_normal.w;
     }
     seams[offset].y = bitcast<u32>(height / f32(count));
 }

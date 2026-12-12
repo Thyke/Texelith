@@ -247,7 +247,7 @@ impl Controls {
         self.workspace.export_open = false;
         self.new_project_document();
         self.projects.source_paths.clear();
-        self.reset_mask_view();
+        self.reset_viewport_inspection();
         self.inspectors = Default::default();
         self.path.clear();
         self.preview.pan = egui::Vec2::ZERO;

@@ -222,7 +222,6 @@ impl Controls {
     pub fn new_material() -> Self {
         let mut controls = Self::new(false);
         let mix = &mut controls.docs[DocumentFamily::Mix as usize];
-        mix.preview.background_visible = false;
         mix.workspace.inspector_open = Some(true);
         mix.session
             .dispatch(CommandRequest::SetWorkspace {
@@ -272,7 +271,6 @@ impl Controls {
             return;
         };
         let valid = self.session.view_state().selected_layer == Some(layer)
-            && !self.is_mix_base(layer)
             && self.layer_properties_available()
             && self.session.snapshot().is_some_and(|snapshot| {
                 snapshot
@@ -291,9 +289,11 @@ impl Controls {
             .map_or_else(|| output.port.map_kind(), |(_, map)| map)
     }
 
-    pub(crate) fn reset_mask_view(&mut self) {
+    pub(crate) fn reset_viewport_inspection(&mut self) {
         self.mask_view = None;
         self.blend_view = None;
+        self.preview.inspect_map = None;
+        self.preview.navigation = Default::default();
     }
 
     pub(crate) fn project_snapshot(&self) -> Option<EvaluationSnapshot> {
@@ -651,7 +651,7 @@ impl Controls {
                         self.cancel_library_bakes();
                         self.path.clear();
                         self.batch.interactive_import = None;
-                        self.reset_mask_view();
+                        self.reset_viewport_inspection();
                         self.workspace.clear_thumbnails();
                         self.workspace.inspector_open = Some(true);
                         self.workspace.export_maps = None;
@@ -977,7 +977,7 @@ impl Controls {
             self.session.complete_import(token, source.clone())
         }
         .map_err(|e| e.to_string())?;
-        self.reset_mask_view();
+        self.reset_viewport_inspection();
         self.preview.mesh_hint = Default::default();
         if self.material_mode && source.interpretation == InputInterpretation::SrgbPhoto {
             self.input.preferred_intent.get_or_insert(intent);
@@ -991,9 +991,10 @@ impl Controls {
                 mode: preferred_mode,
             }));
             self.action(UiAction::Request(CommandRequest::SetCamera {
-                camera: crate::compare::frame_camera(
+                camera: crate::compare::frame_camera_with_fov(
                     &self.session.view_state().mesh,
                     self.preview.aspect,
+                    self.library.settings.viewport.vertical_fov(),
                 ),
             }));
         }

@@ -2,6 +2,11 @@ use super::*;
 use crate::viewport_resources::ViewportTargetPlan;
 use crate::viewport_shared::{MATERIAL_MAPS, ViewportBindings, ViewportRenderer};
 
+pub(super) struct RenderedPreview {
+    pub display: Lease,
+    pub depth: Option<(Lease, texelith_core::ProjectionCamera)>,
+}
+
 impl Runtime {
     pub(super) fn evaluate_preview(&mut self, work: &Work) -> Result<()> {
         if !self.current(work) {
@@ -21,9 +26,18 @@ impl Runtime {
                 extent: plan.extent,
                 scale: plan.scale,
                 lease: DisplayLease(Arc::new(DisplayOwner {
-                    lease: Some(output),
+                    lease: Some(output.display),
                     queue: self.queue.clone(),
                 })),
+                depth: output.depth.map(|(lease, projection)| {
+                    crate::viewport_resources::DepthFrame::new(
+                        DisplayLease(Arc::new(DisplayOwner {
+                            lease: Some(lease),
+                            queue: self.queue.clone(),
+                        })),
+                        projection,
+                    )
+                }),
             });
             drop(state);
             drop(old);
@@ -31,7 +45,7 @@ impl Runtime {
         Ok(())
     }
 
-    fn render_preview(&mut self, work: &Work) -> Result<Lease> {
+    fn render_preview(&mut self, work: &Work) -> Result<RenderedPreview> {
         // T-065 extends the same scheduler, admission ledger and publication fence.
         if matches!(
             work.preview.as_ref().expect("preview work").content,
@@ -191,7 +205,10 @@ impl Runtime {
         if !self.current(work) {
             return Err(Failure::Cancelled);
         }
-        Ok(leases[2].clone())
+        Ok(RenderedPreview {
+            display: leases[2].clone(),
+            depth: None,
+        })
     }
 }
 

@@ -522,7 +522,7 @@ impl Controls {
                             }
                             self.projects.model = Some(std::sync::Arc::new(*model));
                             self.workspace.mix.model.refresh_geometry();
-                            self.reset_mask_view();
+                            self.reset_viewport_inspection();
                             self.workspace.clear_thumbnails();
                             self.workspace.inspector_open = Some(true);
                             self.preview.split_view = false;
@@ -827,7 +827,7 @@ impl Controls {
             });
         match result {
             Ok(_) => {
-                self.reset_mask_view();
+                self.reset_viewport_inspection();
                 self.remember_recent_project(&opened.path);
                 self.preview.mesh_hint = Default::default();
                 self.projects.path = Some(opened.path);

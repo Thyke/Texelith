@@ -1,6 +1,6 @@
 use super::*;
+use crate::compare::assets::Load;
 use crate::compare::labels::text;
-use crate::compare::{assets::Load, orbit};
 use crate::theme;
 use texelith_core::{DisplacementQuality, PreviewMesh, ViewMode};
 
@@ -33,41 +33,73 @@ impl Controls {
     }
 
     pub(crate) fn viewport_header(&mut self, ui: &mut egui::Ui) {
-        for (index, (mode, label, split)) in [
-            (ViewMode::TwoD, "2D", false),
-            (ViewMode::ThreeD, "3D", false),
-            (ViewMode::ThreeD, "Split", true),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let selected = self.session.view_state().mode == mode
-                && (mode == ViewMode::TwoD || self.preview.split_view == split);
-            let title = if split {
-                crate::workspace::labels::text("split")
-            } else {
-                label.into()
-            };
-            let response = ui
-                .add_enabled_ui(self.session.snapshot().is_some(), |ui| {
-                    if self.active == DocumentFamily::Mix {
-                        theme::accent_segment(ui, selected, title, theme::RADIUS)
-                    } else {
-                        theme::segment(ui, selected, title)
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 1.;
+            let enabled = self.session.has_document();
+            let r = theme::RADIUS;
+            for (index, (mode, title, split, corners)) in [
+                (
+                    ViewMode::TwoD,
+                    "2D".into(),
+                    false,
+                    egui::CornerRadius {
+                        nw: r,
+                        sw: r,
+                        ne: 0,
+                        se: 0,
+                    },
+                ),
+                (
+                    ViewMode::ThreeD,
+                    "3D".into(),
+                    false,
+                    egui::CornerRadius::ZERO,
+                ),
+                (
+                    ViewMode::ThreeD,
+                    crate::workspace::labels::text("split"),
+                    true,
+                    egui::CornerRadius {
+                        nw: 0,
+                        sw: 0,
+                        ne: r,
+                        se: r,
+                    },
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let selected = self.session.view_state().mode == mode
+                    && (mode == ViewMode::TwoD || self.preview.split_view == split);
+                let title = egui::RichText::new(title).color(if selected {
+                    theme::ON_ACCENT
+                } else {
+                    theme::TEXT
+                });
+                let response = ui.add_enabled(
+                    enabled,
+                    egui::Button::selectable(selected, title)
+                        .corner_radius(corners)
+                        .frame_when_inactive(true)
+                        .fill(if selected {
+                            theme::ACCENT
+                        } else {
+                            theme::RAISED
+                        }),
+                );
+                self.workspace.layout.mode_buttons[index] = Some(response.rect);
+                if response.clicked() {
+                    self.preview.split_view = split;
+                    if split && self.viewing_bound_model() {
+                        self.set_paint_tool(None);
                     }
-                })
-                .inner;
-            self.workspace.layout.mode_buttons[index] = Some(response.rect);
-            if response.clicked() {
-                self.preview.split_view = split;
-                if split && self.viewing_bound_model() {
-                    self.set_paint_tool(None);
+                    self.preview.fit_pending = mode == ViewMode::ThreeD;
+                    self.preview.revision += 1;
+                    self.action(UiAction::Request(CommandRequest::SetMode { mode }));
                 }
-                self.preview.fit_pending = mode == ViewMode::ThreeD;
-                self.preview.revision += 1;
-                self.action(UiAction::Request(CommandRequest::SetMode { mode }));
             }
-        }
+        });
     }
 
     pub(crate) fn tile_counts(&mut self, ui: &mut egui::Ui) -> [egui::Rect; 3] {
@@ -402,7 +434,7 @@ impl Controls {
         }
     }
 
-    fn surface_controls(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn surface_controls(&mut self, ui: &mut egui::Ui) {
         let mut displacement = self.session.view_state().displacement;
         let original = displacement;
         let toggle = ui.checkbox(&mut displacement.enabled, text("displacement"));
@@ -484,15 +516,11 @@ impl Controls {
             }));
         }
     }
-    pub(crate) fn orbit_viewport(&mut self, ui: &egui::Ui, response: &egui::Response) {
-        self.orbit_viewport_input(ui, response, false);
-    }
-
-    pub(crate) fn orbit_viewport_input(
+    pub(crate) fn orbit_viewport(
         &mut self,
         ui: &egui::Ui,
         response: &egui::Response,
-        painting: bool,
+        pick: impl FnMut([f32; 2]) -> Option<texelith_gpu::viewport_resources::DepthRead>,
     ) {
         if self.session.view_state().mode != ViewMode::ThreeD {
             return;
@@ -500,16 +528,21 @@ impl Controls {
         if response.clicked() || response.drag_started() {
             response.request_focus();
         }
-        if (!painting && response.double_clicked())
-            || ((response.has_focus()
-                || (response.hovered() && !ui.ctx().egui_wants_keyboard_input()))
-                && ui.input(|i| i.key_pressed(egui::Key::F)))
+        if (response.has_focus() || (response.hovered() && !ui.ctx().egui_wants_keyboard_input()))
+            && ui.input(|i| i.key_pressed(egui::Key::F))
         {
             self.reset_viewport_camera();
             return;
         }
-        if response.drag_started() {
+        let camera = self.session.view_state().camera;
+        let fov = self.library.settings.viewport.vertical_fov();
+        if let Some(camera) = self
+            .preview
+            .navigation
+            .track(ui, response, camera, fov, pick)
+        {
             self.preview.turntable = false;
+            self.action(UiAction::Request(CommandRequest::SetCamera { camera }));
         }
         if self.preview.turntable && ui.input(|i| i.focused) {
             let seconds = ui.input(|i| i.stable_dt).clamp(0., 0.05);
@@ -519,35 +552,18 @@ impl Controls {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
-        let dragging = if painting {
-            response.dragged_by(egui::PointerButton::Middle)
-        } else {
-            response.dragged()
-        };
-        let delta = if dragging {
-            ui.input(|i| i.pointer.delta())
-        } else {
-            egui::Vec2::ZERO
-        };
-        let scroll = if response.hovered() {
-            ui.input(|i| i.smooth_scroll_delta.y)
-        } else {
-            0.
-        };
-        if delta != egui::Vec2::ZERO || scroll != 0. {
-            let camera = orbit(self.session.view_state().camera, [delta.x, delta.y], scroll);
-            if scroll != 0. {
-                self.preview.zoom = (self.preview.zoom * (scroll * 0.002).exp()).clamp(25., 400.);
-            }
-            self.action(UiAction::Request(CommandRequest::SetCamera { camera }));
-        }
     }
     fn select_preview_mesh(&mut self, mesh: PreviewMesh) {
         self.action(UiAction::Request(CommandRequest::SetMesh { mesh }));
         self.reset_viewport_camera();
     }
     fn reset_viewport_camera(&mut self) {
-        let camera = crate::compare::frame_camera(self.mix_preview_mesh(), self.preview.aspect);
+        self.preview.navigation = Default::default();
+        let camera = crate::compare::frame_camera_with_fov(
+            self.mix_preview_mesh(),
+            self.preview.aspect,
+            self.library.settings.viewport.vertical_fov(),
+        );
         self.action(UiAction::Request(CommandRequest::SetCamera { camera }));
     }
 }
@@ -573,7 +589,7 @@ mod tests {
                 if focus {
                     response.request_focus();
                 }
-                c.orbit_viewport(ui, &response);
+                c.orbit_viewport(ui, &response, |_| None);
             },
         );
         output.textures_delta.clear();
@@ -588,6 +604,10 @@ mod tests {
     #[test]
     fn displacement_toggle_and_strength_dispatch_view_changes() {
         let mut c = controls();
+        assert!(c.session.view_state().displacement.enabled);
+        c.action(UiAction::Request(CommandRequest::SetDisplacement {
+            displacement: texelith_core::Displacement::default(),
+        }));
         let original = c.session().snapshot().unwrap();
         let ctx = egui::Context::default();
         let draw = |c: &mut Controls, events| {
@@ -691,49 +711,60 @@ mod tests {
         assert_eq!(c.session().history().undo_entries, 0);
     }
     #[test]
-    fn pointer_drag_changes_yaw_and_pitch_and_wheel_changes_distance() {
+    fn camera_buttons_leave_plain_clicks_to_tools() {
         let mut c = controls();
         let ctx = egui::Context::default();
         frame(&mut c, &ctx, vec![], false);
         let start = egui::pos2(100., 100.);
-        frame(
-            &mut c,
-            &ctx,
-            vec![
-                egui::Event::PointerMoved(start),
-                egui::Event::PointerButton {
-                    pos: start,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            false,
-        );
         let end = egui::pos2(150., 150.);
-        frame(&mut c, &ctx, vec![egui::Event::PointerMoved(end)], false);
+        let drag = |c: &mut Controls, button, modifiers| {
+            let event = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers,
+            };
+            frame(
+                c,
+                &ctx,
+                vec![egui::Event::PointerMoved(start), event(start, true)],
+                false,
+            );
+            frame(c, &ctx, vec![egui::Event::PointerMoved(end)], false);
+            frame(c, &ctx, vec![event(end, false)], false);
+        };
+        let original = c.session().view_state().camera;
+        drag(&mut c, egui::PointerButton::Primary, egui::Modifiers::NONE);
+        drag(
+            &mut c,
+            egui::PointerButton::Secondary,
+            egui::Modifiers::NONE,
+        );
+        assert_eq!(c.session().view_state().camera, original);
+        drag(&mut c, egui::PointerButton::Primary, egui::Modifiers::ALT);
         let orbit = c.session().view_state().camera;
-        assert!(orbit.yaw > 0. && orbit.pitch > 0.);
+        assert!(orbit.yaw > original.yaw && orbit.pitch > original.pitch);
+        drag(&mut c, egui::PointerButton::Secondary, egui::Modifiers::ALT);
+        let dolly = c.session().view_state().camera;
+        assert!(dolly.distance > orbit.distance);
+        assert_eq!(dolly.yaw, orbit.yaw);
+        drag(&mut c, egui::PointerButton::Middle, egui::Modifiers::NONE);
+        let pan = c.session().view_state().camera;
+        assert_ne!(pan.target, dolly.target);
+        assert_eq!(pan.yaw, dolly.yaw);
+        assert_eq!(pan.distance, dolly.distance);
         frame(
             &mut c,
             &ctx,
-            vec![
-                egui::Event::PointerButton {
-                    pos: end,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                },
-                egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    phase: egui::TouchPhase::Move,
-                    source: egui::MouseWheelSource::Unknown,
-                    delta: egui::vec2(0., 120.),
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                delta: egui::vec2(0., 120.),
+                modifiers: egui::Modifiers::NONE,
+            }],
             false,
         );
-        assert!(c.session().view_state().camera.distance < orbit.distance);
+        assert!(c.session().view_state().camera.distance < pan.distance);
     }
 }

@@ -8,6 +8,16 @@ pub(crate) use renderer::pipeline_with_source; // T-067 shared vertex/material A
 pub(crate) use renderer::{display_pipeline, pipeline};
 use texelith_core::{Camera, Extent, Light, NormalConvention};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Background {
+    #[default]
+    Environment,
+    Gradient,
+    Flat,
+}
+
+pub(crate) const SCENE_BYTES: u64 = 96;
+
 /// Material multipliers/overrides for inspection. Maps remain authoritative.
 #[derive(Clone, Copy, Debug)]
 pub struct PbrSettings {
@@ -23,6 +33,16 @@ pub struct PbrSettings {
     pub background_visible: bool,
     /// Background roughness, independent of the material's specular roughness.
     pub background_blur: f32,
+    pub background: Background,
+    /// Linear RGB for the flat background.
+    pub background_color: [f32; 3],
+    pub vertical_fov: f32,
+    pub anti_aliasing: bool,
+    pub grid: bool,
+    pub checker: bool,
+    pub pick_depth: bool,
+    /// Unlit inspection of a material channel. A layer mask uses the AO slot.
+    pub inspect: Option<texelith_core::MapKind>,
 }
 impl Default for PbrSettings {
     fn default() -> Self {
@@ -35,6 +55,14 @@ impl Default for PbrSettings {
             environment_rotation: 0.0,
             background_visible: false,
             background_blur: 0.0,
+            background: Background::Environment,
+            background_color: [0.018; 3],
+            vertical_fov: 45.,
+            anti_aliasing: false,
+            grid: false,
+            checker: false,
+            pick_depth: false,
+            inspect: None,
         }
     }
 }
@@ -45,6 +73,11 @@ impl PbrSettings {
             || !self.environment_rotation.is_finite()
             || !self.background_blur.is_finite()
             || !(0.0..=1.0).contains(&self.background_blur)
+            || !(15.0..=100.0).contains(&self.vertical_fov)
+            || self
+                .background_color
+                .iter()
+                .any(|v| !(0.0..=1.0).contains(v))
             || !(-20.0..=20.0).contains(&self.exposure)
             || self
                 .base_color
@@ -61,7 +94,8 @@ impl PbrSettings {
         }
         Ok(())
     }
-    pub(crate) fn scene(self, camera: Camera, light: &Light, extent: Extent) -> [[f32; 4]; 4] {
+    /// Uniform payload for the shared PBR viewport pipelines.
+    pub fn scene(self, camera: Camera, light: &Light, extent: Extent) -> [[f32; 4]; 6] {
         // Scale before normalizing: finite, very large light directions cannot overflow.
         let s = light
             .direction
@@ -92,8 +126,33 @@ impl PbrSettings {
             [
                 0.0,
                 self.environment_rotation.rem_euclid(std::f32::consts::TAU),
-                f32::from(self.background_visible),
+                f32::from(self.background_visible && self.background == Background::Environment),
                 self.background_blur,
+            ],
+            [
+                1.0 / (self.vertical_fov.to_radians() * 0.5).tan(),
+                f32::from(self.background == Background::Gradient),
+                f32::from(self.grid),
+                if self.checker {
+                    -1.
+                } else {
+                    self.inspect.map_or(0., |map| {
+                        if map == texelith_core::MapKind::Mask {
+                            5.
+                        } else {
+                            crate::viewport_shared::MATERIAL_MAPS
+                                .iter()
+                                .position(|m| *m == map)
+                                .map_or(0., |index| (index + 1) as f32)
+                        }
+                    })
+                },
+            ],
+            [
+                self.background_color[0],
+                self.background_color[1],
+                self.background_color[2],
+                f32::from(self.anti_aliasing),
             ],
         ]
     }

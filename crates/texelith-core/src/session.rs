@@ -419,6 +419,10 @@ impl Session {
         Self {
             material: MaterialDocument::from_graph(&snapshot.graph),
             document: Some(snapshot),
+            view: ViewState {
+                displacement: crate::Displacement::for_new_document(),
+                ..ViewState::default()
+            },
             ..Self::default()
         }
     }
@@ -1501,6 +1505,7 @@ impl Session {
         self.document = Some(EvaluationSnapshot { generation, graph });
         self.view = ViewState {
             workspace,
+            displacement: crate::Displacement::for_new_document(),
             ..Default::default()
         };
         self.pending_project_open = None;

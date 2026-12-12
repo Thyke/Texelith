@@ -187,6 +187,10 @@ fn viewport_area_mips_preserve_npot_white_and_average_subpixel_checker() {
                 })
                 .sum();
             assert_eq!(descriptor.byte_len().unwrap(), expected_bytes);
+            let scalar = texelith_gpu::pool::AllocationDesc::ScalarMipTexture {
+                extent: Extent::new(width, height).unwrap(),
+            };
+            assert_eq!(scalar.byte_len().unwrap(), expected_bytes / 2);
             let desc = wgpu::TextureDescriptor {
                 label: None,
                 size: wgpu::Extent3d {

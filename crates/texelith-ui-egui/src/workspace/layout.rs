@@ -48,6 +48,8 @@ pub struct Layout {
     pub seamless: [Option<egui::Rect>; 3],
     pub environment_pill: Option<egui::Rect>,
     pub viewport_buttons: BTreeMap<&'static str, egui::Rect>,
+    #[cfg(feature = "harness")]
+    pub(crate) viewport_popups: BTreeMap<&'static str, egui::Id>,
     pub compare: Option<egui::Rect>,
     pub tool_rail: Option<egui::Rect>,
     pub mode_buttons: [Option<egui::Rect>; 3],

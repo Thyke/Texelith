@@ -3,6 +3,9 @@ use crate::{CompletedMaterial, DisplayLease, GpuError, JobId, pool::AllocationDe
 use std::sync::Arc;
 use texelith_core::{Extent, ViewState};
 
+mod depth;
+pub use depth::{DepthFrame, DepthPicker, DepthRead};
+
 #[derive(Clone)]
 pub struct PreviewRequest {
     pub job_id: JobId,
@@ -86,6 +89,7 @@ pub struct CompletedPreview {
     pub extent: Extent,
     pub scale: f32,
     pub lease: DisplayLease,
+    pub depth: Option<DepthFrame>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -111,7 +115,7 @@ impl ViewportTargetPlan {
         use wgpu::{TextureFormat as F, TextureUsages as U};
         [
             (F::Rgba16Float, U::RENDER_ATTACHMENT | U::TEXTURE_BINDING),
-            (F::Depth32Float, U::RENDER_ATTACHMENT),
+            (F::Depth32Float, U::RENDER_ATTACHMENT | U::TEXTURE_BINDING),
             (
                 F::Rgba8Unorm,
                 U::STORAGE_BINDING | U::TEXTURE_BINDING | U::COPY_SRC,

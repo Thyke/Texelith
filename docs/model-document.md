@@ -61,11 +61,12 @@ and drag across the mesh. Paint flows across visible UV seams. Occluded surfaces
 stay untouched, and the brush applies less paint at grazing angles. Toggle
 **Fade at grazing angles** in the tool options to change this behavior. Use
 `[` and `]` or drag horizontally with the right mouse button to resize the brush.
-Drag with the middle mouse button to orbit while a paint tool is active.
+Drag with Alt + left mouse button to orbit, or drag with the middle mouse
+button to pan while a paint tool is active. See [viewport controls](viewport.md).
 
 To paint a mask, open the target layer's mask and select a Paint component.
 The 3D preview shows the resulting material as you paint. Fill applies to the
-UV island under the cursor. In a mask, click to reveal the island or Alt-click
+UV island under the cursor. In a mask, click to reveal the island or Shift-click
 to hide it. Switch to **2D** to check the islands or paint with the usual
 2D brush and eraser.
 

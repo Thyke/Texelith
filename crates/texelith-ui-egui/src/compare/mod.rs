@@ -1,6 +1,8 @@
 //! Simple viewport intent, bounded comparison publication and asset IO.
 pub(crate) mod assets;
+pub(crate) mod display_settings;
 pub mod labels;
+mod navigation;
 mod runtime;
 #[cfg(any(test, feature = "harness"))]
 pub mod smoke;
@@ -72,6 +74,14 @@ pub fn reset_camera(mesh: &texelith_core::PreviewMesh) -> Camera {
 }
 
 pub(crate) fn frame_camera(mesh: &texelith_core::PreviewMesh, aspect: f32) -> Camera {
+    frame_camera_with_fov(mesh, aspect, 45.)
+}
+
+pub(crate) fn frame_camera_with_fov(
+    mesh: &texelith_core::PreviewMesh,
+    aspect: f32,
+    vertical_fov: f32,
+) -> Camera {
     let mut camera = Camera {
         yaw: if matches!(mesh, texelith_core::PreviewMesh::Plane) {
             0.45
@@ -106,7 +116,7 @@ pub(crate) fn frame_camera(mesh: &texelith_core::PreviewMesh, aspect: f32) -> Ca
                 dot(v.position, back)
                     + (dot(v.position, right).abs() / aspect.max(0.1))
                         .max(dot(v.position, up).abs())
-                        * 2.4142137
+                        / (vertical_fov.to_radians() * 0.5).tan()
                         / 0.7
             })
             .fold(0.0, f32::max);
@@ -147,6 +157,9 @@ pub(crate) struct UiState {
     pub aspect: f32,
     pub turntable: bool,
     pub fit_pending: bool,
+    pub navigation: navigation::Navigation,
+    pub inspect_map: Option<texelith_core::MapKind>,
+    pub environment_preset: texelith_gpu::ibl::EnvironmentPreset,
 }
 impl Default for UiState {
     fn default() -> Self {
@@ -173,6 +186,9 @@ impl Default for UiState {
             aspect: 1.,
             turntable: false,
             fit_pending: true,
+            navigation: Default::default(),
+            inspect_map: None,
+            environment_preset: Default::default(),
         }
     }
 }
@@ -180,6 +196,7 @@ impl Default for UiState {
 pub(crate) fn active(c: &crate::controls::Controls) -> bool {
     let v = c.session().view_state();
     (c.model_preview_active() && c.session().has_document())
+        || c.mix_needs_material()
         || c.mask_view_active()
         || v.mode == texelith_core::ViewMode::ThreeD
         || (c.preview.compare_enabled && v.capture_a.is_some())

@@ -106,12 +106,19 @@ pub fn check(g: &Gpu) -> Result<()> {
         bytemuck::cast_slice(&mesh.indices),
         wgpu::BufferUsages::INDEX,
     );
-    let scene: [[f32; 4]; 4] = [
-        [0.7, 0.3, 3., 1.],
-        [0.; 4],
-        [0.7, -0.2, 0.6855655, 2.],
-        [0.; 4],
-    ];
+    let extent = Extent::new(129, 129).map_err(|e| e.to_string())?;
+    let scene = texelith_gpu::pbr::PbrSettings::default().scene(
+        texelith_core::Camera {
+            yaw: 0.7,
+            pitch: 0.3,
+            ..Default::default()
+        },
+        &texelith_core::Light {
+            direction: [0.7, -0.2, 0.6855655],
+            ..Default::default()
+        },
+        extent,
+    );
     let scene = buffer(bytemuck::cast_slice(&scene), wgpu::BufferUsages::UNIFORM);
     let identity: [[f32; 4]; 4] = [
         [1., 0., 0., 0.],
@@ -136,7 +143,6 @@ pub fn check(g: &Gpu) -> Result<()> {
         image(g, 128, 128, &vec![[1., 0., 0., 1.]; 128 * 128]),
     ];
     let env_views = env.each_ref().map(|t| t.create_view(&Default::default()));
-    let extent = Extent::new(129, 129).map_err(|e| e.to_string())?;
     let hdr = texture(
         g,
         129,

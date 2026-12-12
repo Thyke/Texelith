@@ -315,6 +315,9 @@ impl Controls {
             }
         });
         if response.clicked() && enabled {
+            if self.preview.inspect_map.is_some() {
+                self.preview.inspect_map = Some(map);
+            }
             self.action(UiAction::Request(CommandRequest::SelectMap { map }));
         }
         let mut visibility = egui::Rect::NOTHING;

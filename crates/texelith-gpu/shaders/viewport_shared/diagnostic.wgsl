@@ -74,6 +74,10 @@ fn map_view(pixel: vec2<f32>) -> vec4<f32> {
 @fragment fn fragment(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     if scene.flags.x == 0u { return vec4(scene.color.rgb, 1.0); }
     if scene.flags.x == 2u { return map_view(pixel.xy); }
+    if scene.flags.x == 3u {
+        let cell = vec2<i32>(floor(pixel.xy / vec2<f32>(scene.dimensions.xy) * 12.0));
+        return vec4(vec3(select(0.135, 0.31, ((cell.x + cell.y) & 1) == 0)), 1.0);
+    }
     let value = clamp(sample_height(pixel.xy / vec2<f32>(scene.dimensions.xy)), 0.0, 65504.0);
     return vec4(vec3(value), 1.0);
 }

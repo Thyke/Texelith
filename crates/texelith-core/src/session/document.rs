@@ -111,6 +111,7 @@ impl Session {
         let outcome = self.install_import(graph, crate::WorkspaceMode::Mix)?;
         if base.is_none() {
             self.view.mesh = crate::PreviewMesh::Plane;
+            self.view.mode = crate::ViewMode::ThreeD;
         }
         Ok(outcome)
     }

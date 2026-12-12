@@ -10,6 +10,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let start = vec2<f32>(id.xy) * span;
     let base = vec2<i32>(floor(start));
     let offset = fract(start);
+    let origin = textureLoad(input, clamp(base, vec2(0), vec2<i32>(src) - 1), 0);
     var sum = vec4(0.0);
     var weight = 0.0;
     // At most three source texels per axis, including odd and 1-wide levels.
@@ -21,10 +22,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             let overlap = max(hi - lo, vec2(0.0));
             let w = overlap.x * overlap.y;
             if w > 0.0 {
-                sum += textureLoad(input, clamp(base + p, vec2(0), vec2<i32>(src) - 1), 0) * w;
+                sum += (textureLoad(input, clamp(base + p, vec2(0), vec2<i32>(src) - 1), 0) - origin) * w;
                 weight += w;
             }
         }
     }
-    textureStore(output, vec2<i32>(id.xy), sum / max(weight, 1e-20));
+    textureStore(output, vec2<i32>(id.xy), origin + sum / max(weight, 1e-20));
 }

@@ -1,7 +1,8 @@
 //! UV0 rasterization, directional visibility, and island padding.
 mod geometry;
 pub(crate) mod projection;
-pub use projection::{island_ids, pick_island, projection_camera};
+pub(crate) use projection::point_at_depth;
+pub use projection::{island_ids, pick_island, projection_camera, projection_camera_with_fov};
 
 use crate::GpuError;
 use bytemuck::{Pod, Zeroable};

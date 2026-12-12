@@ -1,0 +1,352 @@
+use crate::{command_adapter::UiAction, controls::Controls, theme};
+use serde::{Deserialize, Serialize};
+use texelith_core::{CommandRequest, MapKind, OutputPort, ViewMode};
+use texelith_gpu::{ibl::EnvironmentPreset, pbr::Background};
+
+use super::labels::text;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum ResolutionScale {
+    #[default]
+    Full,
+    ThreeQuarters,
+    Half,
+}
+
+impl ResolutionScale {
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Full => 1.,
+            Self::ThreeQuarters => 0.75,
+            Self::Half => 0.5,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct DisplaySettings {
+    pub background: Background,
+    pub flat_color: [f32; 3],
+    pub vertical_fov: f32,
+    pub anti_aliasing: bool,
+    pub grid: bool,
+    pub resolution: ResolutionScale,
+    pub moving_resolution: bool,
+    pub moving_no_displacement: bool,
+}
+
+impl Default for DisplaySettings {
+    fn default() -> Self {
+        Self {
+            background: Background::default(),
+            flat_color: [0.018; 3],
+            vertical_fov: 45.,
+            anti_aliasing: true,
+            grid: false,
+            resolution: ResolutionScale::Full,
+            moving_resolution: false,
+            moving_no_displacement: false,
+        }
+    }
+}
+
+impl DisplaySettings {
+    pub fn vertical_fov(&self) -> f32 {
+        self.vertical_fov.clamp(15., 100.)
+    }
+
+    pub fn render_scale(&self, moving: bool) -> f32 {
+        let scale = self.resolution.factor();
+        if moving && self.moving_resolution {
+            scale.min(0.5)
+        } else {
+            scale
+        }
+    }
+}
+
+pub(crate) const PRESETS: [EnvironmentPreset; 7] = {
+    use EnvironmentPreset::*;
+    [
+        Studio,
+        Overcast,
+        Indoors,
+        Sunset,
+        NightStreet,
+        Fluorescent,
+        Desert,
+    ]
+};
+
+pub(crate) fn preset_label(preset: EnvironmentPreset) -> &'static str {
+    use EnvironmentPreset::*;
+    match preset {
+        Studio => "environment-studio",
+        Overcast => "environment-overcast",
+        Indoors => "environment-indoors",
+        Sunset => "environment-sunset",
+        NightStreet => "environment-night-street",
+        Fluorescent => "environment-fluorescent",
+        Desert => "environment-desert",
+    }
+}
+
+fn background_label(background: Background) -> &'static str {
+    match background {
+        Background::Environment => "background-environment",
+        Background::Gradient => "background-gradient",
+        Background::Flat => "background-flat",
+    }
+}
+
+fn map_name(map: MapKind) -> String {
+    crate::material_ui::labels::text(crate::material_ui::map_label(map))
+}
+
+impl Controls {
+    pub(crate) fn view_mode_menu(&mut self, ui: &mut egui::Ui) {
+        let Some(snapshot) = self.session.snapshot() else {
+            return;
+        };
+        let Some(maps) = snapshot.graph.material_outputs() else {
+            return;
+        };
+        let view = self.session.view_state();
+        let is_3d = view.mode == ViewMode::ThreeD;
+        let layer = view.selected_layer;
+        let coverage = layer.filter(|layer| {
+            snapshot
+                .graph
+                .material_node(*layer)
+                .is_some_and(|node| node.has_output(OutputPort::BlendMask))
+        });
+        let active_mask = self
+            .workspace
+            .mix
+            .mask_view
+            .filter(|node| Some(*node) == layer)
+            .and_then(|node| snapshot.graph.layer_mask_output(node));
+        let selected_map = if is_3d {
+            super::runtime::inspect_map(self)
+        } else {
+            Some(snapshot.graph.selected_output_ref().port.map_kind())
+        };
+        let blend = self.blend_view.is_some() && self.mask_view_active();
+        let mask = self.mask_view.is_some()
+            && self.mask_view_active()
+            && (!is_3d
+                || selected_map == Some(MapKind::Mask)
+                || !self.viewing_bound_model()
+                || self.model_uv_visible()
+                || self.mask_paint_target().is_none());
+        let pbr = is_3d && selected_map.is_none() && !blend && !mask;
+        let title = if blend {
+            text("view-layer-mask")
+        } else if mask {
+            text("view-active-mask")
+        } else {
+            selected_map.map_or_else(|| text("view-pbr"), map_name)
+        };
+        let response = ui
+            .menu_button(title, |ui| {
+                if ui.selectable_label(pbr, text("view-pbr")).clicked() {
+                    self.end_mask_view();
+                    self.blend_view = None;
+                    self.preview.inspect_map = None;
+                    if !is_3d {
+                        self.preview.fit_pending = true;
+                        self.action(UiAction::Request(CommandRequest::SetMode {
+                            mode: ViewMode::ThreeD,
+                        }));
+                    }
+                    ui.close();
+                }
+                for map in [
+                    MapKind::Albedo,
+                    MapKind::Roughness,
+                    MapKind::Metallic,
+                    MapKind::Normal,
+                    MapKind::Height,
+                    MapKind::Ao,
+                    MapKind::Edge,
+                    MapKind::Curvature,
+                ] {
+                    if maps.contains_key(&map)
+                        && ui
+                            .selectable_label(
+                                !mask && !blend && selected_map == Some(map),
+                                map_name(map),
+                            )
+                            .clicked()
+                    {
+                        self.end_mask_view();
+                        self.blend_view = None;
+                        self.preview.inspect_map = Some(map);
+                        self.action(UiAction::Request(CommandRequest::SelectMap { map }));
+                        ui.close();
+                    }
+                }
+                if let Some(layer) = coverage
+                    && ui
+                        .selectable_label(blend, text("view-layer-mask"))
+                        .clicked()
+                {
+                    self.end_mask_view();
+                    self.blend_view = Some(layer);
+                    ui.close();
+                }
+                if let Some(output) = active_mask
+                    && ui
+                        .selectable_label(mask, text("view-active-mask"))
+                        .clicked()
+                {
+                    self.blend_view = None;
+                    self.select_mask_view(output);
+                    self.preview.inspect_map = Some(MapKind::Mask);
+                    ui.close();
+                }
+            })
+            .response;
+        #[cfg(feature = "harness")]
+        self.workspace
+            .layout
+            .viewport_popups
+            .insert("view-mode", egui::Popup::default_response_id(&response));
+        self.workspace
+            .layout
+            .viewport_buttons
+            .insert("view-mode", response.rect);
+        response.on_hover_text(text("view-mode"));
+    }
+
+    pub(crate) fn display_panel(&mut self, ui: &mut egui::Ui) {
+        ui.set_width(285.);
+        ui.strong(text("display"));
+        let mut settings = self.library.settings.viewport.clone();
+        let mut light = self.session.view_state().light.clone();
+        egui::Grid::new("display-settings").show(ui, |ui| {
+            ui.label(text("background"));
+            egui::ComboBox::from_id_salt("viewport-background")
+                .selected_text(text(background_label(settings.background)))
+                .show_ui(ui, |ui| {
+                    for mode in [
+                        Background::Environment,
+                        Background::Gradient,
+                        Background::Flat,
+                    ] {
+                        ui.selectable_value(
+                            &mut settings.background,
+                            mode,
+                            text(background_label(mode)),
+                        );
+                    }
+                });
+            ui.end_row();
+            if settings.background == Background::Flat {
+                ui.label(text("background-color"));
+                ui.color_edit_button_rgb(&mut settings.flat_color);
+                ui.end_row();
+            }
+            ui.label(text("field-of-view"));
+            theme::slider(
+                ui,
+                egui::Slider::new(&mut settings.vertical_fov, 15.0..=100.0).suffix("°"),
+            );
+            ui.end_row();
+            ui.label(text("light-intensity"));
+            let intensity = theme::slider(ui, egui::Slider::new(&mut light.intensity, 0.0..=10.));
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("light-intensity", intensity.rect);
+            ui.end_row();
+            ui.label(text("light-rotation"));
+            theme::slider(
+                ui,
+                egui::Slider::new(&mut self.preview.environment_rotation, 0.0..=360.).suffix("°"),
+            );
+            ui.end_row();
+        });
+        if light != self.session.view_state().light.clone() {
+            self.action(UiAction::Request(CommandRequest::SetLight { light }));
+        }
+        ui.checkbox(&mut settings.anti_aliasing, text("anti-aliasing"));
+        ui.checkbox(&mut settings.grid, text("grid"));
+        self.surface_controls(ui);
+        ui.separator();
+        ui.strong(text("performance"));
+        ui.horizontal(|ui| {
+            ui.label(text("viewport-resolution"));
+            egui::ComboBox::from_id_salt("viewport-resolution")
+                .selected_text(match settings.resolution {
+                    ResolutionScale::Full => text("resolution-full"),
+                    ResolutionScale::ThreeQuarters => "75%".into(),
+                    ResolutionScale::Half => "50%".into(),
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut settings.resolution,
+                        ResolutionScale::Full,
+                        text("resolution-full"),
+                    );
+                    ui.selectable_value(
+                        &mut settings.resolution,
+                        ResolutionScale::ThreeQuarters,
+                        "75%",
+                    );
+                    ui.selectable_value(&mut settings.resolution, ResolutionScale::Half, "50%");
+                });
+        });
+        ui.checkbox(&mut settings.moving_resolution, text("moving-resolution"));
+        ui.checkbox(
+            &mut settings.moving_no_displacement,
+            text("moving-displacement"),
+        );
+        ui.separator();
+        ui.add(egui::Label::new(egui::RichText::new(text("orbit")).weak()).wrap());
+        if settings.background != self.library.settings.viewport.background
+            && settings.background == Background::Environment
+        {
+            self.preview.background_visible = true;
+        }
+        if settings != self.library.settings.viewport {
+            self.library.settings.viewport = settings;
+            self.library.save_settings();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_preferences_persist_in_app_settings_and_default_for_legacy_settings() {
+        let mut controls = Controls::new_material();
+        let settings = DisplaySettings {
+            background: Background::Flat,
+            flat_color: [0.14, 0.25, 0.31],
+            vertical_fov: 62.,
+            grid: true,
+            anti_aliasing: false,
+            resolution: ResolutionScale::ThreeQuarters,
+            moving_resolution: true,
+            moving_no_displacement: true,
+        };
+        let path =
+            std::env::temp_dir().join(format!("texelith-display-{}.json", std::process::id()));
+        controls.load_library_settings(Some(path.clone()));
+        controls.library.settings.viewport = settings.clone();
+        controls.library.save_settings();
+        let mut reopened = Controls::new_material();
+        reopened.load_library_settings(Some(path.clone()));
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(reopened.library.settings.viewport, settings);
+        assert_eq!(settings.render_scale(false), 0.75);
+        assert_eq!(settings.render_scale(true), 0.5);
+        let legacy: crate::library::Settings = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.viewport.moving_no_displacement);
+        assert_eq!(legacy.viewport.render_scale(true), 1.);
+    }
+}

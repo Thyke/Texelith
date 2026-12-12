@@ -85,6 +85,7 @@ enum ScenarioKind {
     Model,
     Displacement,
     MixBase,
+    Viewport,
     UvTexture,
     Flatten,
     Atlas,
@@ -109,6 +110,7 @@ impl Scenario {
             (|c| c.panel_cleanup_snapshots, PanelCleanup, 6), // --panel-cleanup-snapshots
             (|c| c.send_snapshots, SendToMix, 2),             // --send-to-mix-snapshots
             (|c| c.mix_base_snapshots, MixBase, 5),           // --mix-base-snapshots
+            (|c| c.viewport_snapshots, Viewport, 7),          // --viewport-snapshots
             (|c| c.snapshot_displacement.is_some(), Displacement, 8), // --snapshot-displacement
             (
                 |c| c.snapshot_model.is_some() && c.input.is_some(),
@@ -289,7 +291,7 @@ impl Driver {
             return true;
         };
         use ScenarioKind::*;
-        if matches!(kind, Model | Displacement | MixBase)
+        if matches!(kind, Model | Displacement | MixBase | Viewport)
             && self.stage == 0
             && let Some([width, height]) = config.studio_snapshot_size
         {
@@ -305,6 +307,7 @@ impl Driver {
             SendToMix => self.send_to_mix(ctx, c, settled, captures),
             Displacement => self.displacement(ctx, c, settled, config, captures),
             MixBase => self.mix_base(ctx, c, settled, config, captures),
+            Viewport => self.viewport(ctx, c, settled, config, captures),
             Model => self.model(
                 ctx,
                 c,
@@ -1067,6 +1070,9 @@ impl Driver {
                     }
                     c.start_screen = false;
                     c.start_mix(None, 1024);
+                    c.action(UiAction::Request(CommandRequest::SetDisplacement {
+                        displacement: Displacement::default(),
+                    }));
                     c.action(UiAction::Request(CommandRequest::SetMode {
                         mode: ViewMode::ThreeD,
                     }));
@@ -1154,6 +1160,132 @@ impl Driver {
             }
         } else {
             StepResult::Pending
+        }
+    }
+
+    fn viewport(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        config: &Config,
+        captures: &Captures,
+    ) -> StepResult {
+        let name = [
+            "empty-checkered-mix",
+            "two-materials-displacement-off",
+            "two-materials-default-displacement",
+            "view-modes",
+            "environment-presets",
+            "display-performance",
+            "preview-ball-default-displacement",
+        ][self.stage];
+        let popup = match self.stage {
+            3 => Some("view-mode"),
+            4 => Some("sky"),
+            5 => Some("light"),
+            _ => None,
+        };
+        if self.step.started.is_none() {
+            if !settled || c.document_busy() {
+                return StepResult::Pending;
+            }
+            match self.stage {
+                0 => {
+                    c.start_screen = false;
+                    c.start_mix(None, 1024);
+                }
+                1 => {
+                    if c.mix_needs_material() {
+                        return StepResult::Pending;
+                    }
+                    c.add_library_solid(
+                        SolidValues {
+                            albedo: [0.12, 0.075, 0.032],
+                            height: 0.47,
+                            roughness: 0.86,
+                            ..Default::default()
+                        },
+                        None,
+                    );
+                    let node = c.session.view_state().selected_layer.expect("top material");
+                    for (parameter, value) in [
+                        (ParameterId::HeightSoftness, 0.085),
+                        (ParameterId::LayerOpacity, 0.64),
+                    ] {
+                        c.action(UiAction::Change {
+                            address: ParameterAddress { node, parameter },
+                            value: ParameterValue::Float(value),
+                        });
+                    }
+                    c.preview.fit_pending = false;
+                    c.action(UiAction::Request(CommandRequest::SetCamera {
+                        camera: Camera {
+                            yaw: 1.19,
+                            pitch: 0.52,
+                            distance: 2.65,
+                            ..Default::default()
+                        },
+                    }));
+                    c.action(UiAction::Request(CommandRequest::SetDisplacement {
+                        displacement: Displacement::default(),
+                    }));
+                }
+                2 => c.action(UiAction::Request(CommandRequest::SetDisplacement {
+                    displacement: Displacement::for_new_document(),
+                })),
+                6 => c.set_mix_preview_shape(Some(PreviewMesh::PreviewBall)),
+                _ => {
+                    if self.stage == 3
+                        && c.workspace.mix.mask_view.is_none()
+                        && let Some(node) = c.session.view_state().selected_layer
+                    {
+                        c.action(UiAction::Request(CommandRequest::AddMask { node }));
+                        c.open_mask_view(node);
+                    }
+                    #[cfg(feature = "harness")]
+                    if let Some(id) =
+                        popup.and_then(|key| c.workspace.layout.viewport_popups.get(key))
+                    {
+                        egui::Popup::open_id(ctx, *id);
+                    } else {
+                        return StepResult::Pending;
+                    }
+                }
+            }
+            self.step.started = Some(Instant::now());
+            return StepResult::Pending;
+        }
+        let popup_settled = popup.is_none()
+            || self
+                .step
+                .started
+                .is_some_and(|started| started.elapsed() >= Duration::from_millis(250));
+        if !self.capture_when(
+            ctx,
+            captures,
+            name,
+            popup_settled && settled && !c.document_busy(),
+        ) {
+            return StepResult::Pending;
+        }
+        if self.stage == 0 {
+            c.request_layer_photo(
+                LayerPhotoKind::Material,
+                config.input.clone().unwrap(),
+                None,
+            );
+        }
+        if popup.is_some() {
+            egui::Popup::close_all(ctx);
+        }
+        if self.stage == 3 {
+            c.workspace.mix.mask_view = None;
+        }
+        if self.stage == 6 {
+            StepResult::Complete
+        } else {
+            StepResult::Advance
         }
     }
 

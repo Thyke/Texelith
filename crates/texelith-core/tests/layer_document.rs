@@ -726,10 +726,14 @@ fn scripts_reproduce_the_graphs_keys_and_history_of_the_implicit_stack() {
         }
         // Typed: an untyped JSON float can differ from its text in the last bit.
         for (capture, project) in &runner.captures {
-            let expected = fixture(&format!("{capture}.v1.texelith.json"));
+            let mut expected: ProjectFile =
+                serde_json::from_value(fixture(&format!("{capture}.v1.texelith.json"))).unwrap();
+            // The replay creates a new document. Separate migration tests open the
+            // original files and verify that their legacy view settings survive.
+            expected.view.displacement = Displacement::for_new_document();
             assert_eq!(
                 serde_json::from_value::<ProjectFile>(project.clone()).unwrap(),
-                serde_json::from_value::<ProjectFile>(expected).unwrap(),
+                expected,
                 "{capture}"
             );
         }

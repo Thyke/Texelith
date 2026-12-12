@@ -280,6 +280,85 @@ fn displacement_matches_midlevel_identity_and_scene_unit_step() {
             .iter()
             .all(|pixel| pixel != background)
     );
+
+    // Stripes phased to put every interior Low-grid vertex on a raised band.
+    // At this frequency the filtered geometry and its shading must stay flat.
+    let noise_extent = Extent::new(512, 512).unwrap();
+    let pixels = (0..noise_extent.width * noise_extent.height)
+        .map(|i| if (i + 2) % 8 < 4 { 0.875 } else { 0.125 })
+        .collect();
+    let striped = material(&worker, 5, noise_extent, pixels);
+    let flat = read(request(striped.clone(), 2, extent, Displacement::default()));
+    let filtered = read(request(
+        striped,
+        3,
+        extent,
+        Displacement {
+            midlevel: 0.5,
+            ..displacement
+        },
+    ));
+    assert_eq!(
+        filtered, flat,
+        "sub-grid stripes must not alias into relief"
+    );
+    assert!(pollster::block_on(validation.pop()).is_none());
+}
+
+#[test]
+fn viewport_depth_pick_hits_the_rendered_displaced_plane() {
+    if gpu_availability::skip_if_no_gpu() {
+        return;
+    }
+    let (gpu, _) = gpu();
+    let validation = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let worker = gpu.worker(support::BUDGET).unwrap();
+    let height = material(&worker, 1, Extent::new(2, 2).unwrap(), vec![0.85; 4]);
+    let mut request = request(
+        height,
+        2,
+        Extent::new(321, 241).unwrap(),
+        Displacement {
+            enabled: true,
+            strength: 0.4,
+            midlevel: 0.5,
+            quality: DisplacementQuality::Low,
+        },
+    );
+    request.view.camera = Camera {
+        yaw: 0.35,
+        pitch: 0.38,
+        distance: 2.7,
+        ..Default::default()
+    };
+    request.content = PreviewContent::Pbr(PbrSettings {
+        pick_depth: true,
+        vertical_fov: 58.,
+        ..Default::default()
+    });
+    let camera = request.view.camera;
+    let frame = support::render(&worker, request).unwrap();
+    let depth = frame.depth.as_ref().unwrap();
+    let picker = viewport_resources::DepthPicker::new(&gpu.device);
+    let sample = |uv| {
+        let reply = picker.sample(&gpu.device, &gpu.queue, depth, uv);
+        support::wait(|| {
+            gpu.device.poll(wgpu::PollType::Poll).unwrap();
+            Ok(reply.try_recv().ok())
+        })
+        .unwrap()
+    };
+    let point = sample([0.5, 0.5]).expect("plane at center");
+    let expected_height = (0.85 - 0.5) * 0.4;
+    let expected = [
+        expected_height * camera.yaw.tan(),
+        expected_height * camera.pitch.tan() / camera.yaw.cos(),
+        expected_height,
+    ];
+    for (value, expected) in point.into_iter().zip(expected) {
+        assert!((value - expected).abs() <= 0.0001, "{point:?}");
+    }
+    assert_eq!(sample([0.01, 0.01]), None);
     assert!(pollster::block_on(validation.pop()).is_none());
 }
 

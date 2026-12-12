@@ -91,12 +91,14 @@ exact identity. Grazing-angle and normal-convention fixtures verify stability.
 
 ### Geometry displacement
 
-Material and Mix offer Displacement in the viewport settings. It defaults to
-off, with Strength 0.10 scene units, Midlevel 0.50, and Medium quality. Strength
-ranges from 0 to 0.50 scene units on the normalized preview geometry. The view
-setting is saved with the project. Enabling it suspends POM until displacement
-is turned off. Export, mesh-map baking, and projected strokes continue to use
-the authored material and source model.
+Material and Mix start new documents with Displacement enabled at Strength
+0.075 scene units, Midlevel 0.50, and Medium quality. Strength ranges from 0 to
+0.50 scene units on the normalized preview geometry. The view setting is saved
+with the project. Older projects that omit it load with displacement off.
+Tileable materials can use POM when geometry displacement is inactive. Export,
+mesh-map baking, and projected strokes use the authored material and source
+model. See [viewport controls](../viewport.md) for navigation and the
+while-moving performance options.
 
 Low, Medium, High, and Ultra produce plane grids of 64, 256, 512, and 1024
 quads per edge. Other built-ins use denser analytic patches or profiles.
@@ -112,8 +114,10 @@ UV, tiling, and rotation. A compute pass averages signed height samples
 across vertices with identical source positions. Those vertices share a
 normalized average displacement direction, while their individual UVs and
 tangent frames continue to drive material shading. UV Texture and bound Mix
-models use their authored UVs. Displacement changes the visible surface and
-silhouette while using the existing normal-map lighting.
+models use their authored UVs. The viewport samples an area-filtered R32 height
+mip sized to the tessellated mesh's UV spacing. It interpolates the filtered
+height slopes and uses them to adjust the smooth base normal before applying
+the material normal map. An untiled plane still tapers displacement at its rim.
 
 Cached geometry payloads in MiB include vertex, index, and seam buffers.
 The brick block is the generated OBJ used for the Mix verification.

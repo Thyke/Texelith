@@ -4,13 +4,14 @@ use std::{
     sync::Arc,
 };
 use texelith_core::{Extent, MeshData};
-use texelith_gpu::ibl::Environment;
+use texelith_gpu::ibl::{Environment, EnvironmentPreset};
 use texelith_io::mesh::MeshError;
 #[derive(Clone)]
 pub(crate) enum Load {
     Mesh(PathBuf),
     Hdr(PathBuf),
     Sky,
+    Preset(EnvironmentPreset),
 }
 pub(crate) enum Loaded {
     Mesh(Arc<MeshData>),
@@ -69,6 +70,10 @@ pub(crate) fn decode(load: Load) -> Result<Loaded, LoadError> {
         Load::Sky => Ok(Loaded::Hdr(
             Arc::new(Environment::procedural()),
             super::labels::text("sky"),
+        )),
+        Load::Preset(preset) => Ok(Loaded::Hdr(
+            Arc::new(Environment::preset(preset)),
+            super::labels::text(super::display_settings::preset_label(preset)),
         )),
         Load::Hdr(path) => {
             let bytes = read(&path, 128 * 1024 * 1024)?;

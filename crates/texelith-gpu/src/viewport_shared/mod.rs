@@ -24,6 +24,8 @@ pub enum PreviewContent {
     Clear([f32; 4]),
     /// Pixel-center, clamp/manual-bilinear sample of canonical linear height.
     MaterialRamp,
+    /// Unlit neutral placeholder for an empty Mix.
+    Checker,
     /// Canonical 2D map inspection with the same seeded tiles.
     Map {
         map: MapKind,
@@ -56,6 +58,7 @@ impl PreviewContent {
                 uniform.flags[0] = 0;
             }
             Self::MaterialRamp => uniform.flags[0] = 1,
+            Self::Checker => uniform.flags[0] = 3,
             Self::Map {
                 map,
                 tiles,
@@ -116,7 +119,7 @@ fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGrou
         ty: wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Uniform,
             has_dynamic_offset: false,
-            min_binding_size: wgpu::BufferSize::new(64),
+            min_binding_size: None,
         },
         count: None,
     }
@@ -244,6 +247,7 @@ impl ViewportRenderer {
                     },
                     count: None,
                 },
+                uniform_entry(2, S::COMPUTE),
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -360,6 +364,10 @@ impl ViewportRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(bindings.display),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: bindings.scene_uniform.as_entire_binding(),
                 },
             ],
         });

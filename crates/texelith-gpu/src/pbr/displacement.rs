@@ -12,6 +12,21 @@ pub(crate) fn grid(quality: DisplacementQuality) -> u32 {
     }
 }
 
+/// Mean largest UV edge span on the tessellated mesh. This follows the actual
+/// preview density, including capped subdivisions and differently sized charts.
+pub(crate) fn uv_spacing(mesh: &MeshData) -> f32 {
+    let triangles = mesh.indices.as_chunks::<3>().0;
+    let sum = triangles
+        .iter()
+        .map(|triangle| {
+            let [a, b, c] = triangle.map(|i| mesh.vertices[i as usize].uv);
+            let span = |p: [f32; 2], q: [f32; 2]| (p[0] - q[0]).abs().max((p[1] - q[1]).abs());
+            f64::from(span(a, b).max(span(b, c)).max(span(c, a)))
+        })
+        .sum::<f64>();
+    ((sum / triangles.len().max(1) as f64) as f32).min(1.)
+}
+
 pub(crate) fn primitive(kind: &PreviewMesh, quality: DisplacementQuality) -> MeshData {
     mesh::primitive_with_grid(kind, Some(grid(quality))).expect("built-in preview shape")
 }

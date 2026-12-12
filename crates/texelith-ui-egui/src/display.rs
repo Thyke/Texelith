@@ -196,6 +196,10 @@ pub(crate) struct NativePreview {
     frame: texelith_gpu::CompletedPreview,
 }
 impl NativePreview {
+    pub fn depth(&self) -> Option<&texelith_gpu::viewport_resources::DepthFrame> {
+        self.frame.depth.as_ref()
+    }
+
     pub fn new(state: egui_wgpu::RenderState, frame: texelith_gpu::CompletedPreview) -> Self {
         let id = state.renderer.write().register_native_texture(
             &state.device,

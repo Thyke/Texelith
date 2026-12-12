@@ -79,15 +79,35 @@ fn registry_has_unique_ids_and_every_t070_route() {
 #[test]
 fn displacement_is_a_versioned_preview_setting_with_legacy_defaults() {
     let mut s = session();
-    let legacy = serde_json::to_value(SavedView::from(s.view_state().clone())).unwrap();
-    assert!(legacy.get("displacement").is_none());
+    let mut legacy = serde_json::to_value(SavedView::from(s.view_state().clone())).unwrap();
+    assert!(
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("displacement")
+            .is_some()
+    );
     assert_eq!(
         serde_json::from_value::<SavedView>(legacy)
             .unwrap()
             .displacement,
         Displacement::default()
     );
-    assert!(!s.view_state().displacement.enabled);
+    assert_eq!(
+        s.view_state().displacement,
+        Displacement::for_new_document()
+    );
+    let mut mix = Session::new();
+    mix.dispatch(CommandRequest::NewMix {
+        base: None,
+        extent: 1024,
+    })
+    .unwrap();
+    assert_eq!(
+        mix.view_state().displacement,
+        Displacement::for_new_document()
+    );
+    assert_eq!(mix.view_state().mode, ViewMode::ThreeD);
 
     let displacement = Displacement {
         enabled: true,

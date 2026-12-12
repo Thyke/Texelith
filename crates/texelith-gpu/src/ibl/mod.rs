@@ -16,6 +16,18 @@ pub const SPECULAR_SAMPLES: u32 = 128;
 pub const DIFFUSE_SAMPLES: u32 = 64;
 pub const MIP_COUNT: u32 = 8;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EnvironmentPreset {
+    #[default]
+    Studio,
+    Overcast,
+    Indoors,
+    Sunset,
+    NightStreet,
+    Fluorescent,
+    Desert,
+}
+
 /// Validated immutable linear RGB pixels. Identity hashes canonical content,
 /// dimensions and the fixed algorithm revision, never path or generation.
 #[derive(Clone, Debug)]
@@ -72,6 +84,85 @@ impl Environment {
         &self.pixels
     }
     pub fn procedural() -> Self {
+        Self::preset(EnvironmentPreset::Studio)
+    }
+
+    pub fn preset(preset: EnvironmentPreset) -> Self {
+        use EnvironmentPreset::*;
+        let (horizon, zenith, floor, warmth, elevation, longitude_of_light, power, sharpness) =
+            match preset {
+                Studio => (
+                    [0.72, 0.70, 0.62],
+                    [0.035, 0.17, 0.52],
+                    [0.09, 0.12, 0.16],
+                    [1., 0.68, 0.34],
+                    -0.12,
+                    -1.98,
+                    7.,
+                    4000.,
+                ),
+                Overcast => (
+                    [0.62, 0.67, 0.73],
+                    [0.76, 0.83, 0.97],
+                    [0.28, 0.32, 0.36],
+                    [0.85, 0.92, 1.],
+                    0.8,
+                    -2.,
+                    0.35,
+                    6.,
+                ),
+                Indoors => (
+                    [0.26, 0.20, 0.15],
+                    [0.18, 0.23, 0.30],
+                    [0.12, 0.08, 0.05],
+                    [1., 0.78, 0.46],
+                    0.2,
+                    -0.8,
+                    4.5,
+                    42.,
+                ),
+                Sunset => (
+                    [1.08, 0.33, 0.09],
+                    [0.14, 0.1, 0.35],
+                    [0.09, 0.045, 0.03],
+                    [1., 0.39, 0.12],
+                    0.06,
+                    1.5,
+                    11.,
+                    1100.,
+                ),
+                NightStreet => (
+                    [0.045, 0.08, 0.20],
+                    [0.012, 0.028, 0.11],
+                    [0.025, 0.016, 0.022],
+                    [1., 0.48, 0.13],
+                    0.42,
+                    -1.5,
+                    8.,
+                    220.,
+                ),
+                Fluorescent => (
+                    [0.17, 0.23, 0.19],
+                    [0.37, 0.56, 0.48],
+                    [0.13, 0.15, 0.14],
+                    [0.73, 1., 0.88],
+                    0.85,
+                    1.2,
+                    5.5,
+                    75.,
+                ),
+                Desert => (
+                    [1.02, 0.75, 0.48],
+                    [0.09, 0.36, 0.92],
+                    [0.38, 0.20, 0.09],
+                    [1., 0.89, 0.62],
+                    0.68,
+                    2.4,
+                    10.,
+                    2000.,
+                ),
+            };
+        let sun_elevation: f32 = elevation;
         let extent = Extent {
             width: 256,
             height: 128,
@@ -87,18 +178,12 @@ impl Environment {
                     let longitude =
                         (x as f32 + 0.5) / 256. * std::f32::consts::TAU - std::f32::consts::PI;
                     let horizontal = (1. - elevation * elevation).max(0.).sqrt();
-                    let sun_elevation: f32 = -0.12;
-                    let sun_longitude: f32 = -1.98;
                     let alignment = (horizontal
                         * (1. - sun_elevation * sun_elevation).sqrt()
-                        * (longitude - sun_longitude).cos()
+                        * (longitude - longitude_of_light).cos()
                         + elevation * sun_elevation)
                         .max(0.);
-                    let sun = 7. * alignment.powf(4000.) + 0.35 * alignment.powf(48.);
-                    let horizon = [0.72, 0.70, 0.62];
-                    let zenith = [0.035, 0.17, 0.52];
-                    let floor = [0.09, 0.12, 0.16];
-                    let warmth = [1., 0.68, 0.34];
+                    let sun = power * (alignment.powf(sharpness) + 0.05 * alignment.powf(48.));
                     std::array::from_fn(|channel| {
                         let sky =
                             horizon[channel] * (1. - atmosphere) + zenith[channel] * atmosphere;

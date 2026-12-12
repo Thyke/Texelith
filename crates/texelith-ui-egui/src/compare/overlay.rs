@@ -61,10 +61,25 @@ impl Controls {
             bounds.right()
         };
         let fold_maps = tiny && bounds.height() < 160.;
+        let top_environment = three_d && bounds.width() >= theme::XL * 15.;
+        let env = top_environment.then(|| {
+            pill(
+                ui,
+                "environment-top",
+                bounds.right_top(),
+                Align2::RIGHT_TOP,
+                |ui| {
+                    self.environment_controls(ui, three_d);
+                },
+            )
+        });
         let seams = pill(
             ui,
             "seams",
-            egui::pos2(pane_right, bounds.top()),
+            egui::pos2(
+                pane_right,
+                env.map_or(bounds.top(), |env| env.bottom() + theme::XS),
+            ),
             Align2::RIGHT_TOP,
             |ui| {
                 if tiny {
@@ -79,15 +94,24 @@ impl Controls {
             },
         );
         self.workspace.layout.seams_pill = Some(seams);
+        let right_controls = env.map_or(seams, |env| env.union(seams));
         let mut cursor = bounds.left_top();
-        let next_row = egui::pos2(bounds.left(), seams.bottom() + theme::XS);
-        if seams.left() - cursor.x < if tiny { theme::XL * 2. } else { theme::XL * 5. } {
+        let next_row = egui::pos2(bounds.left(), right_controls.bottom() + theme::XS);
+        let view_width = if tiny {
+            2.
+        } else if three_d {
+            9.
+        } else {
+            5.
+        };
+        if right_controls.left() - cursor.x < theme::XL * view_width {
             cursor = next_row;
         }
         let view = pill(ui, "view", cursor, Align2::LEFT_TOP, |ui| {
             if tiny {
                 ui.menu_button(icon_atom(Icon::View), |ui| {
                     ui.horizontal(|ui| self.viewport_header(ui));
+                    self.view_mode_menu(ui);
                     ui.horizontal(|ui| {
                         self.workspace.layout.tile_counts = Some(self.tile_counts(ui));
                     });
@@ -100,12 +124,17 @@ impl Controls {
                 .on_hover_text(label("view"));
             } else {
                 self.viewport_header(ui);
+                if three_d {
+                    self.view_mode_menu(ui);
+                }
             }
         });
         self.workspace.layout.viewport_toolbar = Some(view);
         cursor = view.right_top() + egui::vec2(theme::XS, 0.);
         if !tiny {
-            if cursor.y < seams.bottom() && cursor.x + theme::XL * 6. > seams.left() {
+            if cursor.y < right_controls.bottom()
+                && cursor.x + theme::XL * 6. > right_controls.left()
+            {
                 cursor = next_row;
             }
             let tiles = pill(ui, "tiling", cursor, Align2::LEFT_TOP, |ui| {
@@ -130,15 +159,15 @@ impl Controls {
                     .and_then(|state| state.size)
                     .map_or(theme::XL * 16., |size| size.x + theme::XS)
             };
-            let row_end = if cursor.y < seams.bottom() {
-                seams.left()
+            let row_end = if cursor.y < right_controls.bottom() {
+                right_controls.left()
             } else {
                 bounds.right()
             };
             if cursor.x + map_width > row_end {
                 cursor = egui::pos2(
                     bounds.left(),
-                    cursor.y + view.height().max(seams.height()) + theme::XS,
+                    (cursor.y + view.height() + theme::XS).max(right_controls.bottom() + theme::XS),
                 );
             }
             let id = if dropdown { "map-menu" } else { "map-strip" };
@@ -192,26 +221,30 @@ impl Controls {
             },
         );
         self.workspace.layout.view_bar = Some(zoom);
-        let env = pill(
-            ui,
-            "environment",
-            bounds.right_bottom(),
-            Align2::RIGHT_BOTTOM,
-            |ui| {
-                if compact_bottom && three_d {
-                    MenuButton::new(icon_atom(Icon::Light))
-                        .config(settings_menu())
-                        .ui(ui, |ui| self.environment_controls(ui, three_d))
-                        .0
-                        .on_hover_text(text("environment"));
-                } else {
-                    self.environment_controls(ui, three_d);
-                }
-            },
-        );
+        let env = env.unwrap_or_else(|| {
+            pill(
+                ui,
+                "environment",
+                bounds.right_bottom(),
+                Align2::RIGHT_BOTTOM,
+                |ui| {
+                    if compact_bottom && three_d {
+                        MenuButton::new(icon_atom(Icon::Light))
+                            .config(settings_menu())
+                            .ui(ui, |ui| self.environment_controls(ui, three_d))
+                            .0
+                            .on_hover_text(text("environment"));
+                    } else {
+                        self.environment_controls(ui, three_d);
+                    }
+                },
+            )
+        });
         self.workspace.layout.environment_pill = Some(env);
         if three_d {
-            let (pos, pivot) = if compact_bottom {
+            let (pos, pivot) = if top_environment {
+                (bounds.right_bottom(), Align2::RIGHT_BOTTOM)
+            } else if compact_bottom {
                 (
                     env.left_top() - egui::vec2(0., theme::XS),
                     Align2::LEFT_BOTTOM,
@@ -261,6 +294,7 @@ impl Controls {
                 Align2::LEFT_TOP,
                 |ui| {
                     self.viewport_header(ui);
+                    self.view_mode_menu(ui);
                 },
             );
             self.workspace.layout.viewport_toolbar = Some(view);
@@ -277,21 +311,22 @@ impl Controls {
                 );
             }
             let three_d = self.session.view_state().mode == ViewMode::ThreeD;
+            let settings_pos = if bounds.width() < theme::XL * 22. {
+                egui::pos2(bounds.right(), view.bottom() + theme::XS)
+            } else {
+                bounds.right_top()
+            };
             let settings = pill(
                 ui,
                 "mix-view-settings",
-                bounds.right_top(),
+                settings_pos,
                 Align2::RIGHT_TOP,
                 |ui| {
-                    MenuButton::new(icon_atom(Icon::Settings))
+                    self.environment_controls(ui, three_d);
+                    MenuButton::new(icon_atom(Icon::View))
                         .config(settings_menu())
                         .ui(ui, |ui| {
                             self.zoom_controls(ui, three_d);
-                            self.environment_controls(ui, three_d);
-                            if three_d {
-                                ui.separator();
-                                self.surface_controls(ui);
-                            }
                             ui.horizontal(|ui| {
                                 ui.label(label("tiling"));
                                 self.tile_counts(ui);
@@ -302,7 +337,7 @@ impl Controls {
                             }
                         })
                         .0
-                        .on_hover_text(label("view-settings"));
+                        .on_hover_text(label("view"));
                 },
             );
             if self.workspace.maps_open.unwrap_or(true)
@@ -554,8 +589,9 @@ impl Controls {
 
     fn environment_controls(&mut self, ui: &mut Ui, three_d: bool) {
         if three_d {
+            use crate::compare::display_settings::{PRESETS, preset_label};
             let name = if self.preview.hdr_path.is_empty() {
-                label("procedural-sky")
+                text(preset_label(self.preview.environment_preset))
             } else {
                 std::path::Path::new(&self.preview.hdr_path)
                     .file_name()
@@ -573,17 +609,34 @@ impl Controls {
                 .atom_max_size(slot)
                 .atom_align(Align2::LEFT_CENTER);
             let menu = ui.menu_button((title, icon_atom(Icon::Chevron)), |ui| {
-                let sky =
-                    ui.selectable_label(self.preview.hdr_path.is_empty(), label("procedural-sky"));
-                self.workspace
-                    .layout
-                    .viewport_buttons
-                    .insert("procedural-sky", sky.rect);
-                if sky.clicked() {
-                    self.preview.pending = Some(Load::Sky);
-                    self.preview.hdr_path.clear();
-                    ui.close();
+                ui.strong(text("environment-presets"));
+                for preset in PRESETS {
+                    let studio = preset == Default::default();
+                    let choice = ui.selectable_label(
+                        self.preview.hdr_path.is_empty()
+                            && self.preview.environment_preset == preset,
+                        text(preset_label(preset)),
+                    );
+                    self.workspace.layout.viewport_buttons.insert(
+                        if studio {
+                            "procedural-sky"
+                        } else {
+                            preset_label(preset)
+                        },
+                        choice.rect,
+                    );
+                    if choice.clicked() {
+                        self.preview.pending = Some(if studio {
+                            Load::Sky
+                        } else {
+                            Load::Preset(preset)
+                        });
+                        self.preview.environment_preset = preset;
+                        self.preview.hdr_path.clear();
+                        ui.close();
+                    }
                 }
+                ui.separator();
                 if ui.button(text("load-hdr")).clicked() {
                     self.browse_preview_asset(false);
                     ui.close();
@@ -593,55 +646,33 @@ impl Controls {
                 .layout
                 .viewport_buttons
                 .insert("sky", menu.response.rect);
+            #[cfg(feature = "harness")]
+            self.workspace
+                .layout
+                .viewport_popups
+                .insert("sky", egui::Popup::default_response_id(&menu.response));
             menu.response.on_hover_text(name);
-            let material = self.active == DocumentFamily::Material;
-            let light_controls = |ui: &mut Ui| {
-                let mut light = self.session.view_state().light.clone();
-                let intensity = theme::slider(
-                    ui,
-                    egui::Slider::new(&mut light.intensity, 0.0..=10.).text(text("light")),
-                );
-                self.workspace
-                    .layout
-                    .viewport_buttons
-                    .insert("light-intensity", intensity.rect);
-                let mut changed = intensity.changed();
-                for (axis, value) in ["X", "Y", "Z"].into_iter().zip(&mut light.direction) {
-                    changed |=
-                        theme::slider(ui, egui::Slider::new(value, -1.0..=1.).text(axis)).changed();
-                }
-                if changed {
-                    self.action(UiAction::Request(CommandRequest::SetLight { light }));
-                }
-                if material {
-                    ui.separator();
-                    self.surface_controls(ui);
-                }
-            };
             let config = settings_menu();
-            let icon = if material {
-                Icon::Settings
-            } else {
-                Icon::Light
-            };
+            let display = |ui: &mut Ui| self.display_panel(ui);
             let (light, _) = if is_in_menu(ui) {
-                SubMenuButton::new(icon_atom(icon))
+                SubMenuButton::new(icon_atom(Icon::Settings))
                     .config(config)
-                    .ui(ui, light_controls)
+                    .ui(ui, display)
             } else {
-                MenuButton::new(icon_atom(icon))
+                MenuButton::new(icon_atom(Icon::Settings))
                     .config(config)
-                    .ui(ui, light_controls)
+                    .ui(ui, display)
             };
             self.workspace
                 .layout
                 .viewport_buttons
                 .insert("light", light.rect);
-            light.on_hover_text(if material {
-                label("view-settings")
-            } else {
-                text("light")
-            });
+            #[cfg(feature = "harness")]
+            self.workspace
+                .layout
+                .viewport_popups
+                .insert("light", egui::Popup::default_response_id(&light));
+            light.on_hover_text(text("display"));
         }
         self.viewport_compare(ui);
     }

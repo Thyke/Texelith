@@ -169,6 +169,16 @@ impl Default for Displacement {
 }
 
 impl Displacement {
+    /// The starting relief for a newly created document.
+    pub const fn for_new_document() -> Self {
+        Self {
+            enabled: true,
+            strength: 0.075,
+            midlevel: 0.5,
+            quality: DisplacementQuality::Medium,
+        }
+    }
+
     pub fn is_valid(self) -> bool {
         (0.0..=0.5).contains(&self.strength) && (0.0..=1.0).contains(&self.midlevel)
     }

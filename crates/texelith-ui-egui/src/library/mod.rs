@@ -65,8 +65,7 @@ const fn solid(albedo: [f32; 3], roughness: f32, metallic: f32) -> SolidValues {
     }
 }
 
-/// App settings, not project data: added folders, the recursive toggle and
-/// recently opened or saved projects.
+/// App preferences, including library folders, recent projects and viewport display.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {
@@ -76,6 +75,7 @@ pub(crate) struct Settings {
     pub skip_start_screen: bool,
     pub ui_scale: UiScale,
     pub turkish: Option<bool>,
+    pub viewport: crate::compare::display_settings::DisplaySettings,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]

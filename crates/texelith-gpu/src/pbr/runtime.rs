@@ -1,3 +1,4 @@
+use super::viewport_runtime::RenderedPreview;
 use super::*;
 use crate::pbr::{displacement, mesh_index, primitive};
 use crate::viewport_resources::ViewportTargetPlan;
@@ -18,6 +19,7 @@ pub(super) struct CachedMesh {
     buffers: [Lease; 3],
     index_count: u32,
     pub(super) weld_count: u32,
+    uv_spacing: f32,
     bytes: u64,
 }
 
@@ -92,6 +94,7 @@ impl Runtime {
         };
         let weld =
             quality.is_some() && (imported.is_some() || request.view.mesh != PreviewMesh::Plane);
+        let uv_spacing = quality.map_or(0., |_| displacement::uv_spacing(&mesh));
         let mesh = displacement::pack(mesh, weld);
         let data: [&[u8]; 3] = [
             bytemuck::cast_slice(&mesh.vertices),
@@ -134,6 +137,7 @@ impl Runtime {
             buffers: std::array::from_fn(|i| leases[i].clone()),
             index_count: mesh.indices.len() as u32,
             weld_count: mesh.seams[0][0],
+            uv_spacing,
             bytes,
         };
         if bytes <= CACHE_BYTES {
@@ -142,7 +146,7 @@ impl Runtime {
         Ok(cached)
     }
 
-    pub(super) fn render_pbr(&mut self, work: &Work) -> Result<Lease> {
+    pub(super) fn render_pbr(&mut self, work: &Work) -> Result<RenderedPreview> {
         let request = work.preview.as_ref().expect("preview work");
         let (settings, environment, environment_exposure) = match &request.content {
             PreviewContent::Pbr(settings) => (*settings, None, 0.0),
@@ -175,10 +179,20 @@ impl Runtime {
             .map_err(|e| GpuError(e.to_string()))?;
         let mesh = self.prepare_preview_mesh(work, quality)?;
         let mut descriptions = plan.allocations().to_vec();
-        descriptions.extend([AllocationDesc::Buffer { bytes: 64 }; 3]);
+        descriptions.extend([
+            AllocationDesc::Buffer {
+                bytes: crate::pbr::SCENE_BYTES,
+            },
+            AllocationDesc::Buffer { bytes: 64 },
+            AllocationDesc::Buffer { bytes: 64 },
+        ]);
         let mut map_indices = [None; 6];
-        let mut staging_bytes = 192;
-        for (i, kind) in MATERIAL_MAPS.iter().enumerate() {
+        let mut staging_bytes = crate::pbr::SCENE_BYTES + 128;
+        let mut material_maps = MATERIAL_MAPS;
+        if settings.inspect == Some(MapKind::Mask) {
+            material_maps[4] = MapKind::Mask;
+        }
+        for (i, kind) in material_maps.iter().enumerate() {
             if !request.material.outputs.contains_key(kind) {
                 let desc = AllocationDesc::Texture {
                     extent: Extent {
@@ -220,7 +234,7 @@ impl Runtime {
         }
         let maps: [Lease; 6] = std::array::from_fn(|i| match map_indices[i] {
             Some(index) => leases[index].clone(),
-            None => request.material.outputs[&MATERIAL_MAPS[i]]
+            None => request.material.outputs[&material_maps[i]]
                 .0
                 .lease
                 .as_ref()
@@ -245,13 +259,7 @@ impl Runtime {
                 );
             }
         }
-        // Use the canonical height for geometry to avoid quantizing the
-        // midlevel through the shading mip chain.
-        let canonical_height = maps[5].clone();
-        let mut maps = self.filtered_material(work, maps)?;
-        if quality.is_some() {
-            maps[5] = canonical_height;
-        }
+        let maps = self.filtered_material(work, maps)?;
         if self.viewport.is_none() {
             self.viewport = Some(ViewportRenderer::new(&self.device));
         }
@@ -299,11 +307,13 @@ impl Runtime {
         let mut material = settings.material(request.material.normal_convention);
         material[3] = crate::compare::tile_uniform(request.view.tiles);
         let mut pom = request.view.pom;
-        pom.enabled &= !displacement.enabled;
+        pom.enabled &= quality.is_none();
         material[2] = settings.surface.uniform(pom, height.is_some());
         if quality.is_some() {
             material[1][2] = displacement.strength;
             material[1][3] = displacement.midlevel;
+            // POM is inactive. Use its midlevel lane for the geometry UV spacing.
+            material[2][1] = mesh.uv_spacing;
             if request.view.mesh == PreviewMesh::Plane
                 && !matches!(request.content, PreviewContent::Mesh { .. })
                 && request.view.tiles.count == 1
@@ -342,7 +352,20 @@ impl Runtime {
         if !self.current(work) {
             return Err(Failure::Cancelled);
         }
-        Ok(leases[2].clone())
+        let depth = settings.pick_depth.then(|| {
+            (
+                leases[1].clone(),
+                crate::mesh_maps::projection_camera_with_fov(
+                    request.view.camera,
+                    plan.extent,
+                    settings.vertical_fov,
+                ),
+            )
+        });
+        Ok(RenderedPreview {
+            display: leases[2].clone(),
+            depth,
+        })
     }
 }
 fn fallback(index: usize) -> ([u8; 8], usize) {

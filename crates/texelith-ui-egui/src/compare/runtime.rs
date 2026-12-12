@@ -1,10 +1,11 @@
-use super::{assets::*, *};
+use super::{assets::*, display_settings::DisplaySettings, *};
 use crate::{
     command_adapter::UiAction, controls::Controls, display::NativePreview,
     input_locale::labels::text as input_text,
 };
 use std::{sync::Arc, time::Instant};
 use texelith_core::*;
+use texelith_gpu::viewport_resources::DepthPicker;
 use texelith_gpu::{viewport_shared::PreviewContent, *};
 
 pub fn material_request(
@@ -19,12 +20,18 @@ pub fn material_request(
         .material_outputs()
         .ok_or("Material graph required")?;
     let selected = snapshot.graph.selected_output_ref();
-    let outputs = if !lit
-        && map == MapKind::Mask
+    let outputs = if map == MapKind::Mask
         && selected.port == OutputPort::Mask
         && all.get(&map) != Some(&selected)
     {
-        [(map, selected)].into()
+        let mut outputs = MaterialOutputs::from([(map, selected)]);
+        if lit
+            && let Some(&height) = all.get(&MapKind::Height)
+            && view.maps.get(&MapKind::Height).is_none_or(|m| m.visible)
+        {
+            outputs.insert(MapKind::Height, height);
+        }
+        outputs
     } else {
         all.iter()
             .filter(|(kind, _)| {
@@ -98,6 +105,10 @@ pub(crate) struct Viewport {
     environment_rotation: f32,
     background_visible: bool,
     background_blur: f32,
+    display: DisplaySettings,
+    checker: bool,
+    inspect: Option<MapKind>,
+    depth_picker: Option<DepthPicker>,
     key: Vec<u8>,
     material_key: Vec<u8>,
     materials: Vec<(Vec<u8>, Arc<CompletedMaterial>)>,
@@ -145,6 +156,10 @@ impl Viewport {
             environment_rotation: 0.,
             background_visible: true,
             background_blur: 0.,
+            display: DisplaySettings::default(),
+            checker: false,
+            inspect: None,
+            depth_picker: None,
             key: Vec::new(),
             material_key: Vec::new(),
             materials: Vec::new(),
@@ -297,9 +312,12 @@ impl Viewport {
             self.recipes.clear();
             self.error = None;
             let flat_mask = flat_mask_view(c);
+            self.inspect = inspect_map(c);
             self.blend_layer = c.blend_view.filter(|_| flat_mask);
             self.map = if self.blend_layer.is_some() {
                 MapKind::Mask
+            } else if let Some(map) = self.inspect.filter(|_| !flat_mask) {
+                map
             } else if c.model_preview_active() && !flat_mask {
                 MapKind::Albedo
             } else {
@@ -307,6 +325,8 @@ impl Viewport {
             };
             self.mask_view = flat_mask;
             self.view = view;
+            self.display = c.library.settings.viewport.clone();
+            self.checker = c.mix_needs_material();
             self.split_view = c.preview.split_view && self.view.mode == ViewMode::ThreeD;
             // Stored A/B comparisons retain ADR 0008's bounded proxy recipes.
             // Live 3D and the studio map/lit split settle after a gesture.
@@ -380,12 +400,7 @@ impl Viewport {
                     .pending_model_hash
                     .take()
                     .filter(|_| self.view.mode == ViewMode::ThreeD && !self.mask_view)
-                    .map(|hash| {
-                        (
-                            hash,
-                            mesh_maps::projection_camera(self.view.camera, frame.extent),
-                        )
-                    });
+                    .and_then(|hash| frame.depth.as_ref().map(|depth| (hash, depth.projection())));
                 self.ready = Some((frame, None));
             }
             if self.ready.is_some() {
@@ -404,7 +419,7 @@ impl Viewport {
             let request_id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let map = self.map;
             let mut request_view = self.view.clone();
-            if self.split_view && side == Side::A {
+            if (self.split_view && side == Side::A) || self.inspect == Some(map) {
                 // A hidden channel still has a neutral 2D pane; the lit pane
                 // independently omits its contribution via the original view.
                 request_view.maps.entry(map).or_default().visible = true;
@@ -416,9 +431,7 @@ impl Viewport {
                     snapshot,
                     map,
                     request_id,
-                    !self.mask_view
-                        && self.view.mode == ViewMode::ThreeD
-                        && !(self.split_view && side == Side::A),
+                    self.renders_geometry(side),
                     &request_view,
                 )
             };
@@ -478,12 +491,19 @@ impl Viewport {
             environment_rotation: self.environment_rotation,
             background_visible: self.background_visible,
             background_blur: self.background_blur,
+            background: self.display.background,
+            background_color: self.display.flat_color,
+            vertical_fov: self.display.vertical_fov(),
+            anti_aliasing: self.display.anti_aliasing,
+            grid: self.display.grid,
+            checker: self.checker,
+            pick_depth: true,
+            inspect: self.inspect,
             ..Default::default()
         };
-        let content = if self.mask_view
-            || self.view.mode == ViewMode::TwoD
-            || (self.split_view && side == Side::A)
-        {
+        let content = if self.checker && !self.renders_geometry(side) {
+            PreviewContent::Checker
+        } else if !self.renders_geometry(side) {
             PreviewContent::Map {
                 map: self.map,
                 tiles: self.view.tiles,
@@ -538,6 +558,13 @@ impl Viewport {
             Err(e) => self.fail(e.to_string()),
         }
     }
+    fn renders_geometry(&self, side: Side) -> bool {
+        !self.mask_view
+            && self.view.mode == ViewMode::ThreeD
+            && !(self.split_view && side == Side::A)
+            && (self.split_view || self.inspect.is_none_or(carries_geometry))
+    }
+
     fn intent_key(&self, c: &Controls, view: &ViewState, generation: u64) -> Vec<u8> {
         serde_json::to_vec(&(
             &view,
@@ -547,6 +574,9 @@ impl Viewport {
             c.preview.split_view,
             c.blend_view,
             flat_mask_view(c),
+            inspect_map(c),
+            c.mix_needs_material(),
+            &c.library.settings.viewport,
             self.extent,
             c.preview.exposure,
             (
@@ -608,7 +638,9 @@ impl Viewport {
         let mut available = ui.available_size().max(egui::vec2(1., 1.));
         let model = c.viewing_bound_model();
         let split = c.preview.split_view && c.session().view_state().mode == ViewMode::ThreeD;
-        let flat = flat_mask_view(c) || c.session().view_state().mode == ViewMode::TwoD;
+        let flat = flat_mask_view(c)
+            || c.session().view_state().mode == ViewMode::TwoD
+            || (!split && inspect_map(c).is_some_and(|map| !carries_geometry(map)));
         if flat
             && !split
             && let Some(snapshot) = c.session().snapshot()
@@ -626,7 +658,12 @@ impl Viewport {
         c.preview.aspect = pixels.x / pixels.y.max(1.);
         if c.preview.fit_pending && c.session().view_state().mode == ViewMode::ThreeD {
             c.preview.fit_pending = false;
-            let mut camera = super::frame_camera(c.mix_preview_mesh(), c.preview.aspect);
+            c.preview.navigation = Default::default();
+            let mut camera = super::frame_camera_with_fov(
+                c.mix_preview_mesh(),
+                c.preview.aspect,
+                c.library.settings.viewport.vertical_fov(),
+            );
             if model {
                 camera.distance *= 1.22;
             }
@@ -638,9 +675,6 @@ impl Viewport {
         };
         if model && !flat {
             c.workspace.mix.model.paint_viewport = Some(extent);
-        }
-        if extent != self.extent {
-            self.extent = extent;
         }
         let total = if split {
             egui::vec2(available.x * 2. + crate::theme::SM, available.y)
@@ -751,6 +785,7 @@ impl Viewport {
                 c.paint_model_uv_wire(ui, map, rect);
             }
             c.viewport_gestures(ui, map);
+            c.preview.navigation.moving = false;
         } else if split && !flat {
             let right = egui::Rect::from_min_size(
                 rect.min + egui::vec2(available.x + crate::theme::SM, 0.),
@@ -761,7 +796,18 @@ impl Viewport {
                 ui.scope_id().with("split-orbit"),
                 egui::Sense::click_and_drag(),
             );
-            c.orbit_viewport(ui, &response);
+            let depth = self
+                .shown
+                .as_ref()
+                .and_then(|(a, b)| b.as_ref().map_or_else(|| a.depth(), NativePreview::depth));
+            c.orbit_viewport(ui, &response, |uv| {
+                let depth = depth?;
+                Some(
+                    self.depth_picker
+                        .get_or_insert_with(|| DepthPicker::new(&state.device))
+                        .sample(&state.device, &state.queue, depth, uv),
+                )
+            });
         } else if !split {
             if model {
                 let camera = self
@@ -774,13 +820,45 @@ impl Viewport {
                     .map(|(_, camera)| camera)
                     .filter(|_| !c.model_preview_waits_for_bake());
                 c.model_paint_gestures(ui, &response, camera);
-                if c.session().history().active_stroke.is_none() {
-                    c.orbit_viewport_input(ui, &response, c.active_paint_tool().is_some());
-                }
-            } else {
-                c.orbit_viewport(ui, &response);
+            }
+            if c.session().history().active_stroke.is_none() {
+                let depth = self.shown.as_ref().and_then(|(a, b)| {
+                    let x = ui
+                        .input(|i| i.pointer.interact_pos())
+                        .map_or(rect.center().x, |pos| pos.x);
+                    let use_b =
+                        x >= egui::lerp(rect.x_range(), c.session().view_state().split_fraction);
+                    if use_b && let Some(b) = b {
+                        b.depth()
+                    } else {
+                        a.depth()
+                    }
+                });
+                c.orbit_viewport(ui, &response, |uv| {
+                    let depth = depth?;
+                    Some(
+                        self.depth_picker
+                            .get_or_insert_with(|| DepthPicker::new(&state.device))
+                            .sample(&state.device, &state.queue, depth, uv),
+                    )
+                });
             }
         }
+        if self.depth_picker.is_some() {
+            let _ = state.device.poll(wgpu::PollType::Poll);
+        }
+        let scale = if flat && !split {
+            1.
+        } else {
+            c.library
+                .settings
+                .viewport
+                .render_scale(c.preview.navigation.moving || c.preview.turntable)
+        };
+        self.extent = Extent {
+            width: (extent.width as f32 * scale).round().max(1.) as u32,
+            height: (extent.height as f32 * scale).round().max(1.) as u32,
+        };
         if model {
             c.model_uv_inset(ui, allocated);
         }
@@ -807,12 +885,42 @@ impl Viewport {
 
 fn flat_mask_view(c: &Controls) -> bool {
     c.mask_view_active()
-        && (!c.viewing_bound_model() || c.model_uv_visible() || c.mask_paint_target().is_none())
+        && (c.blend_view.is_some()
+            || !c.viewing_bound_model()
+            || c.model_uv_visible()
+            || c.mask_paint_target().is_none())
+}
+
+fn carries_geometry(map: MapKind) -> bool {
+    map == MapKind::Mask || viewport_shared::MATERIAL_MAPS.contains(&map)
+}
+
+pub(super) fn inspect_map(c: &Controls) -> Option<MapKind> {
+    c.preview.inspect_map.filter(|map| {
+        c.session().view_state().mode == ViewMode::ThreeD
+            && if *map == MapKind::Mask {
+                c.mask_view.is_some() && c.blend_view.is_none() && !flat_mask_view(c)
+            } else {
+                c.session().snapshot().is_some_and(|s| {
+                    s.graph
+                        .material_outputs()
+                        .is_some_and(|outputs| outputs.contains_key(map))
+                })
+            }
+    })
 }
 
 fn requested_view(c: &Controls) -> ViewState {
     let mut view = c.session().view_state().clone();
     view.mesh = c.mix_preview_mesh().clone();
+    let (s, t) = (-c.preview.environment_rotation.to_radians()).sin_cos();
+    let [x, y, z] = view.light.direction;
+    view.light.direction = [t * x + s * z, y, -s * x + t * z];
+    if c.library.settings.viewport.moving_no_displacement
+        && (c.preview.navigation.moving || c.preview.turntable)
+    {
+        view.displacement.enabled = false;
+    }
     if c.model_preview_active()
         || !c.preview.compare_enabled
         || c.preview.split_view

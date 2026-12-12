@@ -313,13 +313,14 @@ impl Controls {
         &mut self,
         tool: PaintTool,
         footprint: ProjectedFootprint,
-        alt: bool,
+        hide_island: bool,
     ) {
         let Some(node) = self.session.view_state().selected_layer else {
             return;
         };
         let item = self.mask_paint_target().map(|(_, id)| id);
-        let erase = tool == PaintTool::Eraser || (tool == PaintTool::Fill && item.is_some() && alt);
+        let erase =
+            tool == PaintTool::Eraser || (tool == PaintTool::Fill && item.is_some() && hide_island);
         let values = self.inspectors.paint.values();
         if item.is_none() && !erase && values == Default::default() {
             self.messages.command = text("choose-paint-channel");
@@ -372,8 +373,8 @@ impl Controls {
         }
         let tool = self.active_paint_tool();
         let rect = response.rect;
-        let (focused, escape, pos, pressed, released, right_pressed, right_down, alt, delta) = ui
-            .input(|i| {
+        let (focused, escape, pos, pressed, released, right_pressed, right_down, modifiers, delta) =
+            ui.input(|i| {
                 (
                     i.focused,
                     i.key_pressed(egui::Key::Escape),
@@ -382,7 +383,7 @@ impl Controls {
                     i.pointer.primary_released(),
                     i.pointer.button_pressed(egui::PointerButton::Secondary),
                     i.pointer.secondary_down(),
-                    i.modifiers.alt,
+                    i.modifiers,
                     i.pointer.delta(),
                 )
             });
@@ -407,7 +408,8 @@ impl Controls {
         let brush = matches!(tool, Some(PaintTool::Brush | PaintTool::Eraser));
         let long = rect.width().max(rect.height()).max(1.);
         if right_pressed {
-            self.workspace.mix.model.resize_brush = hover && brush && active.is_none();
+            self.workspace.mix.model.resize_brush =
+                hover && brush && active.is_none() && !modifiers.alt;
         }
         if right_down && self.workspace.mix.model.resize_brush {
             let radius = &mut self.inspectors.brush.radius;
@@ -423,6 +425,7 @@ impl Controls {
             ]
         });
         if hover
+            && !modifiers.alt
             && brush
             && let Some(p) = pos
         {
@@ -457,6 +460,7 @@ impl Controls {
         } else if pressed
             && hover
             && !right_down
+            && !modifiers.alt
             && let (Some(tool), Some(uv), Some(camera)) = (tool, uv, camera)
         {
             response.request_focus();
@@ -480,7 +484,7 @@ impl Controls {
                     facing: self.workspace.mix.model.paint_facing,
                 }
             };
-            self.begin_model_paint(tool, footprint, alt);
+            self.begin_model_paint(tool, footprint, modifiers.shift);
             if self.workspace.mix.model.paint_stroke.is_some() {
                 self.inspectors.last_uv = Some(uv);
             }

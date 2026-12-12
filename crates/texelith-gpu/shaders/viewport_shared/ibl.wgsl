@@ -30,7 +30,7 @@ struct Sky { @builtin(position) clip:vec4<f32>, @location(0) ndc:vec2<f32> }
     let back=camera_back();
     let right=unit(cross(vec3(0.0,1.0,0.0),back),vec3(1.0,0.0,0.0));
     let up=cross(back,right);
-    let ray=normalize(-back+right*s.ndc.x*scene.camera.w/2.41421356237+up*s.ndc.y/2.41421356237);
+    let ray=normalize(-back+(right*s.ndc.x*scene.camera.w+up*s.ndc.y)/scene.options.x);
     let radiance=environment_specular(environment_direction(ray),scene.reserved.w)*exp2(scene.reserved.x);
     // Sky uses its own fixed display mapping; material exposure does not affect it.
     let x=min(radiance,vec3(65504.0));
