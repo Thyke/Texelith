@@ -358,6 +358,8 @@ pub enum CommandRequest {
         replace: Option<u64>,
         token: ImportToken,
         source: OpaqueLocator,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        library: bool,
     },
     #[serde(rename = "layer.add_paint")]
     AddPaintLayer {},

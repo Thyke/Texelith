@@ -2095,6 +2095,69 @@ fn wrap_conforms_the_covered_height_to_the_stack_below() {
 }
 
 #[test]
+fn blur_underlying_filters_the_comparison_and_keeps_the_original_height_in_the_mix() {
+    with_gpu(|gpu| {
+        use ParameterId::*;
+        use ParameterValue::{Bool, Float};
+        let f = Fixture::with_height_field(
+            gpu,
+            Extent::new(64, 64).unwrap(),
+            |_| [255, 0, 255, 255],
+            |i| if i % 8 < 4 { 0.2 } else { 0.8 },
+        );
+        let photo = install(&f, 64, 64, |_, _| [0, 255, 0, 255]);
+        let base = full(&f, &f.base, &[MapKind::Height], 1);
+        let base_h = read(gpu, &base, MapKind::Height);
+        let settings = |radius| {
+            layer(
+                &f,
+                &photo,
+                &[
+                    (HeightSoftness, Float(0.5)),
+                    (BlurUnderlying, Float(radius)),
+                ],
+            )
+        };
+        let sample = |graph: &Graph, id| {
+            let mut request = f.request(graph, &CHANNELS, id, Quality::Full);
+            request.outputs.insert(
+                MapKind::Mask,
+                OutputRef {
+                    node: layer_node(graph),
+                    port: OutputPort::BlendMask,
+                },
+            );
+            f.evaluate(request)
+        };
+        let plain = sample(&settings(0.0), 2);
+        let blurred = sample(&settings(6.0), 3);
+        let original_weights = read(gpu, &plain, MapKind::Mask);
+        let weights = read(gpu, &blurred, MapKind::Mask);
+        assert_ne!(weights, original_weights);
+        for (i, pixel) in read(gpu, &blurred, MapKind::Height).into_iter().enumerate() {
+            let expected = base_h[i][0] * (1.0 - weights[i][0]) + 0.5 * weights[i][0];
+            near(pixel, [expected, 0.0, 0.0, 1.0]);
+        }
+        let full_height = |controls, id| {
+            let graph = layer(&f, &photo, controls);
+            let evaluated = full(&f, &graph, &[MapKind::Height], id);
+            read(gpu, &evaluated, MapKind::Height)
+        };
+        assert_eq!(
+            full_height(&[(HeightBlend, Bool(false))], 4),
+            full_height(
+                &[
+                    (HeightBlend, Bool(false)),
+                    (HeightFrequencyRadius, Float(32.0))
+                ],
+                5
+            ),
+        );
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
 fn preserve_details_adds_the_underlying_high_pass_only_where_covered() {
     with_gpu(|gpu| {
         use ParameterId::*;

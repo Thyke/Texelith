@@ -87,6 +87,8 @@ fn f20_mask_package_verifies_copied_image_and_detaches_layer_references() {
             channel: MaskChannel::Red,
             tiling: 1,
             offset: [0., 0.],
+            library: false,
+            adjustments: Default::default(),
         },
     ));
     mask.items.push(component(
@@ -94,6 +96,7 @@ fn f20_mask_package_verifies_copied_image_and_detaches_layer_references() {
         MaskComponent::Layer {
             layer: LayerId(123),
             channel: LayerMaskChannel::Height,
+            adjustments: Default::default(),
         },
     ));
     mask.detach_layer_targets();

@@ -338,6 +338,17 @@ pub enum MaterialNodeParams {
         /// a fully wrapped layer already takes the underlying relief.
         #[serde(default, skip_serializing_if = "is_zero")]
         preserve_details: f32,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        blur_underlying: f32,
+        #[serde(
+            default = "default_frequency_radius",
+            skip_serializing_if = "is_default_frequency_radius"
+        )]
+        frequency_radius: f32,
+        #[serde(default = "default_one", skip_serializing_if = "is_one")]
+        frequency_low: f32,
+        #[serde(default = "default_one", skip_serializing_if = "is_one")]
+        frequency_high: f32,
     },
     DecalLayer {
         ordinal: u32,
@@ -402,11 +413,18 @@ pub enum MaskKernel {
         opacity: f32,
     },
     Modify(crate::MaskModifier),
+    Normalize,
 }
 
 impl MaskKernel {
     pub(crate) fn validate(&self) -> Result<(), CoreError> {
         use crate::{MaskComponent as C, MaskModifier as M};
+        if let Self::Generate(source) = self
+            && let Some(adjust) = source.texture_adjustments()
+        {
+            range(adjust.min, 0.0, 1.0)?;
+            range(adjust.max, adjust.min, 1.0)?;
+        }
         match *self {
             Self::Mesh { ref source, maps } => {
                 if !source.is_mesh_component() {
@@ -483,6 +501,28 @@ impl MaskKernel {
                 }
                 image.source.extent.validate()
             }
+            Self::Generate(C::Pattern {
+                scale,
+                angle,
+                width,
+                softness,
+                offset_x,
+                offset_y,
+                ..
+            }) => {
+                if !(1..=64).contains(&scale) {
+                    return Err(invalid("invalid mask pattern scale"));
+                }
+                range(angle, 0.0, 360.0)?;
+                range(width, 0.0, 1.0)?;
+                range(softness, 0.0, 1.0)?;
+                range(offset_x, -1.0, 1.0)?;
+                range(offset_y, -1.0, 1.0)
+            }
+            Self::Generate(C::BaseMap {
+                channel: crate::LayerMaskChannel::Coverage,
+                ..
+            }) => Err(invalid("base map requires a material channel")),
             Self::Combine { opacity, .. } => range(opacity, 0.0, 1.0),
             Self::Modify(M::Levels { low, high }) => {
                 range(low, 0.0, 1.0)?;
@@ -542,11 +582,27 @@ fn default_softness() -> f32 {
     0.25
 }
 
+pub(crate) fn is_true(value: &bool) -> bool {
+    *value
+}
+
 pub(crate) fn is_zero(value: &f32) -> bool {
     *value == 0.0
 }
 
-fn default_one() -> f32 {
+pub(crate) fn default_frequency_radius() -> f32 {
+    8.0
+}
+
+pub(crate) fn is_default_frequency_radius(value: &f32) -> bool {
+    *value == default_frequency_radius()
+}
+
+pub(crate) fn is_one(value: &f32) -> bool {
+    *value == 1.0
+}
+
+pub(crate) fn default_one() -> f32 {
     1.0
 }
 
@@ -827,6 +883,10 @@ impl MaterialNodeParams {
                 height_scale,
                 wrap,
                 preserve_details,
+                blur_underlying,
+                frequency_radius,
+                frequency_low,
+                frequency_high,
                 surface,
                 placement,
                 box_maps,
@@ -872,7 +932,11 @@ impl MaterialNodeParams {
                 range(*softness, 0.0, 1.0)?;
                 range(*height_scale, 0.0, 4.0)?;
                 range(*wrap, 0.0, 1.0)?;
-                range(*preserve_details, 0.0, 1.0)
+                range(*preserve_details, 0.0, 1.0)?;
+                range(*blur_underlying, 0.0, 128.0)?;
+                range(*frequency_radius, 0.0, 128.0)?;
+                range(*frequency_low, 0.0, 2.0)?;
+                range(*frequency_high, 0.0, 2.0)
             }
             Self::DecalLayer {
                 ordinal,
@@ -1220,7 +1284,9 @@ impl MaterialNode {
                             )),
                             C::AmbientOcclusion { .. } => Some((InputPort::Mask, OutputPort::Ao)),
                             C::Paint { .. } => Some((InputPort::Mask, OutputPort::Mask)),
-                            C::Layer { channel, .. } => Some((InputPort::Mask, channel.port())),
+                            C::Layer { channel, .. } | C::BaseMap { channel, .. } => {
+                                Some((InputPort::Mask, channel.port()))
+                            }
                             C::TextureMap { ref image, .. } => Some((
                                 InputPort::DecalImage,
                                 if image.source.interpretation == InputInterpretation::SrgbPhoto {
@@ -1236,7 +1302,7 @@ impl MaterialNode {
                             None => self.inputs.is_empty(),
                         }
                     }
-                    MaskKernel::Modify(_) => {
+                    MaskKernel::Modify(_) | MaskKernel::Normalize => {
                         self.inputs.len() == 1
                             && matches_input(0, InputPort::Mask, OutputPort::Mask)
                     }

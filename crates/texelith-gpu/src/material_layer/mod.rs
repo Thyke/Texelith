@@ -77,6 +77,16 @@ pub(crate) fn pipeline_with_projection(
                 .collect::<Vec<_>>(),
         );
     }
+    entries.push(wgpu::BindGroupLayoutEntry {
+        binding: 11,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    });
     let extra = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label,
         entries: &entries,

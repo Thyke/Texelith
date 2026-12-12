@@ -20,13 +20,34 @@ pub(super) fn supports(node: &MaterialNode) -> bool {
     )
 }
 
-pub(super) fn scratch(node: &MaterialNode, _: Extent) -> std::result::Result<u64, MaterialError> {
+pub(super) fn scratch(
+    node: &MaterialNode,
+    extent: Extent,
+) -> std::result::Result<u64, MaterialError> {
+    if matches!(
+        node.params,
+        MaterialNodeParams::MaskStage {
+            kernel: MaskKernel::Normalize,
+            ..
+        }
+    ) {
+        return Ok(crate::PreparedMinMaxRemap::scratch_bytes(extent));
+    }
     // Uniform, staging, and a dummy scalar texel for the zero-input noise source.
     Ok(2 * kernel::UNIFORM_BYTES + 4 * u64::from(node.inputs.is_empty()))
 }
 
 pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Result<Lease> {
     paint_layer::current(runtime, context.work)?;
+    if matches!(
+        context.node.params,
+        MaterialNodeParams::MaskStage {
+            kernel: MaskKernel::Normalize,
+            ..
+        }
+    ) {
+        return runtime.normalize_scalar(context.work, context.input(), context.extent);
+    }
     let expanded = matches!(context.node.params, MaterialNodeParams::MaskStage { .. });
     let extent = context.extent;
     let format = wgpu::TextureFormat::R32Float;

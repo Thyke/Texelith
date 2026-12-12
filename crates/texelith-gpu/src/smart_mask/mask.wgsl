@@ -148,6 +148,43 @@ fn normal_direction(uv: vec2<f32>) -> f32 {
     return smoothstep(threshold, end, tilt);
 }
 
+fn pattern_edge(distance: f32, width: f32) -> f32 {
+    let softness = u.parameters.w;
+    if softness == 0.0 { return step(width, distance); }
+    return smoothstep(width - softness * 0.5, width + softness * 0.5, distance);
+}
+
+fn pattern(uv: vec2<f32>) -> f32 {
+    let phase = vec2<f32>(f32(u.flags.w & 65535u), f32(u.flags.w >> 16u)) / 65536.0;
+    let p = (rotate_xy(uv - 0.5, u.parameters.xy) + 0.5) * f32(u.flags.z)
+          + bitcast<vec2<f32>>(u.reserved.xy) + phase;
+    let width = u.parameters.z;
+    switch u.flags.y {
+        case 0u: { return 1.0 - pattern_edge(abs(fract(p.x) - 0.5), width * 0.5); }
+        case 1u: {
+            let index = vec2<i32>(floor(p));
+            let inside = 1.0 - max(abs(fract(p.x) * 2.0 - 1.0), abs(fract(p.y) * 2.0 - 1.0));
+            let light = f32((index.x + index.y) & 1);
+            return mix(0.5, light, pattern_edge(inside, width * 0.5));
+        }
+        case 2u: {
+            let row = floor(p.y);
+            let cell = fract(vec2<f32>(p.x * 0.5 + f32(i32(row) & 1) * 0.5, p.y));
+            let mortar = min(min(cell.x, 1.0 - cell.x), min(cell.y, 1.0 - cell.y));
+            return pattern_edge(mortar, width * 0.25);
+        }
+        case 3u: { return 1.0 - pattern_edge(length(fract(p) - 0.5), width * 0.5); }
+        default: {
+            let lattice = vec2<f32>(1.0, 1.7320508);
+            let a = (fract(p / lattice + 0.5) - 0.5) * lattice;
+            let b = (fract((p - lattice * 0.5) / lattice + 0.5) - 0.5) * lattice;
+            let q = abs(select(b, a, dot(a, a) < dot(b, b)));
+            let radius = max(q.x, dot(q, vec2<f32>(0.5, 0.8660254)));
+            return 1.0 - pattern_edge(radius, 0.5 - width * 0.25);
+        }
+    }
+}
+
 @compute @workgroup_size(8, 8)
 fn stack_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= u.dimensions.xy) { return; }
@@ -194,6 +231,7 @@ fn stack_main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         case 14u: { result = position_gradient(uv); }
         case 15u: { result = normal_direction(uv); }
+        case 21u: { result = pattern(uv); }
         case 16u, 17u, 18u, 19u, 20u: {
             let size = vec2<f32>(textureDimensions(input));
             let value = textureLoad(input, vec2<i32>(uv * size), 0);

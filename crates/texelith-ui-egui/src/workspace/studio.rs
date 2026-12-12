@@ -93,6 +93,7 @@ pub(crate) enum Icon {
     MatchEdges,
     Heatmap,
     View,
+    Mask,
     Chevron,
 }
 
@@ -274,6 +275,11 @@ pub(crate) fn paint_icon(ui: &Ui, icon: Icon, center: egui::Pos2, size: f32, col
         Icon::View => {
             box_at([1., 2.], [15., 14.]);
             line([8., 2.], [8., 14.]);
+        }
+        Icon::Mask => {
+            box_at([1., 2.], [15., 14.]);
+            ui.painter()
+                .circle_filled(point([8., 8.]), 3.5 * scale, color);
         }
         Icon::Seamless => {
             line([2., 5.], [14., 5.]);

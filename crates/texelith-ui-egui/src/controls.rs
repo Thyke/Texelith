@@ -863,6 +863,16 @@ impl Controls {
         replace: Option<u64>,
         path: std::path::PathBuf,
     ) {
+        self.request_mask_texture(node, replace, path, false);
+    }
+
+    pub(crate) fn request_mask_texture(
+        &mut self,
+        node: texelith_core::NodeId,
+        replace: Option<u64>,
+        path: std::path::PathBuf,
+        library: bool,
+    ) {
         let token = self.next_import_token();
         let source = self.locator(path);
         self.action(UiAction::Request(CommandRequest::ImportMaskImage {
@@ -870,6 +880,7 @@ impl Controls {
             replace,
             token,
             source: source.clone(),
+            library,
         }));
         if self.batch.interactive_import != Some(token) {
             self.take_path(source);

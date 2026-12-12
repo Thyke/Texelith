@@ -8,6 +8,14 @@ Skeletal meshes load in their bind pose. Texelith uses the base geometry and ign
 
 In **Tile**, choose **Texture for a model (UV)** to keep each albedo texel at its original coordinates. The preview uses 1× tiling and disables random tile rotation and parallax. Height, normal, roughness and AO use the usual derivation. Filters that sample neighboring pixels keep their existing boundary settings, so leave padding around UV islands. An atlas layer's opacity controls how that layer blends into the material.
 
+## Layers
+
+Use the icons above the layer list to add a material, atlas or decal, smart material, solid, liquid, noise, paint layer, or empty group. The overflow contains the same actions as text entries. The controls below the list add a mask, group the selection, or delete the selected layer.
+
+On a material above the Base, **Height blend** compares the material’s height with the stack beneath it. Switch on **Invert** to cover from above. **Blend radius** widens the comparison’s transition. **Blur underlying** filters the incoming height for that comparison, in document pixels. Open **Height frequency** to adjust the large-scale and fine contributions of the layer’s own height. Open **Channels** to toggle each channel with its eye or expand its adjustments.
+
+In a layer’s mask, use **Pattern** to add stripes, checks, bricks or tiles, dots, or hexagons. **Texture map** can read a custom image, an earlier layer, an imported or baked library material, or the base layer. **Normalize** stretches the sampled values to the full interval before **Invert** and the **Range** limits.
+
 ## Export textures
 
 Click **Export** in the top bar and choose a preset and output folder. **Advanced** offers a resolution independent of the working preview, up to 4096 pixels per axis. UV textures default to source size. When you resize, set the longest edge and Texelith calculates the other edge from the original aspect, rounded to the nearest pixel. Export uses the UV document's compiled material with seamless processing disabled.

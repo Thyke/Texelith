@@ -678,6 +678,7 @@ fn compile_mask(
                     C::Layer {
                         layer: target,
                         channel,
+                        ..
                     } => {
                         if !doc.valid_mask_target(layer.id, target)
                             || !graph
@@ -687,6 +688,29 @@ fn compile_mask(
                             continue;
                         }
                         vec![edge(InputPort::Mask, target.node(), channel.port())]
+                    }
+                    C::BaseMap { channel, .. } => {
+                        let port = channel.port();
+                        let source = match mix_base_layer(entering.base, doc) {
+                            Some(base)
+                                if graph
+                                    .iter()
+                                    .any(|n| n.id == base.node() && n.has_output(port)) =>
+                            {
+                                Some(OutputRef {
+                                    node: base.node(),
+                                    port,
+                                })
+                            }
+                            _ => entering.base.outputs.get(&port.map_kind()).copied(),
+                        };
+                        let Some(source) = source else {
+                            continue;
+                        };
+                        vec![InputEdge {
+                            port: InputPort::Mask,
+                            source,
+                        }]
                     }
                     C::TextureMap { ref image, .. } => vec![edge(
                         InputPort::DecalImage,
@@ -729,7 +753,32 @@ fn compile_mask(
                     }
                     _ => Vec::new(),
                 };
-                let field = push_stage(graph, temporary(), layer.extent, kernel, inputs);
+                let mut field = push_stage(graph, temporary(), layer.extent, kernel, inputs);
+                if let Some(adjust) = source.texture_adjustments() {
+                    for adjustment in [
+                        adjust.normalize.then_some(K::Normalize),
+                        adjust
+                            .invert
+                            .then_some(K::Modify(crate::MaskModifier::Invert)),
+                        (adjust.min != 0.0 || adjust.max != 1.0).then_some(K::Modify(
+                            crate::MaskModifier::Clamp {
+                                min: adjust.min,
+                                max: adjust.max,
+                            },
+                        )),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        field = push_stage(
+                            graph,
+                            temporary(),
+                            layer.extent,
+                            adjustment,
+                            vec![edge(InputPort::Mask, field, OutputPort::Mask)],
+                        );
+                    }
+                }
                 if op == MaskOp::Normal && opacity == 1.0 {
                     value = Some(field);
                 } else {

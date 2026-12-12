@@ -132,6 +132,7 @@ pub struct Config {
     pub panel_cleanup_snapshots: bool,
     pub mix_snapshots: bool,
     pub mix_base_snapshots: bool,
+    pub layer_tools_snapshots: bool,
     pub viewport_snapshots: bool,
     pub send_snapshots: bool,
     pub snapshot_mask: bool,
@@ -197,6 +198,7 @@ impl Default for Config {
             panel_cleanup_snapshots: false,
             mix_snapshots: false,
             mix_base_snapshots: false,
+            layer_tools_snapshots: false,
             viewport_snapshots: false,
             send_snapshots: false,
             snapshot_mask: false,
@@ -425,6 +427,11 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1600, 900]);
                 }
+                "--layer-tools-snapshots" => {
+                    config.layer_tools_snapshots = true;
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1600, 1100]);
+                }
                 option @ ("--snapshot-liquid" | "--snapshot-noise") => {
                     config.snapshot_surface = Some(if option == "--snapshot-liquid" {
                         SnapshotSurface::Liquid
@@ -597,6 +604,9 @@ impl Config {
         }
         if config.viewport_snapshots && config.input.is_none() {
             return Err("--viewport-snapshots requires a base --input".into());
+        }
+        if config.layer_tools_snapshots && config.input.is_none() {
+            return Err("--layer-tools-snapshots requires a base --input".into());
         }
         if config.snapshot_surface.is_some() && config.input.is_none() {
             return Err("surface snapshots require a base --input".into());

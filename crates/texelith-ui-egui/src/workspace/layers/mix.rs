@@ -29,8 +29,8 @@ pub(crate) struct MixState {
     pub(crate) mask_paint_view: bool,
 }
 use mask_components::{
-    CURVATURES, IMAGE_CHANNELS, LAYER_CHANNELS, MaskBasis, MaskComponentInfo, component_defaults,
-    component_info, paint_default,
+    CURVATURES, IMAGE_CHANNELS, LAYER_CHANNELS, MaskBasis, MaskComponentInfo, PATTERNS,
+    component_defaults, component_info, paint_default, pattern_default,
 };
 
 /// Where a mask row put its controls, for tests that click them.
@@ -262,11 +262,6 @@ impl Controls {
                 self.inspector_toggle(ui, true);
             });
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = theme::XS;
-            self.add_layer_menu(ui);
-            self.layer_selection_tools(ui, snapshot.graph.material_nodes().len());
-        });
         if let Some(revision) = self.library.flatten.confirm {
             if revision != self.session.document_revision() {
                 self.library.flatten.confirm = None;
@@ -286,18 +281,45 @@ impl Controls {
                 });
             }
         }
+        self.mix_layer_add_tools(ui);
         let snapshot = if self.session.document_revision() != revision {
             self.session.snapshot().unwrap_or(snapshot)
         } else {
             snapshot
         };
         let snapshot = self.layer_rows_snapshot(ui, snapshot, true);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::XS;
+            self.mix_add_mask_button(ui);
+            self.layer_selection_tools(ui, snapshot.graph.material_nodes().len());
+        });
         self.smart_name_field(ui);
         self.sync_mask_view();
         theme::separator(ui);
         self.layer_properties_or_mask(ui, &snapshot.graph);
         // A row opened or closed this frame retargets the brush right away.
         self.sync_mask_paint();
+    }
+
+    fn mix_add_mask_button(&mut self, ui: &mut egui::Ui) {
+        let target = self.session.view_state().selected_layer.filter(|&node| {
+            !self.is_mix_base(node)
+                && self.session.layer_document().is_some_and(|doc| {
+                    doc.layers.walk().any(|layer| {
+                        layer.id.node() == node && layer.supports_mask() && layer.mask.is_none()
+                    })
+                })
+        });
+        let button = ui
+            .add_enabled_ui(target.is_some() && !self.layer_edit_busy(), |ui| {
+                studio::small_button(ui, Icon::Mask, &label("layer-add-mask-tip"), false)
+            })
+            .inner;
+        if button.clicked()
+            && let Some(node) = target
+        {
+            self.add_mask_and_open(node);
+        }
     }
 
     fn smart_name_field(&mut self, ui: &mut egui::Ui) {
@@ -700,12 +722,20 @@ impl Controls {
         } else {
             modifier_entries()
         };
-        let (menu, _) = egui::containers::menu::MenuButton::new(label(if component {
+        let menu = ui.button(label(if component {
             "mask-add-component"
         } else {
             "mask-add-modifier"
-        }))
-        .ui(ui, |ui| {
+        }));
+        let menu_id = menu.id.with("mask-add-menu");
+        #[cfg(feature = "harness")]
+        if component {
+            self.workspace
+                .layout
+                .viewport_popups
+                .insert("mask-components", menu_id);
+        }
+        egui::Popup::menu(&menu).id(menu_id).show(|ui| {
             if component {
                 for (white, key, shortcut) in [
                     (true, "mask-add-paint-white", "N"),
@@ -719,67 +749,16 @@ impl Controls {
                         ui.close();
                     }
                 }
-                if ui.button(label("mask-image")).clicked() {
-                    self.browse_mask_image(node, None);
-                    ui.close();
-                }
-                let targets: Vec<_> = self
-                    .session
-                    .layer_document()
-                    .into_iter()
-                    .flat_map(|doc| {
-                        doc.layers.mask_targets(LayerId(node.0)).map(|layer| {
-                            let (key, _) = target_label(layer);
-                            (
-                                layer.id,
-                                self.display_layer_name(layer.id.node(), layer.ordinal, key),
-                            )
-                        })
-                    })
-                    .collect();
-                ui.add_enabled_ui(!targets.is_empty(), |ui| {
-                    ui.menu_button(label("mask-from-layer"), |ui| {
-                        for (target, name) in targets {
-                            let button = ui.button(name);
-                            #[cfg(test)]
-                            self.workspace
-                                .layout
-                                .mask_targets
-                                .insert(target, button.rect);
-                            if button.clicked() {
-                                let id = items
-                                    .iter()
-                                    .map(|i| i.id)
-                                    .max()
-                                    .unwrap_or(0)
-                                    .saturating_add(1);
-                                let kind = MaskItemKind::Component {
-                                    source: MaskComponent::Layer {
-                                        layer: target,
-                                        channel: LayerMaskChannel::Coverage,
-                                    },
-                                    op: if first {
-                                        MaskOp::Normal
-                                    } else {
-                                        MaskOp::Multiply
-                                    },
-                                    opacity: 1.0,
-                                };
-                                self.mask_edit(
-                                    node,
-                                    MaskItemEdit::Add {
-                                        id,
-                                        index: items.len(),
-                                        kind,
-                                    },
-                                );
-                                if self.messages.command.is_empty() {
-                                    self.workspace.mix.mask_item = Some(id);
-                                }
-                                ui.close();
-                            }
+                ui.menu_button(label("mask-item-texture"), |ui| {
+                    self.mask_texture_source_entries(ui, node, None);
+                });
+                ui.menu_button(label("mask-pattern"), |ui| {
+                    for (kind, key) in PATTERNS {
+                        if ui.button(label(key)).clicked() {
+                            self.set_mask_component_source(node, None, pattern_default(kind));
+                            ui.close();
                         }
-                    })
+                    }
                 });
             }
             for (text, kind, needs_height) in entries {
@@ -809,6 +788,189 @@ impl Controls {
         }
         #[cfg(not(test))]
         let _ = menu;
+    }
+
+    fn set_mask_component_source(
+        &mut self,
+        node: NodeId,
+        id: Option<u64>,
+        mut source: MaskComponent,
+    ) {
+        let Some(doc) = self.session.layer_document() else {
+            return;
+        };
+        let items = doc
+            .layers
+            .layer(LayerId(node.0))
+            .and_then(|layer| layer.mask.as_ref())
+            .map_or(&[][..], |mask| mask.items.as_slice());
+        let (id, edit) = if let Some(id) = id {
+            let Some(item) = items.iter().find(|item| item.id == id) else {
+                return;
+            };
+            if let MaskItemKind::Component {
+                source: previous, ..
+            } = &item.kind
+                && let Some(adjustments) = previous.texture_adjustments()
+            {
+                source.set_texture_adjustments(adjustments);
+            }
+            (
+                id,
+                MaskItemEdit::Set {
+                    id,
+                    kind: edit_component(&item.kind, source),
+                    gesture: None,
+                },
+            )
+        } else {
+            let id = items
+                .iter()
+                .map(|item| item.id)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let first = !items
+                .iter()
+                .any(|item| matches!(item.kind, MaskItemKind::Component { .. }));
+            let kind = MaskItemKind::Component {
+                source,
+                op: if first {
+                    MaskOp::Normal
+                } else {
+                    MaskOp::Multiply
+                },
+                opacity: 1.0,
+            };
+            (
+                id,
+                MaskItemEdit::Add {
+                    id,
+                    index: items.len(),
+                    kind,
+                },
+            )
+        };
+        self.mask_edit(node, edit);
+        if self.messages.command.is_empty() {
+            self.workspace.mix.mask_item = Some(id);
+        }
+    }
+
+    fn mask_texture_source_entries(&mut self, ui: &mut egui::Ui, node: NodeId, id: Option<u64>) {
+        if ui.button(label("mask-image")).clicked() {
+            ui.close();
+            self.browse_mask_image(node, id);
+        }
+        let targets: Vec<_> = self
+            .session
+            .layer_document()
+            .into_iter()
+            .flat_map(|doc| doc.layers.mask_targets(LayerId(node.0)))
+            .map(|layer| {
+                let (key, _) = target_label(layer);
+                (
+                    layer.id,
+                    self.display_layer_name(layer.id.node(), layer.ordinal, key),
+                )
+            })
+            .collect();
+        ui.add_enabled_ui(!targets.is_empty(), |ui| {
+            ui.menu_button(label("mask-from-layer"), |ui| {
+                for (layer, name) in targets {
+                    let button = ui.button(name);
+                    #[cfg(test)]
+                    self.workspace
+                        .layout
+                        .mask_targets
+                        .insert(layer, button.rect);
+                    if button.clicked() {
+                        self.set_mask_component_source(
+                            node,
+                            id,
+                            MaskComponent::Layer {
+                                layer,
+                                channel: LayerMaskChannel::Coverage,
+                                adjustments: Default::default(),
+                            },
+                        );
+                        ui.close();
+                    }
+                }
+            });
+        });
+        ui.menu_button(label("mask-source-library"), |ui| {
+            self.mask_library_sources(ui, node, id);
+        });
+        ui.menu_button(label("mask-source-base"), |ui| {
+            for (channel, key) in LAYER_CHANNELS
+                .into_iter()
+                .filter(|(channel, _)| *channel != LayerMaskChannel::Coverage)
+            {
+                if ui.button(label(key)).clicked() {
+                    self.set_mask_component_source(
+                        node,
+                        id,
+                        MaskComponent::BaseMap {
+                            channel,
+                            adjustments: Default::default(),
+                        },
+                    );
+                    ui.close();
+                }
+            }
+        });
+    }
+
+    fn mask_library_sources(&mut self, ui: &mut egui::Ui, node: NodeId, id: Option<u64>) {
+        if !self.library.scanned {
+            self.refresh_library();
+        }
+        let channels = [
+            (OutputPort::Height, "mask-height"),
+            (OutputPort::Albedo, "mask-albedo-luma"),
+            (OutputPort::Roughness, "material-solid-roughness"),
+            (OutputPort::Metallic, "material-solid-metallic"),
+            (OutputPort::Ao, "channel-ao"),
+        ];
+        let entries: Vec<_> = self
+            .library
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, asset)| {
+                let choices: Vec<_> = channels
+                    .into_iter()
+                    .filter(|(port, _)| match &asset.kind {
+                        crate::library::ItemKind::Project { .. } => true,
+                        crate::library::ItemKind::Set(maps) => {
+                            maps.iter().any(|(map, _)| map == *port)
+                        }
+                        crate::library::ItemKind::Smart { .. } => false,
+                    })
+                    .collect();
+                (!choices.is_empty()).then(|| (index, asset.name.clone(), choices))
+            })
+            .collect();
+        if entries.is_empty() {
+            ui.weak(label("library-empty-materials"));
+        }
+        egui::ScrollArea::vertical()
+            .max_height(240.)
+            .show(ui, |ui| {
+                for (index, name, choices) in entries {
+                    ui.push_id(index, |ui| {
+                        ui.menu_button(name, |ui| {
+                            for (channel, key) in choices {
+                                if ui.button(label(key)).clicked() {
+                                    self.add_library_mask_texture(index, node, id, channel);
+                                    ui.close();
+                                }
+                            }
+                        })
+                    });
+                }
+            });
     }
 
     /// One row: eye, preview, name, grip and trash; a component also shows its
@@ -1015,7 +1177,7 @@ impl Controls {
                 self.mask_item_params(ui, graph, node, item, has_height);
             }
             if let MaskItemKind::Component {
-                source: MaskComponent::Layer { layer, channel },
+                source: MaskComponent::Layer { layer, channel, .. },
                 ..
             } = item.kind
                 && (!self
@@ -1258,6 +1420,69 @@ impl Controls {
     ) {
         use mask_components::Parameter::*;
         let mut current = source.clone();
+        if let Some(adjustments) = source.texture_adjustments() {
+            let key = match *source {
+                MaskComponent::TextureMap { library: true, .. } => "mask-source-library",
+                MaskComponent::TextureMap { .. } => "mask-image",
+                MaskComponent::Layer { .. } => "mask-from-layer",
+                MaskComponent::BaseMap { .. } => "mask-source-base",
+                _ => unreachable!("texture mask source"),
+            };
+            ui.horizontal(|ui| {
+                ui.label(label("mask-texture-source"));
+                ui.spacing_mut().button_padding.x += theme::SM;
+                let button = ui.button(label(key));
+                studio::paint_icon(
+                    ui,
+                    Icon::Chevron,
+                    button.rect.right_center() - egui::vec2(theme::SM, 0.),
+                    10.,
+                    ui.style().interact(&button).fg_stroke.color,
+                );
+                let popup = button.id.with("mask-texture-source");
+                #[cfg(feature = "harness")]
+                self.workspace
+                    .layout
+                    .viewport_popups
+                    .insert("mask-texture-source", popup);
+                egui::Popup::menu(&button).id(popup).show(|ui| {
+                    self.mask_texture_source_entries(ui, node, Some(id));
+                });
+            });
+            let mut value = adjustments;
+            ui.horizontal(|ui| {
+                if ui
+                    .checkbox(&mut value.normalize, label("mask-normalize"))
+                    .changed()
+                    | ui.checkbox(&mut value.invert, label("mask-invert"))
+                        .changed()
+                {
+                    let mut next = source.clone();
+                    next.set_texture_adjustments(value);
+                    self.action(UiAction::MaskItemSet {
+                        node,
+                        id,
+                        kind: edit_component(kind, next),
+                    });
+                }
+            });
+            for (key, value, range) in [
+                ("mask-range-min", adjustments.min, 0.0..=adjustments.max),
+                ("mask-range-max", adjustments.max, adjustments.min..=1.0),
+            ] {
+                self.mask_item_float(ui, node, id, MaskSlider::new(key, value, range), |value| {
+                    let mut next = source.clone();
+                    let mut adjust = adjustments;
+                    if key == "mask-range-min" {
+                        adjust.min = value;
+                    } else {
+                        adjust.max = value;
+                    }
+                    next.set_texture_adjustments(adjust);
+                    edit_component(kind, next)
+                });
+            }
+        }
         for parameter in info.parameters {
             let selected = match *parameter {
                 Float(key, ref range, field) => {
@@ -1318,6 +1543,15 @@ impl Controls {
                     })
                     .inner
                 }
+                Pattern(field) => choice_combo(
+                    ui,
+                    (node, id, "pattern"),
+                    *field(&mut current),
+                    &PATTERNS,
+                    theme::XL * 5.,
+                )
+                .1
+                .map(|value| set_component_field(kind, source, field, value)),
                 Seed(field) => ui.small_button(label("mask-new-seed")).clicked().then(|| {
                     use std::hash::BuildHasher as _;
                     let seed = *field(&mut current);
@@ -1343,14 +1577,15 @@ impl Controls {
                 .1
                 .map(|value| set_component_field(kind, source, field, value)),
                 LayerChannel(field) => {
-                    let MaskComponent::Layer { layer, .. } = source else {
-                        unreachable!()
+                    let layer = match *source {
+                        MaskComponent::Layer { layer, .. } => graph.material_node(layer.node()),
+                        _ => None,
                     };
-                    let layer = graph.material_node(layer.node());
                     let choices: Vec<_> = LAYER_CHANNELS
                         .into_iter()
-                        .filter(|(channel, _)| {
-                            layer.is_some_and(|node| node.has_output(channel.port()))
+                        .filter(|(channel, _)| match source {
+                            MaskComponent::BaseMap { .. } => *channel != LayerMaskChannel::Coverage,
+                            _ => layer.is_some_and(|node| node.has_output(channel.port())),
                         })
                         .collect();
                     choice_combo(
@@ -1368,7 +1603,9 @@ impl Controls {
                     None
                 }
                 ReplaceImage => {
-                    if ui.button(label("mask-replace-image")).clicked() {
+                    if matches!(source, MaskComponent::TextureMap { library: false, .. })
+                        && ui.button(label("mask-replace-image")).clicked()
+                    {
                         self.browse_mask_image(node, Some(id));
                     }
                     None

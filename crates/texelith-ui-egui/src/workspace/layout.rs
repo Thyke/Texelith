@@ -83,6 +83,8 @@ pub struct Layout {
     #[cfg(test)]
     pub(crate) add_layer: Option<egui::Rect>,
     #[cfg(test)]
+    pub(crate) mix_layer_tools: [Option<egui::Rect>; 8],
+    #[cfg(test)]
     pub(crate) replace_layer_photo: Option<egui::Rect>,
     #[cfg(test)]
     pub(crate) replace_material_maps: BTreeMap<MapKind, egui::Rect>,
@@ -97,7 +99,7 @@ pub struct Layout {
     #[cfg(test)]
     pub(crate) tag_swatches: Vec<(texelith_core::TagColour, egui::Rect)>,
     #[cfg(test)]
-    pub(crate) height_directions: [Option<egui::Rect>; 2],
+    pub(crate) height_invert: Option<egui::Rect>,
     #[cfg(test)]
     pub(crate) height_slider_enabled: Vec<bool>,
     #[cfg(test)]

@@ -4,7 +4,8 @@
 use super::{FluentArgs, label, labels, noise_preview};
 use std::ops::RangeInclusive;
 use texelith_core::{
-    CurvatureMode, LayerMaskChannel, MaskChannel, MaskComponent, NoiseKind, PositionAxis,
+    CurvatureMode, LayerMaskChannel, MaskChannel, MaskComponent, NoiseKind, PatternKind,
+    PositionAxis,
 };
 
 pub(crate) const NOISES: [(NoiseKind, &str); 3] = [
@@ -30,6 +31,13 @@ pub(super) const LAYER_CHANNELS: [(LayerMaskChannel, &str); 5] = [
     (LayerMaskChannel::Roughness, "material-solid-roughness"),
     (LayerMaskChannel::Metallic, "material-solid-metallic"),
 ];
+pub(super) const PATTERNS: [(PatternKind, &str); 5] = [
+    (PatternKind::Stripes, "mask-pattern-stripes"),
+    (PatternKind::Checker, "mask-pattern-checker"),
+    (PatternKind::Bricks, "mask-pattern-bricks"),
+    (PatternKind::Dots, "mask-pattern-dots"),
+    (PatternKind::Hexagons, "mask-pattern-hexagons"),
+];
 
 type Field<T> = fn(&mut MaskComponent) -> &mut T;
 
@@ -50,6 +58,7 @@ pub(super) enum Parameter {
     Toggle(&'static str, Field<bool>),
     Curvature(Field<CurvatureMode>),
     Noise(Field<NoiseKind>),
+    Pattern(Field<PatternKind>),
     Seed(Field<u32>),
     ImageChannel(Field<MaskChannel>),
     LayerChannel(Field<LayerMaskChannel>),
@@ -75,6 +84,7 @@ enum Decoration {
         mode: Field<CurvatureMode>,
     },
     Noise(Field<NoiseKind>),
+    Pattern(Field<PatternKind>),
     Paint(Field<bool>),
 }
 
@@ -115,6 +125,7 @@ impl MaskComponentInfo {
             } else {
                 self.key
             }),
+            Decoration::Pattern(kind) => label(PATTERNS[*kind(&mut source) as usize].1),
         }
     }
 }
@@ -153,12 +164,14 @@ pub(super) fn component_info(source: &MaskComponent) -> &'static MaskComponentIn
         MaskComponent::AmbientOcclusion { .. } => &AMBIENT_OCCLUSION,
         MaskComponent::Height => &HEIGHT,
         MaskComponent::Noise { .. } => &NOISE,
+        MaskComponent::Pattern { .. } => &PATTERN,
         MaskComponent::Solid { .. } => &SOLID,
         MaskComponent::PositionGradient { .. } => &POSITION_GRADIENT,
         MaskComponent::NormalDirection { .. } => &NORMAL_DIRECTION,
         MaskComponent::Paint { .. } => &PAINT,
         MaskComponent::TextureMap { .. } => &TEXTURE_MAP,
         MaskComponent::Layer { .. } => &LAYER,
+        MaskComponent::BaseMap { .. } => &BASE_MAP,
     }
 }
 
@@ -393,6 +406,38 @@ const SOLID: MaskComponentInfo = MaskComponentInfo {
     decoration: Decoration::None,
 };
 
+pub(super) fn pattern_default(kind: PatternKind) -> MaskComponent {
+    MaskComponent::Pattern {
+        kind,
+        scale: 8,
+        angle: 0.0,
+        width: 0.45,
+        softness: 0.05,
+        offset_x: 0.0,
+        offset_y: 0.0,
+        seed: 0,
+    }
+}
+
+const PATTERN: MaskComponentInfo = MaskComponentInfo {
+    key: "mask-pattern",
+    basis: MaskBasis::Image,
+    needs_height: false,
+    parameters: &[
+        Parameter::Pattern(field!(Pattern, kind)),
+        Parameter::UInt("mask-noise-scale", 1..=64, field!(Pattern, scale)),
+        float("mask-angle", 0.0..=360.0, field!(Pattern, angle)),
+        float("mask-pattern-width", 0.0..=1.0, field!(Pattern, width)),
+        float("mask-softness", 0.0..=1.0, field!(Pattern, softness)),
+        float("mask-offset-u", -1.0..=1.0, field!(Pattern, offset_x)),
+        float("mask-offset-v", -1.0..=1.0, field!(Pattern, offset_y)),
+        Parameter::Seed(field!(Pattern, seed)),
+    ],
+    preview: checker,
+    defaults: &[],
+    decoration: Decoration::Pattern(field!(Pattern, kind)),
+};
+
 const POSITION_GRADIENT: MaskComponentInfo = MaskComponentInfo {
     key: "mask-position-gradient",
     basis: MaskBasis::Image,
@@ -530,10 +575,20 @@ const TEXTURE_MAP: MaskComponentInfo = MaskComponentInfo {
 };
 
 const LAYER: MaskComponentInfo = MaskComponentInfo {
-    key: "mask-from-layer",
+    key: "mask-item-texture",
     basis: MaskBasis::Image,
     needs_height: false,
     parameters: &[Parameter::LayerChannel(field!(Layer, channel))],
+    preview: checker,
+    defaults: &[],
+    decoration: Decoration::None,
+};
+
+const BASE_MAP: MaskComponentInfo = MaskComponentInfo {
+    key: "mask-item-texture",
+    basis: MaskBasis::Image,
+    needs_height: false,
+    parameters: &[Parameter::LayerChannel(field!(BaseMap, channel))],
     preview: checker,
     defaults: &[],
     decoration: Decoration::None,

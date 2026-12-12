@@ -99,7 +99,7 @@ pub(crate) fn uniform(
                 ];
                 15
             }
-            K::Generate(C::Layer { channel, .. }) => {
+            K::Generate(C::Layer { channel, .. } | C::BaseMap { channel, .. }) => {
                 if channel == texelith_core::LayerMaskChannel::AlbedoLuminance {
                     9
                 } else {
@@ -111,6 +111,7 @@ pub(crate) fn uniform(
                 channel,
                 tiling,
                 offset,
+                ..
             }) => {
                 u.flags[1] = channel as u32;
                 u.flags[2] = tiling;
@@ -120,7 +121,25 @@ pub(crate) fn uniform(
                 u.parameters[..2].copy_from_slice(&offset.map(|v| v.rem_euclid(1.0)));
                 10
             }
+            K::Generate(C::Pattern {
+                kind,
+                scale,
+                angle,
+                width,
+                softness,
+                offset_x,
+                offset_y,
+                seed,
+            }) => {
+                let (sin, cos) = angle.to_radians().sin_cos();
+                u.flags = [21, kind as u32, scale, seed];
+                u.parameters = [cos, -sin, width, softness];
+                u.reserved[0] = offset_x.to_bits();
+                u.reserved[1] = offset_y.to_bits();
+                21
+            }
             K::Generate(_) => unreachable!("mesh components use a bound mesh stage"),
+            K::Normalize => unreachable!("normalize uses the min/max reduction"),
             K::Combine { op, opacity } => {
                 u.flags[1] = op as u32;
                 u.parameters[0] = opacity;

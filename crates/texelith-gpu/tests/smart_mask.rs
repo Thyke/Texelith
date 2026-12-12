@@ -134,6 +134,90 @@ fn read_mask(
         .collect()
 }
 
+#[test]
+fn procedural_patterns_return_expected_values_at_pixel_centers() {
+    with_gpu(|gpu| {
+        let f = height_field(gpu, 8, 8, |u| u);
+        let (mut session, node) = layer(&f, true, 255);
+        for (i, (kind, scale, bright, dark)) in [
+            (PatternKind::Stripes, 1, (3, 3), (0, 3)),
+            (PatternKind::Checker, 2, (5, 1), (1, 1)),
+            (PatternKind::Bricks, 1, (3, 3), (0, 0)),
+            (PatternKind::Dots, 1, (3, 3), (0, 0)),
+            (PatternKind::Hexagons, 1, (0, 0), (3, 3)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let source = MaskComponent::Pattern {
+                kind,
+                scale,
+                angle: 0.0,
+                width: 0.5,
+                softness: 0.0,
+                offset_x: 0.0,
+                offset_y: 0.0,
+                seed: 0,
+            };
+            let kind_value = MaskItemKind::Component {
+                source,
+                op: MaskOp::Normal,
+                opacity: 1.0,
+            };
+            session
+                .dispatch(CommandRequest::EditMaskItem {
+                    node,
+                    edit: if i == 0 {
+                        MaskItemEdit::Add {
+                            id: 1,
+                            index: 0,
+                            kind: kind_value,
+                        }
+                    } else {
+                        MaskItemEdit::Set {
+                            id: 1,
+                            kind: kind_value,
+                            gesture: None,
+                        }
+                    },
+                })
+                .unwrap();
+            let output = mask_output(&session, node);
+            let mask = read_mask(gpu, &f, &session, output, i as u64 + 1);
+            let sample = |(x, y): (usize, usize)| mask[x + 8 * y];
+            assert_eq!(sample(bright), 1.0, "{kind:?}");
+            assert_eq!(sample(dark), 0.0, "{kind:?}");
+        }
+
+        let source = MaskComponent::BaseMap {
+            channel: LayerMaskChannel::Height,
+            adjustments: TextureMaskAdjustments {
+                normalize: true,
+                invert: true,
+                min: 0.2,
+                max: 0.8,
+            },
+        };
+        session
+            .dispatch(CommandRequest::EditMaskItem {
+                node,
+                edit: MaskItemEdit::Set {
+                    id: 1,
+                    kind: MaskItemKind::Component {
+                        source,
+                        op: MaskOp::Normal,
+                        opacity: 1.0,
+                    },
+                    gesture: None,
+                },
+            })
+            .unwrap();
+        let mask = read_mask(gpu, &f, &session, mask_output(&session, node), 6);
+        assert!((mask[0] - 0.8).abs() < 1e-6 && (mask[7] - 0.2).abs() < 1e-6);
+        f.worker.join().unwrap();
+    });
+}
+
 fn smoothstep(low: f64, high: f64, value: f64) -> f64 {
     let t = ((value - low) / (high - low)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -384,6 +468,8 @@ fn linked_mask_samples_image_tiles_and_layer_outputs() {
                     channel: MaskChannel::Red,
                     tiling: 2,
                     offset: [0.; 2],
+                    library: false,
+                    adjustments: Default::default(),
                 }),
             },
         );
@@ -408,6 +494,7 @@ fn linked_mask_samples_image_tiles_and_layer_outputs() {
                     kind: kind(MaskComponent::Layer {
                         layer: LayerId(lower.0),
                         channel,
+                        adjustments: Default::default(),
                     }),
                 },
             );

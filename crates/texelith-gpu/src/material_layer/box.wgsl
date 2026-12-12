@@ -67,6 +67,14 @@ fn sample_projected(tex: texture_2d<f32>, p: ProjectionCoords, repeat: bool, kin
     return vec4(reoriented, 1.);
 }
 
+fn offset_projection(p: ProjectionCoords, offset: vec2<f32>) -> ProjectionCoords {
+    var shifted = p;
+    for (var i = 0u; i < 3u; i++) {
+        shifted.uy[i] += offset;
+    }
+    return shifted;
+}
+
 fn projected_noise(p: ProjectionCoords) -> f32 {
     var noise = 0.;
     for (var i = 0u; i < 3u; i++) {

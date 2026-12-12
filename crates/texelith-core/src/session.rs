@@ -297,6 +297,7 @@ enum ImportPurpose {
         node: NodeId,
         replace: Option<u64>,
         revision: u64,
+        library: bool,
     },
     Group {
         group: Box<crate::Layer>,
@@ -1101,6 +1102,7 @@ impl Session {
                 node,
                 replace,
                 revision,
+                library,
             },
         )) = self.pending_import
         {
@@ -1121,13 +1123,35 @@ impl Session {
                     .kind
                     .clone();
                 let crate::MaskItemKind::Component {
-                    source: crate::MaskComponent::TextureMap { image, .. },
-                    ..
+                    source: component, ..
                 } = &mut kind
                 else {
-                    return Err(CoreError::InvalidMaterial("expected an image mask").into());
+                    return Err(CoreError::InvalidMaterial("expected a texture mask").into());
                 };
-                image.source = source;
+                let adjustments = component
+                    .texture_adjustments()
+                    .ok_or(CoreError::InvalidMaterial("expected a texture mask"))?;
+                let (channel, tiling, offset) = match *component {
+                    crate::MaskComponent::TextureMap {
+                        channel,
+                        tiling,
+                        offset,
+                        library: was_library,
+                        ..
+                    } if library == was_library => (channel, tiling, offset),
+                    _ => (crate::MaskChannel::default(), 1, [0.0; 2]),
+                };
+                *component = crate::MaskComponent::TextureMap {
+                    image: crate::ImageSource {
+                        node: NodeId(0),
+                        source,
+                    },
+                    channel,
+                    tiling,
+                    offset,
+                    library,
+                    adjustments,
+                };
                 crate::MaskItemEdit::Set {
                     id,
                     kind,
@@ -1155,6 +1179,8 @@ impl Session {
                             channel: crate::MaskChannel::default(),
                             tiling: 1,
                             offset: [0.0; 2],
+                            library,
+                            adjustments: Default::default(),
                         },
                         op: if first {
                             crate::MaskOp::Normal

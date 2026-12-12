@@ -18,6 +18,71 @@ use texelith_core::{
 mod mix;
 pub(crate) use mix::MixState;
 
+#[derive(Clone, Copy)]
+enum MixLayerAdd {
+    Material,
+    Atlas,
+    Smart,
+    Solid,
+    Liquid,
+    Noise,
+    Paint,
+    Group,
+}
+
+impl MixLayerAdd {
+    const TOOLS: [(Self, Icon, &'static str, &'static str); 8] = [
+        (
+            Self::Material,
+            Icon::Layers,
+            "material-layer-type",
+            "layer-add-material-tip",
+        ),
+        (
+            Self::Atlas,
+            Icon::Image,
+            "layer-add-atlas",
+            "layer-add-atlas-tip",
+        ),
+        (
+            Self::Smart,
+            Icon::Seamless,
+            "layer-add-smart",
+            "layer-add-smart-tip",
+        ),
+        (
+            Self::Solid,
+            Icon::Cube,
+            "material-source-solid",
+            "layer-add-solid-tip",
+        ),
+        (
+            Self::Liquid,
+            Icon::Fill,
+            "material-source-liquid",
+            "layer-add-liquid-tip",
+        ),
+        (
+            Self::Noise,
+            Icon::Heatmap,
+            "material-source-noise",
+            "layer-add-noise-tip",
+        ),
+        (
+            Self::Paint,
+            Icon::Brush,
+            "paint-layer-type",
+            "layer-add-paint-tip",
+        ),
+        (
+            Self::Group,
+            Icon::Folder,
+            "layer-add-group",
+            "layer-add-group-tip",
+        ),
+    ];
+}
+
 fn placement_fields(
     ui: &mut egui::Ui,
     placement: Placement,
@@ -247,6 +312,10 @@ pub(crate) struct MaterialLayer {
     pub cover_from_above: bool,
     pub wrap: f32,
     pub preserve_details: f32,
+    pub blur_underlying: f32,
+    pub frequency_radius: f32,
+    pub frequency_low: f32,
+    pub frequency_high: f32,
     pub source: MaterialPropertiesSource,
 }
 
@@ -287,6 +356,10 @@ pub(crate) fn material_layer(
         cover_from_above: height_blend.cover_from_above,
         wrap: height_blend.wrap,
         preserve_details: height_blend.preserve_details,
+        blur_underlying: height_blend.blur_underlying,
+        frequency_radius: height_blend.frequency_radius,
+        frequency_low: height_blend.frequency_low,
+        frequency_high: height_blend.frequency_high,
         source,
     })
 }
@@ -812,6 +885,151 @@ impl Controls {
         let _ = (material, layer_panel);
     }
 
+    fn mix_layer_add_tools(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.;
+            for (index, (add, icon, name, tip)) in MixLayerAdd::TOOLS.into_iter().enumerate() {
+                let tooltip = format!("{}\n{}", label(name), label(tip));
+                let button = ui
+                    .add_enabled_ui(self.mix_layer_add_enabled(add), |ui| {
+                        studio::small_button(ui, icon, &tooltip, false)
+                    })
+                    .inner
+                    .on_disabled_hover_text(&tooltip);
+                #[cfg(test)]
+                {
+                    self.workspace.layout.mix_layer_tools[index] = Some(button.rect);
+                }
+                #[cfg(not(test))]
+                let _ = index;
+                if matches!(add, MixLayerAdd::Material | MixLayerAdd::Atlas) {
+                    self.mix_layer_source_menu(&button, add, "layer-tools-source");
+                } else if button.clicked() {
+                    self.add_mix_layer(add);
+                }
+            }
+            let button = studio::small_button(ui, Icon::More, &label("add-layer"), false);
+            #[cfg(test)]
+            {
+                self.workspace.layout.add_layer = Some(button.rect);
+                self.workspace.layout.add_material_enabled = self.material_layer_available();
+            }
+            egui::Popup::menu(&button).show(|ui| {
+                for (add, _, name, _) in MixLayerAdd::TOOLS {
+                    ui.add_enabled_ui(self.mix_layer_add_enabled(add), |ui| {
+                        if matches!(add, MixLayerAdd::Material | MixLayerAdd::Atlas) {
+                            ui.menu_button(label(name), |ui| {
+                                self.mix_layer_source_choices(ui, add)
+                            });
+                        } else if ui.button(label(name)).clicked() {
+                            self.add_mix_layer(add);
+                            ui.close();
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    fn mix_layer_source_menu(&mut self, button: &egui::Response, add: MixLayerAdd, salt: &str) {
+        egui::Popup::menu(button)
+            .id(button.id.with(salt))
+            .show(|ui| self.mix_layer_source_choices(ui, add));
+    }
+
+    fn mix_layer_source_choices(&mut self, ui: &mut egui::Ui, add: MixLayerAdd) {
+        if matches!(add, MixLayerAdd::Atlas) {
+            if ui.button(label("atlas-add")).clicked() {
+                ui.close();
+                self.browse_atlas();
+            }
+            if ui.button(label("decal-layer-type")).clicked() {
+                ui.close();
+                self.browse_layer_photo(LayerPhotoKind::Decal, None);
+            }
+        } else {
+            if ui.button(label("library")).clicked() {
+                ui.close();
+                self.open_layer_library(super::library::LibraryFilter::Materials);
+            }
+            if ui.button(label("material-from-photo")).clicked() {
+                ui.close();
+                self.browse_layer_photo(LayerPhotoKind::Material, None);
+            }
+            if ui.button(label("material-from-set")).clicked() {
+                ui.close();
+                self.browse_material_set();
+            }
+        }
+    }
+
+    fn mix_layer_add_enabled(&self, add: MixLayerAdd) -> bool {
+        match add {
+            MixLayerAdd::Smart => true,
+            MixLayerAdd::Paint => !self.layer_edit_busy(),
+            _ => self.material_layer_available(),
+        }
+    }
+
+    fn open_layer_library(&mut self, filter: super::library::LibraryFilter) {
+        self.workspace.library_open = Some(true);
+        self.workspace.library_filter = filter;
+        self.workspace.library_query.clear();
+    }
+
+    fn add_mix_layer(&mut self, add: MixLayerAdd) {
+        use super::library::{LibraryDrag, LibraryFilter};
+        match add {
+            MixLayerAdd::Smart => self.open_layer_library(LibraryFilter::Smart),
+            MixLayerAdd::Solid => self.add_material_solid(),
+            MixLayerAdd::Liquid => self.add_library_entry(LibraryDrag::Liquid, None),
+            MixLayerAdd::Noise => self.add_library_entry(LibraryDrag::Noise, None),
+            MixLayerAdd::Paint => self.add_paint_layer(),
+            MixLayerAdd::Group => {
+                let Some(snapshot) = self.session.snapshot() else {
+                    return;
+                };
+                let Some(output) = snapshot
+                    .graph
+                    .material_outputs()
+                    .and_then(|outputs| outputs.get(&MapKind::Height))
+                else {
+                    return;
+                };
+                let Ok(extent) = snapshot.graph.material_output_extent(*output) else {
+                    return;
+                };
+                self.action(UiAction::Request(CommandRequest::InsertGroup {
+                    token: texelith_core::ImportToken(0),
+                    group: Box::new(texelith_core::Layer {
+                        id: LayerId(1),
+                        placement: Placement::default(),
+                        channels: LayerChannels::default(),
+                        tag: None,
+                        ordinal: 1,
+                        name: None,
+                        visible: true,
+                        opacity: 1.,
+                        clip_to_below: false,
+                        blend: LayerBlend::Normal,
+                        extent,
+                        kind: LayerKind::Group {
+                            children: Vec::new(),
+                        },
+                        mask: None,
+                    }),
+                    assets: Vec::new(),
+                    files: Default::default(),
+                    above: None,
+                }));
+                if self.messages.command.is_empty() {
+                    self.expand_inserted_group();
+                }
+            }
+            MixLayerAdd::Material | MixLayerAdd::Atlas => unreachable!("layer source menu"),
+        }
+    }
+
     fn layer_tree(&self) -> Vec<LayerEntry> {
         self.session
             .layer_document()
@@ -983,17 +1201,18 @@ impl Controls {
     /// Group and delete controls shared by the layer panels.
     pub(super) fn layer_selection_tools(&mut self, ui: &mut egui::Ui, node_count: usize) {
         let selected = self.session.view_state().selected_layer;
-        if ui
-            .add_enabled_ui(selected.is_some() && !self.layer_edit_busy(), |ui| {
-                studio::small_button(
-                    ui,
-                    Icon::Duplicate,
-                    &label("duplicate-layer-shortcut"),
-                    false,
-                )
-            })
-            .inner
-            .clicked()
+        if self.session.view_state().workspace != texelith_core::WorkspaceMode::Mix
+            && ui
+                .add_enabled_ui(selected.is_some() && !self.layer_edit_busy(), |ui| {
+                    studio::small_button(
+                        ui,
+                        Icon::Duplicate,
+                        &label("duplicate-layer-shortcut"),
+                        false,
+                    )
+                })
+                .inner
+                .clicked()
         {
             self.duplicate_selected_layer();
         }
@@ -1559,7 +1778,12 @@ impl Controls {
     ) {
         let mut responses = Vec::new();
         ui.push_id((address.node, key), |ui| {
-            rows::float(ui, &label(key), &mut value, range.clone(), &mut responses);
+            let draw = if address.parameter == ParameterId::BlurUnderlying {
+                rows::float_wide_label
+            } else {
+                rows::float
+            };
+            draw(ui, &label(key), &mut value, range.clone(), &mut responses);
         });
         value = value.clamp(*range.start(), *range.end());
         #[cfg(test)]
@@ -1589,7 +1813,41 @@ impl Controls {
             self.blend_properties(ui, node, &material);
         }
         self.material_source_properties(ui, node, &material.source);
-        self.channel_properties(ui, node, material.channels);
+        if !matches!(material.source, MaterialPropertiesSource::Liquid(_)) {
+            egui::CollapsingHeader::new(label("height-frequency"))
+                .id_salt((node, "height-frequency"))
+                .show(ui, |ui| {
+                    for (parameter, key, value, range) in [
+                        (
+                            ParameterId::HeightFrequencyRadius,
+                            "height-frequency-radius",
+                            material.frequency_radius,
+                            0.0..=128.0,
+                        ),
+                        (
+                            ParameterId::HeightFrequencyLow,
+                            "height-frequency-low",
+                            material.frequency_low,
+                            0.0..=2.0,
+                        ),
+                        (
+                            ParameterId::HeightFrequencyHigh,
+                            "height-frequency-high",
+                            material.frequency_high,
+                            0.0..=2.0,
+                        ),
+                    ] {
+                        self.layer_slider(
+                            ui,
+                            ParameterAddress { node, parameter },
+                            key,
+                            value,
+                            range,
+                        );
+                    }
+                });
+        }
+        self.channel_properties(ui, node, &material);
         if !matches!(material.source, MaterialPropertiesSource::Solid(_)) {
             let seam_softness =
                 self.model_preview_active() && !material.placement.projection.is_uv();
@@ -1680,7 +1938,6 @@ impl Controls {
         let liquid = matches!(material.source, MaterialPropertiesSource::Liquid(_));
         if !liquid {
             self.height_blend_controls(ui, node, material);
-            self.height_blend_direction(ui, node, material.cover_from_above);
         }
         let section = egui::CollapsingHeader::new(egui::RichText::new(label("blend-more")).small())
             .id_salt((node, "blend-more"))
@@ -1730,7 +1987,48 @@ impl Controls {
     }
 
     fn height_blend_controls(&mut self, ui: &mut egui::Ui, node: NodeId, material: &MaterialLayer) {
-        let height_blend = layer_toggle_row(ui, "material-height-blend", material.height_blend);
+        let height_blend = ui
+            .horizontal(|ui| {
+                let text = label("material-height-blend");
+                let invert_text = label("material-height-invert");
+                let invert_width = ui
+                    .painter()
+                    .layout_no_wrap(
+                        invert_text.clone(),
+                        egui::TextStyle::Button.resolve(ui.style()),
+                        ui.visuals().text_color(),
+                    )
+                    .size()
+                    .x
+                    + 2. * ui.spacing().button_padding.x;
+                let label_width =
+                    (ui.available_width() - 34. - invert_width - 2. * ui.spacing().item_spacing.x)
+                        .max(1.);
+                ui.add_sized([label_width, 20.], egui::Label::new(&text).truncate())
+                    .on_hover_text(&text);
+                let blend = layer_switch(ui, &text, material.height_blend);
+                let invert = ui
+                    .add_enabled(
+                        material.height_blend,
+                        egui::Button::selectable(material.cover_from_above, invert_text),
+                    )
+                    .on_hover_text(label("material-height-invert-tip"));
+                #[cfg(test)]
+                {
+                    self.workspace.layout.height_invert = Some(invert.rect);
+                }
+                if invert.clicked() {
+                    self.action(UiAction::Change {
+                        address: ParameterAddress {
+                            node,
+                            parameter: ParameterId::CoverFromAbove,
+                        },
+                        value: ParameterValue::Bool(!material.cover_from_above),
+                    });
+                }
+                blend
+            })
+            .inner;
         #[cfg(test)]
         {
             self.workspace.layout.height_blend = Some(height_blend.rect);
@@ -1782,55 +2080,16 @@ impl Controls {
                     value: ParameterValue::Float(if preserve { 0.0 } else { 1.0 }),
                 });
             }
-        }
-    }
-
-    fn height_blend_direction(&mut self, ui: &mut egui::Ui, node: NodeId, cover_from_above: bool) {
-        let bounds = ui.available_rect_before_wrap();
-        let total_width = (bounds.right().min(ui.clip_rect().right()) - bounds.left()).max(1.);
-        let wide = total_width >= 235.;
-        let buttons = |ui: &mut egui::Ui| {
-            ui.spacing_mut().item_spacing.x = 0.;
-            let width = total_width / if wide { 2. } else { 1. };
-            for (cover, key) in [
-                (false, "material-fill-from-below"),
-                (true, "material-cover-from-above"),
-            ] {
-                let selected = cover == cover_from_above;
-                let text = egui::RichText::new(label(key)).color(if selected {
-                    theme::ON_ACCENT
-                } else {
-                    theme::TEXT
-                });
-                let button = egui::Button::selectable(selected, text)
-                    .truncate()
-                    .frame_when_inactive(true)
-                    .fill(if selected {
-                        theme::ACCENT
-                    } else {
-                        theme::RAISED
-                    });
-                let response = ui.add_sized([width, theme::XL], button);
-                #[cfg(test)]
-                {
-                    self.workspace.layout.height_directions[usize::from(cover)] =
-                        Some(response.rect);
-                }
-                if response.clicked() && !selected {
-                    self.action(UiAction::Change {
-                        address: ParameterAddress {
-                            node,
-                            parameter: ParameterId::CoverFromAbove,
-                        },
-                        value: ParameterValue::Bool(cover),
-                    });
-                }
-            }
-        };
-        if wide {
-            ui.horizontal(buttons);
-        } else {
-            ui.vertical(buttons);
+            self.layer_slider(
+                ui,
+                ParameterAddress {
+                    node,
+                    parameter: ParameterId::BlurUnderlying,
+                },
+                "material-blur-underlying",
+                material.blur_underlying,
+                0.0..=128.0,
+            );
         }
     }
 
@@ -1854,7 +2113,9 @@ impl Controls {
         });
     }
 
-    fn channel_properties(&mut self, ui: &mut egui::Ui, node: NodeId, channels: LayerChannels) {
+    fn channel_properties(&mut self, ui: &mut egui::Ui, node: NodeId, material: &MaterialLayer) {
+        let channels = material.channels;
+        let opacity = matches!(&material.source, MaterialPropertiesSource::Set(maps) if maps.opacity.is_some());
         let address = ParameterAddress {
             node,
             parameter: ParameterId::LayerChannels,
@@ -1863,18 +2124,30 @@ impl Controls {
             egui::CollapsingHeader::new(format!(
                 "{} ({}/{})",
                 label("layer-channels"),
-                channels.enabled.iter().filter(|&&enabled| enabled).count(),
-                channels.enabled.len()
+                channels.enabled.iter().filter(|&&enabled| enabled).count()
+                    + usize::from(opacity && channels.opacity_enabled),
+                channels.enabled.len() + usize::from(opacity),
             ))
             .id_salt("mix-channels")
             .open(ui.data_mut(|d| {
                 d.remove_temp::<bool>(egui::Id::unique((node, "open-channel-section")))
             }));
         let section = section.show(ui, |ui| {
-            for (i, port) in LayerChannels::CHANNELS.into_iter().enumerate() {
+            for port in [
+                OutputPort::Albedo,
+                OutputPort::Metallic,
+                OutputPort::Roughness,
+                OutputPort::Height,
+                OutputPort::Normal,
+                OutputPort::Ao,
+            ] {
+                let i = LayerChannels::CHANNELS
+                    .iter()
+                    .position(|&channel| channel == port)
+                    .unwrap();
                 let name = match port {
-                    OutputPort::Normal => label("channel-detail-normal"),
-                    OutputPort::Ao => label("channel-detail-ao"),
+                    OutputPort::Normal => label("channel-normal"),
+                    OutputPort::Ao => label("channel-ao"),
                     _ => material_ui::labels::text(material_ui::map_label(port.map_kind())),
                 };
                 let id = ui.make_persistent_id((node, i, "channel-row"));
@@ -1882,15 +2155,16 @@ impl Controls {
                 egui::collapsing_header::CollapsingState::load_with_default_open(
                     ui.ctx(),
                     id,
-                    port == OutputPort::Albedo && channels.albedo != Default::default(),
+                    false,
                 )
                 .show_header(ui, |ui| {
-                    let check = ui.checkbox(&mut next.enabled[i], name);
+                    let check = studio::small_button(ui, Icon::Eye, &name, next.enabled[i]);
                     #[cfg(test)]
                     {
                         self.workspace.layout.channel_enable[i] = Some(check.rect);
                     }
-                    if check.changed() {
+                    if check.clicked() {
+                        next.enabled[i] = !next.enabled[i];
                         self.action(UiAction::Change {
                             address,
                             value: ParameterValue::LayerChannels(next),
@@ -1899,6 +2173,35 @@ impl Controls {
                     if port == OutputPort::Height {
                         check.on_hover_text(label("channel-height-tip"));
                     }
+                    let gray =
+                        |value: f32| egui::Color32::from_gray((value.clamp(0.0, 1.0) * 255.) as u8);
+                    let rgb =
+                        |[r, g, b]: [f32; 3]| egui::Color32::from(egui::Rgba::from_rgb(r, g, b));
+                    let solid = match material.source {
+                        MaterialPropertiesSource::Solid(values) => values,
+                        _ => SolidValues::default(),
+                    };
+                    let (swatch, dot) = match port {
+                        OutputPort::Albedo => (rgb(solid.albedo), rgb(next.albedo.tint)),
+                        OutputPort::Metallic => (gray(solid.metallic), gray(next.metallic[1])),
+                        OutputPort::Roughness => (gray(solid.roughness), gray(next.roughness[1])),
+                        OutputPort::Height => {
+                            (gray(solid.height), gray(next.height_contrast * 0.5))
+                        }
+                        OutputPort::Normal => (
+                            super::neutral_preview(MapKind::Normal),
+                            gray(next.normal_strength * 0.5),
+                        ),
+                        OutputPort::Ao => {
+                            (super::neutral_preview(MapKind::Ao), gray(next.ao_strength))
+                        }
+                        _ => unreachable!("layer channel"),
+                    };
+                    channel_swatch(ui, swatch);
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::Vec2::splat(8.), egui::Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 4., dot);
+                    ui.add(egui::Label::new(name).truncate());
                 })
                 .body(|ui| {
                     ui.add_enabled_ui(next.enabled[i], |ui| {
@@ -2020,6 +2323,24 @@ impl Controls {
                             value: ParameterValue::LayerChannels(next),
                         });
                     }
+                });
+            }
+            if opacity {
+                ui.horizontal(|ui| {
+                    let name = label("opacity");
+                    if studio::small_button(ui, Icon::Eye, &name, channels.opacity_enabled)
+                        .clicked()
+                    {
+                        self.action(UiAction::Change {
+                            address,
+                            value: ParameterValue::LayerChannels(LayerChannels {
+                                opacity_enabled: !channels.opacity_enabled,
+                                ..channels
+                            }),
+                        });
+                    }
+                    channel_swatch(ui, egui::Color32::WHITE);
+                    ui.label(name);
                 });
             }
         });
@@ -2951,6 +3272,17 @@ fn layer_toggle_row(ui: &mut egui::Ui, key: &str, active: bool) -> egui::Respons
         .inner
     })
     .inner
+}
+
+fn channel_swatch(ui: &mut egui::Ui, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(15.), egui::Sense::hover());
+    ui.painter().rect(
+        rect,
+        2.,
+        color,
+        egui::Stroke::new(1., ui.visuals().widgets.inactive.bg_stroke.color),
+        egui::StrokeKind::Inside,
+    );
 }
 
 fn layer_switch(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {

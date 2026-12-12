@@ -112,14 +112,18 @@ fn mask_package_remaps_internal_targets_and_detaches_external_ones() {
             channel: MaskChannel::Blue,
             tiling: 2,
             offset: [0.0; 2],
+            library: false,
+            adjustments: Default::default(),
         },
         MaskComponent::Layer {
             layer: LayerId(internal.0),
             channel: LayerMaskChannel::Height,
+            adjustments: Default::default(),
         },
         MaskComponent::Layer {
             layer: LayerId(external.0),
             channel: LayerMaskChannel::Coverage,
+            adjustments: Default::default(),
         },
     ]
     .into_iter()

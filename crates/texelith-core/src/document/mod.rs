@@ -367,6 +367,8 @@ impl Default for AlbedoAdjustment {
 #[serde(default, deny_unknown_fields)]
 pub struct LayerChannels {
     pub enabled: [bool; 6],
+    #[serde(skip_serializing_if = "crate::material::is_true")]
+    pub opacity_enabled: bool,
     pub albedo: AlbedoAdjustment,
     pub roughness: [f32; 2],
     pub invert_roughness: bool,
@@ -380,6 +382,7 @@ impl Default for LayerChannels {
     fn default() -> Self {
         Self {
             enabled: [true; 6],
+            opacity_enabled: true,
             albedo: Default::default(),
             roughness: [0., 1.],
             invert_roughness: false,
@@ -593,6 +596,23 @@ pub struct HeightBlend {
     /// How much of the stack's fine height relief stays visible, `0..=1`.
     #[serde(default, skip_serializing_if = "crate::material::is_zero")]
     pub preserve_details: f32,
+    #[serde(default, skip_serializing_if = "crate::material::is_zero")]
+    pub blur_underlying: f32,
+    #[serde(
+        default = "crate::material::default_frequency_radius",
+        skip_serializing_if = "crate::material::is_default_frequency_radius"
+    )]
+    pub frequency_radius: f32,
+    #[serde(
+        default = "crate::material::default_one",
+        skip_serializing_if = "crate::material::is_one"
+    )]
+    pub frequency_low: f32,
+    #[serde(
+        default = "crate::material::default_one",
+        skip_serializing_if = "crate::material::is_one"
+    )]
+    pub frequency_high: f32,
 }
 
 /// Ordered top to bottom. The accumulator starts at zero, including when the
@@ -656,6 +676,42 @@ pub enum LayerMaskChannel {
     Metallic,
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PatternKind {
+    Stripes,
+    Checker,
+    Bricks,
+    Dots,
+    Hexagons,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TextureMaskAdjustments {
+    pub normalize: bool,
+    pub invert: bool,
+    pub min: f32,
+    pub max: f32,
+}
+
+impl Default for TextureMaskAdjustments {
+    fn default() -> Self {
+        Self {
+            normalize: false,
+            invert: false,
+            min: 0.0,
+            max: 1.0,
+        }
+    }
+}
+
+impl TextureMaskAdjustments {
+    pub fn is_identity(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 impl LayerMaskChannel {
     pub fn port(self) -> crate::OutputPort {
         use crate::OutputPort;
@@ -715,6 +771,16 @@ pub enum MaskComponent {
         octaves: u32,
         seed: u32,
     },
+    Pattern {
+        kind: PatternKind,
+        scale: u32,
+        angle: f32,
+        width: f32,
+        softness: f32,
+        offset_x: f32,
+        offset_y: f32,
+        seed: u32,
+    },
     Solid {
         value: f32,
     },
@@ -733,15 +799,44 @@ pub enum MaskComponent {
         channel: MaskChannel,
         tiling: u32,
         offset: [f32; 2],
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        library: bool,
+        #[serde(default, skip_serializing_if = "TextureMaskAdjustments::is_identity")]
+        adjustments: TextureMaskAdjustments,
     },
     Layer {
         layer: LayerId,
         #[serde(default)]
         channel: LayerMaskChannel,
+        #[serde(default, skip_serializing_if = "TextureMaskAdjustments::is_identity")]
+        adjustments: TextureMaskAdjustments,
+    },
+    BaseMap {
+        channel: LayerMaskChannel,
+        #[serde(default, skip_serializing_if = "TextureMaskAdjustments::is_identity")]
+        adjustments: TextureMaskAdjustments,
     },
 }
 
 impl MaskComponent {
+    pub fn texture_adjustments(&self) -> Option<TextureMaskAdjustments> {
+        match *self {
+            Self::TextureMap { adjustments, .. }
+            | Self::Layer { adjustments, .. }
+            | Self::BaseMap { adjustments, .. } => Some(adjustments),
+            _ => None,
+        }
+    }
+
+    pub fn set_texture_adjustments(&mut self, value: TextureMaskAdjustments) {
+        match self {
+            Self::TextureMap { adjustments, .. }
+            | Self::Layer { adjustments, .. }
+            | Self::BaseMap { adjustments, .. } => *adjustments = value,
+            _ => {}
+        }
+    }
+
     pub fn is_mesh_component(&self) -> bool {
         matches!(
             self,
@@ -1403,6 +1498,10 @@ impl Layer {
                 height_scale: height_blend.scale,
                 wrap: height_blend.wrap,
                 preserve_details: height_blend.preserve_details,
+                blur_underlying: height_blend.blur_underlying,
+                frequency_radius: height_blend.frequency_radius,
+                frequency_low: height_blend.frequency_low,
+                frequency_high: height_blend.frequency_high,
             },
         }
     }
@@ -1492,6 +1591,10 @@ impl Layer {
                     height_scale,
                     wrap,
                     preserve_details,
+                    blur_underlying,
+                    frequency_radius,
+                    frequency_low,
+                    frequency_high,
                     surface,
                     placement,
                     channels,
@@ -1517,6 +1620,10 @@ impl Layer {
                     scale: height_scale,
                     wrap,
                     preserve_details,
+                    blur_underlying,
+                    frequency_radius,
+                    frequency_low,
+                    frequency_high,
                 };
                 self.set_common(ordinal, opacity, visible, LayerBlend::Normal, extent);
             }

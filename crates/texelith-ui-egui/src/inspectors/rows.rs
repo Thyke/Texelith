@@ -19,12 +19,17 @@ pub(crate) fn numeric(ui: &mut egui::Ui, value: egui::DragValue<'_>) -> egui::Re
     response
 }
 
-fn row(ui: &mut egui::Ui, label: &str, content: impl FnOnce(&mut egui::Ui, f32)) {
+fn row(
+    ui: &mut egui::Ui,
+    label: &str,
+    label_fraction: f32,
+    content: impl FnOnce(&mut egui::Ui, f32),
+) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::XS;
         let bounds = ui.available_rect_before_wrap();
         let width = (bounds.right().min(ui.clip_rect().right()) - bounds.left()).max(0.);
-        let label_width = (width * 0.32).min(96.);
+        let label_width = (width * label_fraction).min(300. * label_fraction);
         ui.add_sized([label_width, theme::XL], egui::Label::new(label).truncate())
             .on_hover_text(label);
 
@@ -56,8 +61,20 @@ pub(crate) fn float_range(
     slider_range: RangeInclusive<f32>,
     responses: &mut Vec<egui::Response>,
 ) {
-    row(ui, label, |ui, width| {
+    row(ui, label, 0.32, |ui, width| {
         float_fields(ui, width, value, range, slider_range, responses);
+    });
+}
+
+pub(crate) fn float_wide_label(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: RangeInclusive<f32>,
+    responses: &mut Vec<egui::Response>,
+) {
+    row(ui, label, 0.51, |ui, width| {
+        float_fields(ui, width, value, range.clone(), range, responses);
     });
 }
 
@@ -104,7 +121,7 @@ pub(crate) fn uint_with_slider(
     logarithmic: bool,
     responses: &mut Vec<egui::Response>,
 ) {
-    row(ui, label, |ui, width| {
+    row(ui, label, 0.32, |ui, width| {
         ui.spacing_mut().slider_width = width;
         responses.push(theme::slider(
             ui,
@@ -128,7 +145,7 @@ pub(crate) fn normal_strength(
     unit: f32,
     responses: &mut Vec<egui::Response>,
 ) {
-    row(ui, label, |ui, width| {
+    row(ui, label, 0.32, |ui, width| {
         let mut displayed = *value / unit;
         let mut position = if displayed <= 1. {
             displayed * 0.55

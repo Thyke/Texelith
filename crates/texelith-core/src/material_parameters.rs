@@ -150,7 +150,7 @@ const fn smart_mask(id: ParameterId, value_schema: ParameterSchema) -> MaterialP
     }
 }
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 71] = [
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 75] = [
     material_layer(ParameterId::NoiseSurface, ParameterSchema::NoiseSurface),
     material_layer(ParameterId::AtlasRegion, ParameterSchema::AtlasRegion),
     material_layer(ParameterId::LiquidSurface, ParameterSchema::LiquidSurface),
@@ -183,6 +183,10 @@ pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 71] = [
     material_layer(ParameterId::HeightScale, float(0.0, 4.0, 1.0)),
     material_layer(ParameterId::HeightWrap, float(0.0, 1.0, 0.0)),
     material_layer(ParameterId::PreserveDetails, float(0.0, 1.0, 0.0)),
+    material_layer(ParameterId::BlurUnderlying, float(0.0, 128.0, 0.0)),
+    material_layer(ParameterId::HeightFrequencyRadius, float(0.0, 128.0, 8.0)),
+    material_layer(ParameterId::HeightFrequencyLow, float(0.0, 2.0, 1.0)),
+    material_layer(ParameterId::HeightFrequencyHigh, float(0.0, 2.0, 1.0)),
     material_layer(
         ParameterId::SolidAlbedo,
         ParameterSchema::Color {
@@ -555,6 +559,10 @@ material_parameters! {
     (MaterialLayer, height_scale, HeightScale, Float),
     (MaterialLayer, wrap, HeightWrap, Float),
     (MaterialLayer, preserve_details, PreserveDetails, Float),
+    (MaterialLayer, blur_underlying, BlurUnderlying, Float),
+    (MaterialLayer, frequency_radius, HeightFrequencyRadius, Float),
+    (MaterialLayer, frequency_low, HeightFrequencyLow, Float),
+    (MaterialLayer, frequency_high, HeightFrequencyHigh, Float),
     (MaterialLayer, cover_from_above, CoverFromAbove, Bool),
     (GroupLayer, opacity, LayerOpacity, Float),
     (GroupLayer, visible, LayerVisible, Bool),

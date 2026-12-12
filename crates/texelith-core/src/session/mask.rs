@@ -87,6 +87,7 @@ impl Session {
                 replace,
                 token,
                 source,
+                library,
             } => {
                 self.require_surface_edit(CommandId::EditMaskItem)?;
                 self.pending_import = Some((
@@ -95,6 +96,7 @@ impl Session {
                         node,
                         replace,
                         revision: self.document_revision,
+                        library,
                     },
                 ));
                 self.pending_project_open = None;

@@ -26,7 +26,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use texelith_core::{
-    CommandRequest, LayerId, MapKind, NodeId, SolidValues, SurfaceMaps, SurfaceProvenance,
+    CommandRequest, LayerId, MapKind, NodeId, OutputPort, SolidValues, SurfaceMaps,
+    SurfaceProvenance,
 };
 
 pub(crate) const PROJECT_SUFFIX: &str = ".texelith";
@@ -138,6 +139,12 @@ pub(crate) enum BakePurpose {
     /// New maps for an existing project-linked layer.
     Update {
         node: NodeId,
+    },
+    MaskTexture {
+        node: NodeId,
+        item: Option<u64>,
+        channel: OutputPort,
+        revision: u64,
     },
     /// Only the cache folder, for a library thumbnail.
     Thumbnail,
@@ -647,6 +654,47 @@ impl Controls {
         }));
     }
 
+    pub(crate) fn add_library_mask_texture(
+        &mut self,
+        index: usize,
+        node: NodeId,
+        item: Option<u64>,
+        channel: OutputPort,
+    ) {
+        let Some(asset) = self.library.items.get(index) else {
+            return;
+        };
+        match &asset.kind {
+            ItemKind::Project { .. } => self.queue_bake(BakeJob {
+                source: asset.path.clone(),
+                purpose: BakePurpose::MaskTexture {
+                    node,
+                    item,
+                    channel,
+                    revision: self.session.document_revision(),
+                },
+            }),
+            ItemKind::Set(maps) => {
+                self.install_library_mask_texture(node, item, channel, &maps.clone())
+            }
+            ItemKind::Smart { .. } => {}
+        }
+    }
+
+    fn install_library_mask_texture(
+        &mut self,
+        node: NodeId,
+        item: Option<u64>,
+        channel: OutputPort,
+        maps: &SurfaceMaps<PathBuf>,
+    ) {
+        if let Some((_, path)) = maps.iter().find(|(port, _)| *port == channel) {
+            self.request_mask_texture(node, item, path.clone(), true);
+        } else {
+            self.messages.command = crate::workspace::labels::text("mask-library-map-missing");
+        }
+    }
+
     pub(crate) fn select_layer_if_present(&mut self, node: NodeId) {
         let present = self
             .session
@@ -740,6 +788,18 @@ impl Controls {
             BakePurpose::Update { node } => {
                 self.request_material_update(node, baked.maps);
                 self.projects.updated_import = self.batch.interactive_import;
+            }
+            BakePurpose::MaskTexture {
+                node,
+                item,
+                channel,
+                revision,
+            } => {
+                if self.active == crate::controls::DocumentFamily::Mix
+                    && self.session.document_revision() == revision
+                {
+                    self.install_library_mask_texture(node, item, channel, &baked.maps);
+                }
             }
             BakePurpose::Thumbnail => {}
         }

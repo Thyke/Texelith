@@ -116,32 +116,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     } = *context;
     let input = context.input();
     Ok(match node.params {
-        P::NormalizeHeight {} => {
-            let output = runtime
-                .allocate(&[texture_desc(extent, wgpu::TextureFormat::R32Float)])?
-                .remove(0);
-            let mut remap = crate::PreparedMinMaxRemap::new(
-                &runtime.executor,
-                input.texture(),
-                output.texture(),
-                0.5,
-                runtime.pool.clone(),
-            )?;
-            let leases = [input, output.clone()];
-            for index in 0..remap.passes().len() {
-                if !runtime.current(work) {
-                    return Err(Failure::Cancelled);
-                }
-                let mut encoder = runtime.device.create_command_encoder(&Default::default());
-                remap.passes()[index].encode(&mut encoder);
-                let (fence, done, _) = runtime.submit(encoder, &leases)?;
-                remap.mark_submitted(fence)?;
-                runtime.shared.lock().unwrap().compute_submissions += 1;
-                runtime.wait(&done)?;
-                remap.complete(fence);
-            }
-            output
-        }
+        P::NormalizeHeight {} => runtime.normalize_scalar(work, input, extent)?,
         P::HeightFromAlbedo {
             ref band_weights,
             coarse_weight,
@@ -161,4 +136,39 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         )?,
         _ => unreachable!("registered parameters"),
     })
+}
+
+impl Runtime {
+    pub(crate) fn normalize_scalar(
+        &mut self,
+        work: &Work,
+        input: Lease,
+        extent: Extent,
+    ) -> Result<Lease> {
+        let runtime = self;
+        let output = runtime
+            .allocate(&[texture_desc(extent, wgpu::TextureFormat::R32Float)])?
+            .remove(0);
+        let mut remap = crate::PreparedMinMaxRemap::new(
+            &runtime.executor,
+            input.texture(),
+            output.texture(),
+            0.5,
+            runtime.pool.clone(),
+        )?;
+        let leases = [input, output.clone()];
+        for index in 0..remap.passes().len() {
+            if !runtime.current(work) {
+                return Err(Failure::Cancelled);
+            }
+            let mut encoder = runtime.device.create_command_encoder(&Default::default());
+            remap.passes()[index].encode(&mut encoder);
+            let (fence, done, _) = runtime.submit(encoder, &leases)?;
+            remap.mark_submitted(fence)?;
+            runtime.shared.lock().unwrap().compute_submissions += 1;
+            runtime.wait(&done)?;
+            remap.complete(fence);
+        }
+        Ok(output)
+    }
 }

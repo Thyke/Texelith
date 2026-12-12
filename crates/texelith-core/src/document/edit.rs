@@ -422,6 +422,10 @@ pub(crate) fn new_surface(
                 scale: 1.0,
                 wrap: 0.0,
                 preserve_details: 0.0,
+                blur_underlying: 0.0,
+                frequency_radius: crate::material::default_frequency_radius(),
+                frequency_low: 1.0,
+                frequency_high: 1.0,
             },
         },
     );

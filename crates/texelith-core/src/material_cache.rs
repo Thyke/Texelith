@@ -332,6 +332,10 @@ fn encode(
         height_scale,
         wrap,
         preserve_details,
+        blur_underlying,
+        frequency_radius,
+        frequency_low,
+        frequency_high,
         surface,
         placement,
         box_maps,
@@ -410,6 +414,20 @@ fn encode(
             float_bytes(&mut bytes, *offset);
             float_bytes(&mut bytes, *softness);
             bytes.push(u8::from(*cover_from_above));
+            if *blur_underlying > 0.0 {
+                bytes.extend_from_slice(b"blur-underlying");
+                float_bytes(&mut bytes, *blur_underlying);
+            }
+        }
+        if !liquid
+            && (height_blend || output == OutputPort::Height)
+            && (*frequency_low != 1.0 || (*frequency_radius > 0.0 && *frequency_high != 1.0))
+        {
+            bytes.extend_from_slice(b"height-frequency");
+            floats(
+                &mut bytes,
+                &[*frequency_radius, *frequency_low, *frequency_high],
+            );
         }
         if height_blend || output == OutputPort::Height {
             float_bytes(&mut bytes, if *full_coverage { 1.0 } else { *height_scale });
@@ -429,6 +447,14 @@ fn encode(
         // inputs are sparse, so identify their roles as well as their keys.
         if !surface.is_generated() {
             bytes.extend_from_slice(b"surface-v1");
+            if !channels.opacity_enabled
+                && node
+                    .inputs
+                    .iter()
+                    .any(|edge| edge.port == InputPort::LayerChannel(OutputPort::Mask))
+            {
+                bytes.extend_from_slice(b"atlas-opacity-off");
+            }
             match surface {
                 crate::SurfaceBinding::Imported {
                     region: Some(region),
@@ -484,7 +510,7 @@ fn encode(
         }
         let reads_channel = |port: OutputPort| {
             if port == OutputPort::Mask {
-                return true;
+                return channels.opacity_enabled;
             }
             if output == OutputPort::BlendMask {
                 // A baked group contributes original coverage in addition to its blend weight.
@@ -719,6 +745,23 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams, output: OutputPo
                     floats(bytes, &offset);
                 }
                 K::Generate(C::Layer { channel, .. }) => bytes.extend([12, channel as u8]),
+                K::Generate(C::BaseMap { channel, .. }) => bytes.extend([24, channel as u8]),
+                K::Generate(C::Pattern {
+                    kind,
+                    scale,
+                    angle,
+                    width,
+                    softness,
+                    offset_x,
+                    offset_y,
+                    seed,
+                }) => {
+                    bytes.extend([25, kind as u8]);
+                    u32_bytes(bytes, scale);
+                    u32_bytes(bytes, seed);
+                    floats(bytes, &[angle, width, softness, offset_x, offset_y]);
+                }
+                K::Normalize => bytes.push(26),
                 K::Generate(C::PositionGradient {
                     angle,
                     offset,

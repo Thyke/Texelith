@@ -24,6 +24,7 @@ fn duplicate_group_remaps_internal_mask_targets_and_keeps_external_targets() {
                         source: MaskComponent::Layer {
                             layer: LayerId(target.0),
                             channel: LayerMaskChannel::Coverage,
+                            adjustments: Default::default(),
                         },
                         op: MaskOp::Normal,
                         opacity: 1.0,
@@ -100,6 +101,7 @@ fn linked_mask_sources_round_trip_and_follow_structural_edits() {
     let target = |n: NodeId| MaskComponent::Layer {
         layer: LayerId(n.0),
         channel: LayerMaskChannel::Coverage,
+        adjustments: Default::default(),
     };
     assert!(s.dispatch(add(upper, 1, 0, target(upper))).is_err());
     assert!(s.dispatch(add(lower, 1, 0, target(upper))).is_err());
@@ -111,6 +113,8 @@ fn linked_mask_sources_round_trip_and_follow_structural_edits() {
         channel: MaskChannel::Red,
         tiling: 2,
         offset: [-0.25, 0.5],
+        library: false,
+        adjustments: Default::default(),
     };
     edit(&mut s, add(upper, 1, 0, image));
     let valid = edit(&mut s, add(upper, 2, 1, target(lower)));

@@ -298,6 +298,7 @@ fn f20_mixer_menus_confirm_flatten_and_identify_external_mask_user() {
                     source: MaskComponent::Layer {
                         layer: LayerId(child.0),
                         channel: texelith_core::LayerMaskChannel::Coverage,
+                        adjustments: Default::default(),
                     },
                     op: MaskOp::Normal,
                     opacity: 1.,
@@ -345,9 +346,84 @@ fn mask_row(studio: &Studio, id: u64) -> layers::MaskRowRects {
 fn open_mask_menu(studio: &mut Studio, component: bool, entry: &str) {
     let button = studio.layout().mask_add[usize::from(!component)].unwrap();
     studio.click(button.center());
-    let menu = studio.settle();
+    let mut menu = studio.settle();
+    if matches!(entry, "mask-image" | "mask-from-layer") {
+        studio.click(workspace_item(&menu, "mask-item-texture"));
+        menu = studio.settle();
+    }
     studio.click(workspace_item(&menu, entry));
     studio.settle();
+}
+
+#[test]
+fn mix_layer_toolbar_adds_direct_types_in_one_undo_step() {
+    let mut studio = mix_studio([1920., 1400.], 1.);
+    add_solid(&mut studio);
+    for tool in [3, 4, 5, 6, 7] {
+        studio.settle();
+        let before = undo_entries(&studio);
+        studio.click(studio.layout().mix_layer_tools[tool].unwrap().center());
+        let node = studio.controls.session.view_state().selected_layer.unwrap();
+        let doc = studio.controls.session.layer_document().unwrap();
+        let layer = doc.layers.layer(LayerId(node.0)).unwrap();
+        match (tool, &layer.kind) {
+            (
+                3,
+                texelith_core::LayerKind::Material {
+                    source: texelith_core::SurfaceSource::Solid(_),
+                    ..
+                },
+            )
+            | (
+                4,
+                texelith_core::LayerKind::Material {
+                    source: texelith_core::SurfaceSource::Liquid(_),
+                    ..
+                },
+            )
+            | (
+                5,
+                texelith_core::LayerKind::Material {
+                    source: texelith_core::SurfaceSource::Noise(_),
+                    ..
+                },
+            )
+            | (6, texelith_core::LayerKind::Paint { .. })
+            | (7, texelith_core::LayerKind::Group { .. }) => {}
+            (tool, kind) => panic!("tool {tool} added {kind:?}"),
+        }
+        assert_eq!(undo_entries(&studio), before + 1);
+        studio.controls.action(UiAction::UndoShortcut);
+    }
+    for (tool, entry) in [(0, "material-from-photo"), (1, "decal-layer-type")] {
+        studio.settle();
+        let before = undo_entries(&studio);
+        studio.controls.workspace.layer_photo_picker_path = Some("layer.png".into());
+        studio.click(studio.layout().mix_layer_tools[tool].unwrap().center());
+        let chooser = studio.settle();
+        studio.click(workspace_item(&chooser, entry));
+        assert_eq!(undo_entries(&studio), before);
+        if tool == 0 {
+            complete_test_material(&mut studio, 71);
+        } else {
+            crate::workspace::layer_tests::complete_test_decal(&mut studio.controls, 72);
+        }
+        assert_eq!(undo_entries(&studio), before + 1);
+        studio.controls.action(UiAction::UndoShortcut);
+    }
+    studio.settle();
+    let before = undo_entries(&studio);
+    studio.click(studio.layout().mix_layer_tools[2].unwrap().center());
+    assert_eq!(
+        studio.controls.workspace.library_filter,
+        super::library::LibraryFilter::Smart
+    );
+    let frame = studio.settle();
+    studio.click(workspace_item(
+        &frame,
+        crate::library::smart::BUILTINS[0].label,
+    ));
+    assert_eq!(undo_entries(&studio), before + 1);
 }
 
 #[test]
@@ -1267,13 +1343,7 @@ fn wrap_and_preserve_details_are_one_undo_step_and_follow_height_blend() {
     assert!(!values(&studio).2);
     assert!(studio.layout().height_slider_enabled.is_empty());
     assert!(studio.layout().preserve_details.is_none());
-    assert!(
-        studio
-            .layout()
-            .height_directions
-            .iter()
-            .all(Option::is_some)
-    );
+    assert!(studio.layout().height_invert.is_some());
     let wrap = studio.controls.inspector_parameter_rects(ParameterAddress {
         node,
         parameter: ParameterId::HeightWrap,
@@ -1725,7 +1795,7 @@ fn mix_layout_fits_both_sizes_and_locales_in_every_state() {
                     .chain(layout.mask_button.iter())
                     .chain(layout.height_blend.iter())
                     .chain(layout.replace_layer_photo.iter())
-                    .chain(layout.height_directions.iter().flatten())
+                    .chain(layout.height_invert.iter())
                     .chain(layout.mask_add.iter().flatten())
                     .chain(layout.mask_remove.iter())
                     .chain(layout.blend_eye.iter())
@@ -1924,6 +1994,81 @@ mod library {
             .unwrap();
         studio.settle();
         selected(studio).unwrap()
+    }
+
+    #[test]
+    fn library_texture_map_loads_the_requested_channel_from_the_bake() {
+        let (mut studio, root, project) = library_studio("mask-library-bake");
+        let node = masked_solid(&mut studio);
+        let before = undo_entries(&studio);
+        let index = studio
+            .controls
+            .library
+            .items
+            .iter()
+            .position(|item| item.path == project)
+            .unwrap();
+        studio
+            .controls
+            .add_library_mask_texture(index, node, None, OutputPort::Height);
+        let job = studio.controls.library.queue.pop_front().unwrap();
+        assert!(matches!(
+            job.purpose,
+            BakePurpose::MaskTexture {
+                channel: OutputPort::Height,
+                ..
+            }
+        ));
+        let cache = root.join("baked");
+        fs::create_dir_all(&cache).unwrap();
+        let height_path = cache.join("height.png");
+        fs::write(&height_path, b"baked").unwrap();
+        let maps = crate::library::baked_maps(&cache, &job.source, [42; 32]);
+        studio.controls.finish_library_bake(
+            job,
+            Ok(Baked {
+                folder: cache,
+                maps,
+            }),
+        );
+        let effect = studio
+            .controls
+            .take_effects()
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::LoadMaterialMap {
+                    token,
+                    source,
+                    channel: OutputPort::Mask,
+                    ..
+                } => Some((token, source)),
+                _ => None,
+            })
+            .expect("baked height requested through the mask image loader");
+        assert_eq!(studio.controls.take_path(effect.1).unwrap(), height_path);
+        let descriptor = texelith_core::SourceDescriptor {
+            content_hash: [42; 32],
+            extent: texelith_core::Extent::new(8, 8).unwrap(),
+            interpretation: texelith_core::InputInterpretation::LinearHeight,
+        };
+        studio
+            .controls
+            .complete_material_surface(
+                effect.0,
+                crate::material_ui::SurfaceImport::Map {
+                    channel: OutputPort::Mask,
+                    convention: None,
+                    item: (height_path, descriptor.clone()),
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            &mask_items(&studio, node).last().unwrap().kind,
+            MaskItemKind::Component {
+                source: MaskComponent::TextureMap { library: true, image, .. }, ..
+            } if image.source == descriptor
+        ));
+        assert_eq!(undo_entries(&studio), before + 1);
     }
 
     fn count_text(output: &FullOutput, text: &str) -> usize {

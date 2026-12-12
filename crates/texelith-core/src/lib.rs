@@ -62,9 +62,10 @@ pub use document::{
     LayerDoc, LayerId, LayerKind, LayerMaskChannel, LiquidSurface, MaskChannel, MaskComponent,
     MaskItem, MaskItemKind, MaskModifier, MaskOp, MaskStack, MaterialDocument, MaterialIntent,
     MeshAssetRef, MeshBakeSettings, MeshMapImage, MeshMapKey, MeshMapOrigin, MeshMapSet,
-    ModelBinding, ModelGeometry, NoiseKind, NoiseSurface, PhotoGenerator, Placement, PlacementMode,
-    PositionAxis, PrivateNode, Projection, SmartMaterial, SolidValues, SurfaceBinding, SurfaceMaps,
-    SurfaceProvenance, SurfaceSource, TagColour, compile, decompile,
+    ModelBinding, ModelGeometry, NoiseKind, NoiseSurface, PatternKind, PhotoGenerator, Placement,
+    PlacementMode, PositionAxis, PrivateNode, Projection, SmartMaterial, SolidValues,
+    SurfaceBinding, SurfaceMaps, SurfaceProvenance, SurfaceSource, TagColour,
+    TextureMaskAdjustments, compile, decompile,
 };
 pub use graph::*;
 pub use material::*;

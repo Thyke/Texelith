@@ -7,6 +7,10 @@ fn projection_coords(id: vec2<u32>, uv: vec2<f32>) -> ProjectionCoords {
     return ProjectionCoords(uv, true);
 }
 
+fn offset_projection(p: ProjectionCoords, offset: vec2<f32>) -> ProjectionCoords {
+    return ProjectionCoords(p.uv + offset, p.valid);
+}
+
 fn sample_projected(tex: texture_2d<f32>, p: ProjectionCoords, repeat: bool, kind: u32, normal: bool) -> vec4<f32> {
     return sample_sheet(tex, p.uv, repeat, kind);
 }

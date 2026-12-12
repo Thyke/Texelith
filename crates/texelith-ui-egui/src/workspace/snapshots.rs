@@ -85,6 +85,7 @@ enum ScenarioKind {
     Model,
     Displacement,
     MixBase,
+    LayerTools,
     Viewport,
     UvTexture,
     Flatten,
@@ -110,6 +111,7 @@ impl Scenario {
             (|c| c.panel_cleanup_snapshots, PanelCleanup, 6), // --panel-cleanup-snapshots
             (|c| c.send_snapshots, SendToMix, 2),             // --send-to-mix-snapshots
             (|c| c.mix_base_snapshots, MixBase, 5),           // --mix-base-snapshots
+            (|c| c.layer_tools_snapshots, LayerTools, 6),     // --layer-tools-snapshots
             (|c| c.viewport_snapshots, Viewport, 7),          // --viewport-snapshots
             (|c| c.snapshot_displacement.is_some(), Displacement, 8), // --snapshot-displacement
             (
@@ -291,7 +293,7 @@ impl Driver {
             return true;
         };
         use ScenarioKind::*;
-        if matches!(kind, Model | Displacement | MixBase | Viewport)
+        if matches!(kind, Model | Displacement | MixBase | LayerTools | Viewport)
             && self.stage == 0
             && let Some([width, height]) = config.studio_snapshot_size
         {
@@ -307,6 +309,7 @@ impl Driver {
             SendToMix => self.send_to_mix(ctx, c, settled, captures),
             Displacement => self.displacement(ctx, c, settled, config, captures),
             MixBase => self.mix_base(ctx, c, settled, config, captures),
+            LayerTools => self.layer_tools(ctx, c, settled, config, captures),
             Viewport => self.viewport(ctx, c, settled, config, captures),
             Model => self.model(
                 ctx,
@@ -1160,6 +1163,142 @@ impl Driver {
             }
         } else {
             StepResult::Pending
+        }
+    }
+
+    fn layer_tools(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        config: &Config,
+        captures: &Captures,
+    ) -> StepResult {
+        let name = [
+            "layers",
+            "blur-underlying-zero",
+            "blur-underlying-high",
+            "channels",
+            "mask-components",
+            "texture-map-sources",
+        ][self.stage];
+        let popup = match self.stage {
+            4 => Some("mask-components"),
+            5 => Some("mask-texture-source"),
+            _ => None,
+        };
+        if self.step.started.is_none() {
+            if !settled || c.document_busy() {
+                return StepResult::Pending;
+            }
+            match self.stage {
+                0 if !c.session.has_document() => return StepResult::Pending,
+                0 if c.session.view_state().workspace != WorkspaceMode::Mix => {
+                    c.start_screen = false;
+                    c.start_mix(None, 1024);
+                    c.request_layer_photo(
+                        LayerPhotoKind::Material,
+                        config.input.clone().unwrap(),
+                        None,
+                    );
+                    return StepResult::Pending;
+                }
+                0 if c.mix_needs_material() => return StepResult::Pending,
+                0 => {}
+                1 => {
+                    c.add_library_solid(
+                        SolidValues {
+                            albedo: [0.075, 0.14, 0.026],
+                            height: 0.47,
+                            roughness: 0.76,
+                            ..Default::default()
+                        },
+                        None,
+                    );
+                    let node = c.session.view_state().selected_layer.unwrap();
+                    for (parameter, value) in [
+                        (ParameterId::HeightSoftness, 0.085),
+                        (ParameterId::LayerOpacity, 0.72),
+                    ] {
+                        c.action(UiAction::Change {
+                            address: ParameterAddress { node, parameter },
+                            value: ParameterValue::Float(value),
+                        });
+                    }
+                    c.action(UiAction::Request(CommandRequest::SetMode {
+                        mode: ViewMode::TwoD,
+                    }));
+                }
+                2 => {
+                    let node = c.session.view_state().selected_layer.unwrap();
+                    c.action(UiAction::Change {
+                        address: ParameterAddress {
+                            node,
+                            parameter: ParameterId::BlurUnderlying,
+                        },
+                        value: ParameterValue::Float(96.0),
+                    });
+                }
+                3 => {
+                    let node = c.session.view_state().selected_layer.unwrap();
+                    ctx.data_mut(|d| {
+                        d.insert_temp(egui::Id::unique((node, "open-channel-section")), true)
+                    });
+                }
+                4 | 5 => {
+                    let node = c.session.view_state().selected_layer.unwrap();
+                    if self.stage == 4 && c.workspace.mix.mask_view != Some(node) {
+                        c.add_mask_and_open(node);
+                        return StepResult::Pending;
+                    }
+                    if self.stage == 5 && c.workspace.mix.mask_item != Some(1) {
+                        c.action(UiAction::Request(CommandRequest::EditMaskItem {
+                            node,
+                            edit: MaskItemEdit::Set {
+                                id: 1,
+                                kind: MaskItemKind::Component {
+                                    source: MaskComponent::BaseMap {
+                                        channel: LayerMaskChannel::Height,
+                                        adjustments: Default::default(),
+                                    },
+                                    op: MaskOp::Normal,
+                                    opacity: 1.0,
+                                },
+                                gesture: None,
+                            },
+                        }));
+                        c.workspace.mix.mask_item = Some(1);
+                        return StepResult::Pending;
+                    }
+                    #[cfg(feature = "harness")]
+                    if let Some(id) =
+                        popup.and_then(|key| c.workspace.layout.viewport_popups.get(key))
+                    {
+                        egui::Popup::open_id(ctx, *id);
+                    } else {
+                        return StepResult::Pending;
+                    }
+                }
+                _ => unreachable!(),
+            }
+            self.step.started = Some(Instant::now());
+            return StepResult::Pending;
+        }
+        let stable = self
+            .step
+            .started
+            .is_some_and(|started| started.elapsed() >= Duration::from_millis(750));
+        if !self.capture_when(ctx, captures, name, stable && settled && !c.document_busy()) {
+            ctx.request_repaint_after(Duration::from_millis(30));
+            return StepResult::Pending;
+        }
+        if popup.is_some() {
+            egui::Popup::close_all(ctx);
+        }
+        if self.stage == 5 {
+            StepResult::Complete
+        } else {
+            StepResult::Advance
         }
     }
 
@@ -2199,6 +2338,7 @@ impl Driver {
                             source: MaskComponent::Layer {
                                 layer: LayerId(wood.expect("wood source layer").0),
                                 channel: LayerMaskChannel::Coverage,
+                                adjustments: Default::default(),
                             },
                             op: MaskOp::Normal,
                             opacity: 1.0,

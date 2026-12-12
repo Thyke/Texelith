@@ -42,6 +42,25 @@ struct NodeUniform {
 
 @group(1) @binding(6) var<uniform> adjustment: NodeUniform;
 @group(1) @binding(7) var<uniform> source: NodeUniform;
+// Underlying radius at evaluation extent, source radius in UV, and band gains.
+@group(1) @binding(11) var<uniform> height_filter: vec4<f32>;
+
+const GAUSSIAN_TAPS: array<f32, 5> = array<f32, 5>(1.0, 4.0, 6.0, 4.0, 1.0);
+
+fn blurred_below(p: vec2<i32>, center: f32, size: vec2<u32>) -> f32 {
+    let n = vec2<f32>(size);
+    let uv = (vec2<f32>(p) + 0.5) / n;
+    let stride = (height_filter.x * 0.5) / n;
+    var difference = 0.0;
+    for (var y = 0; y < 5; y++) {
+        for (var x = 0; x < 5; x++) {
+            let tap = uv + vec2<f32>(f32(x - 2), f32(y - 2)) * stride;
+            let h = sample_uv(base_height, tap, true).r;
+            difference += GAUSSIAN_TAPS[x] * GAUSSIAN_TAPS[y] * (h - center);
+        }
+    }
+    return center + difference / 256.0;
+}
 
 fn flag(bits: u32) -> bool { return (u.flags.z & bits) != 0u; }
 
@@ -93,7 +112,10 @@ fn height_weight(p: vec2<i32>, h: f32, settings: NodeUniform) -> vec2<f32> {
     let cover = settings.flags.y != 0u;
     let offset = settings.parameters.y;
     let effective = select(scaled + offset, scaled - offset, cover);
-    let below = textureLoad(base_height, p, 0).r;
+    var below = textureLoad(base_height, p, 0).r;
+    if height_filter.x > 0.0 {
+        below = blurred_below(p, below, settings.dimensions.xy);
+    }
     let d = select(effective - below, below - effective, cover);
     let s = settings.parameters.z;
     return vec2<f32>(effective, smoothstep(-s, s, d));
@@ -124,6 +146,57 @@ fn sample_sheet(tex: texture_2d<f32>, uv: vec2<f32>, repeat: bool, kind: u32) ->
                mix(sheet_texel(tex, vec2<i32>(i.x,j.y), kind), sheet_texel(tex, j, kind), f.x), f.y);
 }
 
+fn frequency_active() -> bool {
+    return height_filter.z != 1.0 || (height_filter.y > 0.0 && height_filter.w != 1.0);
+}
+
+fn bands(center: f32, low: f32) -> f32 {
+    return 0.5 + (low - 0.5) * height_filter.z + (center - low) * height_filter.w;
+}
+
+fn frequency_stride(size: vec2<u32>) -> vec2<f32> {
+    return (height_filter.y * 0.5 * f32(max(size.x, size.y))) / vec2<f32>(size);
+}
+
+fn noise_height(p: ProjectionCoords) -> f32 {
+    let value = projected_noise(p);
+    let contrast = bitcast<f32>(source.dimensions.w);
+    return 0.5 + (clamp((value - 0.5) * contrast + 0.5, 0.0, 1.0) - 0.5) * source.parameters.w;
+}
+
+fn placed_frequency(p: ProjectionCoords, center: f32, repeat: bool, noise: bool) -> f32 {
+    if !frequency_active() { return center; }
+    if height_filter.y == 0.0 { return bands(center, center); }
+    let stride = frequency_stride(u.dimensions.xy);
+    var difference = 0.0;
+    for (var y = 0; y < 5; y++) {
+        for (var x = 0; x < 5; x++) {
+            let tap = offset_projection(p, vec2<f32>(f32(x - 2), f32(y - 2)) * stride);
+            var h: f32;
+            if noise { h = noise_height(tap); }
+            else { h = sample_projected(layer_height, tap, repeat, 0u, false).r; }
+            difference += GAUSSIAN_TAPS[x] * GAUSSIAN_TAPS[y] * (h - center);
+        }
+    }
+    return bands(center, center + difference / 256.0);
+}
+
+fn unplaced_frequency(p: vec2<i32>, center: f32, textured: bool) -> f32 {
+    if !frequency_active() { return center; }
+    if height_filter.y == 0.0 || !textured { return bands(center, center); }
+    let uv = (vec2<f32>(p) + 0.5) / vec2<f32>(u.dimensions.xy);
+    let stride = frequency_stride(u.dimensions.xy);
+    var difference = 0.0;
+    for (var y = 0; y < 5; y++) {
+        for (var x = 0; x < 5; x++) {
+            let tap = uv + vec2<f32>(f32(x - 2), f32(y - 2)) * stride;
+            let h = sample_uv(layer_height, tap, true).r;
+            difference += GAUSSIAN_TAPS[x] * GAUSSIAN_TAPS[y] * (h - center);
+        }
+    }
+    return bands(center, center + difference / 256.0);
+}
+
 // Alpha carries the footprint and height comparison. Masking and clipping
 // still operate on the canvas in the subsequent blend.
 @compute @workgroup_size(8, 8)
@@ -143,7 +216,8 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
     if u.flags.w == 1u {
         let n = projected_noise(coords);
         let shaped = clamp((n - 0.5) * bitcast<f32>(source.dimensions.w) + 0.5, 0.0, 1.0);
-        let hw = height_weight(vec2<i32>(id.xy), 0.5 + (shaped - 0.5) * source.parameters.w, blend);
+        let h = 0.5 + (shaped - 0.5) * source.parameters.w;
+        let hw = height_weight(vec2<i32>(id.xy), placed_frequency(coords, h, true, true), blend);
         coverage = hw.y;
         rgb = mix(source.parameters.xyz, bitcast<vec3<f32>>(source.reserved.xyz), shaped);
         if blend.flags.w == 1u { rgb = vec3<f32>(hw.x); }
@@ -168,6 +242,9 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
             if (blend.flags.z & 4u) != 0u {
                 if placed || u.flags.w == 3u { h = sample_projected(layer_height, coords, repeat, 0u, false).r; }
                 else { h = textureLoad(layer_height, id.xy, 0).r; }
+                h = placed_frequency(coords, h, repeat, false);
+            } else if frequency_active() {
+                h = bands(h, h);
             }
             let hw = height_weight(vec2<i32>(id.xy), h, blend);
             coverage = hw.y;
@@ -230,6 +307,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     } else if u.flags.x != 0u || u.flags.w == 1u || u.flags.w == 3u {
         var h = bitcast<f32>(u.reserved.w);
         if flag(4u) { h = textureLoad(layer_height, p, 0).r; }
+        if u.flags.x != 0u || u.flags.w == 1u { h = unplaced_frequency(p, h, flag(4u)); }
         let hw = height_weight(p, h, u);
         effective_layer_h = hw.x;
         weight *= hw.y;

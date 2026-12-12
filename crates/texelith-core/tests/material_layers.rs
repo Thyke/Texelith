@@ -154,7 +154,11 @@ fn photo_import_preserves_base_ids_and_generates_the_same_private_pipeline() {
             cover_from_above: false,
             height_scale: 1.0,
             wrap: 0.0,
-            preserve_details: 0.0
+            preserve_details: 0.0,
+            blur_underlying: 0.0,
+            frequency_radius: 8.0,
+            frequency_low: 1.0,
+            frequency_high: 1.0,
         }
     );
     assert_eq!(layer.inputs.len(), 8);
@@ -1193,6 +1197,52 @@ fn blend_mask_output_belongs_to_material_layers_and_follows_the_weight_inputs() 
             key(node, OutputPort::BlendMask, &inputs)
                 != key(node, OutputPort::BlendMask, &modified),
             changed == height_below || changed == layer_height
+        );
+    }
+}
+
+#[test]
+fn blur_and_frequency_defaults_keep_legacy_cache_keys() {
+    use ParameterId::*;
+    use ParameterValue::{Bool, Float};
+    let mut s = session(InputInterpretation::SrgbPhoto);
+    let id = add(&mut s, 2);
+    let initial = graph(&s);
+    let node = initial.material_node(id).unwrap();
+    let inputs: Vec<_> = (0..8).map(|i| CacheKey([i; 32])).collect();
+    let ports = CHANNELS.into_iter().chain([OutputPort::BlendMask]);
+    let json = serde_json::to_string(&node.params).unwrap();
+    assert!(!json.contains("blur_underlying") && !json.contains("frequency_"));
+    for port in ports.clone() {
+        s.dispatch(set(id, HeightFrequencyRadius, Float(32.0), None))
+            .unwrap();
+        s.dispatch(set(id, BlurUnderlying, Float(0.0), None))
+            .unwrap();
+        assert_eq!(
+            key(graph(&s).material_node(id).unwrap(), port, &inputs),
+            key(node, port, &inputs)
+        );
+    }
+
+    let weight = key(node, OutputPort::BlendMask, &inputs);
+    s.dispatch(set(id, BlurUnderlying, Float(32.0), None))
+        .unwrap();
+    assert_ne!(
+        key(
+            graph(&s).material_node(id).unwrap(),
+            OutputPort::BlendMask,
+            &inputs
+        ),
+        weight
+    );
+    s.dispatch(set(id, HeightBlend, Bool(false), None)).unwrap();
+    let disabled = graph(&s);
+    s.dispatch(set(id, BlurUnderlying, Float(0.0), None))
+        .unwrap();
+    for port in ports {
+        assert_eq!(
+            key(graph(&s).material_node(id).unwrap(), port, &inputs),
+            key(disabled.material_node(id).unwrap(), port, &inputs),
         );
     }
 }

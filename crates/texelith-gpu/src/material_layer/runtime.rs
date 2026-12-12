@@ -93,7 +93,7 @@ pub(super) fn scratch(
         0
     };
     base_proxy
-        .checked_add(128 + placement_scratch)
+        .checked_add(256 + placement_scratch)
         .ok_or(MaterialError::Overflow)
 }
 
@@ -174,7 +174,8 @@ fn mix_pass(
         mask.as_ref().unwrap_or(&base).view(),
         clip.as_ref().unwrap_or(&base).view(),
     ];
-    let extra = texture_bindings(views);
+    let mut extra = Vec::from(texture_bindings(views));
+    extra.push(height_filter_binding(leases[1].buffer()));
     let mut encoder = runtime.device.create_command_encoder(&Default::default());
     Blend {
         pipeline,
@@ -189,6 +190,13 @@ fn mix_pass(
     leases.extend(clip);
     paint_layer::submit(runtime, context.work, encoder, &leases)?;
     Ok(leases.remove(0))
+}
+
+fn height_filter_binding(buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding: 11,
+        resource: buffer.as_entire_binding(),
+    }
 }
 
 fn group(
@@ -351,12 +359,17 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         height_scale,
         wrap,
         preserve_details,
+        blur_underlying,
+        frequency_radius,
+        frequency_low,
+        frequency_high,
         surface,
         placement,
         box_maps,
         channels,
         visible,
         full_coverage,
+        extent: document_extent,
         ..
     } = context.node.params
     else {
@@ -484,7 +497,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             OutputPort::Normal => 2,
             _ => 0,
         };
-        settings.flags[3] = u32::from(opacity_edge.is_some());
+        settings.flags[3] = u32::from(opacity_edge.is_some() && channels.opacity_enabled);
         settings.parameters = region.unwrap_or([0., 0., 1., 1.]);
         Some(settings)
     } else {
@@ -516,7 +529,21 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             AllocationDesc::Staging { bytes: 64 },
         ]);
     }
+    let filter_index = allocations.len();
+    allocations.push(AllocationDesc::Buffer { bytes: 64 });
     let mut leases = runtime.allocate(&allocations)?;
+    let filter = leases[filter_index].buffer();
+    let output_scale = extent.width.max(extent.height) as f32
+        / document_extent.width.max(document_extent.height) as f32;
+    let height_filter = [
+        blur_underlying * output_scale,
+        frequency_radius / document_extent.width.max(document_extent.height) as f32,
+        frequency_low,
+        frequency_high,
+    ];
+    runtime
+        .queue
+        .write_buffer(filter, 0, bytemuck::bytes_of(&height_filter));
 
     let mut params = NodeUniform::new(extent, extent);
     params.parameters = [
@@ -626,7 +653,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             leases[4].buffer()
         };
         let source_buffer = if let Some(settings) = source {
-            let buffer = leases[leases.len() - 2].buffer();
+            let buffer = leases[filter_index - 2].buffer();
             runtime
                 .queue
                 .write_buffer(buffer, 0, bytemuck::bytes_of(&settings));
@@ -665,6 +692,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
                     }),
             );
         }
+        extra.push(height_filter_binding(filter));
         Blend {
             pipeline,
             input: base.view(),
@@ -685,7 +713,8 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         &mut state.scalar
     })
     .get_or_insert_with(|| crate::material_layer::pipeline(&runtime.device, format));
-    let extra = texture_bindings(views);
+    let mut extra = Vec::from(texture_bindings(views));
+    extra.push(height_filter_binding(filter));
     Blend {
         pipeline,
         input: base.view(),

@@ -518,44 +518,35 @@ fn material_layer_height_properties_use_one_undo_step_per_edit() {
     studio.controls.action(UiAction::UndoShortcut);
     assert_eq!(values(&studio).0, 0.);
 
+    studio.click(studio.layout().height_invert.unwrap().center());
+    assert!(values(&studio).3);
+    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
     studio.click(studio.layout().height_blend.unwrap().center());
     studio.settle();
     assert!(!values(&studio).2);
     assert!(studio.layout().height_slider_enabled.is_empty());
-    assert_eq!(studio.controls.session.history().undo_entries, history + 1);
-
-    studio.click(studio.layout().height_directions[1].unwrap().center());
-    assert!(values(&studio).3);
     assert_eq!(studio.controls.session.history().undo_entries, history + 2);
     studio.controls.action(UiAction::UndoShortcut);
-    assert!(!values(&studio).3);
-    studio.controls.action(UiAction::UndoShortcut);
     assert!(values(&studio).2);
+    studio.controls.action(UiAction::UndoShortcut);
+    assert!(!values(&studio).3);
 }
 
 #[test]
-fn fill_and_cover_sit_directly_below_the_last_blend_control() {
+fn invert_sits_next_to_height_blend_at_both_panel_widths() {
     for size in [[960., 600.], [1920., 1080.]] {
         let mut studio = Studio::new(size, 1.);
         select_test_material(&mut studio);
-        let assert_row = |studio: &Studio, previous: egui::Rect| {
-            let [fill, cover] = studio.layout().height_directions.map(Option::unwrap);
-            let next = studio.layout().property_sections[3].unwrap().0;
-            let gap = fill.top() - previous.bottom();
-            assert!(
-                (0. ..=12.).contains(&gap),
-                "{size:?}: gap before Fill/Cover is {gap}"
-            );
-            let gap = next.top() - cover.bottom();
-            assert!(
-                (0. ..=12.).contains(&gap),
-                "{size:?}: gap before More is {gap}"
-            );
+        let assert_row = |studio: &Studio| {
+            let blend = studio.layout().height_blend.unwrap();
+            let invert = studio.layout().height_invert.unwrap();
+            assert!((0. ..=12.).contains(&(invert.left() - blend.right())));
+            assert!((blend.center().y - invert.center().y).abs() < 1.);
         };
-        assert_row(&studio, studio.layout().preserve_details.unwrap());
+        assert_row(&studio);
         studio.click(studio.layout().height_blend.unwrap().center());
         studio.settle();
-        assert_row(&studio, studio.layout().height_blend.unwrap());
+        assert_row(&studio);
     }
 }
 
@@ -612,8 +603,7 @@ fn material_layer_properties_fit_both_locales_at_compact_and_full_sizes() {
             ];
             for rect in [
                 layout.height_blend,
-                layout.height_directions[0],
-                layout.height_directions[1],
+                layout.height_invert,
                 layout.preserve_details,
                 layout.replace_layer_photo,
             ]
