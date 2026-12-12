@@ -155,7 +155,6 @@ impl Controls {
                     self.blend_view = None;
                     self.preview.inspect_map = None;
                     if !is_3d {
-                        self.preview.fit_pending = true;
                         self.action(UiAction::Request(CommandRequest::SetMode {
                             mode: ViewMode::ThreeD,
                         }));

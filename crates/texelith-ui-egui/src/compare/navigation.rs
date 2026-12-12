@@ -115,7 +115,7 @@ impl Navigation {
             if self.waiting_for == Some(mode) {
                 self.deferred += delta;
             } else {
-                camera = self.apply(camera, mode, delta, fov, size.y);
+                camera = self.apply(camera, mode, delta, fov, size);
             }
         }
         if let Some(depth) = &self.depth {
@@ -136,7 +136,7 @@ impl Navigation {
             {
                 let delta = std::mem::take(&mut self.deferred);
                 if delta != Vec2::ZERO {
-                    camera = self.apply(camera, mode, delta, fov, size.y);
+                    camera = self.apply(camera, mode, delta, fov, size);
                 }
             }
         }
@@ -154,16 +154,16 @@ impl Navigation {
         mode: Gesture,
         delta: Vec2,
         fov: f32,
-        height: f32,
+        size: Vec2,
     ) -> Camera {
         let pivot = self.pivot.unwrap_or(camera.target);
         match mode {
-            Gesture::Orbit => orbit(camera, pivot, delta),
+            Gesture::Orbit => orbit(camera, pivot, delta, size.x),
             Gesture::Dolly => dolly(camera, pivot, delta.y),
             Gesture::Pan => {
-                let [right, up, _] = basis(camera);
+                let [right, up, _] = camera.orbit_axes();
                 let units_per_point =
-                    2. * camera.distance * (fov.to_radians() * 0.5).tan() / height;
+                    2. * camera.distance * (fov.to_radians() * 0.5).tan() / size.y;
                 let offset = std::array::from_fn::<_, 3, _>(|i| {
                     (-delta.x * right[i] + delta.y * up[i]) * units_per_point
                 });
@@ -175,29 +175,27 @@ impl Navigation {
     }
 }
 
-fn basis(camera: Camera) -> [[f32; 3]; 3] {
-    let (s, c) = camera.yaw.sin_cos();
-    let (t, u) = camera.pitch.clamp(-1.56, 1.56).sin_cos();
-    [[c, 0., -s], [-s * t, u, -c * t], [s * u, t, c * u]]
-}
-
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-fn orbit(mut camera: Camera, pivot: [f32; 3], delta: Vec2) -> Camera {
+fn orbit(mut camera: Camera, pivot: [f32; 3], delta: Vec2, width: f32) -> Camera {
+    // Re-express the pivot offset in the current orbit basis each time. Picking
+    // a new pivot leaves the eye and view direction continuous across gestures.
     let offset = std::array::from_fn(|i| camera.target[i] - pivot[i]);
-    let local = basis(camera).map(|axis| dot(offset, axis));
-    camera.yaw = (camera.yaw + delta.x * 0.008).rem_euclid(std::f32::consts::TAU);
-    camera.pitch = (camera.pitch + delta.y * 0.008).clamp(-1.55, 1.55);
-    let axes = basis(camera);
+    let local = camera.orbit_axes().map(|axis| dot(offset, axis));
+    let turn = std::f32::consts::TAU;
+    camera.yaw = (camera.yaw + delta.x / width * turn).rem_euclid(turn);
+    camera.pitch =
+        (camera.pitch + delta.y * 0.008).clamp(-super::MAX_ORBIT_PITCH, super::MAX_ORBIT_PITCH);
+    let axes = camera.orbit_axes();
     camera.target =
         std::array::from_fn(|i| pivot[i] + (0..3).map(|j| local[j] * axes[j][i]).sum::<f32>());
     camera
 }
 
 fn dolly(mut camera: Camera, pivot: [f32; 3], scroll: f32) -> Camera {
-    let back = basis(camera)[2];
+    let back = camera.orbit_axes()[2];
     let eye = std::array::from_fn::<_, 3, _>(|i| camera.target[i] + back[i] * camera.distance);
     let offset = std::array::from_fn(|i| eye[i] - pivot[i]);
     let depth = dot(offset, back);
@@ -217,7 +215,7 @@ mod tests {
     use super::*;
 
     fn projected(camera: Camera, pivot: [f32; 3]) -> [f32; 2] {
-        let [right, up, back] = basis(camera);
+        let [right, up, back] = camera.orbit_axes();
         let view = std::array::from_fn(|i| pivot[i] - camera.target[i] - back[i] * camera.distance);
         let depth = -dot(view, back);
         [dot(view, right) / depth, dot(view, up) / depth]
@@ -232,9 +230,29 @@ mod tests {
         };
         let pivot = [0.4, -0.3, 0.6];
         let before = projected(camera, pivot);
-        let after = projected(orbit(camera, pivot, egui::vec2(65., 50.)), pivot);
+        let after = projected(orbit(camera, pivot, egui::vec2(65., 50.), 800.), pivot);
         for (a, b) in before.into_iter().zip(after) {
             assert!((a - b).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn orbit_wraps_one_turn_per_viewport_width_after_a_pivot_change() {
+        let camera = Camera::for_preview(&texelith_core::PreviewMesh::Plane);
+        let turn = std::f32::consts::TAU;
+        let pivot = [0.4, 0., 0.25];
+        for width in [320., 1440.] {
+            let half = orbit(camera, pivot, egui::vec2(-width / 2., 0.), width);
+            assert!((half.yaw - turn / 2.).abs() < 1e-6);
+
+            let new_pivot = [-0.3, 0., -0.2];
+            let full = orbit(half, new_pivot, egui::vec2(width, 0.), width);
+            assert!((full.yaw - half.yaw).abs() < 1e-6);
+            for (after, before) in full.target.into_iter().zip(half.target) {
+                assert!((after - before).abs() < 1e-6);
+            }
+            let pole = orbit(full, new_pivot, egui::vec2(0., -1000.), width);
+            assert_eq!(pole.pitch, -super::super::MAX_ORBIT_PITCH);
         }
     }
 
@@ -258,7 +276,13 @@ mod tests {
             pivot: Some(pivot),
             ..Default::default()
         };
-        let panned = navigation.apply(camera, Gesture::Pan, egui::vec2(8., 10.), 50., 320.);
+        let panned = navigation.apply(
+            camera,
+            Gesture::Pan,
+            egui::vec2(8., 10.),
+            50.,
+            egui::vec2(640., 320.),
+        );
         let after_pan = projected(panned, navigation.pivot.unwrap());
         for (a, b) in after.into_iter().zip(after_pan) {
             assert!((a - b).abs() < 1e-5);

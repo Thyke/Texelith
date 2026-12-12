@@ -732,6 +732,7 @@ fn scripts_reproduce_the_graphs_keys_and_history_of_the_implicit_stack() {
             // The replay creates a new document. Separate migration tests open the
             // original files and verify that their legacy view settings survive.
             expected.view.displacement = Displacement::for_new_document();
+            expected.view.camera = Camera::for_preview(&expected.view.mesh);
             assert_eq!(
                 serde_json::from_value::<ProjectFile>(project.clone()).unwrap(),
                 expected,

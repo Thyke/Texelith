@@ -14,6 +14,9 @@ pub fn analytic(g: &Gpu) -> Result<()> {
         false,
     )?;
     let n = oracle::normal([128, 128, 255]);
+    // The coincident light and view vectors are just off the +Y pole.
+    let (sin_pitch, cos_pitch) = f64::from(ANALYTIC_PLANE_PITCH).sin_cos();
+    let cosine = n[2] * sin_pitch - n[1] * cos_pitch;
     let color = [128, 96, 64].map(oracle::decode);
     let mut id = 0;
     let mut previous = None;
@@ -36,9 +39,9 @@ pub fn analytic(g: &Gpu) -> Result<()> {
                     color,
                     f64::from(roughness.unwrap_or(0.45)),
                     metallic.into(),
-                    n[2],
-                    n[2],
-                    n[2],
+                    cosine,
+                    cosine,
+                    cosine,
                     1.,
                 )
                 .map(|x| oracle::transfer(oracle::tone(x * 2f64.powf(exposure.into()))));
@@ -96,7 +99,7 @@ pub fn analytic(g: &Gpu) -> Result<()> {
         center(&g.read_display(dark.lease.texture())?, extent) == [0, 0, 0, 255],
         "zero direct radiance is not black",
     )?;
-    // A normal tilted toward +Y must respond more strongly to a +Y light.
+    // The plane's tangent-space +Y points along world -Z.
     // Equivalent DX data negates encoded Y; both paths must canonicalize once.
     let mut normal_pixels = Vec::new();
     for (job, normal, convention, ao) in [
@@ -115,7 +118,7 @@ pub fn analytic(g: &Gpu) -> Result<()> {
                 ..Default::default()
             },
         );
-        lit.view.light.direction = [0., 1., 1.];
+        lit.view.light.direction = [0., 1., -1.];
         let frame = render(&worker, lit)?;
         normal_pixels.push(center(&g.read_display(frame.lease.texture())?, extent));
         if job == 651 {
@@ -129,7 +132,7 @@ pub fn analytic(g: &Gpu) -> Result<()> {
                     ..Default::default()
                 },
             );
-            away.view.light.direction = [0., -1., 1.];
+            away.view.light.direction = [0., 1., 1.];
             let away = render(&worker, away)?;
             let away_pixel = center(&g.read_display(away.lease.texture())?, extent);
             require(

@@ -94,7 +94,6 @@ impl Controls {
                     if split && self.viewing_bound_model() {
                         self.set_paint_tool(None);
                     }
-                    self.preview.fit_pending = mode == ViewMode::ThreeD;
                     self.preview.revision += 1;
                     self.action(UiAction::Request(CommandRequest::SetMode { mode }));
                 }
@@ -555,7 +554,6 @@ impl Controls {
     }
     fn select_preview_mesh(&mut self, mesh: PreviewMesh) {
         self.action(UiAction::Request(CommandRequest::SetMesh { mesh }));
-        self.reset_viewport_camera();
     }
     fn reset_viewport_camera(&mut self) {
         self.preview.navigation = Default::default();
@@ -681,6 +679,8 @@ mod tests {
     fn focused_viewport_f_resets_camera_without_changing_material_history() {
         let mut c = controls();
         let ctx = egui::Context::default();
+        c.select_preview_mesh(PreviewMesh::Plane);
+        assert!(c.preview.fit_pending);
         c.action(UiAction::Request(CommandRequest::SetCamera {
             camera: texelith_core::Camera {
                 yaw: 1.,

@@ -14,6 +14,9 @@ pub(crate) use runtime::blend_request;
 pub use runtime::material_request;
 use texelith_core::{Camera, Extent};
 
+const MAX_ORBIT_PITCH: f32 = 89_f32.to_radians();
+const DEFAULT_BACKGROUND_BLUR: f32 = 0.65;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     A,
@@ -63,8 +66,8 @@ pub fn compare_extent(extent: Extent) -> Extent {
     texelith_gpu::proxy_extent(extent).expect("valid framebuffer")
 }
 pub fn orbit(mut camera: Camera, delta: [f32; 2], scroll: f32) -> Camera {
-    camera.yaw += delta[0] * 0.008;
-    camera.pitch = (camera.pitch + delta[1] * 0.008).clamp(-1.5, 1.5);
+    camera.yaw = (camera.yaw + delta[0] * 0.008).rem_euclid(std::f32::consts::TAU);
+    camera.pitch = (camera.pitch + delta[1] * 0.008).clamp(-MAX_ORBIT_PITCH, MAX_ORBIT_PITCH);
     camera.distance = (camera.distance * (-scroll * 0.002).exp()).clamp(0.3, 20.);
     camera
 }
@@ -82,44 +85,13 @@ pub(crate) fn frame_camera_with_fov(
     aspect: f32,
     vertical_fov: f32,
 ) -> Camera {
-    let mut camera = Camera {
-        yaw: if matches!(mesh, texelith_core::PreviewMesh::Plane) {
-            0.45
-        } else {
-            0.6
-        },
-        pitch: if matches!(mesh, texelith_core::PreviewMesh::Plane) {
-            0.85
-        } else {
-            0.3
-        },
-        ..Default::default()
-    };
-    let back = [
-        camera.yaw.sin() * camera.pitch.cos(),
-        camera.pitch.sin(),
-        camera.yaw.cos() * camera.pitch.cos(),
-    ];
-    let right = [camera.yaw.cos(), 0., -camera.yaw.sin()];
-    let up = [
-        -camera.yaw.sin() * camera.pitch.sin(),
-        camera.pitch.cos(),
-        -camera.yaw.cos() * camera.pitch.sin(),
-    ];
-    let dot = |a: [f32; 3], b: [f32; 3]| a.into_iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+    let mut camera = Camera::for_preview(mesh);
     if let Ok(mesh) = texelith_gpu::pbr::primitive(mesh) {
-        // Fit the actual projected bounds to 70% of each framebuffer axis.
-        camera.distance = mesh
-            .vertices
-            .iter()
-            .map(|v| {
-                dot(v.position, back)
-                    + (dot(v.position, right).abs() / aspect.max(0.1))
-                        .max(dot(v.position, up).abs())
-                        / (vertical_fov.to_radians() * 0.5).tan()
-                        / 0.7
-            })
-            .fold(0.0, f32::max);
+        camera.distance = camera.framing_distance(
+            mesh.vertices.into_iter().map(|vertex| vertex.position),
+            aspect,
+            vertical_fov,
+        );
     } else {
         camera.distance = 3.6 / aspect.clamp(0.1, 1.0);
     }
@@ -182,7 +154,7 @@ impl Default for UiState {
             environment_rotation: 0.,
             environment_intensity: 1.,
             background_visible: true,
-            background_blur: 0.,
+            background_blur: DEFAULT_BACKGROUND_BLUR,
             aspect: 1.,
             turntable: false,
             fit_pending: true,
@@ -237,17 +209,7 @@ mod framing_tests {
         for mesh in [PreviewBall, RoundedCube, Plane, Sphere, Cube, Cylinder] {
             for aspect in [0.6, 1., 16. / 9.] {
                 let c = frame_camera(&mesh, aspect);
-                let back = [
-                    c.yaw.sin() * c.pitch.cos(),
-                    c.pitch.sin(),
-                    c.yaw.cos() * c.pitch.cos(),
-                ];
-                let right = [c.yaw.cos(), 0., -c.yaw.sin()];
-                let up = [
-                    -c.yaw.sin() * c.pitch.sin(),
-                    c.pitch.cos(),
-                    -c.yaw.cos() * c.pitch.sin(),
-                ];
+                let [right, up, back] = c.orbit_axes();
                 let dot = |a: [f32; 3], b: [f32; 3]| {
                     a.into_iter().zip(b).map(|(x, y)| x * y).sum::<f32>()
                 };

@@ -155,7 +155,7 @@ impl Viewport {
             environment_exposure: 0.,
             environment_rotation: 0.,
             background_visible: true,
-            background_blur: 0.,
+            background_blur: super::DEFAULT_BACKGROUND_BLUR,
             display: DisplaySettings::default(),
             checker: false,
             inspect: None,
@@ -217,7 +217,6 @@ impl Viewport {
             if self.bound_model != Some(model.hash) {
                 self.bound_model = Some(model.hash);
                 self.custom = Some(Arc::new(model.geometry.mesh.clone()));
-                c.preview.fit_pending = true;
                 c.preview.revision += 1;
                 self.error = None;
             }
@@ -341,11 +340,7 @@ impl Viewport {
             self.environment_exposure = c.preview.environment_intensity.max(0.000001).log2();
             self.environment_rotation = c.preview.environment_rotation.to_radians();
             self.background_visible = c.preview.background_visible;
-            self.background_blur = if c.model_preview_active() {
-                0.85
-            } else {
-                c.preview.background_blur
-            };
+            self.background_blur = c.preview.background_blur;
             if self.split_view {
                 self.recipes.push((Side::B, snapshot.clone()));
                 self.recipes.push((Side::A, snapshot));
@@ -656,7 +651,7 @@ impl Viewport {
         }
         let pixels = available * ui.ctx().pixels_per_point();
         c.preview.aspect = pixels.x / pixels.y.max(1.);
-        if c.preview.fit_pending && c.session().view_state().mode == ViewMode::ThreeD {
+        if c.preview.fit_pending && !flat {
             c.preview.fit_pending = false;
             c.preview.navigation = Default::default();
             let mut camera = super::frame_camera_with_fov(

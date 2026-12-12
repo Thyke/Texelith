@@ -107,14 +107,17 @@ pub fn check(g: &Gpu) -> Result<()> {
         wgpu::BufferUsages::INDEX,
     );
     let extent = Extent::new(129, 129).map_err(|e| e.to_string())?;
+    // Keep the oracle's oblique ray in texture space. On the ground plane,
+    // U points along +X, V along +Z, and the surface normal along +Y.
+    let [u_slope, v_slope] = [0.7_f32.tan(), -0.3_f32.tan() / 0.7_f32.cos()];
     let scene = texelith_gpu::pbr::PbrSettings::default().scene(
         texelith_core::Camera {
-            yaw: 0.7,
-            pitch: 0.3,
+            yaw: u_slope.atan2(v_slope),
+            pitch: 1.0_f32.atan2(u_slope.hypot(v_slope)),
             ..Default::default()
         },
         &texelith_core::Light {
-            direction: [0.7, -0.2, 0.6855655],
+            direction: [0.7, 0.6855655, 0.2],
             ..Default::default()
         },
         extent,
@@ -169,10 +172,7 @@ pub fn check(g: &Gpu) -> Result<()> {
     let hdr = hdr.create_view(&Default::default());
     let depth = depth.create_view(&Default::default());
     let display_view = display.create_view(&Default::default());
-    let hit = [
-        0.5 + 0.7 * 0.3 * 0.7f32.tan(),
-        0.5 - 0.7 * 0.3 * 0.3f32.tan() / 0.7f32.cos(),
-    ];
+    let hit = [u_slope, v_slope].map(|slope| 0.5 + 0.7 * 0.3 * slope);
     for ibl in [false, true] {
         for channel in 0..=5 {
             let mut colors = Vec::new();

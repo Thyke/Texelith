@@ -78,6 +78,12 @@ pub enum PreviewMesh {
     Cylinder,
     Custom(OpaqueLocator),
 }
+
+impl PreviewMesh {
+    /// Half the edge length of the unit-radius Plane preview.
+    pub const PLANE_HALF_EXTENT: f32 = std::f32::consts::FRAC_1_SQRT_2;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Camera {
     pub yaw: f32,
@@ -93,6 +99,55 @@ impl Default for Camera {
             distance: 3.0,
             target: [0.0; 3],
         }
+    }
+}
+impl Camera {
+    /// Initial camera for a preview shape, before fitting to the viewport.
+    /// Positive pitch raises the eye above the target.
+    pub fn for_preview(mesh: &PreviewMesh) -> Self {
+        if *mesh == PreviewMesh::Plane {
+            let mut camera = Self {
+                pitch: 35_f32.to_radians(),
+                ..Self::default()
+            };
+            let s = PreviewMesh::PLANE_HALF_EXTENT;
+            let corners = [[-s, 0., s], [s, 0., s], [-s, 0., -s], [s, 0., -s]];
+            camera.distance = camera.framing_distance(corners, 1., 45.);
+            camera
+        } else {
+            Self {
+                yaw: 30_f32.to_radians(),
+                pitch: 20_f32.to_radians(),
+                ..Self::default()
+            }
+        }
+    }
+
+    /// World-space right, up, and backward axes used by the viewport camera.
+    pub fn orbit_axes(self) -> [[f32; 3]; 3] {
+        let (s, c) = self.yaw.sin_cos();
+        let (t, u) = self.pitch.clamp(-1.56, 1.56).sin_cos();
+        [[c, 0., -s], [-s * t, u, -c * t], [s * u, t, c * u]]
+    }
+
+    /// Fits points relative to the target within 70% of each viewport axis.
+    pub fn framing_distance(
+        self,
+        points: impl IntoIterator<Item = [f32; 3]>,
+        aspect: f32,
+        vertical_fov: f32,
+    ) -> f32 {
+        let [right, up, back] = self.orbit_axes();
+        let dot = |a: [f32; 3], b: [f32; 3]| a.into_iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+        let aspect = aspect.max(0.1);
+        let half_fov_tangent = (vertical_fov.to_radians() * 0.5).tan();
+        points
+            .into_iter()
+            .map(|point| {
+                let bound = (dot(point, right).abs() / aspect).max(dot(point, up).abs());
+                dot(point, back) + bound / half_fov_tangent / 0.7
+            })
+            .fold(0.0, f32::max)
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -237,7 +292,7 @@ impl Default for ViewState {
             tiles: Tiles::default(),
             pom: Pom::default(),
             displacement: Displacement::default(),
-            camera: Camera::default(),
+            camera: Camera::for_preview(&PreviewMesh::default()),
             maps: BTreeMap::new(),
             capture_a: None,
             capture_b: None,

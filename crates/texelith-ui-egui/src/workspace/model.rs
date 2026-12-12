@@ -493,14 +493,12 @@ impl Controls {
 
     pub(crate) fn toggle_model_uv(&mut self) {
         self.preview.split_view = false;
-        let fit_pending = self.preview.fit_pending;
         let mode = if self.model_uv_visible() {
             ViewMode::ThreeD
         } else {
             ViewMode::TwoD
         };
         self.action(UiAction::Request(CommandRequest::SetMode { mode }));
-        self.preview.fit_pending = fit_pending;
     }
 
     pub(crate) fn selected_model_placement(&self) -> Option<(NodeId, Placement)> {

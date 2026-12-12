@@ -162,6 +162,24 @@ fn empty_mix_base_follows_layer_order_and_survives_reopen() {
     assert!(doc.layers.is_empty());
     assert!(doc.base_solid().is_none());
     assert_eq!(session.view_state().mesh, PreviewMesh::Plane);
+    let camera = session.view_state().camera;
+    assert_eq!(camera.yaw, 0.);
+    assert_eq!(camera.pitch, 35_f32.to_radians());
+    assert_eq!(camera.target, [0.; 3]);
+
+    session
+        .dispatch(CommandRequest::SetMesh {
+            mesh: PreviewMesh::Sphere,
+        })
+        .unwrap();
+    assert_eq!(session.view_state().camera.yaw, 30_f32.to_radians());
+    assert_eq!(session.view_state().camera.pitch, 20_f32.to_radians());
+    session
+        .dispatch(CommandRequest::SetMesh {
+            mesh: PreviewMesh::Plane,
+        })
+        .unwrap();
+    assert_eq!(session.view_state().camera, camera);
 
     let add = |session: &mut Session| {
         session

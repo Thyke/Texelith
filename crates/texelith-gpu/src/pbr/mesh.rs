@@ -19,11 +19,11 @@ pub(super) fn primitive_with_grid(
         PreviewMesh::PreviewBall => preview_ball(&mut mesh, grid),
         PreviewMesh::RoundedCube => rounded_cube(&mut mesh, grid.map_or(32, |n| (n / 4).max(40))),
         PreviewMesh::Plane => {
-            let s = 1.0 / 2.0f32.sqrt();
+            let s = PreviewMesh::PLANE_HALF_EXTENT;
             let steps = grid.unwrap_or(1);
             patch(&mut mesh, steps, |[u, v]| Vertex {
-                position: [s * (2. * u - 1.), s * (2. * v - 1.), 0.],
-                normal: [0., 0., 1.],
+                position: [s * (2. * u - 1.), 0., s * (1. - 2. * v)],
+                normal: [0., 1., 0.],
                 uv: [u, 1. - v],
                 tangent: [1., 0., 0., 1.],
             });

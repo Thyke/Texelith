@@ -82,6 +82,9 @@ impl Session {
                     self.commit_stroke();
                     self.record_model_binding(None, mesh.clone())?;
                 }
+                if state.preview_changed {
+                    self.view.camera = crate::Camera::for_preview(&mesh);
+                }
                 self.view.mesh = mesh;
                 false
             }

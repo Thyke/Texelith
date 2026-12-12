@@ -114,7 +114,7 @@ impl Scenario {
             (|c| c.mix_base_snapshots, MixBase, 5),           // --mix-base-snapshots
             (|c| c.painting_snapshots, Painting, 4),          // --painting-snapshots
             (|c| c.layer_tools_snapshots, LayerTools, 6),     // --layer-tools-snapshots
-            (|c| c.viewport_snapshots, Viewport, 7),          // --viewport-snapshots
+            (|c| c.viewport_snapshots, Viewport, 9),          // --viewport-snapshots
             (|c| c.snapshot_displacement.is_some(), Displacement, 8), // --snapshot-displacement
             (
                 |c| c.snapshot_model.is_some() && c.input.is_some(),
@@ -1462,15 +1462,17 @@ impl Driver {
             "empty-checkered-mix",
             "two-materials-displacement-off",
             "two-materials-default-displacement",
+            "two-materials-orbited",
+            "two-materials-low-angle",
             "view-modes",
             "environment-presets",
             "display-performance",
             "preview-ball-default-displacement",
         ][self.stage];
         let popup = match self.stage {
-            3 => Some("view-mode"),
-            4 => Some("sky"),
-            5 => Some("light"),
+            5 => Some("view-mode"),
+            6 => Some("sky"),
+            7 => Some("light"),
             _ => None,
         };
         if self.step.started.is_none() {
@@ -1505,15 +1507,6 @@ impl Driver {
                             value: ParameterValue::Float(value),
                         });
                     }
-                    c.preview.fit_pending = false;
-                    c.action(UiAction::Request(CommandRequest::SetCamera {
-                        camera: Camera {
-                            yaw: 1.19,
-                            pitch: 0.52,
-                            distance: 2.65,
-                            ..Default::default()
-                        },
-                    }));
                     c.action(UiAction::Request(CommandRequest::SetDisplacement {
                         displacement: Displacement::default(),
                     }));
@@ -1521,9 +1514,19 @@ impl Driver {
                 2 => c.action(UiAction::Request(CommandRequest::SetDisplacement {
                     displacement: Displacement::for_new_document(),
                 })),
-                6 => c.set_mix_preview_shape(Some(PreviewMesh::PreviewBall)),
+                3 | 4 => {
+                    let mut camera = c.session.view_state().camera;
+                    if self.stage == 3 {
+                        camera.yaw = std::f32::consts::PI;
+                    } else {
+                        camera.yaw = 20_f32.to_radians();
+                        camera.pitch = 12_f32.to_radians();
+                    }
+                    c.action(UiAction::Request(CommandRequest::SetCamera { camera }));
+                }
+                8 => c.set_mix_preview_shape(Some(PreviewMesh::PreviewBall)),
                 _ => {
-                    if self.stage == 3
+                    if self.stage == 5
                         && c.workspace.mix.mask_view.is_none()
                         && let Some(node) = c.session.view_state().selected_layer
                     {
@@ -1566,10 +1569,10 @@ impl Driver {
         if popup.is_some() {
             egui::Popup::close_all(ctx);
         }
-        if self.stage == 3 {
+        if self.stage == 5 {
             c.workspace.mix.mask_view = None;
         }
-        if self.stage == 6 {
+        if self.stage == 8 {
             StepResult::Complete
         } else {
             StepResult::Advance

@@ -26,11 +26,7 @@ pub fn projection_camera_with_fov(
     viewport: Extent,
     vertical_fov: f32,
 ) -> ProjectionCamera {
-    let (s, c) = camera.yaw.sin_cos();
-    let (t, u) = camera.pitch.clamp(-1.56, 1.56).sin_cos();
-    let back = [s * u, t, c * u];
-    let right = [c, 0., -s];
-    let up = geometry::cross(back, right);
+    let [right, up, back] = camera.orbit_axes();
     let eye = std::array::from_fn(|i| {
         camera.target[i].clamp(-1e6, 1e6) + back[i] * camera.distance.clamp(0.01, 1e6)
     });

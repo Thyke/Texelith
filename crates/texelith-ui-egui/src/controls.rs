@@ -633,13 +633,10 @@ impl Controls {
                 .then(|| self.session.model_binding().cloned())
                 .flatten();
             let capture_a = matches!(request, CommandRequest::CaptureA {});
-            let fit_camera = matches!(request, CommandRequest::SetMesh { .. })
-                || (matches!(
-                    request,
-                    CommandRequest::SetMode {
-                        mode: texelith_core::ViewMode::ThreeD
-                    }
-                ) && self.session.view_state().mode != texelith_core::ViewMode::ThreeD);
+            let fit_camera = new_mix
+                || matches!(&request, CommandRequest::SetMesh { mesh }
+                    if *mesh != self.session.view_state().mesh);
+            let set_camera = matches!(request, CommandRequest::SetCamera { .. });
             match self.session.dispatch(request) {
                 Ok(outcome) if outcome.effects.as_slice() == [Effect::SendToMix] => {
                     self.save_mix_copy();
@@ -680,7 +677,8 @@ impl Controls {
                         }
                         self.render_revision += 1;
                     }
-                    self.preview.fit_pending |= fit_camera;
+                    self.preview.fit_pending =
+                        !set_camera && (self.preview.fit_pending || fit_camera);
                     self.batch.dirty |= batch_command;
                     if capture_a {
                         self.preview.compare_enabled = true;
@@ -1008,6 +1006,7 @@ impl Controls {
                     self.library.settings.viewport.vertical_fov(),
                 ),
             }));
+            self.preview.fit_pending = true;
         }
         self.commit_project_source(token, &source, true);
         if self.batch.interactive_import == Some(token) {

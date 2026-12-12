@@ -828,6 +828,8 @@ impl Controls {
         match result {
             Ok(_) => {
                 self.reset_viewport_inspection();
+                self.preview.fit_pending = false;
+                self.preview.turntable = false;
                 self.remember_recent_project(&opened.path);
                 self.preview.mesh_hint = Default::default();
                 self.projects.path = Some(opened.path);
@@ -966,5 +968,67 @@ impl Controls {
         self.export.options.size = preset.size;
         self.export.naming = None;
         self.export.packing.draft = Some(preset);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_a_project_cancels_pending_fit_and_preserves_camera_on_entering_3d() {
+        let mut c = Controls::new(true);
+        c.start_mix(None, 1024);
+        let camera = Camera {
+            yaw: 1.2,
+            pitch: 0.8,
+            distance: 4.,
+            target: [0.2, 0.3, 0.4],
+        };
+        let layers = c.session.layer_document().unwrap();
+        let graph = c.session.snapshot().unwrap().graph;
+        let document = ProjectFile {
+            format: "texelith.project".into(),
+            schema_version: PROJECT_SCHEMA_VERSION,
+            kind: DocumentKind::Mix,
+            graph: layers.base.clone(),
+            layers: layers.layers.clone(),
+            model: None,
+            assets: vec![],
+            export: BuiltinExportPresets
+                .find("unreal-v1", 1)
+                .unwrap()
+                .bind(&graph, &[])
+                .unwrap(),
+            view: SavedView {
+                mode: ViewMode::TwoD,
+                camera,
+                ..c.session.view_state().clone().into()
+            },
+        };
+        let token = ProjectOpenToken(1);
+        c.session.begin_project_open(token).unwrap();
+        assert!(c.preview.fit_pending);
+        c.preview.turntable = true;
+        c.finish_project_open(Opened {
+            token,
+            path: PathBuf::from("saved-camera.texelith"),
+            document,
+            assets: Default::default(),
+            uploads: Default::default(),
+            issues: vec![],
+            changed: false,
+            accepted: Default::default(),
+            model: None,
+        });
+        assert_eq!(c.session.view_state().camera, camera);
+        assert!(!c.preview.fit_pending);
+        assert!(!c.preview.turntable);
+        c.action(UiAction::Request(CommandRequest::SetMode {
+            mode: ViewMode::ThreeD,
+        }));
+        assert_eq!(c.session.view_state().mode, ViewMode::ThreeD);
+        assert_eq!(c.session.view_state().camera, camera);
+        assert!(!c.preview.fit_pending);
     }
 }

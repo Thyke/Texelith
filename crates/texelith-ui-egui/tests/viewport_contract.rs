@@ -63,7 +63,7 @@ fn framebuffer_and_orbit_are_bounded() {
     let extent = compare_extent(Extent::new(3840, 2160).unwrap());
     assert_eq!(extent, Extent::new(1024, 576).unwrap());
     let c = orbit(Camera::default(), [100., 10000.], -10000.);
-    assert!(c.pitch.abs() <= 1.5);
+    assert_eq!(c.pitch, 89_f32.to_radians());
     assert!((0.3..=20.).contains(&c.distance));
 }
 

@@ -217,6 +217,8 @@ pub fn material(
     })?;
     Ok(Arc::new(bundle))
 }
+pub const ANALYTIC_PLANE_PITCH: f32 = 1.56;
+
 pub fn request(
     material: Arc<CompletedMaterial>,
     id: u64,
@@ -224,6 +226,7 @@ pub fn request(
     mesh: PreviewMesh,
     settings: PbrSettings,
 ) -> PreviewRequest {
+    let plane = mesh == PreviewMesh::Plane;
     PreviewRequest {
         job_id: material.job_id,
         generation: material.generation,
@@ -232,8 +235,16 @@ pub fn request(
         extent,
         view: ViewState {
             mesh,
+            camera: texelith_core::Camera {
+                pitch: if plane { ANALYTIC_PLANE_PITCH } else { 0. },
+                ..Default::default()
+            },
             light: Light {
-                direction: [0.0, 0.0, 1.0],
+                direction: if plane {
+                    [0., ANALYTIC_PLANE_PITCH.sin(), ANALYTIC_PLANE_PITCH.cos()]
+                } else {
+                    [0., 0., 1.]
+                },
                 intensity: 1.0,
                 ..Default::default()
             },

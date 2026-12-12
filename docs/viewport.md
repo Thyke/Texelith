@@ -12,9 +12,16 @@ gestures.
 | Middle drag | Pan the view and its pivot together. |
 | F | Frame the preview shape. |
 
+Plane previews sit flat as ground. New Plane views and **F** look down from
+35° and fit the whole plane to about 70% of the viewport width when space
+allows. Other shapes use a three-quarter view. Changing the preview shape
+reframes it. Opening a saved project restores its camera.
+If a saved camera shows the ground plane edge-on, press **F** to reframe it.
+
 Orbit and dolly pick the visible surface when the gesture begins, including
 relief from geometry displacement. A click or scroll over the background keeps
-the last pivot. Plain left and right gestures are available to the tools. With
+the last pivot. A horizontal drag across the 3D pane makes one full turn.
+Plain left and right gestures are available to the tools. With
 the projected Fill tool in Mix, click to reveal a mask island and Shift-click
 to hide it.
 
@@ -26,7 +33,8 @@ appear when the document can supply them.
 The environment menu offers seven procedural lighting presets. A local HDRI
 can also be loaded through the same menu. Open the gear for background, field
 of view, light, anti-aliasing, displacement and grid controls. The grid follows
-the surface UVs.
+the surface UVs. The 3D view uses the current environment as a blurred
+background by default. Display also offers gradient and flat backgrounds.
 
 New documents start with Medium displacement and a strength of 0.075 scene
 units. An empty Mix shows a neutral checkerboard plane. With displacement off,

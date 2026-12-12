@@ -1,4 +1,28 @@
 use texelith_core::PreviewMesh;
+
+#[test]
+fn ground_plane_faces_up_and_picks_uv_rows_in_screen_order() {
+    use texelith_core::{Camera, Extent};
+    use texelith_gpu::mesh_maps::{pick_surface_uv, projection_camera};
+
+    let mesh = texelith_gpu::pbr::primitive(&PreviewMesh::Plane).unwrap();
+    for vertex in &mesh.vertices {
+        assert_eq!(vertex.position[1], 0.);
+        assert_eq!(vertex.normal, [0., 1., 0.]);
+        assert_eq!(vertex.tangent, [1., 0., 0., 1.]);
+        assert_eq!(vertex.position[2].is_sign_positive(), vertex.uv[1] > 0.5);
+    }
+    let camera = projection_camera(
+        Camera::for_preview(&PreviewMesh::Plane),
+        Extent::new(400, 400).unwrap(),
+    );
+    let top = pick_surface_uv(&mesh, camera, [0.5, 0.45]).unwrap();
+    let bottom = pick_surface_uv(&mesh, camera, [0.5, 0.55]).unwrap();
+    assert!((top[0] - 0.5).abs() < 1e-6 && (bottom[0] - 0.5).abs() < 1e-6);
+    assert!(top[1] < 0.5 && bottom[1] > 0.5);
+    assert_eq!(pick_surface_uv(&mesh, camera, [0.01, 0.01]), None);
+}
+
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a.into_iter().zip(b).map(|(a, b)| a * b).sum()
 }

@@ -166,11 +166,11 @@ fn displacement_matches_midlevel_identity_and_scene_unit_step() {
             let border = u.min(1.0 - u).min(v).min(1.0 - v);
             let t = (border / 0.02).min(1.0);
             let height = (2.0 * u - 0.5).clamp(0.0, 1.0);
-            let z =
+            let offset =
                 (height - displacement.midlevel) * displacement.strength * t * t * (3.0 - 2.0 * t);
             mesh.vertices.push(Vertex {
-                position: [radius * (2. * u - 1.), radius * (2. * v - 1.), z],
-                normal: [0., 0., 1.],
+                position: [radius * (2. * u - 1.), offset, radius * (1. - 2. * v)],
+                normal: [0., 1., 0.],
                 uv: [u, 1. - v],
                 tangent: [1., 0., 0., 1.],
             });
@@ -223,7 +223,7 @@ fn displacement_matches_midlevel_identity_and_scene_unit_step() {
     let tiled = read(tiled);
     let mut raised_plane = texelith_gpu::pbr::primitive(&PreviewMesh::Plane).unwrap();
     for vertex in &mut raised_plane.vertices {
-        vertex.position[2] = (1.0 - displacement.midlevel) * displacement.strength;
+        vertex.position[1] = (1.0 - displacement.midlevel) * displacement.strength;
     }
     let mut raised = request(high, 3, extent, Displacement::default());
     raised.content = PreviewContent::Mesh {
@@ -263,7 +263,7 @@ fn displacement_matches_midlevel_identity_and_scene_unit_step() {
     let step = material(&worker, 4, Extent::new(2, 1).unwrap(), vec![1., 0.]);
     let mut welded = request(step, 2, extent, displacement);
     welded.view.camera.yaw = 0.38;
-    welded.view.camera.pitch = 0.;
+    welded.view.camera.pitch = 0.45;
     welded.content = PreviewContent::Mesh {
         settings: PbrSettings::default(),
         mesh: Arc::new(seam),
@@ -337,10 +337,8 @@ fn viewport_depth_pick_hits_the_rendered_displaced_plane() {
         ..Default::default()
     });
     let camera = request.view.camera;
-    let frame = support::render(&worker, request).unwrap();
-    let depth = frame.depth.as_ref().unwrap();
     let picker = viewport_resources::DepthPicker::new(&gpu.device);
-    let sample = |uv| {
+    let sample = |depth, uv| {
         let reply = picker.sample(&gpu.device, &gpu.queue, depth, uv);
         support::wait(|| {
             gpu.device.poll(wgpu::PollType::Poll).unwrap();
@@ -348,17 +346,24 @@ fn viewport_depth_pick_hits_the_rendered_displaced_plane() {
         })
         .unwrap()
     };
-    let point = sample([0.5, 0.5]).expect("plane at center");
+    let mut flat_request = request.clone();
+    flat_request.request_id = 3;
+    flat_request.view.displacement.enabled = false;
+    let flat = support::render(&worker, flat_request).unwrap();
+    let point = sample(flat.depth.as_ref().unwrap(), [0.5, 0.5]).expect("ground at center");
+    assert!(point.into_iter().all(|axis| axis.abs() <= 0.0001));
+
+    request.request_id = 4;
+    let frame = support::render(&worker, request).unwrap();
+    let depth = frame.depth.as_ref().unwrap();
+    let point = sample(depth, [0.5, 0.5]).expect("displaced ground at center");
     let expected_height = (0.85 - 0.5) * 0.4;
-    let expected = [
-        expected_height * camera.yaw.tan(),
-        expected_height * camera.pitch.tan() / camera.yaw.cos(),
-        expected_height,
-    ];
+    let back = camera.orbit_axes()[2];
+    let expected = back.map(|axis| expected_height * axis / back[1]);
     for (value, expected) in point.into_iter().zip(expected) {
         assert!((value - expected).abs() <= 0.0001, "{point:?}");
     }
-    assert_eq!(sample([0.01, 0.01]), None);
+    assert_eq!(sample(depth, [0.01, 0.01]), None);
     assert!(pollster::block_on(validation.pop()).is_none());
 }
 

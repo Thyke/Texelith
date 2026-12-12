@@ -657,8 +657,8 @@ mod tests {
             c.session.view_state().mesh,
             texelith_core::PreviewMesh::PreviewBall
         );
-        assert_eq!(camera.yaw, 0.6);
-        assert_eq!(camera.pitch, 0.3);
+        assert_eq!(camera.yaw, 30_f32.to_radians());
+        assert_eq!(camera.pitch, 20_f32.to_radians());
         assert_eq!(
             camera,
             crate::compare::reset_camera(&c.session.view_state().mesh)
