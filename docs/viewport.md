@@ -38,3 +38,36 @@ While-moving reductions can temporarily cap rendering at 50% or turn off
 geometry displacement. Both reductions start off. Display and performance
 preferences such as field of view, grid and resolution are shared app
 settings. Light intensity and displacement remain in the document's saved view.
+
+## Painting
+
+Select a paint layer or paint mask and activate the Brush tool (**B**). The
+brush controls dock at the left of the viewport. Paint directly in 2D or the
+model's UV view, or paint through the camera in a model's 3D view. A projected
+stroke follows the visible mesh surface. **Facing** reduces the stroke's weight
+on surfaces at an oblique angle to the camera.
+
+- **Presets** include soft and hard round brushes, geometric shapes and
+  procedural textured stamps. Open **Custom presets** to save or manage your
+  own brushes.
+- **Settings** controls the size, angle and spacing between dabs as a
+  percentage of brush diameter. Flow sets the strength of each dab. Overlap
+  builds up to the stroke's opacity cap. Lift and start another stroke to
+  build over the previous one.
+- **Shape** controls the hard inner area and the falloff outside it. Center
+  Curve shapes the edge of the hard area and Base Curve shapes the outer tail.
+  The graph shows the cross-section from the center to the edge.
+- **Jitter** varies size, angle and flow per dab. The same saved stroke replays
+  with the same variation.
+- **Set values** enables individual paint-layer channels. For Height, **Set**
+  blends toward an absolute height. **Raise** and **Lower** add or subtract the
+  entered amount in height units, weighted by the stroke. Try the default
+  amount of 0.08, then orbit to a shallow angle in 3D to see the relief. Paint
+  masks use the same brush controls to reveal or hide a layer.
+
+Open an albedo or tint swatch to edit its color with the saturation/value
+square, hue strip, RGB, HSV or hex fields. Live Preview applies edits to the
+swatch as you work. Turn it off to preview the color in the dialog until you
+choose Apply. With the eyedropper active, click the material to sample the
+final albedo at that texture location. In 3D, the eyedropper uses the source
+mesh and the displayed camera, the same geometry used for projected paint.

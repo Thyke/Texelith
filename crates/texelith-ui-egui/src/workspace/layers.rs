@@ -1,7 +1,7 @@
 use super::{labels, studio};
 use crate::command_adapter::UiAction;
 use crate::controls::{Controls, LayerPhotoKind};
-use crate::inspectors::{PaintSettings, PaintTool, rows};
+use crate::inspectors::{PaintTool, rows};
 use crate::material_ui;
 use crate::theme;
 use fluent_bundle::FluentArgs;
@@ -2232,7 +2232,10 @@ impl Controls {
                                 let tint = ui
                                     .horizontal(|ui| {
                                         ui.label(label("channel-tint"));
-                                        ui.color_edit_button_rgb(&mut a.tint)
+                                        ui.push_id((node, "albedo-tint"), |ui| {
+                                            super::color_picker::swatch(ui, &mut a.tint)
+                                        })
+                                        .inner
                                     })
                                     .inner;
                                 let tint_value = ParameterValue::LayerChannels(LayerChannels {
@@ -2562,11 +2565,17 @@ impl Controls {
             let response = ui
                 .horizontal(|ui| {
                     ui.label(label(key));
-                    ui.color_edit_button_rgb(if end {
-                        &mut v.colour_b
-                    } else {
-                        &mut v.colour_a
+                    ui.push_id((node, key), |ui| {
+                        super::color_picker::swatch(
+                            ui,
+                            if end {
+                                &mut v.colour_b
+                            } else {
+                                &mut v.colour_a
+                            },
+                        )
                     })
+                    .inner
                 })
                 .inner;
             self.apply_picker_response(ui, address, ParameterValue::Noise(v), response);
@@ -2586,7 +2595,10 @@ impl Controls {
         let tint = ui
             .horizontal(|ui| {
                 ui.label(label("channel-tint"));
-                ui.color_edit_button_rgb(&mut v.colour)
+                ui.push_id((node, "liquid-tint"), |ui| {
+                    super::color_picker::swatch(ui, &mut v.colour)
+                })
+                .inner
             })
             .inner;
         self.apply_picker_response(ui, address, ParameterValue::Liquid(v), tint);
@@ -2613,16 +2625,7 @@ impl Controls {
         ui.push_id((node, "solid-color"), |ui| {
             ui.horizontal(|ui| {
                 ui.label(label("paint-color"));
-                let hex_id = ui.scope_id().with("hex");
-                let mut hex = ui
-                    .data(|data| data.get_temp::<String>(hex_id))
-                    .unwrap_or_else(|| color_hex(color));
-                let response = color_swatch(ui, &mut color, &mut hex);
-                if egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response)) {
-                    ui.data_mut(|data| data.insert_temp(hex_id, hex));
-                } else {
-                    ui.data_mut(|data| data.remove::<String>(hex_id));
-                }
+                super::color_picker::swatch(ui, &mut color);
             });
         });
         if base && color != values.albedo {
@@ -3430,56 +3433,4 @@ fn channel_tooltip(painted: [bool; 4]) -> String {
         names.join(", ")
     };
     format!("{}\n{channels}", label("layer-painted-channels"))
-}
-
-pub(super) fn paint_color(ui: &mut egui::Ui, paint: &mut PaintSettings) -> egui::Response {
-    color_swatch(ui, &mut paint.color, &mut paint.hex)
-}
-
-pub(super) fn color_hex(rgb: [f32; 3]) -> String {
-    let [r, g, b] = rgb.map(egui::ecolor::gamma_u8_from_linear_f32);
-    format!("#{r:02x}{g:02x}{b:02x}")
-}
-
-fn color_swatch(ui: &mut egui::Ui, rgb: &mut [f32; 3], hex: &mut String) -> egui::Response {
-    let mut color = egui::Rgba::from_rgb(rgb[0], rgb[1], rgb[2]).into();
-    let response = ui
-        .add(
-            egui::Button::new(" ")
-                .fill(color)
-                .min_size(egui::Vec2::splat(theme::ICON)),
-        )
-        .on_hover_text(label("paint-color"));
-    egui::Popup::menu(&response)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            if egui::color_picker::color_picker_color32(
-                ui,
-                &mut color,
-                egui::color_picker::Alpha::Opaque,
-            ) {
-                let [r, g, b, _] = color.to_array();
-                *rgb = [r, g, b].map(egui::ecolor::linear_f32_from_gamma_u8);
-                *hex = format!("#{r:02x}{g:02x}{b:02x}");
-            }
-            let field = ui.add(
-                egui::TextEdit::singleline(hex)
-                    .desired_width(72.)
-                    .char_limit(7),
-            );
-            if field.changed() {
-                let hex = hex.strip_prefix('#').unwrap_or(hex);
-                if hex.len() == 6
-                    && hex.bytes().all(|b| b.is_ascii_hexdigit())
-                    && let Ok(parsed) = u32::from_str_radix(hex, 16)
-                {
-                    let [_, r, g, b] = parsed.to_be_bytes();
-                    *rgb = [r, g, b].map(egui::ecolor::linear_f32_from_gamma_u8);
-                }
-            }
-            if field.lost_focus() {
-                *hex = color_hex(*rgb);
-            }
-        });
-    response
 }

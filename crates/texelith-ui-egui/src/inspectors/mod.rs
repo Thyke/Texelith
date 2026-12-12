@@ -31,25 +31,32 @@ pub struct PickRequest {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PaintSettings {
     pub color: [f32; 3],
-    #[serde(skip)]
-    pub hex: String,
     pub roughness: f32,
     pub metallic: f32,
     pub height: f32,
+    #[serde(default)]
+    pub height_mode: HeightPaintMode,
+    #[serde(default = "default_height_delta")]
+    pub height_delta: f32,
     pub color_on: bool,
     pub roughness_on: bool,
     pub metallic_on: bool,
     pub height_on: bool,
 }
 
+fn default_height_delta() -> f32 {
+    0.08
+}
+
 impl Default for PaintSettings {
     fn default() -> Self {
         Self {
             color: [0x5a, 0x7d, 0x2a].map(egui::ecolor::linear_f32_from_gamma_u8),
-            hex: "#5a7d2a".into(),
             roughness: 0.85,
             metallic: 0.,
             height: 0.5,
+            height_mode: HeightPaintMode::Set,
+            height_delta: default_height_delta(),
             color_on: true,
             roughness_on: false,
             metallic_on: false,
@@ -64,7 +71,15 @@ impl PaintSettings {
             color: self.color_on.then_some(self.color),
             roughness: self.roughness_on.then_some(self.roughness),
             metallic: self.metallic_on.then_some(self.metallic),
-            height: self.height_on.then_some(self.height),
+            height: self.height_on.then_some(match self.height_mode {
+                HeightPaintMode::Set => self.height,
+                _ => self.height_delta,
+            }),
+            height_mode: if self.height_on {
+                self.height_mode
+            } else {
+                HeightPaintMode::Set
+            },
         }
     }
 }
@@ -132,6 +147,7 @@ pub(crate) struct InspectorState {
     pub last_uv: Option<[f32; 2]>,
     pub armed: Option<ParameterAddress>,
     pub pending: Option<PickRequest>,
+    pub canvas_pick: Option<crate::workspace::color_picker::CanvasPick>,
     pub submitted: bool,
     pub next_pick: u64,
     pub viewport: Option<egui::Rect>,
@@ -158,11 +174,13 @@ impl Default for InspectorState {
                 hardness: 0.5,
                 opacity: 1.0,
                 mode: MaskMode::Replace,
+                dynamics: Default::default(),
             },
             next_stroke: 0,
             last_uv: None,
             armed: None,
             pending: None,
+            canvas_pick: None,
             submitted: false,
             next_pick: 0,
             viewport: None,
@@ -178,6 +196,7 @@ impl InspectorState {
         self.clone.active_offset = None;
         self.armed = None;
         self.pending = None;
+        self.canvas_pick = None;
         self.submitted = false;
         self.last_uv = None;
     }

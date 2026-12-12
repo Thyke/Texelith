@@ -800,16 +800,29 @@ impl Viewport {
                 .shown
                 .as_ref()
                 .and_then(|(a, b)| b.as_ref().map_or_else(|| a.depth(), NativePreview::depth));
-            c.orbit_viewport(ui, &response, |uv| {
-                let depth = depth?;
-                Some(
-                    self.depth_picker
-                        .get_or_insert_with(|| DepthPicker::new(&state.device))
-                        .sample(&state.device, &state.queue, depth, uv),
-                )
-            });
+            if !c.canvas_eyedropper(&response, |pos| {
+                self.surface_pick(right, pos, depth?.projection())
+            }) {
+                c.orbit_viewport(ui, &response, |uv| {
+                    let depth = depth?;
+                    Some(
+                        self.depth_picker
+                            .get_or_insert_with(|| DepthPicker::new(&state.device))
+                            .sample(&state.device, &state.queue, depth, uv),
+                    )
+                });
+            }
         } else if !split {
-            if model {
+            let color_pick = c.canvas_eyedropper(&response, |pos| {
+                let (a, b) = self.shown.as_ref()?;
+                let frame = if pos.x >= egui::lerp(rect.x_range(), self.view.split_fraction) {
+                    b.as_ref().map_or_else(|| a.depth(), NativePreview::depth)
+                } else {
+                    a.depth()
+                }?;
+                self.surface_pick(rect, pos, frame.projection())
+            });
+            if !color_pick && model {
                 let camera = self
                     .shown_projection
                     .filter(|(hash, _)| {
@@ -821,7 +834,7 @@ impl Viewport {
                     .filter(|_| !c.model_preview_waits_for_bake());
                 c.model_paint_gestures(ui, &response, camera);
             }
-            if c.session().history().active_stroke.is_none() {
+            if !color_pick && c.session().history().active_stroke.is_none() {
                 let depth = self.shown.as_ref().and_then(|(a, b)| {
                     let x = ui
                         .input(|i| i.pointer.interact_pos())
@@ -873,6 +886,22 @@ impl Viewport {
                 .request_repaint_after(std::time::Duration::from_millis(1));
         }
     }
+    fn surface_pick(
+        &self,
+        rect: egui::Rect,
+        pos: egui::Pos2,
+        camera: ProjectionCamera,
+    ) -> Option<[f32; 2]> {
+        let screen = crate::inspectors::source_uv(rect, pos, 1)?;
+        let [u, v] = if matches!(self.view.mesh, PreviewMesh::Custom(_)) {
+            mesh_maps::pick_surface_uv(self.custom.as_ref()?, camera, screen)?
+        } else {
+            let primitive = pbr::primitive(&self.view.mesh).ok()?;
+            mesh_maps::pick_surface_uv(&primitive, camera, screen)?
+        };
+        Some(texelith_gpu::compare::tile_uv([u, v], self.view.tiles).0)
+    }
+
     #[cfg(any(test, feature = "harness"))]
     pub fn take_ready(&mut self) -> Option<(CompletedPreview, Option<CompletedPreview>)> {
         self.ready.take()

@@ -72,6 +72,7 @@ fn projected_paint_round_trips_and_uses_one_history_entry_per_stroke() {
                 hardness: 0.5,
                 opacity: 1.,
                 mode: MaskMode::Replace,
+                dynamics: Default::default(),
             },
             paint: PaintValues {
                 color: Some([1., 0., 0.]),
@@ -213,6 +214,7 @@ fn projected_mask_fill_survives_replacing_and_restoring_the_mesh() {
                 hardness: 0.5,
                 opacity: 0.2,
                 mode: MaskMode::Add,
+                dynamics: Default::default(),
             },
             paint: PaintValues::default(),
             erase: true,

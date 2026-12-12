@@ -7,6 +7,74 @@ use std::{sync::Mutex, time::Duration};
 static GPU: Mutex<()> = Mutex::new(());
 
 #[test]
+fn eyedropper_reads_final_albedo_from_the_clicked_canvas_location() {
+    if gpu_availability::skip_if_no_gpu() {
+        return;
+    }
+    use crate::{inspectors::PaintPhase, workspace::color_picker};
+    let _serial = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = Harness::new();
+    let mut c = Controls::new_material();
+    let extent = Extent::new(32, 32).unwrap();
+    let pixels = TypedSourcePixels::Rgba8 {
+        pixels: [255, 0, 255, 255].repeat(1024).into(),
+        interpretation: InputInterpretation::SrgbPhoto,
+    };
+    let descriptor = pixels.descriptor(extent).unwrap();
+    h.decoded(&mut c, TypedSourceUpload { descriptor, pixels });
+    h.until(&mut c, |r, _| r.publications > 0);
+    c.select_paint_tool_shortcut(crate::inspectors::PaintTool::Brush);
+    c.add_paint_layer();
+    let expected = [0.125, 0.5, 0.75];
+    c.inspectors.paint.color = expected;
+    c.inspectors.brush.radius = 0.2;
+    c.inspectors.brush.hardness = 1.0;
+    c.paint_at([0.75, 0.5], PaintPhase::Begin);
+    c.paint_at([0.75, 0.5], PaintPhase::End);
+    let undo = c.session.history().undo_entries;
+    let ctx = egui::Context::default();
+    color_picker::open_armed_for_capture(&ctx);
+    let canvas = egui::Rect::from_min_size(egui::pos2(420.0, 80.0), egui::vec2(320.0, 320.0));
+    let point = egui::pos2(660.0, 240.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos: point,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut sample = [0.0; 3];
+    for events in [
+        vec![],
+        vec![egui::Event::PointerMoved(point)],
+        vec![button(true)],
+        vec![button(false)],
+    ] {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                focused: true,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 540.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                color_picker::swatch(ui, &mut sample);
+                c.viewport_gestures(ui, canvas);
+            },
+        );
+        output.textures_delta.clear();
+    }
+    assert!(c.inspectors.canvas_pick.is_some());
+    h.until(&mut c, |_, _| {
+        color_picker::sampled_for_test(&ctx).is_some()
+    });
+    assert_eq!(color_picker::sampled_for_test(&ctx), Some(expected));
+    assert_eq!(c.session.history().undo_entries, undo);
+}
+
+#[test]
 fn mesh_picker_load_failure_is_visible_in_status_and_viewport() {
     if gpu_availability::skip_if_no_gpu() {
         return;

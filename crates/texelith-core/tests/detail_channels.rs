@@ -169,6 +169,7 @@ fn stack(base: Graph) -> (Session, Vec<NodeId>) {
                 hardness: 0.8,
                 opacity: 1.0,
                 mode: MaskMode::Replace,
+                dynamics: Default::default(),
             },
             paint: PaintValues {
                 // Every base has a height; typed imports have no albedo.

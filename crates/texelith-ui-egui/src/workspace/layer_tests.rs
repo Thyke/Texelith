@@ -499,6 +499,7 @@ fn brush_paints_selected_channels_live_and_commits_once() {
             roughness: Some(0.72),
             metallic: None,
             height: None,
+            height_mode: Default::default(),
         }
     );
     c.paint_at([0.5, 0.3], PaintPhase::End);
@@ -706,7 +707,7 @@ fn eraser_hides_channel_rows_and_keeps_brush_settings() {
         }
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             c.workspace.layout = Default::default();
-            c.tool_options_bar(ui);
+            c.show_brush_dock(ui);
             assert!(c.show_layers(ui));
         });
         output.textures_delta.clear();
@@ -721,7 +722,7 @@ fn eraser_hides_channel_rows_and_keeps_brush_settings() {
             c.workspace.layout.channel_toggles.len(),
             if erasing { 0 } else { 4 }
         );
-        assert_eq!(drawn("paint-color"), !erasing);
+        assert_eq!(drawn("paint-albedo"), !erasing);
         for key in ["brush-size", "brush-hardness", "opacity"] {
             assert!(drawn(key));
         }

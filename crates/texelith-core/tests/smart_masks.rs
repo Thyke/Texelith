@@ -1410,6 +1410,7 @@ fn mask_stroke(
                 hardness: 0.5,
                 opacity: 1.0,
                 mode: MaskMode::Replace,
+                dynamics: Default::default(),
             },
             erase,
             sample: sample(uv[0]),

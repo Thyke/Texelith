@@ -2,13 +2,16 @@
 //! background readback owns its immutable lease until queue completion.
 use super::*;
 use crate::inspectors::PickRequest;
+use crate::workspace::color_picker::CanvasPick;
 
 enum Job {
     Pick(PickRequest),
+    Canvas(CanvasPick),
     Thumbnail { map: MapKind, generation: u64 },
 }
 enum ResultEvent {
     Pick(PickRequest, Result<[f32; 3], String>),
+    Canvas(CanvasPick, Result<[f32; 3], String>),
     Thumbnail(MapKind, u64, Result<Option<egui::ColorImage>, String>),
 }
 pub(super) struct Auxiliary {
@@ -36,6 +39,10 @@ impl Auxiliary {
                 Job::Pick(request) => {
                     let result=read_pixel(&device,&queue,&bundle,request.uv);
                     ResultEvent::Pick(request,result)
+                }
+                Job::Canvas(request) => {
+                    let result = read_pixel(&device, &queue, &bundle, request.uv);
+                    ResultEvent::Canvas(request, result)
                 }
                 Job::Thumbnail{map,generation} => {
                     let image=presenter::present_thumbnail(&device,&queue,bundle,map,&current_generation);
@@ -76,6 +83,9 @@ impl Auxiliary {
                         c.inspectors.pending = None;
                         c.set_inspector_error(error);
                     }
+                }
+                ResultEvent::Canvas(request, result) => {
+                    c.complete_canvas_pick(request, result.ok());
                 }
                 ResultEvent::Thumbnail(map, generation, Ok(Some(image))) => {
                     if c.session()
@@ -119,6 +129,7 @@ impl Auxiliary {
                         c.inspectors.pending = None;
                     }
                 }
+                Job::Canvas(request) => c.complete_canvas_pick(request, None),
                 Job::Thumbnail { map, generation } => {
                     self.failed_thumbnails.insert((generation, map));
                 }
@@ -150,7 +161,13 @@ impl Auxiliary {
         let snapshot = c.session().snapshot()?;
         let generation = snapshot.generation;
         self.failed_thumbnails.retain(|(g, _)| *g == generation);
-        let job = if !c.inspectors.submitted
+        let job = if let Some(pick) = c.inspectors.canvas_pick.take() {
+            if pick.generation != generation || pick.revision != c.session().document_revision() {
+                c.complete_canvas_pick(pick, None);
+                return None;
+            }
+            Job::Canvas(pick)
+        } else if !c.inspectors.submitted
             && let Some(p) = c.inspectors.pending.clone()
         {
             if p.generation != generation || p.output != snapshot.graph.selected_output_ref() {
@@ -174,6 +191,17 @@ impl Auxiliary {
         };
         *next = next.checked_add(1).expect("request IDs exhausted");
         let (map, request) = match &job {
+            Job::Canvas(pick) => (
+                MapKind::Albedo,
+                MaterialRequest {
+                    job_id: JobId(*next),
+                    request_id: *next,
+                    extent: snapshot.graph.material_output_extent(pick.output).ok()?,
+                    snapshot: Arc::new(snapshot),
+                    outputs: [(MapKind::Albedo, pick.output)].into(),
+                    quality: Quality::Full,
+                },
+            ),
             Job::Pick(_) => {
                 let source =
                     snapshot
@@ -213,6 +241,9 @@ impl Auxiliary {
                 Some((*next, generation, map))
             }
             Err(error) => {
+                if let Job::Canvas(pick) = job {
+                    c.complete_canvas_pick(pick, None);
+                }
                 c.set_inspector_error(error.to_string());
                 None
             }
@@ -244,16 +275,16 @@ fn read_pixel(
     let texture = bundle
         .outputs
         .get(&MapKind::Albedo)
-        .ok_or("Original source missing")?
+        .ok_or("Albedo sample missing")?
         .texture();
     if texture.format() != wgpu::TextureFormat::Rgba16Float {
-        return Err("Picker expects linear RGBA16 source".into());
+        return Err("Picker expects a linear RGBA16 texture".into());
     }
     let x = ((uv[0] * texture.width() as f32).floor() as u32).min(texture.width() - 1);
     let y = ((uv[1] * texture.height() as f32).floor() as u32).min(texture.height() - 1);
     // Exactly one texel, one 256-byte aligned staging row, never a full image.
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("original source one-pixel readback"),
+        label: Some("one-pixel albedo readback"),
         size: 256,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,

@@ -997,6 +997,7 @@ fn dab(session: &mut Session, node: NodeId, item: u64, id: u64, erase: bool, uv:
                 hardness: 1.0,
                 opacity: 1.0,
                 mode: MaskMode::Replace,
+                dynamics: Default::default(),
             },
             erase,
             sample: BrushSample { uv, pressure: 1.0 },

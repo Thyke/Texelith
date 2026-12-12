@@ -227,6 +227,7 @@ impl Runner {
             hardness: 0.8,
             opacity: 1.0,
             mode: MaskMode::Replace,
+            dynamics: Default::default(),
         };
         let sample = BrushSample {
             uv: [0.25, 0.25],

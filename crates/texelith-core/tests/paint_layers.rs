@@ -153,6 +153,7 @@ fn brush() -> Brush {
         opacity: 1.0,
         hardness: 0.8,
         mode: MaskMode::Replace,
+        dynamics: Default::default(),
     }
 }
 

@@ -1,4 +1,4 @@
-use super::{labels::text, layers, studio};
+use super::{labels::text, layers};
 use crate::{
     command_adapter::UiAction,
     controls::Controls,
@@ -6,61 +6,28 @@ use crate::{
     material_ui, theme,
 };
 use texelith_core::{
-    CloneMode, MapKind, NodeId, ParameterAddress, ParameterId, ParameterValue, WorkspaceMode,
+    Brush, BrushDynamics, CloneMode, Extent, HeightPaintMode, MapKind, NodeId, ParameterAddress,
+    ParameterId, ParameterValue,
 };
 
 const DECAL_SINGLE_ROW_WIDTH: f32 = 1160.;
 
 impl Controls {
     pub(crate) fn tool_options_bar(&mut self, root: &mut egui::Ui) {
-        let height = if self.active_paint_tool() == Some(PaintTool::Transform)
-            && root.available_width() < DECAL_SINGLE_ROW_WIDTH
-        {
-            if root.available_width() < 640. {
-                4. * theme::XL
-            } else {
-                3. * theme::XL
-            }
+        if self.active_paint_tool() != Some(PaintTool::Transform) {
+            return;
+        }
+        let height = if root.available_width() < 640. {
+            4. * theme::XL
+        } else if root.available_width() < DECAL_SINGLE_ROW_WIDTH {
+            3. * theme::XL
         } else {
             theme::XL + theme::MD
         };
         let bar = egui::Panel::top("tool-options")
             .exact_size(height)
             .resizable(false)
-            .show(root, |ui| {
-                let width = ui.available_width();
-                if self.active_paint_tool() == Some(PaintTool::Transform) {
-                    self.transform_options(ui, width);
-                    return;
-                }
-                egui::ScrollArea::horizontal()
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, |ui| {
-                        ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = theme::XS;
-                            ui.spacing_mut().slider_width =
-                                (width / 16.).clamp(theme::XL, theme::XL * 4.);
-                            match self.session.view_state().workspace {
-                                WorkspaceMode::Paint => self.paint_options(ui, width),
-                                WorkspaceMode::Mix if self.active_paint_tool().is_some() => {
-                                    self.paint_options(ui, width)
-                                }
-                                // Mix has no map to name here: the bar stays empty
-                                // until a paint or decal tool brings its options.
-                                WorkspaceMode::Mix => {}
-                                WorkspaceMode::Generate => {
-                                    if let Some(s) = self.session.snapshot() {
-                                        let map = s.graph.selected_output_ref().port.map_kind();
-                                        ui.weak(material_ui::labels::text(material_ui::map_label(
-                                            map,
-                                        )));
-                                    }
-                                }
-                                WorkspaceMode::Tile | WorkspaceMode::Export => {}
-                            }
-                        });
-                    });
-            });
+            .show(root, |ui| self.transform_options(ui, ui.available_width()));
         self.workspace.layout.tool_options = Some(bar.response.rect);
     }
 
@@ -244,28 +211,122 @@ impl Controls {
     #[cfg(not(test))]
     fn record_decal_option(&mut self, _rect: egui::Rect) {}
 
-    fn paint_options(&mut self, ui: &mut egui::Ui, width: f32) {
-        let Some(tool) = self.active_paint_tool() else {
+    pub(crate) fn show_brush_dock(&mut self, root: &mut egui::Ui) {
+        let Some(tool) = self
+            .active_paint_tool()
+            .filter(|tool| *tool != PaintTool::Transform)
+        else {
             return;
         };
-        if tool == PaintTool::Fill {
-            if self.mask_paint_target().is_some() {
-                ui.weak(text("model-fill-mask-hint"));
-            } else {
-                self.channel_chips(ui);
-            }
-            return;
-        }
         let Some(extent) = self.brush_extent() else {
             return;
         };
+        let width = (root.ctx().content_rect().width() * 0.22).clamp(170.0, 220.0);
+        let panel = egui::Panel::left("brush-dock")
+            .exact_size(width)
+            .resizable(false)
+            .show(root, |ui| {
+                super::bounded_panel_contents(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = theme::XS;
+                        self.brush_dock_contents(ui, tool, extent);
+                    });
+                });
+            });
+        self.workspace.layout.brush_dock = Some(panel.response.rect);
+    }
 
-        if tool == PaintTool::Brush {
-            self.brush_presets(ui);
-        } else if tool == PaintTool::Clone {
-            ui.label(text("clone-mode"));
-            let doc = self.doc_mut();
-            let settings = &mut doc.inspectors.clone;
+    fn brush_dock_contents(&mut self, ui: &mut egui::Ui, tool: PaintTool, extent: Extent) {
+        let paint_layer = self.mask_paint_target().is_none()
+            && self
+                .session
+                .view_state()
+                .selected_layer
+                .is_some_and(|node| layers::paint_layer(&self.session, node).is_some());
+        if tool != PaintTool::Fill {
+            section(ui, "brush-presets", true, |ui| {
+                self.brush_preset_choices(ui, paint_layer)
+            });
+            section(ui, "settings", true, |ui| {
+                if tool == PaintTool::Clone {
+                    self.clone_options(ui);
+                }
+                let doc = self.doc_mut();
+                let brush = &mut doc.inspectors.brush;
+                let mut size = layers::diameter_px(brush.radius, extent);
+                let max_size = layers::max_diameter_px(extent);
+                let response = brush_slider(
+                    ui,
+                    "brush-size",
+                    egui::Slider::new(&mut size, 1..=max_size)
+                        .logarithmic(max_size > 100)
+                        .suffix(" px"),
+                )
+                .on_hover_text(text("brush-shortcut-help"));
+                doc.workspace.layout.brush_sliders[0] = Some(response.rect);
+                if response.changed() {
+                    brush.radius = layers::radius_uv(size, extent);
+                }
+                let dynamics = &mut brush.dynamics;
+                brush_value(ui, "brush-angle", &mut dynamics.angle, -360.0..=360.0, "°");
+                brush_percent(
+                    ui,
+                    "brush-spacing",
+                    &mut dynamics.spacing,
+                    BrushDynamics::MIN_SPACING..=BrushDynamics::MAX_SPACING,
+                );
+                doc.workspace.layout.brush_sliders[2] =
+                    Some(brush_percent(ui, "opacity", &mut brush.opacity, 0.0..=1.0).rect);
+                brush_percent(ui, "brush-flow", &mut dynamics.flow, 0.0..=1.0);
+                if self.model_preview_active() && !self.model_uv_visible() {
+                    ui.checkbox(
+                        &mut self.workspace.mix.model.paint_facing,
+                        text("model-paint-facing"),
+                    );
+                }
+            });
+            section(ui, "brush-shape", true, |ui| {
+                let doc = self.doc_mut();
+                let brush = &mut doc.inspectors.brush;
+                doc.workspace.layout.brush_sliders[1] =
+                    Some(brush_percent(ui, "brush-hardness", &mut brush.hardness, 0.0..=1.0).rect);
+                brush_percent(
+                    ui,
+                    "brush-center",
+                    &mut brush.dynamics.center_curve,
+                    0.0..=1.0,
+                );
+                brush_percent(ui, "brush-base", &mut brush.dynamics.base_curve, 0.0..=1.0);
+                falloff_graph(ui, *brush);
+            });
+            section(ui, "brush-jitter", false, |ui| {
+                let dynamics = &mut self.inspectors.brush.dynamics;
+                brush_percent(ui, "brush-size", &mut dynamics.size_jitter, 0.0..=1.0);
+                brush_percent(ui, "brush-angle", &mut dynamics.angle_jitter, 0.0..=1.0);
+                brush_percent(ui, "brush-flow", &mut dynamics.flow_jitter, 0.0..=1.0);
+            });
+        }
+        if !paint_layer {
+            let hint = ui.weak(text(if tool == PaintTool::Fill {
+                "model-fill-mask-hint"
+            } else {
+                "mask-paint-tool-hint"
+            }));
+            #[cfg(test)]
+            {
+                self.workspace.layout.mask_paint_hint = Some(hint.rect);
+            }
+            #[cfg(not(test))]
+            let _ = hint;
+        } else if matches!(tool, PaintTool::Brush | PaintTool::Fill) {
+            section(ui, "paint-values", true, |ui| self.paint_values(ui));
+        }
+    }
+
+    fn clone_options(&mut self, ui: &mut egui::Ui) {
+        let doc = self.doc_mut();
+        let settings = &mut doc.inspectors.clone;
+        ui.horizontal(|ui| {
             for (index, (mode, key)) in [
                 (CloneMode::Clone, "mode-clone"),
                 (CloneMode::Heal, "mode-heal"),
@@ -279,126 +340,72 @@ impl Controls {
                     settings.mode = mode;
                 }
             }
-            let aligned = ui.checkbox(&mut settings.aligned, text("clone-aligned"));
-            doc.workspace.layout.aligned = Some(aligned.rect);
-            if aligned.changed() {
-                settings.aligned_offset = None;
-            }
-        }
-
-        let doc = self.doc_mut();
-        let brush = &mut doc.inspectors.brush;
-        let mut size = layers::diameter_px(brush.radius, extent);
-        let max_size = layers::max_diameter_px(extent);
-        ui.label(text("brush-size"));
-        let response = theme::slider(
-            ui,
-            egui::Slider::new(&mut size, 1..=max_size)
-                .logarithmic(max_size > 100)
-                .suffix(" px"),
-        );
-        doc.workspace.layout.brush_sliders[0] = Some(response.rect);
-        if response.changed() {
-            brush.radius = layers::radius_uv(size, extent);
-        }
-        for (index, (key, value)) in [
-            ("brush-hardness", &mut brush.hardness),
-            ("opacity", &mut brush.opacity),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            theme::separator(ui);
-            ui.label(text(key));
-            let response = theme::slider(ui, egui::Slider::new(value, 0.0..=1.0).fixed_decimals(2));
-            doc.workspace.layout.brush_sliders[index + 1] = Some(response.rect);
-        }
-        if self.model_preview_active() && !self.model_uv_visible() {
-            theme::separator(ui);
-            ui.checkbox(
-                &mut self.workspace.mix.model.paint_facing,
-                text("model-paint-facing"),
-            );
-        }
-        if self.mask_paint_target().is_some() {
-            // A mask takes no channels: the brush reveals, the eraser hides.
-            theme::separator(ui);
-            let hint = ui.weak(text("mask-paint-tool-hint"));
-            #[cfg(test)]
-            {
-                self.workspace.layout.mask_paint_hint = Some(hint.rect);
-            }
-            #[cfg(not(test))]
-            let _ = hint;
-            return;
-        }
-        if tool != PaintTool::Brush {
-            return;
-        }
-        if self.session.view_state().selected_layer.is_some() {
-            theme::separator(ui);
-            self.channel_chips(ui);
-        }
-        let hint = text("brush-shortcut-hint");
-        let hint_width = ui
-            .painter()
-            .layout_no_wrap(
-                hint.clone(),
-                egui::FontId::proportional(theme::SMALL),
-                theme::SECONDARY,
-            )
-            .size()
-            .x;
-        ui.add_space((width - ui.min_rect().width() - hint_width - theme::LG).max(theme::SM));
-        ui.label(egui::RichText::new(hint).small().color(theme::SECONDARY))
-            .on_hover_text(text("brush-shortcut-help"));
-    }
-
-    fn brush_presets(&mut self, ui: &mut egui::Ui) {
-        let presets = studio::small_button(ui, studio::Icon::Brush, &text("brush-presets"), false);
-        #[cfg(test)]
-        {
-            self.workspace.layout.brush_presets = Some(presets.rect);
-        }
-        egui::Popup::menu(&presets).show(|ui| {
-            self.brush_preset_choices(ui);
         });
+        let aligned = ui.checkbox(&mut settings.aligned, text("clone-aligned"));
+        doc.workspace.layout.aligned = Some(aligned.rect);
+        if aligned.changed() {
+            settings.aligned_offset = None;
+        }
     }
 
-    fn channel_chips(&mut self, ui: &mut egui::Ui) {
+    fn paint_values(&mut self, ui: &mut egui::Ui) {
         let doc = self.doc_mut();
         let paint = &mut doc.inspectors.paint;
         let layout = &mut doc.workspace.layout;
-        let color = toggle_chip(ui, &mut paint.color_on, text("paint-color"));
-        layout.channel_toggles.insert(MapKind::Albedo, color.rect);
-        let edit = layers::paint_color(ui, paint);
-        layout.channel_values.insert(MapKind::Albedo, edit.rect);
+        ui.horizontal(|ui| {
+            let toggle = ui.checkbox(&mut paint.color_on, text("paint-albedo"));
+            layout.channel_toggles.insert(MapKind::Albedo, toggle.rect);
+            let edit = super::color_picker::swatch(ui, &mut paint.color);
+            layout.channel_values.insert(MapKind::Albedo, edit.rect);
+        });
         for (map, enabled, value) in [
+            (
+                MapKind::Metallic,
+                &mut paint.metallic_on,
+                &mut paint.metallic,
+            ),
             (
                 MapKind::Roughness,
                 &mut paint.roughness_on,
                 &mut paint.roughness,
             ),
             (
-                MapKind::Metallic,
-                &mut paint.metallic_on,
-                &mut paint.metallic,
+                MapKind::Height,
+                &mut paint.height_on,
+                match paint.height_mode {
+                    HeightPaintMode::Set => &mut paint.height,
+                    _ => &mut paint.height_delta,
+                },
             ),
-            (MapKind::Height, &mut paint.height_on, &mut paint.height),
         ] {
-            let name = material_ui::labels::text(material_ui::map_label(map));
-            let toggle = toggle_chip(ui, enabled, name.clone());
-            layout.channel_toggles.insert(map, toggle.rect);
-            if *enabled || map == MapKind::Roughness {
-                let edit = ui.small_button(format!("{value:.2}")).on_hover_text(&name);
-                layout.channel_values.insert(map, edit.rect);
-                egui::Popup::menu(&edit)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show(|ui| {
-                        theme::slider(ui, egui::Slider::new(value, 0.0..=1.0).text(name));
-                    });
-            }
+            ui.horizontal(|ui| {
+                let name = material_ui::labels::text(material_ui::map_label(map));
+                let toggle = ui.checkbox(enabled, name);
+                layout.channel_toggles.insert(map, toggle.rect);
+                ui.add_enabled_ui(*enabled, |ui| {
+                    let edit = ui.add(
+                        egui::DragValue::new(value)
+                            .range(0.0..=1.0)
+                            .speed(0.005)
+                            .fixed_decimals(3),
+                    );
+                    layout.channel_values.insert(map, edit.rect);
+                });
+            });
         }
+        ui.add_enabled_ui(paint.height_on, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (mode, key) in [
+                    (HeightPaintMode::Raise, "height-raise"),
+                    (HeightPaintMode::Lower, "height-lower"),
+                    (HeightPaintMode::Set, "height-set"),
+                ] {
+                    if theme::segment(ui, paint.height_mode == mode, text(key)).clicked() {
+                        paint.height_mode = mode;
+                    }
+                }
+            });
+        });
     }
 }
 
@@ -409,4 +416,86 @@ fn toggle_chip(ui: &mut egui::Ui, enabled: &mut bool, label: String) -> egui::Re
         theme::SECONDARY
     });
     ui.toggle_value(enabled, label)
+}
+
+fn section(ui: &mut egui::Ui, key: &str, open: bool, content: impl FnOnce(&mut egui::Ui)) {
+    egui::CollapsingHeader::new(text(key))
+        .id_salt(key)
+        .default_open(open)
+        .show_unindented(ui, content);
+    ui.separator();
+}
+
+fn brush_value(
+    ui: &mut egui::Ui,
+    key: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    suffix: &str,
+) -> egui::Response {
+    brush_slider(
+        ui,
+        key,
+        egui::Slider::new(value, range)
+            .suffix(suffix)
+            .max_decimals(2),
+    )
+}
+
+fn brush_slider(ui: &mut egui::Ui, key: &str, slider: egui::Slider<'_>) -> egui::Response {
+    let available = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+    let width = available.width();
+    let caption = (width * 0.40).floor();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::XS;
+        let label = text(key);
+        let label = ui
+            .add_sized([caption, 0.0], egui::Label::new(&label).truncate())
+            .on_hover_text(label);
+        ui.spacing_mut().slider_width = (width - caption - 72.0).max(22.0);
+        theme::slider(ui, slider).labelled_by(label.id)
+    })
+    .inner
+}
+
+fn brush_percent(
+    ui: &mut egui::Ui,
+    key: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+) -> egui::Response {
+    let mut percent = *value * 100.0;
+    let response = brush_value(
+        ui,
+        key,
+        &mut percent,
+        *range.start() * 100.0..=*range.end() * 100.0,
+        "%",
+    );
+    if response.changed() {
+        *value = percent / 100.0;
+    }
+    response
+}
+
+fn falloff_graph(ui: &mut egui::Ui, brush: Brush) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 3.0, theme::BACKGROUND);
+    let plot = rect.shrink(5.0);
+    for fraction in [0.25, 0.5, 0.75] {
+        let x = egui::lerp(plot.x_range(), fraction);
+        painter.vline(x, plot.y_range(), egui::Stroke::new(0.5, theme::SECONDARY));
+    }
+    let line = (0..=48)
+        .map(|i| {
+            let radius = i as f32 / 48.0;
+            egui::pos2(
+                egui::lerp(plot.x_range(), radius),
+                plot.bottom() - plot.height() * brush.falloff(radius),
+            )
+        })
+        .collect();
+    painter.add(egui::Shape::line(line, egui::Stroke::new(1.5, theme::TEXT)));
 }

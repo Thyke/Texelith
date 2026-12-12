@@ -66,6 +66,7 @@ impl Driver {
                             hardness: 0.5,
                             opacity: 1.0,
                             mode: MaskMode::Replace,
+                            dynamics: Default::default(),
                         },
                         sample: BrushSample {
                             uv: [0.5, 0.5],

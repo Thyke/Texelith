@@ -260,6 +260,10 @@ fn encode(
                 geometry.update(&u32::MAX.to_le_bytes());
             } else if let Some(values) = stroke.paint.channel(output) {
                 crate::stroke::hash_geometry(&mut geometry, &stroke.stroke);
+                if output == OutputPort::Height && !stroke.paint.height_mode.is_set() {
+                    geometry.update(&(u32::MAX - 2).to_le_bytes());
+                    geometry.update(&[stroke.paint.height_mode.tag()]);
+                }
                 for value in values {
                     let bits = if *value == 0.0 { 0 } else { value.to_bits() };
                     geometry.update(&bits.to_le_bytes());

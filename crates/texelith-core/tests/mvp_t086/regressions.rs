@@ -415,6 +415,7 @@ fn mixed_resolution_substitution_preserves_painted_roughness_and_metallic_recipe
             hardness: 0.6,
             opacity: 0.75,
             mode: MaskMode::Add,
+            dynamics: Default::default(),
         },
         points: vec![
             BrushSample {

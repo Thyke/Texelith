@@ -1,7 +1,7 @@
 //! Portable vector brush data and a bounded, arc-length sampler (revision 2).
 //!
 //! Commands quantize UV and pressure to a 2^-48 grid (nearest, ties up), merge
-//! forward collinear events with linear pressure, then sample at radius/8.
+//! forward collinear events with linear pressure, then sample by brush spacing.
 //! Arc lengths use integer square roots in 2^-63 UV units; spacing is rounded
 //! to that same grid. Turns, reversals and pressure breakpoints remain intact.
 
@@ -22,6 +22,100 @@ pub struct Brush {
     pub hardness: f32,
     pub opacity: f32,
     pub mode: MaskMode,
+    #[serde(default, skip_serializing_if = "BrushDynamics::is_default")]
+    pub dynamics: BrushDynamics,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BrushShape {
+    #[default]
+    Round,
+    Square,
+    Triangle,
+    Hexagon,
+    Grain,
+    Scatter,
+    Speckle,
+}
+
+impl BrushShape {
+    pub fn tag(self) -> u32 {
+        match self {
+            Self::Round => 0,
+            Self::Square => 1,
+            Self::Triangle => 2,
+            Self::Hexagon => 3,
+            Self::Grain => 4,
+            Self::Scatter => 5,
+            Self::Speckle => 6,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BrushDynamics {
+    /// Fraction of diameter between dabs. The original radius/8 is 6.25%.
+    pub spacing: f32,
+    pub flow: f32,
+    /// Clockwise degrees in the drawing plane.
+    pub angle: f32,
+    pub center_curve: f32,
+    pub base_curve: f32,
+    pub size_jitter: f32,
+    pub angle_jitter: f32,
+    pub flow_jitter: f32,
+    pub shape: BrushShape,
+}
+
+impl Default for BrushDynamics {
+    fn default() -> Self {
+        Self {
+            spacing: 0.0625,
+            flow: 1.0,
+            angle: 0.0,
+            center_curve: 0.0,
+            base_curve: 0.0,
+            size_jitter: 0.0,
+            angle_jitter: 0.0,
+            flow_jitter: 0.0,
+            shape: BrushShape::Round,
+        }
+    }
+}
+
+impl BrushDynamics {
+    pub const MIN_SPACING: f32 = 0.01;
+    pub const MAX_SPACING: f32 = 1.0;
+
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    fn scalars(self) -> [f32; 8] {
+        [
+            self.spacing,
+            self.flow,
+            self.angle,
+            self.center_curve,
+            self.base_curve,
+            self.size_jitter,
+            self.angle_jitter,
+            self.flow_jitter,
+        ]
+    }
+
+    fn has_jitter(self) -> bool {
+        self.size_jitter != 0.0 || self.angle_jitter != 0.0 || self.flow_jitter != 0.0
+    }
+}
+
+/// Raster parameters for one dab, derived from its index in the stored stroke.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BrushDab {
+    pub radius: f32,
+    pub rotation: [f32; 2],
+    pub flow: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -135,6 +229,28 @@ impl ProjectedStroke {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HeightPaintMode {
+    #[default]
+    Set,
+    Raise,
+    Lower,
+}
+
+impl HeightPaintMode {
+    pub(crate) fn is_set(&self) -> bool {
+        *self == Self::Set
+    }
+
+    pub(crate) fn tag(self) -> u8 {
+        match self {
+            Self::Set => 0,
+            Self::Raise => 1,
+            Self::Lower => 2,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PaintValues {
@@ -142,6 +258,8 @@ pub struct PaintValues {
     pub roughness: Option<f32>,
     pub metallic: Option<f32>,
     pub height: Option<f32>,
+    #[serde(default, skip_serializing_if = "HeightPaintMode::is_set")]
+    pub height_mode: HeightPaintMode,
 }
 
 impl PaintValues {
@@ -159,6 +277,9 @@ impl PaintValues {
     pub fn validate(&self) -> Result<(), CoreError> {
         if *self == Self::default() {
             return Err(invalid("paint requires at least one channel"));
+        }
+        if self.height.is_none() && !self.height_mode.is_set() {
+            return Err(invalid("height paint mode requires a height value"));
         }
         for port in crate::layers::CHANNELS {
             if self
@@ -268,7 +389,56 @@ impl Brush {
         if !unit(self.hardness) || !unit(self.opacity) {
             return Err(invalid("brush hardness and opacity must be in [0, 1]"));
         }
+        let [spacing, flow, angle, center, base, size, rotation, strength] =
+            self.dynamics.scalars();
+        if !(BrushDynamics::MIN_SPACING..=BrushDynamics::MAX_SPACING).contains(&spacing)
+            || !(-360.0..=360.0).contains(&angle)
+            || ![flow, center, base, size, rotation, strength]
+                .into_iter()
+                .all(unit)
+        {
+            return Err(invalid("brush dynamics outside permitted range"));
+        }
         Ok(())
+    }
+
+    pub fn uses_dabs(self) -> bool {
+        !self.dynamics.is_default()
+    }
+
+    pub fn dab(self, seed: StrokeId, index: usize) -> BrushDab {
+        let random = |stream: u64| {
+            // A SplitMix64 permutation gives each dab three independent streams.
+            let mut bits = seed
+                .0
+                .wrapping_add((3 * index as u64 + stream).wrapping_mul(0x9e3779b97f4a7c15));
+            bits = (bits ^ (bits >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+            bits = (bits ^ (bits >> 27)).wrapping_mul(0x94d049bb133111eb);
+            ((bits ^ (bits >> 31)) >> 40) as f32 / 16_777_216.0
+        };
+        let d = self.dynamics;
+        let radius = self.radius * (1.0 - 0.9 * d.size_jitter * random(1));
+        let angle = d.angle + 180.0 * d.angle_jitter * (2.0 * random(2) - 1.0);
+        let (sin, cos) = angle.to_radians().sin_cos();
+        BrushDab {
+            radius,
+            rotation: [cos, sin],
+            flow: d.flow * (1.0 - d.flow_jitter * random(3)),
+        }
+    }
+
+    /// Unrotated radial cross-section used by the falloff editor.
+    pub fn falloff(self, radius: f32) -> f32 {
+        if radius >= 1.0 {
+            return 0.0;
+        }
+        if radius <= self.hardness {
+            return 1.0;
+        }
+        let t = (radius - self.hardness) / (1.0 - self.hardness);
+        let s = 1.0 - t;
+        s * s * (1.0 + 2.0 * t)
+            - 3.0 * s * t * (s * self.dynamics.center_curve - t * self.dynamics.base_curve)
     }
 
     fn canonical(self) -> Self {
@@ -327,15 +497,16 @@ impl BrushStroke {
             point.validate()?;
         }
         for pair in self.points.windows(2) {
-            if distance(pair[0], pair[1]) > f64::from(self.brush.radius) / 4.0 {
-                return Err(invalid("stroke spacing exceeds radius/4"));
+            let limit = f64::from(self.brush.radius) * 4.0 * f64::from(self.brush.dynamics.spacing);
+            if distance(pair[0], pair[1]) > limit {
+                return Err(invalid("stroke spacing exceeds twice the brush spacing"));
             }
         }
         Ok(())
     }
 }
 
-/// Versioned BLAKE3 identity of ordered strokes. IDs identify edits, not pixels.
+/// Versioned BLAKE3 identity of ordered strokes. IDs seed jitter when enabled.
 /// Empty data retains the original zero digest; scalar bits normalize signed zero.
 pub fn stroke_digest(strokes: &[BrushStroke]) -> Result<[u8; 32], CoreError> {
     if strokes.is_empty() {
@@ -372,6 +543,15 @@ pub(crate) fn hash_geometry(hash: &mut blake3::Hasher, stroke: &BrushStroke) {
         MaskMode::Add => 1,
         MaskMode::Subtract => 2,
     }]);
+    if stroke.brush.uses_dabs() {
+        // Reserved sample count marks extended geometry. Old digests stay intact.
+        hash.update(&u64::MAX.to_le_bytes());
+        hash_floats(hash, stroke.brush.dynamics.scalars().into_iter());
+        hash.update(&stroke.brush.dynamics.shape.tag().to_le_bytes());
+        if stroke.brush.dynamics.has_jitter() {
+            hash.update(&stroke.id.0.to_le_bytes());
+        }
+    }
     hash_samples(hash, &stroke.points);
     // A zero-point geometry is reserved for projection. Legacy UV digests
     // retain their byte layout.
@@ -420,7 +600,12 @@ pub fn paint_stroke_digest(strokes: &[PaintStroke]) -> Result<[u8; 32], CoreErro
         }
         for port in crate::layers::CHANNELS {
             let channel = stroke.paint.channel(port);
-            hash.update(&[u8::from(channel.is_some())]);
+            let tag = if port == crate::OutputPort::Height && channel.is_some() {
+                1 + stroke.paint.height_mode.tag()
+            } else {
+                u8::from(channel.is_some())
+            };
+            hash.update(&[tag]);
             for value in channel.unwrap_or_default() {
                 hash.update(&zero(*value).to_bits().to_le_bytes());
             }
@@ -446,10 +631,11 @@ pub(crate) struct StrokeBuilder {
     prefix_points: usize,
     input_count: usize,
     point_limit: usize,
+    metric: [u64; 2],
 }
 
 const SAMPLE_SCALE: u64 = 1 << 48;
-const SPACING_SCALE: u64 = 1 << 60; // radius/8 in 2^-63 arc-length units
+const ARC_SCALE: u64 = 1 << 63;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FixedSample([u64; 3]);
@@ -476,8 +662,13 @@ impl FixedSample {
         std::array::from_fn(|i| i128::from(end.0[i]) - i128::from(self.0[i]))
     }
 
-    fn length(self, end: Self) -> u128 {
+    fn length(self, end: Self, metric: [u64; 2]) -> u128 {
         let [dx, dy, _] = self.delta(end);
+        let scaled = |d: i128, scale| {
+            let magnitude = d.unsigned_abs() * u128::from(scale);
+            ((magnitude + u128::from(SAMPLE_SCALE / 2)) >> 48) as i128
+        };
+        let [dx, dy] = [scaled(dx, metric[0]), scaled(dy, metric[1])];
         // Coordinates have 48 fractional bits. The extra 30 squared bits give
         // lengths 63 fractional bits. The radicand is at most 2^127.
         (((dx * dx + dy * dy) as u128) << 30).isqrt()
@@ -514,18 +705,38 @@ impl StrokeBuilder {
         projected: ProjectedStroke,
         point_limit: usize,
     ) -> Result<Self, CoreError> {
-        let mut builder = Self::new(
-            id,
-            brush,
-            BrushSample {
-                uv: [0.; 2],
-                pressure: 0.,
-            },
-            point_limit,
-        )?;
-        builder.stroke.points.clear();
+        let mut projected = projected;
+        projected.validate()?;
+        let mut builder = match &mut projected.footprint {
+            ProjectedFootprint::Stamps { camera, stamps, .. } if brush.uses_dabs() => {
+                let Some((&first, rest)) = stamps.split_first() else {
+                    return Err(invalid("projected stroke requires samples"));
+                };
+                let mut builder = Self::new(id, brush, first, point_limit)?;
+                let viewport = camera.viewport;
+                let longest = u64::from(viewport.width.max(viewport.height));
+                builder.metric = [viewport.width, viewport.height]
+                    .map(|axis| (u64::from(axis) * SAMPLE_SCALE + longest / 2) / longest);
+                builder.append(rest)?;
+                stamps.clear();
+                builder
+            }
+            _ => {
+                let mut builder = Self::new(
+                    id,
+                    brush,
+                    BrushSample {
+                        uv: [0.; 2],
+                        pressure: 0.,
+                    },
+                    point_limit,
+                )?;
+                builder.stroke.points.clear();
+                builder
+            }
+        };
         builder.stroke.projected = Some(Box::new(projected));
-        builder.stroke.validate_with_limit(point_limit)?;
+        builder.preview()?;
         Ok(builder)
     }
 
@@ -551,11 +762,14 @@ impl StrokeBuilder {
             prefix_points: 1,
             input_count: 1,
             point_limit,
+            metric: [SAMPLE_SCALE; 2],
         })
     }
 
     pub(crate) fn append(&mut self, samples: &[BrushSample]) -> Result<(), CoreError> {
-        if let Some(projected) = &mut self.stroke.projected {
+        if let Some(projected) = &mut self.stroke.projected
+            && (!self.stroke.brush.uses_dabs() || self.stroke.points.is_empty())
+        {
             let ProjectedFootprint::Stamps { stamps, .. } = &mut projected.footprint else {
                 return Err(invalid("fill cannot be extended"));
             };
@@ -578,7 +792,10 @@ impl StrokeBuilder {
         }
         // Half the maximum spacing leaves room for f32 replay rounding. Only
         // conversion at the input/output boundary uses floats, never arc phase.
-        let spacing = (f64::from(self.stroke.brush.radius) * SPACING_SCALE as f64).round() as u128;
+        let brush = self.stroke.brush;
+        let spacing =
+            (f64::from(brush.radius) * f64::from(brush.dynamics.spacing) * 2.0 * ARC_SCALE as f64)
+                .round() as u128;
         let mut pending = false;
         for sample in samples {
             let sample = FixedSample::new(*sample);
@@ -589,7 +806,7 @@ impl StrokeBuilder {
                 if pending {
                     self.sample_run(spacing)?;
                 }
-                self.distance += self.start.length(self.last);
+                self.distance += self.start.length(self.last, self.metric);
                 self.prefix_points = self.stroke.points.len();
                 self.start = self.last;
             }
@@ -608,7 +825,7 @@ impl StrokeBuilder {
         // run/batch, not per subdivision. Replace provisional samples from prior
         // append requests so their temporary endpoints cannot affect replay.
         self.stroke.points.truncate(self.prefix_points);
-        let length = self.start.length(self.last);
+        let length = self.start.length(self.last, self.metric);
         let end = self.distance + length;
         if length > 0 {
             if spacing == 0 || end / spacing >= self.point_limit as u128 {
@@ -628,10 +845,15 @@ impl StrokeBuilder {
 
     pub(crate) fn preview(&self) -> Result<BrushStroke, CoreError> {
         let mut stroke = self.stroke.clone();
-        if stroke.projected.is_none() {
+        if stroke.projected.is_none() || stroke.brush.uses_dabs() && !stroke.points.is_empty() {
             let last = self.last.replay();
             if stroke.points.last() != Some(&last) {
                 stroke.points.push(last);
+            }
+            if let Some(projected) = &mut stroke.projected
+                && let ProjectedFootprint::Stamps { stamps, .. } = &mut projected.footprint
+            {
+                *stamps = std::mem::take(&mut stroke.points);
             }
         }
         stroke.validate_with_limit(self.point_limit)?;
@@ -639,6 +861,110 @@ impl StrokeBuilder {
     }
 
     pub(crate) fn byte_count(&self) -> usize {
-        size_of::<Self>() + self.stroke.owned_bytes()
+        let pending = if self.stroke.projected.is_some() {
+            self.stroke.points.len() * size_of::<BrushSample>()
+        } else {
+            0
+        };
+        size_of::<Self>() + self.stroke.owned_bytes() + pending
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn brush() -> Brush {
+        Brush {
+            radius: 0.125,
+            hardness: 0.25,
+            opacity: 1.0,
+            mode: MaskMode::Replace,
+            dynamics: Default::default(),
+        }
+    }
+
+    fn sample(x: f32, y: f32) -> BrushSample {
+        BrushSample {
+            uv: [x, y],
+            pressure: 1.0,
+        }
+    }
+
+    #[test]
+    fn brush_spacing_sets_dab_count_in_uv_and_projected_screen_units() {
+        for (spacing, expected) in [(0.125, 17), (0.5, 5)] {
+            let mut brush = brush();
+            brush.dynamics.spacing = spacing;
+            let first = sample(0.25, 0.0);
+            let last = sample(0.75, 0.0);
+            let mut uv = StrokeBuilder::new(StrokeId(1), brush, first, 100).unwrap();
+            uv.append(&[sample(0.5, 0.0), last]).unwrap();
+            let uv = uv.preview().unwrap();
+            assert_eq!(uv.points.len(), expected);
+            let mut projected = StrokeBuilder::projected(
+                StrokeId(1),
+                brush,
+                ProjectedStroke {
+                    mesh_hash: [1; 32],
+                    footprint: ProjectedFootprint::Stamps {
+                        camera: ProjectionCamera {
+                            clip_rows: [[0.; 4]; 4],
+                            eye: [0.; 3],
+                            viewport: crate::Extent::new(800, 400).unwrap(),
+                        },
+                        stamps: vec![first],
+                        facing: false,
+                    },
+                },
+                100,
+            )
+            .unwrap();
+            projected.append(&[sample(0.25, 0.5)]).unwrap();
+            projected.append(&[sample(0.25, 1.0)]).unwrap();
+            let projected = projected.preview().unwrap().projected.unwrap();
+            let ProjectedFootprint::Stamps { stamps, .. } = projected.footprint else {
+                panic!()
+            };
+            assert_eq!(stamps.len(), expected);
+            assert_eq!(stamps.last(), Some(&sample(0.25, 1.0)));
+        }
+    }
+
+    #[test]
+    fn brush_jitter_uses_the_stored_seed_and_canonical_dab_index() {
+        let mut brush = brush();
+        brush.dynamics.size_jitter = 1.0;
+        brush.dynamics.angle_jitter = 1.0;
+        brush.dynamics.flow_jitter = 1.0;
+        let first = brush.dab(StrokeId(18), 0);
+        assert_eq!(first, brush.dab(StrokeId(18), 0));
+        assert_ne!(first, brush.dab(StrokeId(19), 0));
+        assert_ne!(first, brush.dab(StrokeId(18), 1));
+        let mut stroke = BrushStroke {
+            id: StrokeId(18),
+            brush,
+            points: vec![sample(0.1, 0.2)],
+            projected: None,
+        };
+        let encoded = serde_json::to_string(&stroke).unwrap();
+        let replay: BrushStroke = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(first, replay.brush.dab(replay.id, 0));
+        let digest = stroke_digest(std::slice::from_ref(&stroke)).unwrap();
+        stroke.id = StrokeId(19);
+        assert_ne!(digest, stroke_digest(&[stroke]).unwrap());
+    }
+
+    #[test]
+    fn brush_falloff_preserves_hard_core_and_shapes_each_shoulder() {
+        let mut brush = brush();
+        for (radius, expected) in [(0.0, 1.0), (0.25, 1.0), (0.625, 0.5), (1.0, 0.0)] {
+            assert_eq!(brush.falloff(radius), expected);
+        }
+        brush.dynamics.center_curve = 1.0;
+        assert_eq!(brush.falloff(0.625), 0.125);
+        brush.dynamics.center_curve = 0.0;
+        brush.dynamics.base_curve = 1.0;
+        assert_eq!(brush.falloff(0.625), 0.875);
     }
 }

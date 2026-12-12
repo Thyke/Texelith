@@ -436,7 +436,7 @@ fn releasing_a_layer_drag_dispatches_one_move_and_base_is_inert() {
 }
 
 #[test]
-fn brush_preset_menu_applies_the_four_defaults_without_document_history() {
+fn brush_preset_grid_applies_the_four_round_presets_without_document_history() {
     let mut studio = Studio::ergonomics();
     studio.key(Key::B, Modifiers::NONE);
     studio.settle();
@@ -449,10 +449,9 @@ fn brush_preset_menu_applies_the_four_defaults_without_document_history() {
         ("brush-preset-fine", 0.003, 0.95),
         ("brush-preset-large", 0.12, 0.1),
     ] {
-        let button = studio.controls.workspace.layout.brush_presets.unwrap();
+        let button = studio.controls.workspace.layout.brush_presets[preset];
         studio.click(button.center());
-        let menu = studio.settle();
-        studio.click(text_position(&menu, &labels::text(preset)).unwrap());
+        studio.settle();
         assert_eq!(
             studio.controls.inspectors.brush,
             texelith_core::Brush {

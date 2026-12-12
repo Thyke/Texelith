@@ -1,6 +1,7 @@
 //! Simple workspace diagnostics.
 mod atlas;
 pub(crate) mod brush_presets;
+pub(crate) mod color_picker;
 pub(crate) mod labels;
 #[cfg(test)]
 mod layer_tests;

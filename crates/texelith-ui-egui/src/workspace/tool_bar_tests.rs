@@ -964,6 +964,15 @@ fn tool_options_follow_tool_and_channel_toggles_feed_the_next_stroke() {
     );
     studio.settle();
     assert!(studio.layout().brush_sliders.iter().all(Option::is_some));
+    let dock = studio.layout().brush_dock.unwrap();
+    assert!(
+        studio
+            .layout()
+            .brush_sliders
+            .iter()
+            .flatten()
+            .all(|rect| dock.contains_rect(*rect))
+    );
     for map in [
         MapKind::Albedo,
         MapKind::Roughness,
@@ -978,6 +987,7 @@ fn tool_options_follow_tool_and_channel_toggles_feed_the_next_stroke() {
         roughness: Some(0.85),
         metallic: Some(0.),
         height: Some(0.5),
+        height_mode: Default::default(),
     };
     assert_eq!(studio.controls.inspectors.paint.values(), expected);
     studio.controls.paint_at([0.5; 2], PaintPhase::Begin);

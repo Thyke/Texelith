@@ -624,6 +624,7 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
                     hardness: 0.5,
                     opacity: 1.0,
                     mode: MaskMode::Replace,
+                    dynamics: Default::default(),
                 },
                 paint: texelith_core::PaintValues {
                     height: Some(0.5),
@@ -689,6 +690,7 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
                     hardness: 0.5,
                     opacity: 0.75,
                     mode: MaskMode::Add,
+                    dynamics: Default::default(),
                 },
                 sample: BrushSample {
                     uv: [0.1, 0.5],
@@ -708,6 +710,7 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
                     hardness: 0.5,
                     opacity: 1.0,
                     mode: MaskMode::Add,
+                    dynamics: Default::default(),
                 },
                 erase: true,
                 sample: BrushSample {

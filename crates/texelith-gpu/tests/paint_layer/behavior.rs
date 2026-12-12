@@ -2,6 +2,86 @@ use super::{fixture::*, gpu::with_gpu};
 use texelith_core::*;
 use texelith_gpu::{MaterialPlan, Quality, paint_layer::diagnostics};
 
+#[test]
+fn height_modes_accumulate_cancel_and_replay_at_1k_and_2k() {
+    with_gpu(|gpu| {
+        let extent = Extent::new(2048, 2048).unwrap();
+        let f = Fixture::new(gpu, extent);
+        let mut raise = color(1, [0.5; 2], [0.; 3]);
+        raise.paint = PaintValues {
+            height: Some(0.125),
+            height_mode: HeightPaintMode::Raise,
+            ..Default::default()
+        };
+        raise.stroke.points[0].pressure = 1.0;
+        raise.stroke.brush.opacity = 0.5;
+        raise.stroke.brush.hardness = 0.5;
+        let mut raise_again = raise.clone();
+        raise_again.stroke.id = StrokeId(2);
+        let mut lower = raise_again.clone();
+        lower.paint.height_mode = HeightPaintMode::Lower;
+        let mut set = raise.clone();
+        set.paint.height_mode = HeightPaintMode::Set;
+        let proxy = texelith_gpu::proxy_extent(extent).unwrap();
+        assert_eq!(proxy, Extent::new(1024, 1024).unwrap());
+        for (i, (strokes, expected)) in [
+            (vec![raise.clone()], 0.3125),
+            (vec![raise.clone(), raise_again], 0.375),
+            (vec![raise, lower], 0.25),
+            (vec![set], 0.1875),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let graph = f.layer(&strokes, 1.0, true);
+            let id = 1 + i as u64 * 2;
+            let sample = |quality, id, size: Extent| {
+                let material = f.evaluate(f.request(&graph, &[MapKind::Height], id, quality));
+                let pixels = gpu.read(material.outputs[&MapKind::Height].texture());
+                let at = |u: f32, v: f32| {
+                    pixels[((v * size.height as f32) as u32 * size.width
+                        + (u * size.width as f32) as u32) as usize][0]
+                };
+                [at(0.5, 0.5), at(0.64, 0.5), at(0.75, 0.5)]
+            };
+            let full = sample(Quality::Full, id, extent);
+            let small = sample(Quality::Proxy, id + 1, proxy);
+            assert_eq!(full[0], expected);
+            assert_eq!(full[2], 0.25);
+            for (a, b) in full.into_iter().zip(small) {
+                assert!((a - b).abs() < 0.001, "{a} vs {b}");
+            }
+        }
+        f.worker.join().unwrap();
+    });
+}
+
+#[test]
+fn dab_flow_builds_under_the_per_stroke_opacity_cap() {
+    with_gpu(|gpu| {
+        let extent = Extent::new(32, 32).unwrap();
+        let f = Fixture::new(gpu, extent);
+        let mut stroke = color(1, [0.5; 2], [0.; 3]);
+        stroke.paint = PaintValues {
+            height: Some(0.5),
+            ..Default::default()
+        };
+        stroke.stroke.points[0].pressure = 1.0;
+        stroke.stroke.brush.opacity = 0.5;
+        stroke.stroke.brush.dynamics.flow = 0.5;
+        let mut id = 0;
+        for (count, value) in [(1, 0.3125), (2, 0.34375), (16, 0.375)] {
+            id += 1;
+            stroke.stroke.points.resize(count, stroke.stroke.points[0]);
+            let graph = f.layer(std::slice::from_ref(&stroke), 1.0, true);
+            let result = f.evaluate(f.request(&graph, &[MapKind::Height], id, Quality::Full));
+            let pixels = gpu.read(result.outputs[&MapKind::Height].texture());
+            assert!((pixels[16 * 32 + 16][0] - value).abs() < 0.0001);
+        }
+        f.worker.join().unwrap();
+    });
+}
+
 fn clone_stamp(id: u64, mode: CloneMode) -> PaintStroke {
     let mut stamp = color(id, [0.1, 0.5], [0.; 3]);
     stamp.paint = PaintValues::default();

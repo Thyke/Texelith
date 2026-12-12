@@ -195,10 +195,12 @@ fn add_paint(session: &mut Session, index: usize) -> Result<NodeId> {
                     opacity: 0.8,
                     hardness: 0.65,
                     mode: MaskMode::Replace,
+                    dynamics: Default::default(),
                 },
                 paint: PaintValues {
                     color: Some([0.65, 0.3, 0.15]),
                     height: Some(0.35),
+                    height_mode: Default::default(),
                     roughness: Some(0.55),
                     metallic: Some(0.2),
                 },

@@ -412,7 +412,9 @@ impl Controls {
     }
     pub fn viewport_gestures(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         self.inspectors.viewport = Some(rect);
-        if self.active_paint_tool() == Some(PaintTool::Transform) {
+        if self.active_paint_tool() == Some(PaintTool::Transform)
+            && !crate::workspace::color_picker::eyedropper_active(ui.ctx())
+        {
             self.decal_viewport_gestures(ui, rect);
             return;
         }
@@ -421,6 +423,20 @@ impl Controls {
             ui.scope_id().with("source-brush"),
             egui::Sense::click_and_drag(),
         );
+        let tiles = self.session.view_state().tiles;
+        if self.canvas_eyedropper(&response, |p| {
+            let uv = source_uv(rect, p, tiles.count)?;
+            if !tiles.random_rotation {
+                return Some(uv);
+            }
+            let position = [
+                (p.x - rect.left()) / rect.width(),
+                (p.y - rect.top()) / rect.height(),
+            ];
+            Some(texelith_gpu::compare::tile_uv(position, tiles).0)
+        }) {
+            return;
+        }
         if self.scripted {
             return;
         }

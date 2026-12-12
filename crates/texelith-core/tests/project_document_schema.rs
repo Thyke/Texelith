@@ -152,6 +152,7 @@ fn oversized_assets_nodes_and_total_brush_points_are_rejected() {
             hardness: 0.5,
             opacity: 1.0,
             mode: MaskMode::Add,
+            dynamics: Default::default(),
         },
         points: vec![point; count],
         projected: None,
@@ -186,6 +187,7 @@ fn vector_strokes_roundtrip_with_the_graph() {
             hardness: 0.4,
             opacity: 0.7,
             mode: MaskMode::Subtract,
+            dynamics: Default::default(),
         },
         points: vec![
             BrushSample {

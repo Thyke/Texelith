@@ -37,7 +37,8 @@ pub struct Layout {
     pub(crate) decal_options: Vec<egui::Rect>,
     pub brush_sliders: [Option<egui::Rect>; 3],
     #[cfg(test)]
-    pub(crate) brush_presets: Option<egui::Rect>,
+    pub(crate) brush_presets: BTreeMap<&'static str, egui::Rect>,
+    pub brush_dock: Option<egui::Rect>,
     pub clone_modes: [Option<egui::Rect>; 2],
     pub aligned: Option<egui::Rect>,
     pub channel_toggles: BTreeMap<MapKind, egui::Rect>,

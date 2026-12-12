@@ -10,8 +10,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 use texelith_core::{
-    Boundary, CacheKey, CloneMode, LayerBlend, MaskMode, MaterialNode, MaterialNodeParams,
-    OutputPort, PaintStroke, PaintValues, paint_stroke_digest,
+    Boundary, CacheKey, CloneMode, HeightPaintMode, LayerBlend, MaskMode, MaterialNode,
+    MaterialNodeParams, OutputPort, PaintStroke, PaintValues, paint_stroke_digest,
 };
 
 type Digest = ([u8; 32], Option<CacheKey>);
@@ -64,6 +64,11 @@ fn replay(strokes: &[PaintStroke], port: OutputPort) -> Cow<'_, [PaintStroke]> {
     let project = |paint: PaintValues| PaintValues {
         color: paint.color.filter(|_| port == OutputPort::Albedo),
         height: paint.height.filter(|_| port == OutputPort::Height),
+        height_mode: if port == OutputPort::Height {
+            paint.height_mode
+        } else {
+            HeightPaintMode::Set
+        },
         roughness: paint.roughness.filter(|_| port == OutputPort::Roughness),
         metallic: paint.metallic.filter(|_| port == OutputPort::Metallic),
     };
@@ -86,6 +91,11 @@ fn replay(strokes: &[PaintStroke], port: OutputPort) -> Cow<'_, [PaintStroke]> {
             })
             .collect(),
     )
+}
+
+fn wide_accumulation(stroke: &PaintStroke, port: OutputPort) -> bool {
+    port != OutputPort::Albedo && stroke.clone.is_some()
+        || port == OutputPort::Height && stroke.paint.height_mode != HeightPaintMode::Set
 }
 
 pub(super) fn scratch(
@@ -130,7 +140,7 @@ pub(super) fn scratch(
             continue;
         }
         let output_bpp = if port == OutputPort::Albedo { 8 } else { 4 };
-        let wide = port != OutputPort::Albedo && strokes.iter().any(|s| s.clone.is_some());
+        let wide = strokes.iter().any(|stroke| wide_accumulation(stroke, port));
         let accum_bpp = (if wide { 16 } else { 8 }) * (count + erases).min(2) as u64;
         // Raster: prior and next RGBA16 accumulations, mask's two f32 lanes,
         // uploads and staging, one dummy texel, blend uniform and staging.
@@ -374,11 +384,11 @@ fn accumulate(
             }
         }
         // Preserve R32 input precision through subsequent strokes and checkpoints.
-        let wide = context.output.port != OutputPort::Albedo
-            && (stroke.clone.is_some()
-                || previous
-                    .as_ref()
-                    .is_some_and(|p| p.texture().format() == wgpu::TextureFormat::Rgba32Float));
+        let port = context.output.port;
+        let wide = wide_accumulation(stroke, port)
+            || previous
+                .as_ref()
+                .is_some_and(|p| p.texture().format() == wgpu::TextureFormat::Rgba32Float);
         let format = if wide {
             wgpu::TextureFormat::Rgba32Float
         } else {
@@ -390,6 +400,7 @@ fn accumulate(
         params.flags[0] = u32::from(previous.is_some());
         params.flags[1] = u32::from(stroke.erase);
         params.flags[3] = u32::from(wide);
+        params.reserved[0] = u32::from(port == OutputPort::Height);
         if let Some(source) = stroke.clone {
             params.flags[1] = match source.mode {
                 CloneMode::Clone => 2,
@@ -398,9 +409,14 @@ fn accumulate(
             params.flags[2] = u32::from(context.output.port != OutputPort::Height);
             params.parameters[..2].copy_from_slice(&source.offset);
         } else if !stroke.erase {
-            params.parameters[..3].copy_from_slice(
-                &channel(stroke.paint, context.output.port).expect("selected channel"),
-            );
+            let mut value = channel(stroke.paint, port).expect("selected channel");
+            if stroke.paint.height_mode != HeightPaintMode::Set {
+                params.flags[1] = 4;
+                if stroke.paint.height_mode == HeightPaintMode::Lower {
+                    value[0] = -value[0];
+                }
+            }
+            params.parameters[..3].copy_from_slice(&value);
         }
         let low = if let Some(radius) = heal_radius(stroke, extent) {
             match lows.entry(radius) {
@@ -642,6 +658,10 @@ pub(super) fn composite(
         LayerBlend::Add => 4,
     };
     params.flags[1] = u32::from(port != OutputPort::Height);
+    params.reserved[0] = u32::from(
+        port == OutputPort::Height
+            && matches!(context.node.params, MaterialNodeParams::PaintLayer { .. }),
+    );
     let clip = context.input_at(texelith_core::InputPort::Clip);
     params.flags[2] = u32::from(clip.is_some());
     let mut encoder = runtime.device.create_command_encoder(&Default::default());

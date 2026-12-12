@@ -39,6 +39,12 @@ fn accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(output, id.xy, select(quantizeToF16(reduced), reduced, u.flags.w != 0u));
         return;
     }
+    // Height's green lane is a signed offset over the absolute paint in red.
+    if u.flags.y == 4u {
+        previous.g += u.parameters.x * a;
+        textureStore(output, id.xy, previous);
+        return;
+    }
     var value = u.parameters.rgb;
     if u.flags.y >= 2u {
         value = shifted(layer_input, id.xy);
@@ -47,7 +53,8 @@ fn accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         if u.flags.z != 0u { value = clamp(value, vec3<f32>(0.0), vec3<f32>(1.0)); }
     }
-    let p = previous.rgb * (1.0 - a) + value * a;
+    var p = previous.rgb * (1.0 - a) + value * a;
+    if u.reserved.x != 0u { p.g = previous.g * (1.0 - a); }
     let alpha = previous.a + a * (1.0 - previous.a);
     let result = vec4<f32>(p, alpha);
     textureStore(output, id.xy, select(quantizeToF16(result), result, u.flags.w != 0u));
@@ -106,7 +113,9 @@ fn composite(@builtin(global_invocation_id) id: vec3<u32>) {
     var opacity = u.parameters.x;
     if u.flags.z != 0u { opacity *= textureLoad(clipping_base, id.xy, 0).r; }
     if paint.a == 0.0 {
-        textureStore(output, id.xy, vec4<f32>(base, 1.0));
+        var result = base;
+        if u.reserved.x != 0u { result += vec3<f32>(opacity * paint.g); }
+        textureStore(output, id.xy, vec4<f32>(result, 1.0));
         return;
     }
     let weight = opacity * paint.a;
@@ -118,5 +127,6 @@ fn composite(@builtin(global_invocation_id) id: vec3<u32>) {
         result = mix(base, blend(base, paint.rgb / paint.a, u.flags.x), weight);
     }
     if u.flags.y != 0u { result = clamp(result, vec3<f32>(0.0), vec3<f32>(1.0)); }
+    if u.reserved.x != 0u { result += vec3<f32>(opacity * paint.g); }
     textureStore(output, id.xy, vec4<f32>(result, 1.0));
 }

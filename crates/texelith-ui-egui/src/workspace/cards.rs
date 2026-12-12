@@ -237,6 +237,7 @@ impl Controls {
         if mode == texelith_core::WorkspaceMode::Paint {
             self.show_tool_rail(root);
         }
+        self.show_brush_dock(root);
     }
 
     pub(crate) fn inspector_toggle(&mut self, ui: &mut egui::Ui, open: bool) {

@@ -23,6 +23,7 @@ pub fn dot(id: u64, uv: [f32; 2], radius: f32, opacity: f32, mode: MaskMode) -> 
             opacity,
             mode,
             hardness: 1.0,
+            dynamics: Default::default(),
         },
         points: vec![BrushSample { uv, pressure: 1.0 }],
     }

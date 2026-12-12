@@ -1,7 +1,7 @@
 use crate::{controls::Controls, inspectors::PaintSettings, workspace::labels::text};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
-use texelith_core::{Brush, MaskMode};
+use texelith_core::{Brush, BrushDynamics, BrushShape, MaskMode};
 use texelith_io::project_io;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -51,7 +51,7 @@ impl Library {
                     || preset.paint.as_ref().is_some_and(|p| {
                         p.color
                             .into_iter()
-                            .chain([p.roughness, p.metallic, p.height])
+                            .chain([p.roughness, p.metallic, p.height, p.height_delta])
                             .any(|v| !(0.0..=1.0).contains(&v))
                     })
             })
@@ -78,28 +78,67 @@ pub(crate) struct State {
     library: Option<Result<Library, String>>,
     selected: Option<String>,
     name: String,
+    builtin: Option<&'static str>,
 }
 
+const PRESETS: [(&str, BrushShape, f32, f32); 10] = [
+    ("brush-preset-soft", BrushShape::Round, 0.04, 0.2),
+    ("brush-preset-hard", BrushShape::Round, 0.04, 1.0),
+    ("brush-preset-square", BrushShape::Square, 0.04, 0.65),
+    ("brush-preset-triangle", BrushShape::Triangle, 0.04, 0.65),
+    ("brush-preset-hexagon", BrushShape::Hexagon, 0.04, 0.65),
+    ("brush-preset-grain", BrushShape::Grain, 0.055, 0.35),
+    ("brush-preset-scatter", BrushShape::Scatter, 0.055, 0.2),
+    ("brush-preset-speckle", BrushShape::Speckle, 0.055, 0.25),
+    ("brush-preset-fine", BrushShape::Round, 0.003, 0.95),
+    ("brush-preset-large", BrushShape::Round, 0.12, 0.1),
+];
+
 impl Controls {
-    pub(super) fn brush_preset_choices(&mut self, ui: &mut egui::Ui) {
-        let apply_paint = self.mask_paint_target().is_none();
-        for (key, radius, hardness) in [
-            ("brush-preset-soft", 0.04, 0.2),
-            ("brush-preset-hard", 0.04, 1.),
-            ("brush-preset-fine", 0.003, 0.95),
-            ("brush-preset-large", 0.12, 0.1),
-        ] {
-            if ui.button(text(key)).clicked() {
-                self.inspectors.brush = Brush {
+    pub(super) fn brush_preset_choices(&mut self, ui: &mut egui::Ui, apply_paint: bool) {
+        ui.horizontal_wrapped(|ui| {
+            let width = ((ui.available_width() - 4.0 * ui.spacing().item_spacing.x) / 5.0)
+                .clamp(20.0, 32.0);
+            for (key, shape, radius, hardness) in PRESETS {
+                let brush = Brush {
                     radius,
                     hardness,
-                    opacity: 1.,
+                    opacity: 1.0,
                     mode: MaskMode::Replace,
+                    dynamics: BrushDynamics {
+                        shape,
+                        ..Default::default()
+                    },
                 };
-                self.inspectors.presets.selected = None;
-                ui.close();
+                let selected =
+                    self.inspectors.presets.builtin == Some(key) && self.inspectors.brush == brush;
+                let response = ui
+                    .add(
+                        egui::Button::new("")
+                            .selected(selected)
+                            .min_size(egui::vec2(width, 27.0)),
+                    )
+                    .on_hover_text(text(key));
+                response
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text(key)));
+                preset_icon(ui, response.rect.center(), brush);
+                #[cfg(test)]
+                self.workspace
+                    .layout
+                    .brush_presets
+                    .insert(key, response.rect);
+                if response.clicked() {
+                    self.inspectors.brush = brush;
+                    self.inspectors.presets.selected = None;
+                    self.inspectors.presets.builtin = Some(key);
+                }
             }
-        }
+        });
+        egui::CollapsingHeader::new(text("brush-custom-presets"))
+            .show_unindented(ui, |ui| self.custom_brush_presets(ui, apply_paint));
+    }
+
+    fn custom_brush_presets(&mut self, ui: &mut egui::Ui, apply_paint: bool) {
         let path = self
             .library
             .settings_path
@@ -125,13 +164,12 @@ impl Controls {
                 .clicked()
             {
                 inspectors.brush = preset.brush;
-                if apply_paint && let Some(mut paint) = preset.paint.clone() {
-                    paint.hex = super::layers::color_hex(paint.color);
+                if apply_paint && let Some(paint) = preset.paint.clone() {
                     inspectors.paint = paint;
                 }
                 state.selected = Some(name.clone());
+                state.builtin = None;
                 state.name.clone_from(name);
-                ui.close();
             }
         }
         ui.separator();
@@ -177,11 +215,52 @@ impl Controls {
                 Ok(()) => {
                     *library = next;
                     state.selected = selected;
-                    ui.close();
                 }
                 Err(e) => {
                     self.messages.command = e;
                 }
+            }
+        }
+    }
+}
+
+fn preset_icon(ui: &egui::Ui, center: egui::Pos2, brush: Brush) {
+    use BrushShape::*;
+    let painter = ui.painter();
+    let ink = crate::theme::TEXT;
+    let shape = brush.dynamics.shape;
+    match shape {
+        Round => {
+            for i in (1..=9).rev() {
+                let r = i as f32 / 10.0;
+                painter.circle_filled(center, r * 10.0, ink.gamma_multiply(brush.falloff(r) * 0.5));
+            }
+        }
+        Square | Triangle | Hexagon => {
+            let (sides, start) = match shape {
+                Square => (4, std::f32::consts::FRAC_PI_4),
+                Triangle => (3, -std::f32::consts::FRAC_PI_2),
+                _ => (6, -std::f32::consts::FRAC_PI_2),
+            };
+            let points = (0..sides)
+                .map(|i| {
+                    let angle = start + i as f32 * std::f32::consts::TAU / sides as f32;
+                    center + egui::vec2(angle.cos(), angle.sin()) * 9.5
+                })
+                .collect();
+            painter.add(egui::Shape::convex_polygon(points, ink, egui::Stroke::NONE));
+        }
+        Grain | Scatter | Speckle => {
+            for i in 0..24 {
+                let angle = i as f32 * 2.399_963;
+                let radius = (i as f32 / 24.0).sqrt() * 9.5;
+                let p = center + egui::vec2(angle.cos(), angle.sin()) * radius;
+                let size = match shape {
+                    Grain => 1.25,
+                    Scatter => 0.8 + (i % 4) as f32 * 0.24,
+                    _ => 0.65,
+                };
+                painter.circle_filled(p, size, ink.gamma_multiply(1.0 - radius / 16.0));
             }
         }
     }
@@ -201,6 +280,17 @@ mod tests {
             hardness: 0.26,
             opacity: 0.71,
             mode: MaskMode::Subtract,
+            dynamics: BrushDynamics {
+                shape: BrushShape::Hexagon,
+                spacing: 0.2,
+                flow: 0.5,
+                angle: 30.0,
+                center_curve: 0.3,
+                base_curve: 0.6,
+                size_jitter: 0.2,
+                angle_jitter: 0.4,
+                flow_jitter: 0.1,
+            },
         };
         library.brushes.insert(
             "first".into(),
@@ -209,6 +299,9 @@ mod tests {
                 paint: Some(PaintSettings {
                     metallic_on: true,
                     metallic: 0.78,
+                    height_on: true,
+                    height_mode: texelith_core::HeightPaintMode::Lower,
+                    height_delta: 0.11,
                     ..Default::default()
                 }),
             },
@@ -217,7 +310,10 @@ mod tests {
         let mut next = Library::read(&path).unwrap();
         let preset = next.brushes.remove("first").unwrap();
         assert_eq!(preset.brush, brush);
-        assert_eq!(preset.paint.as_ref().unwrap().values().metallic, Some(0.78));
+        let values = preset.paint.as_ref().unwrap().values();
+        assert_eq!(values.metallic, Some(0.78));
+        assert_eq!(values.height, Some(0.11));
+        assert_eq!(values.height_mode, texelith_core::HeightPaintMode::Lower);
         next.brushes.insert("renamed".into(), preset);
         next.write(&path).unwrap();
         let mut renamed = Library::read(&path).unwrap();

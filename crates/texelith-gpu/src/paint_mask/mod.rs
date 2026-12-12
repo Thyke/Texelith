@@ -1,8 +1,8 @@
-//! Bounded, ordered UV segment rasterization. Coverage is maximized within each
-//! stroke before compositing, so canonical sample spacing cannot build opacity.
+//! Bounded, ordered UV brush rasterization. Legacy segments use maximum
+//! coverage, while dabs build coverage under a single stroke opacity cap.
 use crate::{GpuError, NodeUniform, executor::common_layout};
 use std::sync::atomic::{AtomicU64, Ordering};
-use texelith_core::{Boundary, BrushSample, BrushStroke, Extent, MaskMode};
+use texelith_core::{Boundary, BrushDab, BrushSample, BrushStroke, Extent, MaskMode};
 
 pub const MAX_SEGMENTS_PER_BATCH: usize = 256;
 pub const SEGMENT_BYTES: u64 = 32;
@@ -25,15 +25,27 @@ pub(crate) fn checkpoint_hit(bytes: u64) {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Segment {
+pub(crate) struct Segment {
     a: [f32; 4],
     b: [f32; 4],
 }
 impl Segment {
-    fn new(a: BrushSample, b: BrushSample) -> Self {
+    pub(crate) fn new(a: BrushSample, b: BrushSample) -> Self {
         Self {
             a: [a.uv[0], a.uv[1], a.pressure, 0.],
             b: [b.uv[0], b.uv[1], b.pressure, 0.],
+        }
+    }
+
+    pub(crate) fn dab(sample: BrushSample, dab: BrushDab, radius_scale: f32) -> Self {
+        Self {
+            a: [
+                sample.uv[0],
+                sample.uv[1],
+                sample.pressure,
+                dab.radius * radius_scale,
+            ],
+            b: [dab.rotation[0], dab.rotation[1], dab.flow, 0.],
         }
     }
 }
@@ -81,7 +93,11 @@ impl PaintKernel {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("paint"),
             source: wgpu::ShaderSource::Wgsl(
-                include_str!("../../shaders/paint_mask/raster.wgsl").into(),
+                concat!(
+                    include_str!("../../shaders/paint_mask/dab.wgsl"),
+                    include_str!("../../shaders/paint_mask/raster.wgsl"),
+                )
+                .into(),
             ),
         });
         Self {
@@ -276,7 +292,7 @@ impl PreparedPaint {
         self.batch_with_mode(queue, encoder, stroke, boundary, start, stroke.brush.mode)
     }
 
-    /// With a cleared buffer, Replace writes exactly max(coverage) × opacity.
+    /// With a cleared buffer, Replace writes stroke coverage times opacity.
     pub(crate) fn batch_with_mode(
         &self,
         queue: &wgpu::Queue,
@@ -288,11 +304,16 @@ impl PreparedPaint {
     ) -> usize {
         let count = stroke.points.len();
         let end = (start + MAX_SEGMENTS_PER_BATCH).min(count);
+        let brush = stroke.brush;
+        let dabs = brush.uses_dabs();
         let mut segments = [bytemuck::Zeroable::zeroed(); MAX_SEGMENTS_PER_BATCH];
         for (slot, i) in (start..end).enumerate() {
-            let a = stroke.points[i.saturating_sub(1)];
             let b = stroke.points[i];
-            segments[slot] = Segment::new(a, b);
+            segments[slot] = if dabs {
+                Segment::dab(b, brush.dab(stroke.id, i), 1.0)
+            } else {
+                Segment::new(stroke.points[i.saturating_sub(1)], b)
+            };
         }
         PEAK_SEGMENTS.fetch_max((end - start) as u64, Ordering::Relaxed);
         let mut u = NodeUniform::new(self.extent, self.extent);
@@ -300,20 +321,22 @@ impl PreparedPaint {
             stroke.brush.radius,
             stroke.brush.hardness,
             stroke.brush.opacity,
-            0.,
+            brush.dynamics.center_curve,
         ];
         u.flags = [
-            1,
+            if dabs { 2 } else { 1 },
             (end - start) as u32,
             u32::from(boundary == Boundary::Repeat),
-            match mode {
-                MaskMode::Add => 0,
-                MaskMode::Subtract => 1,
-                MaskMode::Replace => 2,
-            },
+            (brush.dynamics.shape.tag() << 2)
+                | match mode {
+                    MaskMode::Add => 0,
+                    MaskMode::Subtract => 1,
+                    MaskMode::Replace => 2,
+                },
         ];
-        // The final batch composites the maximum accumulated coverage once.
+        // The final batch composites the accumulated coverage once.
         u.reserved[0] = u32::from(end == count);
+        u.reserved[3] = brush.dynamics.base_curve.to_bits();
         // Dispatch only the union of affected pixel footprints. The final batch
         // also visits earlier batches before applying the stroke exactly once.
         let points = if end == count {

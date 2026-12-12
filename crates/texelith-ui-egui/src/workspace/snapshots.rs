@@ -85,6 +85,7 @@ enum ScenarioKind {
     Model,
     Displacement,
     MixBase,
+    Painting,
     LayerTools,
     Viewport,
     UvTexture,
@@ -111,6 +112,7 @@ impl Scenario {
             (|c| c.panel_cleanup_snapshots, PanelCleanup, 6), // --panel-cleanup-snapshots
             (|c| c.send_snapshots, SendToMix, 2),             // --send-to-mix-snapshots
             (|c| c.mix_base_snapshots, MixBase, 5),           // --mix-base-snapshots
+            (|c| c.painting_snapshots, Painting, 4),          // --painting-snapshots
             (|c| c.layer_tools_snapshots, LayerTools, 6),     // --layer-tools-snapshots
             (|c| c.viewport_snapshots, Viewport, 7),          // --viewport-snapshots
             (|c| c.snapshot_displacement.is_some(), Displacement, 8), // --snapshot-displacement
@@ -293,8 +295,10 @@ impl Driver {
             return true;
         };
         use ScenarioKind::*;
-        if matches!(kind, Model | Displacement | MixBase | LayerTools | Viewport)
-            && self.stage == 0
+        if matches!(
+            kind,
+            Model | Displacement | MixBase | Painting | LayerTools | Viewport
+        ) && self.stage == 0
             && let Some([width, height]) = config.studio_snapshot_size
         {
             let desired = egui::vec2(width as f32, height as f32) / ctx.pixels_per_point();
@@ -309,6 +313,7 @@ impl Driver {
             SendToMix => self.send_to_mix(ctx, c, settled, captures),
             Displacement => self.displacement(ctx, c, settled, config, captures),
             MixBase => self.mix_base(ctx, c, settled, config, captures),
+            Painting => self.painting(ctx, c, settled, config, captures),
             LayerTools => self.layer_tools(ctx, c, settled, config, captures),
             Viewport => self.viewport(ctx, c, settled, config, captures),
             Model => self.model(
@@ -1157,6 +1162,149 @@ impl Driver {
                 );
             }
             if self.stage == 4 {
+                StepResult::Complete
+            } else {
+                StepResult::Advance
+            }
+        } else {
+            StepResult::Pending
+        }
+    }
+
+    fn painting(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        config: &Config,
+        captures: &Captures,
+    ) -> StepResult {
+        if self.step.started.is_none() {
+            if !settled || c.document_busy() || !c.session.has_document() {
+                return StepResult::Pending;
+            }
+            if c.session.view_state().workspace != WorkspaceMode::Mix {
+                c.start_screen = false;
+                c.start_mix(None, 1024);
+                c.request_layer_photo(
+                    LayerPhotoKind::Material,
+                    config.input.clone().unwrap(),
+                    None,
+                );
+                return StepResult::Pending;
+            }
+            if c.mix_needs_material() {
+                return StepResult::Pending;
+            }
+            let dab = |c: &mut Controls, uv| {
+                c.paint_at(uv, PaintPhase::Begin);
+                c.paint_at(uv, PaintPhase::End);
+            };
+            match self.stage {
+                0 => {
+                    c.action(UiAction::Request(CommandRequest::SetMode {
+                        mode: ViewMode::TwoD,
+                    }));
+                    if let Some(node) = c.session.view_state().selected_layer {
+                        for parameter in [
+                            ParameterId::HeightFrequencyLow,
+                            ParameterId::HeightFrequencyHigh,
+                        ] {
+                            c.action(UiAction::Change {
+                                address: ParameterAddress { node, parameter },
+                                value: ParameterValue::Float(0.28),
+                            });
+                        }
+                    }
+                    c.add_paint_layer();
+                    c.inspectors.paint = PaintSettings {
+                        color_on: false,
+                        height_on: true,
+                        height_mode: HeightPaintMode::Raise,
+                        height_delta: 0.17,
+                        ..Default::default()
+                    };
+                    c.set_brush(Brush {
+                        radius: 0.105,
+                        hardness: 0.19,
+                        opacity: 1.0,
+                        mode: MaskMode::Replace,
+                        dynamics: BrushDynamics {
+                            shape: BrushShape::Hexagon,
+                            spacing: 0.18,
+                            flow: 0.84,
+                            angle: 14.0,
+                            base_curve: 0.17,
+                            ..Default::default()
+                        },
+                    })
+                    .unwrap();
+                }
+                1 => {
+                    c.action(UiAction::Request(CommandRequest::SetMode {
+                        mode: ViewMode::ThreeD,
+                    }));
+                    c.action(UiAction::Request(CommandRequest::SetMesh {
+                        mesh: PreviewMesh::Plane,
+                    }));
+                    c.action(UiAction::Request(CommandRequest::SetCamera {
+                        camera: Camera {
+                            yaw: 1.05,
+                            pitch: 0.26,
+                            distance: 2.1,
+                            target: [0.; 3],
+                        },
+                    }));
+                    c.preview.fit_pending = false;
+                    c.action(UiAction::Request(CommandRequest::SetDisplacement {
+                        displacement: Displacement {
+                            enabled: true,
+                            strength: 0.18,
+                            ..Default::default()
+                        },
+                    }));
+                    for uv in [[0.33, 0.42], [0.47, 0.54], [0.55, 0.36], [0.65, 0.48]] {
+                        for _ in 0..4 {
+                            dab(c, uv);
+                        }
+                    }
+                }
+                2 => {
+                    c.inspectors.paint.height_mode = HeightPaintMode::Lower;
+                    for uv in [[0.38, 0.66], [0.54, 0.72], [0.68, 0.62]] {
+                        for _ in 0..3 {
+                            dab(c, uv);
+                        }
+                    }
+                }
+                3 => {
+                    c.action(UiAction::Request(CommandRequest::SetMode {
+                        mode: ViewMode::TwoD,
+                    }));
+                    super::color_picker::open_armed_for_capture(ctx);
+                }
+                _ => unreachable!(),
+            }
+            self.step.started = Some(Instant::now());
+            return StepResult::Pending;
+        }
+        let name = [
+            "brush-dock",
+            "raised-brick",
+            "raise-and-lower",
+            "color-eyedropper",
+        ][self.stage];
+        let ready = settled
+            && !c.document_busy()
+            && self
+                .step
+                .started
+                .is_some_and(|start| start.elapsed() >= Duration::from_millis(300));
+        if !ready {
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+        if self.capture_when(ctx, captures, name, ready) {
+            if self.stage == 3 {
                 StepResult::Complete
             } else {
                 StepResult::Advance
@@ -2430,7 +2578,6 @@ fn snapshot_mask_stack(c: &mut Controls, layer: NodeId) {
 fn paint_moss(c: &mut Controls) {
     c.inspectors.paint = PaintSettings {
         color: [0x5a, 0x7d, 0x2a].map(egui::ecolor::linear_f32_from_gamma_u8),
-        hex: "#5a7d2a".into(),
         color_on: true,
         ..Default::default()
     };
@@ -2439,6 +2586,7 @@ fn paint_moss(c: &mut Controls) {
         hardness: 0.25,
         opacity: 0.72,
         mode: MaskMode::Replace,
+        dynamics: Default::default(),
     })
     .expect("gallery brush settings are valid");
 

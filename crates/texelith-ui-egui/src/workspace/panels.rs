@@ -316,6 +316,7 @@ impl Controls {
                         hardness: 0.5,
                         opacity: 1.0,
                         mode: texelith_core::MaskMode::Replace,
+                        dynamics: Default::default(),
                     },
                     sample: texelith_core::BrushSample {
                         uv: [0.5, 0.5],
@@ -382,7 +383,7 @@ impl Controls {
                         responses.push(ui.checkbox(v, label));
                     }
                     (ParameterValue::Color(v), _) => {
-                        responses.push(ui.color_edit_button_rgb(v));
+                        responses.push(crate::workspace::color_picker::swatch(ui, v));
                     }
                     (
                         ParameterValue::FloatVector(v),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::paint_mask::Segment;
 use texelith_core::{BrushStroke, MaskMode, MeshData, ProjectedFootprint, ProjectionCamera};
 
 const SEGMENTS_PER_BATCH: usize = 64;
@@ -88,10 +89,32 @@ pub fn pick_island(
     camera: ProjectionCamera,
     uv: [f32; 2],
 ) -> Option<u32> {
+    let (triangle, _) = pick_triangle(mesh, camera, uv)?;
+    islands.get(triangle).copied()
+}
+
+/// Material coordinates at the nearest source-mesh hit in the rendered camera.
+pub fn pick_surface_uv(
+    mesh: &MeshData,
+    camera: ProjectionCamera,
+    uv: [f32; 2],
+) -> Option<[f32; 2]> {
+    let (triangle, [u, v]) = pick_triangle(mesh, camera, uv)?;
+    let [a, b, c] = mesh.indices.as_chunks::<3>().0[triangle].map(|i| mesh.vertices[i as usize].uv);
+    Some(std::array::from_fn(|i| {
+        a[i] * (1.0 - u - v) + b[i] * u + c[i] * v
+    }))
+}
+
+fn pick_triangle(
+    mesh: &MeshData,
+    camera: ProjectionCamera,
+    uv: [f32; 2],
+) -> Option<(usize, [f32; 2])> {
     let direction = pointer_ray(camera, uv);
     let mut closest = FAR as f32;
     let mut hit = None;
-    for (triangle, &island) in mesh.indices.as_chunks::<3>().0.iter().zip(islands) {
+    for (index, triangle) in mesh.indices.as_chunks::<3>().0.iter().enumerate() {
         let [a, b, c] = triangle.map(|i| mesh.vertices[i as usize].position);
         let ab = sub(b, a);
         let ac = sub(c, a);
@@ -107,7 +130,7 @@ pub fn pick_island(
         let depth = dot(ac, q) / determinant;
         if u >= 0. && v >= 0. && u + v <= 1. && depth >= NEAR as f32 && depth < closest {
             closest = depth;
-            hit = Some(island);
+            hit = Some((index, [u, v]));
         }
     }
     hit
@@ -126,7 +149,13 @@ impl Kernels {
         Self {
             paint: compute_pipeline(
                 device,
-                &shader(device, include_str!("projection.wgsl")),
+                &shader(
+                    device,
+                    concat!(
+                        include_str!("../../shaders/paint_mask/dab.wgsl"),
+                        include_str!("projection.wgsl"),
+                    ),
+                ),
                 "paint",
             ),
             depth: render_pipeline(device, &raster, "projection_vertex"),
@@ -170,6 +199,7 @@ struct Params {
     brush: [f32; 4],
     flags: [u32; 4],
     bounds: [f32; 4],
+    dynamics: [f32; 4],
 }
 
 pub(crate) struct Replay {
@@ -275,40 +305,56 @@ impl Replay {
                 }
                 let diameter_axis = size.width.max(size.height) as f32;
                 let radius = stroke.brush.radius * diameter_axis;
-                let first = start.saturating_sub(1);
-                end = (first + SEGMENTS_PER_BATCH + 1).min(stamps.len());
-                let sample = |s: &texelith_core::BrushSample| {
-                    [
-                        s.uv[0] * size.width as f32,
-                        s.uv[1] * size.height as f32,
-                        s.pressure,
-                        0.,
-                    ]
+                let dabs = stroke.brush.uses_dabs();
+                end = (start + SEGMENTS_PER_BATCH + usize::from(!dabs && start == 0))
+                    .min(stamps.len());
+                let sample = |mut s: texelith_core::BrushSample| {
+                    s.uv[0] *= size.width as f32;
+                    s.uv[1] *= size.height as f32;
+                    s
                 };
-                samples.extend(stamps[first..end].iter().map(sample));
-                if samples.len() == 1 {
-                    samples.push(samples[0]);
+                let first = if dabs { start } else { start.max(1) };
+                for (i, stamp) in stamps.iter().enumerate().take(end).skip(first) {
+                    let b = sample(*stamp);
+                    samples.push(if dabs {
+                        Segment::dab(b, stroke.brush.dab(stroke.id, i), diameter_axis)
+                    } else {
+                        Segment::new(sample(stamps[i - 1]), b)
+                    });
+                }
+                if samples.is_empty() {
+                    let s = sample(stamps[0]);
+                    samples.push(Segment::new(s, s));
                 }
                 let mut bounds = [f32::INFINITY, f32::INFINITY, 0.0_f32, 0.0_f32];
-                for s in &samples {
-                    bounds[0] = bounds[0].min(s[0] - radius);
-                    bounds[1] = bounds[1].min(s[1] - radius);
-                    bounds[2] = bounds[2].max(s[0] + radius);
-                    bounds[3] = bounds[3].max(s[1] + radius);
+                let bounds_start = if dabs { start } else { start.saturating_sub(1) };
+                for s in &stamps[bounds_start..end] {
+                    let [x, y] = sample(*s).uv;
+                    bounds[0] = bounds[0].min(x - radius);
+                    bounds[1] = bounds[1].min(y - radius);
+                    bounds[2] = bounds[2].max(x + radius);
+                    bounds[3] = bounds[3].max(y + radius);
                 }
                 params.clip = camera.clip_rows;
                 params.eye[..3].copy_from_slice(&camera.eye);
                 params.eye[3] = f32::from(*facing);
                 params.brush[0] = radius;
                 params.brush[1] = stroke.brush.hardness;
-                params.flags[0] = samples.len() as u32 - 1;
+                params.flags[0] = samples.len() as u32;
+                let dynamics = stroke.brush.dynamics;
+                params.dynamics = [
+                    f32::from(dabs),
+                    dynamics.shape.tag() as f32,
+                    dynamics.center_curve,
+                    dynamics.base_curve,
+                ];
                 params.bounds = bounds;
                 done = end == stamps.len();
                 &self.depth.as_ref().expect("camera depth").1
             }
             ProjectedFootprint::Fill { island } => {
                 params.flags[2] = *island;
-                samples.push([0.; 4]);
+                samples.push(Segment::zeroed());
                 &*dummy.insert(depth_view(
                     device,
                     Extent {

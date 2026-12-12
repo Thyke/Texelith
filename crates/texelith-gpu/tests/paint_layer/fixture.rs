@@ -181,6 +181,7 @@ pub fn color(id: u64, uv: [f32; 2], rgb: [f32; 3]) -> PaintStroke {
                 opacity: 0.75,
                 hardness: 1.0,
                 mode: MaskMode::Subtract,
+                dynamics: Default::default(),
             },
             points: vec![BrushSample {
                 uv,

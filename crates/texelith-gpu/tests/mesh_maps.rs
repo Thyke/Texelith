@@ -413,12 +413,75 @@ fn begin_projected(
                 hardness: 0.65,
                 opacity: 1.,
                 mode: MaskMode::Replace,
+                dynamics: Default::default(),
             },
         })
         .unwrap();
     session
         .dispatch(CommandRequest::CommitStroke { stroke_id })
         .unwrap();
+}
+
+#[test]
+fn projected_raise_changes_height_on_the_visible_model_surface() {
+    gpu::with_gpu(|gpu| {
+        let mesh = Arc::new(cube(1));
+        let extent = Extent::new(256, 256).unwrap();
+        let mut binding = binding(&mesh, extent);
+        binding.mesh_maps.settings.ao_samples = 1;
+        let worker = model_worker(gpu, &binding, &mesh);
+        let mut session = model_session(&binding);
+        let base = evaluate(&worker, &session, 1, &[MapKind::Height]);
+        let base = gpu.read(base.outputs[&MapKind::Height].texture());
+        session.dispatch(CommandRequest::AddPaintLayer {}).unwrap();
+        let node = session.view_state().selected_layer.unwrap();
+        let camera = projection_camera(
+            Camera {
+                yaw: 0.0,
+                pitch: 0.0,
+                distance: 5.0,
+                target: [0.; 3],
+            },
+            Extent::new(800, 600).unwrap(),
+        );
+        let stroke_id = StrokeId(1);
+        session
+            .dispatch(CommandRequest::BeginProjectedStroke {
+                node,
+                item: None,
+                stroke_id,
+                erase: false,
+                footprint: Box::new(projected_stamps(camera, &[[0.5; 2]], false)),
+                brush: Brush {
+                    radius: 0.052,
+                    hardness: 1.0,
+                    opacity: 1.0,
+                    mode: MaskMode::Replace,
+                    dynamics: BrushDynamics {
+                        shape: BrushShape::Hexagon,
+                        ..Default::default()
+                    },
+                },
+                paint: PaintValues {
+                    height: Some(0.125),
+                    height_mode: HeightPaintMode::Raise,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        session
+            .dispatch(CommandRequest::CommitStroke { stroke_id })
+            .unwrap();
+        let raised = evaluate(&worker, &session, 2, &[MapKind::Height]);
+        let raised = gpu.read(raised.outputs[&MapKind::Height].texture());
+        let (u, v) = face_uv(4);
+        assert!(
+            (at(&raised, extent, u, v)[0] - at(&base, extent, u, v)[0] - 0.125).abs() < 0.00001
+        );
+        let (u, v) = face_uv(5);
+        assert_eq!(at(&raised, extent, u, v)[0], at(&base, extent, u, v)[0]);
+        worker.join().unwrap();
+    });
 }
 
 #[test]
@@ -646,6 +709,7 @@ fn projected_mask_fill_matches_baked_island_coverage_and_alt_clears() {
                     hardness: 0.,
                     opacity: 0.2,
                     mode: MaskMode::Replace,
+                    dynamics: Default::default(),
                 },
                 paint: PaintValues::default(),
                 erase: true,
