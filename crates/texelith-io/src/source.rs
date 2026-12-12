@@ -1,7 +1,7 @@
 //! Allocation-free validation precedes any decoder construction or compressed-data copy.
 use image::ImageFormat;
 
-use crate::{IoError, pixels};
+use crate::{IoError, MAX_AXIS, bounded_pixels};
 
 // Bounds for the locked image 0.25.10 / png 0.18.1 / zune-jpeg 0.5.15 paths.
 // PNG retains only fixed-size headers/palette/transparency and streams IDAT. Its row,
@@ -31,21 +31,32 @@ fn allocation_limit() -> IoError {
     }
 }
 
+#[cfg(test)]
 pub(super) fn prepare(
     bytes: &[u8],
     format: ImageFormat,
     max_alloc: u64,
     input_cost: u64,
 ) -> Result<Prepared, IoError> {
+    prepare_with_axis(bytes, format, max_alloc, input_cost, MAX_AXIS)
+}
+
+pub(super) fn prepare_with_axis(
+    bytes: &[u8],
+    format: ImageFormat,
+    max_alloc: u64,
+    input_cost: u64,
+    axis: u32,
+) -> Result<Prepared, IoError> {
     // Two passes keep the scanner allocation-free and the sanitized Vec exact-sized.
     let mut retained = 0usize;
-    let header = scan(bytes, format, false, |part| retained += part.len())?;
-    let rgba = pixels(header.dimensions.0, header.dimensions.1, 4)? as u64;
+    let header = scan(bytes, format, false, axis, |part| retained += part.len())?;
+    let rgba = bounded_pixels(header.dimensions.0, header.dimensions.1, 4, axis)? as u64;
     let scratch = if format == ImageFormat::Png {
         PNG_SCRATCH
     } else {
         JPEG_SCRATCH
-    };
+    } * u64::from(axis.div_ceil(MAX_AXIS));
     // During decode, JPEG owns a second copy of the sanitized stream. During RGBA
     // conversion, decoder/coefficient storage has been dropped, leaving native+RGBA.
     // Charge both pixel buffers conservatively even when into_rgba8 reuses one.
@@ -60,7 +71,7 @@ pub(super) fn prepare(
         return Err(allocation_limit());
     }
     let mut filtered = Vec::with_capacity(retained);
-    scan(bytes, format, false, |part| {
+    scan(bytes, format, false, axis, |part| {
         filtered.extend_from_slice(part)
     })?;
     // Account for the allocator's actual reported capacity, not merely the length.
@@ -74,21 +85,28 @@ pub(super) fn prepare(
     })
 }
 
-pub(super) fn prepare_typed_png(bytes: &[u8]) -> Result<Prepared, IoError> {
+pub(super) fn prepare_typed_png(
+    bytes: &[u8],
+    axis: u32,
+    max_alloc: u64,
+) -> Result<Prepared, IoError> {
     let mut retained = 0usize;
-    let header = scan(bytes, ImageFormat::Png, true, |part| retained += part.len())?;
-    let size = pixels(header.dimensions.0, header.dimensions.1, 4)? as u64;
-    if bytes.len() as u64 + retained as u64 + 2 * size + PNG_SCRATCH > crate::MAX_ALLOC {
+    let header = scan(bytes, ImageFormat::Png, true, axis, |part| {
+        retained += part.len()
+    })?;
+    let size = bounded_pixels(header.dimensions.0, header.dimensions.1, 4, axis)? as u64;
+    let scratch = PNG_SCRATCH * u64::from(axis.div_ceil(MAX_AXIS));
+    if bytes.len() as u64 + retained as u64 + 2 * size + scratch > max_alloc {
         return Err(allocation_limit());
     }
     let mut filtered = Vec::with_capacity(retained);
-    scan(bytes, ImageFormat::Png, true, |part| {
+    scan(bytes, ImageFormat::Png, true, axis, |part| {
         filtered.extend_from_slice(part)
     })?;
     Ok(Prepared {
         bytes: filtered,
         dimensions: header.dimensions,
-        decoder_budget: PNG_SCRATCH,
+        decoder_budget: scratch,
     })
 }
 
@@ -96,16 +114,22 @@ fn scan(
     bytes: &[u8],
     format: ImageFormat,
     typed: bool,
+    axis: u32,
     keep: impl FnMut(&[u8]),
 ) -> Result<Header, IoError> {
     match format {
-        ImageFormat::Png => scan_png(bytes, typed, keep),
-        ImageFormat::Jpeg => scan_jpeg(bytes, keep),
+        ImageFormat::Png => scan_png(bytes, typed, axis, keep),
+        ImageFormat::Jpeg => scan_jpeg(bytes, axis, keep),
         _ => Err(IoError::UnsupportedFormat),
     }
 }
 
-fn scan_png(bytes: &[u8], typed: bool, mut keep: impl FnMut(&[u8])) -> Result<Header, IoError> {
+fn scan_png(
+    bytes: &[u8],
+    typed: bool,
+    axis: u32,
+    mut keep: impl FnMut(&[u8]),
+) -> Result<Header, IoError> {
     let ihdr = bytes.get(..33).ok_or(IoError::InvalidPixels)?;
     if &ihdr[8..16] != b"\0\0\0\rIHDR" {
         return Err(IoError::InvalidPixels);
@@ -116,7 +140,7 @@ fn scan_png(bytes: &[u8], typed: bool, mut keep: impl FnMut(&[u8])) -> Result<He
     }
     let width = u32::from_be_bytes(ihdr[16..20].try_into().unwrap());
     let height = u32::from_be_bytes(ihdr[20..24].try_into().unwrap());
-    pixels(width, height, 4)?;
+    bounded_pixels(width, height, 4, axis)?;
     keep(&ihdr[..8]);
     let mut offset = 8usize;
     let mut palette = false;
@@ -159,7 +183,7 @@ fn scan_png(bytes: &[u8], typed: bool, mut keep: impl FnMut(&[u8])) -> Result<He
     Err(IoError::InvalidPixels)
 }
 
-fn scan_jpeg(bytes: &[u8], mut keep: impl FnMut(&[u8])) -> Result<Header, IoError> {
+fn scan_jpeg(bytes: &[u8], axis: u32, mut keep: impl FnMut(&[u8])) -> Result<Header, IoError> {
     if !bytes.starts_with(&[0xff, 0xd8]) {
         return Err(IoError::InvalidPixels);
     }
@@ -230,7 +254,7 @@ fn scan_jpeg(bytes: &[u8], mut keep: impl FnMut(&[u8])) -> Result<Header, IoErro
                 }
                 let height = u16::from_be_bytes(payload[1..3].try_into().unwrap()) as u32;
                 let width = u16::from_be_bytes(payload[3..5].try_into().unwrap()) as u32;
-                pixels(width, height, 4)?;
+                bounded_pixels(width, height, 4, axis)?;
                 component_count = payload[5] as usize;
                 if !matches!(component_count, 1 | 3 | 4) || payload.len() != 6 + 3 * component_count
                 {

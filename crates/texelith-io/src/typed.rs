@@ -1,4 +1,4 @@
-use crate::{IoError, MAX_ALLOC, MAX_AXIS, MAX_INPUT, pixels, source};
+use crate::{IoError, MAX_ALLOC, MAX_AXIS, MAX_INPUT, bounded_pixels, source};
 use exr::prelude::{FlatSamples, ReadChannels, ReadLayers};
 use image::{ImageDecoder, ImageFormat, ImageReader};
 use std::io::Cursor;
@@ -63,13 +63,20 @@ pub fn decode_typed_bytes(bytes: &[u8], intent: TypedIntent) -> Result<TypedImag
         });
     }
     match format {
-        ImageFormat::Png => decode_png(bytes, intent),
-        ImageFormat::OpenExr if intent == TypedIntent::Height => decode_exr(bytes),
+        ImageFormat::Png => decode_png(bytes, intent, MAX_AXIS, MAX_ALLOC),
+        ImageFormat::OpenExr if intent == TypedIntent::Height => {
+            decode_exr(bytes, MAX_AXIS, MAX_ALLOC, false)
+        }
         _ => Err(IoError::UnsupportedFormat),
     }
 }
 
-fn decode_png(bytes: &[u8], intent: TypedIntent) -> Result<TypedImage, IoError> {
+pub(super) fn decode_png(
+    bytes: &[u8],
+    intent: TypedIntent,
+    axis: u32,
+    budget: u64,
+) -> Result<TypedImage, IoError> {
     let header = bytes.get(..26).ok_or(IoError::InvalidPixels)?;
     match intent {
         TypedIntent::Height if (header[24], header[25]) != (16, 0) => {
@@ -80,11 +87,11 @@ fn decode_png(bytes: &[u8], intent: TypedIntent) -> Result<TypedImage, IoError> 
         }
         _ => {}
     }
-    let prepared = source::prepare_typed_png(bytes)?;
+    let prepared = source::prepare_typed_png(bytes, axis, budget)?;
     let mut reader = ImageReader::with_format(Cursor::new(&prepared.bytes), ImageFormat::Png);
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_AXIS);
-    limits.max_image_height = Some(MAX_AXIS);
+    limits.max_image_width = Some(axis);
+    limits.max_image_height = Some(axis);
     limits.max_alloc = Some(prepared.decoder_budget);
     reader.limits(limits);
     let decoder = reader.into_decoder()?;
@@ -113,7 +120,12 @@ fn decode_png(bytes: &[u8], intent: TypedIntent) -> Result<TypedImage, IoError> 
     }
 }
 
-fn decode_exr(bytes: &[u8]) -> Result<TypedImage, IoError> {
+pub(super) fn decode_exr(
+    bytes: &[u8],
+    axis: u32,
+    budget: u64,
+    set_import: bool,
+) -> Result<TypedImage, IoError> {
     // Bound metadata before the EXR parser can allocate attribute payloads.
     if bytes.len() < 8 || bytes[5] & !2 != 0 || bytes[6..8] != [0, 0] {
         return Err(IoError::UnsupportedFormat);
@@ -161,12 +173,12 @@ fn decode_exr(bytes: &[u8]) -> Result<TypedImage, IoError> {
                 let height = coordinates.next().unwrap() - y + 1;
                 let width = u32::try_from(width).map_err(|_| IoError::InvalidPixels)?;
                 let height = u32::try_from(height).map_err(|_| IoError::InvalidPixels)?;
-                pixels(width, height, 1)?;
+                bounded_pixels(width, height, 1, axis)?;
             }
             (b"tiles", b"tiledesc", value) if value.len() == 9 => {
                 let width = u32::from_le_bytes(value[..4].try_into().unwrap());
                 let height = u32::from_le_bytes(value[4..8].try_into().unwrap());
-                pixels(width, height, 1)?;
+                bounded_pixels(width, height, 1, MAX_AXIS)?;
             }
             _ => {}
         }
@@ -180,7 +192,7 @@ fn decode_exr(bytes: &[u8]) -> Result<TypedImage, IoError> {
     let header = &meta.headers[0];
     let width = u32::try_from(header.layer_size.0).map_err(|_| IoError::InvalidPixels)?;
     let height = u32::try_from(header.layer_size.1).map_err(|_| IoError::InvalidPixels)?;
-    let count = pixels(width, height, 1)?;
+    let count = bounded_pixels(width, height, 1, axis)?;
     let channels = &header.channels.list;
     let blocks_ok = match header.blocks {
         exr::meta::BlockDescription::ScanLines => true,
@@ -193,12 +205,13 @@ fn decode_exr(bytes: &[u8]) -> Result<TypedImage, IoError> {
     if header.deep
         || !blocks_ok
         || channels.len() != 1
-        || channels[0].sample_type != exr::meta::attribute::SampleType::F32
+        || !(channels[0].sample_type == exr::meta::attribute::SampleType::F32
+            || set_import && channels[0].sample_type == exr::meta::attribute::SampleType::F16)
         || channels[0].sampling != exr::math::Vec2(1, 1)
     {
         return Err(IoError::UnsupportedFormat);
     }
-    let block_scratch = exr_block_scratch(header)?;
+    let block_scratch = exr_block_scratch(header, set_import)?;
     // exr 1.74.3 grows BOTH offset tables geometrically. Six table lengths
     // cover their capacities and old/new allocations during growth. The block
     // iterator also materializes a TileIndices Vec; charge three capacities.
@@ -213,7 +226,7 @@ fn decode_exr(bytes: &[u8]) -> Result<TypedImage, IoError> {
         .and_then(|n| n.checked_add(count as u64 * 8))
         .and_then(|n| n.checked_add(48 * 1024 * 1024))
         .and_then(|n| n.checked_add(block_scratch));
-    if required.is_none_or(|n| n > MAX_ALLOC) {
+    if required.is_none_or(|n| n > budget) {
         return Err(IoError::LimitExceeded {
             reason: "decoder allocation",
         });
@@ -235,18 +248,19 @@ fn decode_exr(bytes: &[u8]) -> Result<TypedImage, IoError> {
         .into_iter()
         .next()
         .ok_or(IoError::InvalidPixels)?;
-    match channel.sample_data {
-        FlatSamples::F32(values)
-            if values.len() == count && values.iter().all(|v| v.is_finite()) =>
-        {
-            Ok(TypedImage::HeightF32 {
-                width,
-                height,
-                values,
-            })
-        }
-        _ => Err(IoError::InvalidPixels),
+    let values = match channel.sample_data {
+        FlatSamples::F32(values) => values,
+        FlatSamples::F16(values) if set_import => values.into_iter().map(f32::from).collect(),
+        _ => return Err(IoError::InvalidPixels),
+    };
+    if values.len() != count || values.iter().any(|v| !v.is_finite()) {
+        return Err(IoError::InvalidPixels);
     }
+    Ok(TypedImage::HeightF32 {
+        width,
+        height,
+        values,
+    })
 }
 
 fn exr_text<'a>(bytes: &'a [u8], offset: &mut usize) -> Result<&'a [u8], IoError> {
@@ -262,23 +276,33 @@ fn exr_text<'a>(bytes: &'a [u8], offset: &mut usize) -> Result<&'a [u8], IoError
     Ok(&remaining[..len])
 }
 
-fn exr_block_scratch(header: &exr::meta::header::Header) -> Result<u64, IoError> {
+fn exr_block_scratch(header: &exr::meta::header::Header, set_import: bool) -> Result<u64, IoError> {
     use exr::compression::Compression;
 
     // Explicit allowlist: DWA contains attacker-controlled section allocation
     // hints; other codecs have not been audited for malformed-stream expansion.
     // Never let a new/unaudited codec reach exr's pixel decoder implicitly.
+    let block = header.max_block_pixel_size();
+    let bytes = (block.0 as u64)
+        .checked_mul(block.1 as u64)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or(IoError::InvalidPixels)?;
+    if set_import && matches!(header.compression, Compression::ZIP1 | Compression::ZIP16) {
+        // ZIP limits zune-inflate output to the expected block length. Bound
+        // the compressed data, inflater buffers and byte-interleave scratch.
+        if bytes > 1024 * 1024 {
+            return Err(IoError::LimitExceeded {
+                reason: "decoder allocation",
+            });
+        }
+        return Ok(8 * bytes + 1024 * 1024);
+    }
     if !matches!(
         header.compression,
         Compression::Uncompressed | Compression::RLE
     ) {
         return Err(IoError::UnsupportedFormat);
     }
-    let block = header.max_block_pixel_size();
-    let bytes = (block.0 as u64)
-        .checked_mul(block.1 as u64)
-        .and_then(|n| n.checked_mul(4))
-        .ok_or(IoError::InvalidPixels)?;
     if header.compression == Compression::Uncompressed {
         // The chunk reader hard-limits its allocation to this header-derived size.
         return Ok(bytes);

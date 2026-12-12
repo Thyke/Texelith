@@ -85,6 +85,7 @@ enum ScenarioKind {
     Model,
     Displacement,
     MixBase,
+    LibraryMenu,
     Painting,
     LayerTools,
     Viewport,
@@ -112,6 +113,7 @@ impl Scenario {
             (|c| c.panel_cleanup_snapshots, PanelCleanup, 6), // --panel-cleanup-snapshots
             (|c| c.send_snapshots, SendToMix, 2),             // --send-to-mix-snapshots
             (|c| c.mix_base_snapshots, MixBase, 5),           // --mix-base-snapshots
+            (|c| c.library_menu_snapshots, LibraryMenu, 3),   // --library-menu-snapshots
             (|c| c.painting_snapshots, Painting, 4),          // --painting-snapshots
             (|c| c.layer_tools_snapshots, LayerTools, 6),     // --layer-tools-snapshots
             (|c| c.viewport_snapshots, Viewport, 9),          // --viewport-snapshots
@@ -203,9 +205,17 @@ pub(crate) struct Driver {
     pub(crate) last_capture_at: Option<Instant>,
     probe_width: Option<u32>,
     held_since_frame: Option<u64>,
+    library_input: std::collections::VecDeque<egui::Event>,
 }
 
 impl Driver {
+    #[cfg(feature = "harness")]
+    pub(crate) fn inject_input(&mut self, input: &mut egui::RawInput) {
+        if let Some(event) = self.library_input.pop_front() {
+            input.events.push(event);
+        }
+    }
+
     /// Grow the native window during material updates, then hold the first
     /// growing size whose configure timed out. A screenshot of the right edge
     /// identifies the actual rendered frame independently of readback latency.
@@ -313,6 +323,7 @@ impl Driver {
             SendToMix => self.send_to_mix(ctx, c, settled, captures),
             Displacement => self.displacement(ctx, c, settled, config, captures),
             MixBase => self.mix_base(ctx, c, settled, config, captures),
+            LibraryMenu => self.library_menu(ctx, c, settled, captures),
             Painting => self.painting(ctx, c, settled, config, captures),
             LayerTools => self.layer_tools(ctx, c, settled, config, captures),
             Viewport => self.viewport(ctx, c, settled, config, captures),
@@ -376,6 +387,115 @@ impl Driver {
             }
             StepResult::Complete => true,
         }
+    }
+
+    fn library_menu(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        captures: &Captures,
+    ) -> StepResult {
+        let name = [
+            "library-own-item",
+            "library-delete-confirm",
+            "library-external-item",
+        ][self.stage];
+        if self.capture_complete(captures, name) {
+            return StepResult::Advance;
+        }
+        if c.library.default_folder.is_none() {
+            use std::{fs, path::PathBuf};
+            let root = crate::test_support::unique_directory(
+                &PathBuf::from("target"),
+                "library-menu-fixture",
+            )
+            .expect("snapshot fixture directory");
+            let own = root.join("Library");
+            let external = root.join("External/Basalt");
+            fs::create_dir_all(&own).expect("test library");
+            fs::create_dir_all(&external).expect("test PBR set");
+            fs::write(own.join("Weathered Brick.texelith"), r#"{"assets":[]}"#)
+                .expect("test project tile");
+            for (path, color) in [
+                (
+                    own.join("Weathered Brick.texelith.thumb.png"),
+                    [156, 78, 52],
+                ),
+                (external.join("basalt_2K_Albedo.png"), [70, 76, 82]),
+                (external.join("basalt_2K_Roughness.png"), [174, 174, 174]),
+                (external.join("basalt_2K_Opacity.png"), [255, 255, 255]),
+                (external.join("basalt_2K_Normal.png"), [128, 128, 255]),
+                (external.join("basalt_Preview.png"), [80, 87, 94]),
+            ] {
+                let image = egui::ColorImage::filled(
+                    [16, 16],
+                    egui::Color32::from_rgb(color[0], color[1], color[2]),
+                );
+                crate::library::write_thumbnail(&path, &image).expect("synthetic thumbnail");
+            }
+            c.library.default_folder = Some(crate::library::normal_path(&own));
+            c.add_library_folder(root.join("External"));
+            c.start_screen = false;
+            c.start_mix(Some(Default::default()), 2048);
+            c.workspace.library_filter = super::LibraryFilter::Materials;
+            return StepResult::Pending;
+        }
+        if self.step.started.is_none() {
+            let click = match self.stage {
+                0 => c
+                    .workspace
+                    .layout
+                    .library_items
+                    .first()
+                    .map(|r| (r.center(), egui::PointerButton::Secondary)),
+                1 => c
+                    .library
+                    .delete_button
+                    .map(|r| (r.center(), egui::PointerButton::Primary)),
+                _ => c
+                    .workspace
+                    .layout
+                    .library_items
+                    .get(1)
+                    .map(|r| (r.center(), egui::PointerButton::Secondary)),
+            };
+            if let Some((pos, button)) = click {
+                if self.stage == 2 {
+                    self.library_input.push_back(egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                    self.library_input.push_back(egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: false,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                self.library_input.push_back(egui::Event::PointerMoved(pos));
+                self.library_input.extend([true, false].map(|pressed| {
+                    egui::Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    }
+                }));
+                self.step.started = Some(Instant::now());
+            }
+        } else if settled
+            && self.library_input.is_empty()
+            && !self.step.requested
+            && self.step.started.unwrap().elapsed() > Duration::from_millis(500)
+        {
+            self.request_capture(ctx, captures, name);
+        }
+        StepResult::Pending
     }
 
     fn request_capture(

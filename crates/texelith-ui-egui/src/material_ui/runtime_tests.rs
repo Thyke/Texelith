@@ -334,12 +334,13 @@ fn atlas_library_detection_prefers_separate_opacity_and_reuses_albedo_alpha() {
         .unwrap();
     };
     write(255);
-    assert!(crate::controls::detect_material_set(vec![albedo.clone()]).is_none());
+    assert!(crate::controls::detect_material_set(vec![albedo.clone()], 2048).is_none());
     write(110);
-    let files = crate::controls::detect_material_set(vec![albedo.clone()]).unwrap();
+    let files = crate::controls::detect_material_set(vec![albedo.clone()], 2048).unwrap();
     let SurfaceImport::Set(maps) = decode_surface(
         &SurfaceImport::Set(Box::new(files)),
         source_quota(256 << 20),
+        None,
     )
     .unwrap() else {
         panic!("imported set");
@@ -348,7 +349,7 @@ fn atlas_library_detection_prefers_separate_opacity_and_reuses_albedo_alpha() {
         maps.opacity.unwrap().1.descriptor,
         maps.albedo.unwrap().1.descriptor
     );
-    let files = crate::controls::detect_material_set(vec![albedo, mask.clone()]).unwrap();
+    let files = crate::controls::detect_material_set(vec![albedo, mask.clone()], 2048).unwrap();
     assert_eq!(files.opacity, Some(mask));
 }
 

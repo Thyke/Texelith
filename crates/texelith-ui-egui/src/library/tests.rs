@@ -62,7 +62,9 @@ fn scan_lists_default_added_and_recent_projects_once_with_sets() {
     let names: Vec<_> = c.library.items.iter().map(|i| i.name.as_str()).collect();
     assert_eq!(names, ["Brick", "Moss", "Tiles", "Rock"]);
     assert!(c.library.items[..3].iter().all(Item::is_project));
-    assert!(matches!(&c.library.items[3].kind, ItemKind::Set(maps) if maps.iter().count() == 2));
+    assert!(
+        matches!(&c.library.items[3].kind, ItemKind::Set(set) if set.selected(2048).1.iter().count() == 2)
+    );
     assert!(
         c.library.items[0].thumb.is_some(),
         "the saved thumbnail is shown"
@@ -81,6 +83,103 @@ fn scan_lists_default_added_and_recent_projects_once_with_sets() {
     reopened.load_library_settings(Some(settings));
     assert_eq!(reopened.library.settings.folders, [added]);
     assert_eq!(reopened.library.settings.recent.len(), 2);
+}
+
+#[test]
+fn megascans_style_scan_selects_variants_and_defers_preview_decoding() {
+    let fixture = crate::test_support::unique_temp_dir("megascans-style");
+    let set = fixture.join("Rock");
+    fs::create_dir_all(&set).unwrap();
+    for size in ["1K", "2K", "4K", "8K"] {
+        for map in [
+            "Albedo",
+            "AO",
+            "Cavity",
+            "Gloss",
+            "Normal",
+            "Specular",
+            "Translucency",
+            "Bump",
+            "Metalness",
+            "Opacity",
+        ] {
+            // The scan uses filenames for JPEG maps. A companion test in texelith-io
+            // exercises the actual gloss and EXR decoders.
+            fs::write(set.join(format!("smspdebp_{size}_{map}.jpg")), []).unwrap();
+        }
+    }
+    for map in [
+        "smspdebp_2K_Roughness.jpg",
+        "smspdebp_2K_Displacement.exr",
+        "smspdebp.json",
+    ] {
+        fs::write(set.join(map), b"deliberately invalid vendor metadata").unwrap();
+    }
+    let preview = set.join("smspdebp_Preview.png");
+    png(&preview, [10, 20, 30]);
+    let mut c = Controls::new_material();
+    c.apply_library_scan(scan::scan(scan::ScanRequest {
+        folders: vec![fixture.path().to_path_buf()],
+        recent: vec![],
+        recursive: false,
+        cache: None,
+        hashes: Default::default(),
+    }));
+    let item = &c.library.items[0];
+    let ItemKind::Set(set) = &item.kind else {
+        panic!("expected a PBR set")
+    };
+    assert!(item.thumb.is_none());
+    assert_eq!(set.thumbnail_sources()[0], Some(preview.as_path()));
+    let (size, maps) = set.selected(3072);
+    assert_eq!(size, 2048);
+    assert_eq!(maps.iter().count(), 7);
+    assert!(
+        maps.roughness
+            .as_ref()
+            .unwrap()
+            .ends_with("smspdebp_2K_Roughness.jpg")
+    );
+    assert!(
+        maps.height
+            .as_ref()
+            .unwrap()
+            .ends_with("smspdebp_2K_Displacement.exr")
+    );
+    assert!(maps.ao.as_ref().unwrap().ends_with("smspdebp_2K_AO.jpg"));
+    assert_eq!(
+        maps.normal.as_ref().unwrap().1,
+        texelith_core::NormalConvention::OpenGl
+    );
+    let (smallest, small) = set.selected(512);
+    assert_eq!(smallest, 1024);
+    assert!(
+        small
+            .roughness
+            .as_ref()
+            .unwrap()
+            .ends_with("smspdebp_1K_Gloss.jpg")
+    );
+    assert!(
+        small
+            .height
+            .as_ref()
+            .unwrap()
+            .ends_with("smspdebp_1K_Bump.jpg")
+    );
+    assert_eq!(set.selected(4096).0, 4096);
+
+    c.request_set_thumbnail(&egui::Context::default(), 0);
+    let start = Instant::now();
+    while c.library.items[0].thumb.is_none() {
+        c.poll_set_thumbnail();
+        assert!(start.elapsed().as_secs() < 5, "thumbnail timed out");
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        c.library.items[0].thumb.as_ref().unwrap().pixels[0],
+        egui::Color32::from_rgb(10, 20, 30)
+    );
 }
 
 #[test]
@@ -198,6 +297,8 @@ fn smart_package_deduplicates_images_verifies_both_normal_conventions_and_marks_
     fs::remove_file(cutout).unwrap();
     fs::remove_file(path).unwrap();
     assert!(smart::load(&folder).is_ok());
+    smart::rename_manifest(&folder, "Renamed detail").unwrap();
+    assert_eq!(smart::scan_item(folder.clone()).name, "Renamed detail");
     let asset = folder.join(&p.assets[0].relative_path);
     png(&asset, [255, 128, 128]);
     assert!(matches!(

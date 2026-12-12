@@ -121,6 +121,9 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
                 "material-import-failed" => args.set("error", "Invalid image"),
                 "library-baking"
                 | "library-source-project"
+                | "library-delete-prompt"
+                | "library-hide-prompt"
+                | "library-rename-prompt"
                 | "flattened-from"
                 | "flatten-dependant" => args.set("name", "Brick"),
                 "library-baking-progress" => {

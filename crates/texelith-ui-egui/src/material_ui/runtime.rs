@@ -35,6 +35,7 @@ pub(crate) enum SurfaceImport<T> {
     Map {
         channel: OutputPort,
         convention: Option<NormalConvention>,
+        library_map: Option<OutputPort>,
         item: T,
     },
 }
@@ -95,10 +96,12 @@ impl<T> SurfaceImport<T> {
             Self::Map {
                 channel,
                 convention,
+                library_map,
                 item,
             } => SurfaceImport::Map {
                 channel: *channel,
                 convention: *convention,
+                library_map: *library_map,
                 item: f(
                     *channel,
                     convention.unwrap_or(NormalConvention::OpenGl),
@@ -142,6 +145,7 @@ pub(crate) fn decode_source(
 fn decode_surface(
     paths: &SurfaceImport<PathBuf>,
     quota: SourceQuota,
+    cache: Option<&Path>,
 ) -> Result<DecodedSurface, String> {
     let mut seen = HashSet::new();
     let mut bytes = 0;
@@ -166,16 +170,45 @@ fn decode_surface(
             _ => ImportKind::Height,
         };
         // The albedo slot is visited first. Keep its decoded pixels for embedded alpha.
-        let decoded = if shared_alpha && channel == OutputPort::Mask {
+        let decoded: Result<_, String> = if shared_alpha && channel == OutputPort::Mask {
             albedo.take().expect("shared alpha has an albedo slot")
         } else {
-            decode_source(path, kind, convention, true)
+            (|| {
+                let prepare_as = match paths {
+                    SurfaceImport::Set(_) => Some(channel),
+                    SurfaceImport::Map { library_map, .. } => *library_map,
+                    SurfaceImport::Group(_) => None,
+                };
+                let Some(channel) = prepare_as else {
+                    return decode_source(path, kind, convention, true)
+                        .map(|upload| (path.clone(), upload));
+                };
+                let hint = texelith_io::material_map_name(path);
+                if hint.resolution != Some(8192)
+                    && !(channel == OutputPort::Roughness && hint.gloss)
+                {
+                    // Keep ordinary material sets on the usual decode path. The
+                    // library EXR decoder also accepts ZIP and half-float files.
+                    let ordinary = decode_source(path, kind, convention, true);
+                    if ordinary.is_ok()
+                        || !path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("exr"))
+                    {
+                        return ordinary.map(|upload| (path.clone(), upload));
+                    }
+                }
+                let path = texelith_io::prepare_material_set_map(path, channel, cache)
+                    .map_err(|error| error.to_string())?;
+                let upload = decode_source(&path, kind, convention, true)?;
+                Ok((path, upload))
+            })()
         };
         if shared_alpha && channel == OutputPort::Albedo {
             albedo = Some(decoded.clone());
         }
         match decoded {
-            Ok(upload) => {
+            Ok((path, upload)) => {
                 if seen.insert(upload.descriptor.content_hash) {
                     let extent = upload.descriptor.extent;
                     bytes += u64::from(extent.width) * u64::from(extent.height) * 4;
@@ -183,7 +216,7 @@ fn decode_surface(
                         return Err(crate::input_locale::labels::text("native-material-quota"));
                     }
                 }
-                Ok(Some((path.clone(), upload)))
+                Ok(Some((path, upload)))
             }
             Err(error) => {
                 errors.push(format!("{}: {error}", path.display()));
@@ -224,6 +257,7 @@ enum Work {
         token: ImportToken,
         paths: SurfaceImport<PathBuf>,
         quota: SourceQuota,
+        cache: Option<PathBuf>,
     },
     Present {
         bundle: CompletedMaterial,
@@ -284,9 +318,9 @@ impl Worker {
                             }
                             Event::Loaded { token, result }
                         },
-                        Work::LoadSurface { token, paths, quota } => {
+                        Work::LoadSurface { token, paths, quota, cache } => {
                             let _cpu = crate::batch_jobs::memory::reserve();
-                            Event::SurfaceLoaded { token, result: decode_surface(&paths, quota) }
+                            Event::SurfaceLoaded { token, result: decode_surface(&paths, quota, cache.as_deref()) }
                         }
                         Work::Present { bundle, map, heatmap, save } => {
                             let start = trace_import.then(Instant::now);
@@ -597,11 +631,18 @@ impl MaterialIntegration {
                     channel,
                     convention,
                 } => {
+                    let library_map = c
+                        .library
+                        .mask_map_import
+                        .filter(|&(pending, _)| pending == token)
+                        .and_then(|_| c.library.mask_map_import.take())
+                        .map(|(_, port)| port);
                     let paths = c
                         .take_path(source)
                         .map(|item| SurfaceImport::Map {
                             channel,
                             convention,
+                            library_map,
                             item,
                         })
                         .ok_or_else(|| {
@@ -1015,6 +1056,7 @@ impl MaterialIntegration {
                     token,
                     paths,
                     quota: self.gpu.source_quota(),
+                    cache: c.library.cache_root(),
                 });
                 self.status = crate::input_locale::labels::text("native-material-loading");
             }

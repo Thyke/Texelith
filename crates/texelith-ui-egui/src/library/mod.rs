@@ -10,6 +10,7 @@
 //! reuses the asset, relink, save and GPU pinning paths of imported sets.
 mod bake;
 pub(crate) mod flatten;
+pub(crate) mod manage;
 pub(crate) mod masks;
 mod scan;
 pub(crate) mod smart;
@@ -73,6 +74,10 @@ pub(crate) struct Settings {
     pub folders: Vec<PathBuf>,
     pub recursive: bool,
     pub recent: Vec<PathBuf>,
+    pub hidden: std::collections::BTreeSet<String>,
+    pub show_hidden: bool,
+    pub renamed_projects: std::collections::BTreeMap<String, PathBuf>,
+    pub normal_conventions: std::collections::BTreeMap<String, texelith_core::NormalConvention>,
     pub skip_start_screen: bool,
     pub ui_scale: UiScale,
     pub turkish: Option<bool>,
@@ -109,7 +114,7 @@ pub(crate) enum ItemKind {
         digest: Option<[u8; 32]>,
     },
     /// A folder whose images form a PBR set by filename matching.
-    Set(Box<SurfaceMaps<PathBuf>>),
+    Set(Box<crate::controls::MaterialSet>),
 }
 
 pub(crate) struct Item {
@@ -118,6 +123,7 @@ pub(crate) struct Item {
     pub kind: ItemKind,
     pub thumb: Option<egui::ColorImage>,
     pub texture: Option<egui::TextureHandle>,
+    set_thumb_tried: bool,
 }
 
 impl Item {
@@ -194,12 +200,20 @@ pub(crate) struct LibraryState {
     scanning: Option<crossbeam_channel::Receiver<scan::ScanResult>>,
     rescan: bool,
     hashes: scan::FileHashes,
+    set_thumbnail: Option<(
+        PathBuf,
+        crossbeam_channel::Receiver<Option<egui::ColorImage>>,
+    )>,
     /// Latest digest of each source project, by [`path_key`].
     pub digests: HashMap<String, [u8; 32]>,
     pub queue: VecDeque<BakeJob>,
     pub running: Option<(BakeJob, BakeProgress)>,
     pub cancel: bool,
     pub feedback: String,
+    pub management: Option<manage::Dialog>,
+    pub mask_map_import: Option<(texelith_core::ImportToken, OutputPort)>,
+    #[cfg(any(test, feature = "harness"))]
+    pub delete_button: Option<egui::Rect>,
     /// Thumbnail bakes already tried this session, by project path.
     thumbnails_tried: std::collections::HashSet<PathBuf>,
     /// Window focus in the previous frame; regaining it rescans.
@@ -224,11 +238,16 @@ impl LibraryState {
             scanning: None,
             rescan: false,
             hashes: Default::default(),
+            set_thumbnail: None,
             digests: HashMap::new(),
             queue: VecDeque::new(),
             running: None,
             cancel: false,
             feedback: String::new(),
+            management: None,
+            mask_map_import: None,
+            #[cfg(any(test, feature = "harness"))]
+            delete_button: None,
             thumbnails_tried: Default::default(),
             focused: false,
             #[cfg(test)]
@@ -312,7 +331,11 @@ pub(crate) fn normal_path(path: &Path) -> PathBuf {
 
 /// A comparison key: the normal path, case-folded where the file system is.
 pub(crate) fn path_key(path: &Path) -> String {
-    let text = normal_path(path).to_string_lossy().into_owned();
+    normalized_path_key(&normal_path(path))
+}
+
+fn normalized_path_key(path: &Path) -> String {
+    let text = path.to_string_lossy().into_owned();
     if cfg!(windows) {
         text.to_lowercase()
     } else {
@@ -534,26 +557,85 @@ impl Controls {
                 self.library.digests.insert(path_key(&item.path), digest);
             }
         }
-        let mut old: Vec<Item> = std::mem::take(&mut self.library.items);
+        let mut old: HashMap<_, _> = std::mem::take(&mut self.library.items)
+            .into_iter()
+            .map(|item| (item.path.clone(), item))
+            .collect();
+        self.library.set_thumbnail = None;
         self.library.items = result
             .items
             .into_iter()
             .map(|scanned| {
                 // Keep the uploaded texture of an unchanged thumbnail.
                 let texture = old
-                    .iter_mut()
-                    .find(|o| o.path == scanned.path && o.thumb == scanned.thumb)
-                    .and_then(|o| o.texture.take());
+                    .remove(&scanned.path)
+                    .filter(|item| item.thumb == scanned.thumb)
+                    .and_then(|item| item.texture);
                 Item {
                     name: scanned.name,
                     path: scanned.path,
                     kind: scanned.kind,
                     thumb: scanned.thumb,
                     texture,
+                    set_thumb_tried: false,
                 }
             })
             .collect();
         self.queue_missing_thumbnails();
+    }
+
+    pub(crate) fn poll_set_thumbnail(&mut self) {
+        let Some((path, receiver)) = &self.library.set_thumbnail else {
+            return;
+        };
+        let thumb = match receiver.try_recv() {
+            Ok(thumb) => thumb,
+            Err(crossbeam_channel::TryRecvError::Disconnected) => None,
+            Err(crossbeam_channel::TryRecvError::Empty) => return,
+        };
+        if let Some(item) = self
+            .library
+            .items
+            .iter_mut()
+            .find(|item| &item.path == path)
+        {
+            item.thumb = thumb;
+        }
+        self.library.set_thumbnail = None;
+    }
+
+    pub(crate) fn request_set_thumbnail(&mut self, ctx: &egui::Context, index: usize) {
+        let item = &mut self.library.items[index];
+        let ItemKind::Set(set) = &item.kind else {
+            return;
+        };
+        if item.set_thumb_tried || self.library.set_thumbnail.is_some() {
+            return;
+        }
+        item.set_thumb_tried = true;
+        let sources = set
+            .thumbnail_sources()
+            .map(|path| path.map(Path::to_path_buf));
+        let (send, receive) = crossbeam_channel::bounded(1);
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("texelith-set-thumbnail".into())
+            .spawn(move || {
+                let _memory = crate::batch_jobs::memory::reserve_background();
+                let thumb = sources.iter().flatten().find_map(|path| {
+                    let thumb =
+                        texelith_io::material_set_thumbnail(path, THUMB_SIZE as u32).ok()?;
+                    Some(egui::ColorImage::from_rgba_unmultiplied(
+                        [thumb.width as usize, thumb.height as usize],
+                        &thumb.rgba8,
+                    ))
+                });
+                let _ = send.send(thumb);
+                ctx.request_repaint();
+            });
+        if spawned.is_ok() {
+            self.library.set_thumbnail = Some((item.path.clone(), receive));
+        }
     }
 
     /// Projects without a thumbnail get one from a background bake, one at
@@ -635,8 +717,17 @@ impl Controls {
                 };
                 self.queue_bake(job);
             }
-            ItemKind::Set(maps) => {
-                let maps = (**maps).clone();
+            ItemKind::Set(set) => {
+                let mut maps = set.selected(self.material_set_extent()).1.clone();
+                if let Some((_, convention)) = &mut maps.normal
+                    && let Some(saved) = self
+                        .library
+                        .settings
+                        .normal_conventions
+                        .get(&normalized_path_key(&item.path))
+                {
+                    *convention = *saved;
+                }
                 if let Some(above) = above {
                     self.select_layer_if_present(above);
                 }
@@ -674,8 +765,9 @@ impl Controls {
                     revision: self.session.document_revision(),
                 },
             }),
-            ItemKind::Set(maps) => {
-                self.install_library_mask_texture(node, item, channel, &maps.clone())
+            ItemKind::Set(set) => {
+                let maps = set.selected(self.material_set_extent()).1.clone();
+                self.install_library_mask_texture(node, item, channel, &maps)
             }
             ItemKind::Smart { .. } => {}
         }
@@ -690,6 +782,8 @@ impl Controls {
     ) {
         if let Some((_, path)) = maps.iter().find(|(port, _)| *port == channel) {
             self.request_mask_texture(node, item, path.clone(), true);
+            self.library.mask_map_import =
+                self.batch.interactive_import.map(|token| (token, channel));
         } else {
             self.messages.command = crate::workspace::labels::text("mask-library-map-missing");
         }
@@ -875,7 +969,7 @@ impl Controls {
         relative
             .into_iter()
             .chain(std::iter::once(PathBuf::from(&provenance.path)))
-            .find(|path| path.is_file())
+            .find_map(|path| self.library.project_at(path))
     }
 
     pub(crate) fn layer_provenance(&self, node: NodeId) -> Option<&SurfaceProvenance> {
@@ -918,7 +1012,11 @@ impl Controls {
     pub(crate) fn layer_source_name(&self, node: NodeId) -> Option<String> {
         self.layer_provenance(node).map(|p| {
             p.flattened_from.as_ref().map_or_else(
-                || project_name(Path::new(&p.path)),
+                || {
+                    self.resolve_provenance(p)
+                        .as_deref()
+                        .map_or_else(|| project_name(Path::new(&p.path)), project_name)
+                },
                 |name| {
                     let mut args = fluent_bundle::FluentArgs::new();
                     args.set("name", name.as_str());

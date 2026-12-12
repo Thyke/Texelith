@@ -939,13 +939,20 @@ impl Controls {
             .iter()
             .enumerate()
             .filter_map(|(index, asset)| {
+                let target =
+                    crate::library::manage::Target::file(asset.name.clone(), asset.path.clone());
+                if !self.library.visible(&target) {
+                    return None;
+                }
                 let choices: Vec<_> = channels
                     .into_iter()
                     .filter(|(port, _)| match &asset.kind {
                         crate::library::ItemKind::Project { .. } => true,
-                        crate::library::ItemKind::Set(maps) => {
-                            maps.iter().any(|(map, _)| map == *port)
-                        }
+                        crate::library::ItemKind::Set(set) => set
+                            .selected(self.material_set_extent())
+                            .1
+                            .iter()
+                            .any(|(map, _)| map == *port),
                         crate::library::ItemKind::Smart { .. } => false,
                     })
                     .collect();

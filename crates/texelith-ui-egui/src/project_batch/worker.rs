@@ -5,7 +5,7 @@ use texelith_io::project_io as io;
 pub(super) struct LayerMetadata {
     id: LayerId,
     tag: Option<TagColour>,
-    provenance: Option<SurfaceProvenance>,
+    pub(super) provenance: Option<SurfaceProvenance>,
 }
 
 impl LayerMetadata {

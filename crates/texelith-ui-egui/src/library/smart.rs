@@ -193,6 +193,29 @@ pub(super) fn scan_item(path: PathBuf) -> super::scan::ScannedItem {
     }
 }
 
+pub(super) fn rename_manifest(folder: &Path, name: &str) -> Result<(), String> {
+    use std::io::Write;
+
+    let root = fs::canonicalize(folder).map_err(err)?;
+    let path = package_file(&root, "smart.json")?;
+    let mut manifest = load_manifest(texelith_io::project_io::read_json(&path).map_err(err)?)?;
+    manifest.name = name.into();
+    let bytes = serde_json::to_vec_pretty(&manifest).map_err(err)?;
+    let temp = root.join(".rename-smart.json");
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(err)?;
+    let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| fs::rename(&temp, &path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result.map_err(err)
+}
+
 pub(crate) struct Save {
     root: PathBuf,
     manifest: SmartMaterial,

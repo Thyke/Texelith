@@ -4,12 +4,13 @@ use super::{
     ItemKind, THUMB_SIZE, hex, is_project_file, normal_path, path_key, project_digest,
     project_name, read_image, thumbnail_path,
 };
+use crate::controls::MaterialSet;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     time::SystemTime,
 };
-use texelith_core::{SurfaceMaps, SurfaceProvenance};
+use texelith_core::SurfaceProvenance;
 
 /// Content hashes of files by path, valid while length and time match.
 pub(crate) type FileHashes = HashMap<PathBuf, (u64, Option<SystemTime>, [u8; 32])>;
@@ -81,7 +82,7 @@ fn walk(
     recursive: bool,
     depth: usize,
     projects: &mut Vec<PathBuf>,
-    sets: &mut Vec<(PathBuf, SurfaceMaps<PathBuf>)>,
+    sets: &mut Vec<(PathBuf, MaterialSet)>,
     smart: &mut Vec<PathBuf>,
 ) {
     for path in entries(folder) {
@@ -99,11 +100,7 @@ fn walk(
                 walk(&path, recursive, depth + 1, projects, sets, smart);
                 continue;
             }
-            let files: Vec<PathBuf> = entries(&path).into_iter().filter(|p| p.is_file()).collect();
-            let set = (!files.iter().any(|p| is_project_file(p)))
-                .then(|| crate::controls::detect_material_set(files))
-                .flatten();
-            if let Some(maps) = set {
+            if let Some(maps) = folder_set(&path) {
                 sets.push((path, maps));
             } else if recursive && depth < MAX_DEPTH {
                 walk(&path, recursive, depth + 1, projects, sets, smart);
@@ -112,6 +109,14 @@ fn walk(
             projects.push(path);
         }
     }
+}
+
+fn folder_set(path: &Path) -> Option<MaterialSet> {
+    let files: Vec<_> = entries(path).into_iter().filter(|p| p.is_file()).collect();
+    if files.iter().any(|p| is_project_file(p)) {
+        return None;
+    }
+    MaterialSet::detect(files)
 }
 
 fn thumbnail(path: &Path) -> Option<egui::ColorImage> {
@@ -124,6 +129,9 @@ pub(crate) fn scan(mut request: ScanRequest) -> ScanResult {
     let mut sets = Vec::new();
     let mut smart = Vec::new();
     for folder in &request.folders {
+        if let Some(set) = folder_set(folder) {
+            sets.push((folder.clone(), set));
+        }
         walk(
             folder,
             request.recursive,
@@ -162,7 +170,6 @@ pub(crate) fn scan(mut request: ScanRequest) -> ScanResult {
         if !seen.insert(path_key(&folder)) {
             continue;
         }
-        let thumb = maps.albedo.as_deref().and_then(thumbnail);
         items.push(ScannedItem {
             name: folder
                 .file_name()
@@ -171,7 +178,7 @@ pub(crate) fn scan(mut request: ScanRequest) -> ScanResult {
                 .into_owned(),
             path: normal_path(&folder),
             kind: ItemKind::Set(Box::new(maps)),
-            thumb,
+            thumb: None,
         });
     }
     ScanResult {
@@ -180,6 +187,7 @@ pub(crate) fn scan(mut request: ScanRequest) -> ScanResult {
             .iter()
             .flat_map(|folder| entries(&folder.join(super::masks::FOLDER)))
             .filter(|p| p.extension().is_some_and(|e| e == "texelith-mask") && p.is_dir())
+            .map(|path| normal_path(&path))
             .collect(),
         items,
         hashes: request.hashes,

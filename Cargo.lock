@@ -2603,6 +2603,7 @@ dependencies = [
  "tiff",
  "tobj",
  "ufbx",
+ "windows",
 ]
 
 [[package]]

@@ -159,6 +159,7 @@ impl Controls {
                         .filter(|entry| entry.path().is_file())
                         .map(|entry| entry.path())
                         .collect(),
+                    self.material_set_extent(),
                 )
             });
             if let Some(maps) = maps {
@@ -512,6 +513,7 @@ impl Controls {
 
     pub(crate) fn input_dialogs(&mut self, root: &mut egui::Ui) {
         self.show_material_set_picker(root.ctx());
+        self.show_library_management(root.ctx());
         let ctx = root.ctx().clone();
         self.project_batch_dialogs(&ctx);
         if self.projects.save_picker || !self.project_asset_issues().is_empty() {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::input_locale::labels::text;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use texelith_core::{NodeId, NormalConvention, OutputPort, SurfaceMaps};
 
@@ -23,13 +24,66 @@ pub(crate) struct MaterialSetPicker {
 
 pub(crate) use texelith_io::detect_map;
 
-/// The set a folder's images form by filename matching, when at least two
-/// channels match unambiguously; the library lists such folders as PBR sets.
-pub(crate) fn detect_material_set(mut paths: Vec<PathBuf>) -> Option<SurfaceMaps<PathBuf>> {
-    paths.retain(|path| is_material_map(path));
-    paths.sort();
-    let maps = MaterialSetPicker::new(paths).maps()?;
-    (maps.iter().count() >= 2).then_some(maps)
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MaterialSet {
+    variants: BTreeMap<u32, SurfaceMaps<PathBuf>>,
+    preview: Option<PathBuf>,
+}
+
+impl MaterialSet {
+    pub(crate) fn detect(mut paths: Vec<PathBuf>) -> Option<Self> {
+        paths.retain(|path| is_material_map(path));
+        paths.sort();
+        let preview = paths
+            .iter()
+            .find(|path| texelith_io::material_map_name(path).preview)
+            .cloned();
+        let mut sizes: BTreeSet<u32> = paths
+            .iter()
+            .map(|path| texelith_io::material_map_name(path))
+            .filter(|hint| hint.channel.is_some())
+            .filter_map(|hint| hint.resolution)
+            .collect();
+        if sizes.is_empty() {
+            sizes.insert(0);
+        }
+        let mut alpha = HashMap::new();
+        let variants: BTreeMap<_, _> = sizes
+            .into_iter()
+            .filter_map(|size| {
+                let mut picker = MaterialSetPicker::new(paths.clone(), size);
+                std::mem::swap(&mut picker.alpha, &mut alpha);
+                let maps = picker.maps();
+                alpha = picker.alpha;
+                let maps = maps?;
+                (maps.iter().count() >= 2).then_some((size, maps))
+            })
+            .collect();
+        (!variants.is_empty()).then_some(Self { variants, preview })
+    }
+
+    pub(crate) fn selected(&self, extent: u32) -> (u32, &SurfaceMaps<PathBuf>) {
+        self.variants
+            .range(..=extent)
+            .next_back()
+            .or_else(|| self.variants.first_key_value())
+            .map(|(&size, maps)| (size, maps))
+            .expect("detected set has a variant")
+    }
+
+    pub(crate) fn thumbnail_sources(&self) -> [Option<&Path>; 2] {
+        [
+            self.preview.as_deref(),
+            self.selected(0).1.albedo.as_deref(),
+        ]
+    }
+}
+
+pub(crate) fn detect_material_set(
+    paths: Vec<PathBuf>,
+    extent: u32,
+) -> Option<SurfaceMaps<PathBuf>> {
+    MaterialSet::detect(paths).map(|set| set.selected(extent).1.clone())
 }
 
 pub(crate) fn is_material_map(path: &Path) -> bool {
@@ -54,16 +108,50 @@ fn channel_label(channel: Option<OutputPort>) -> String {
 }
 
 impl MaterialSetPicker {
-    fn new(paths: Vec<PathBuf>) -> Self {
-        let mut channels = std::collections::HashSet::new();
+    fn new(paths: Vec<PathBuf>, extent: u32) -> Self {
+        let hints: Vec<_> = paths
+            .iter()
+            .map(|path| texelith_io::material_map_name(path))
+            .collect();
+        let sizes = hints
+            .iter()
+            .filter(|hint| hint.channel.is_some())
+            .filter_map(|hint| hint.resolution);
+        let chosen = sizes
+            .clone()
+            .filter(|&size| size <= extent)
+            .max()
+            .or_else(|| sizes.min());
+        let mut selected = HashMap::new();
+        for (index, hint) in hints.iter().enumerate() {
+            let Some(channel) = hint.channel else {
+                continue;
+            };
+            // Use the selected tier first. Fill gaps from the other sizes
+            // using the same highest-fitting / smallest-oversize rule.
+            let distance = match hint.resolution {
+                None => (0, 0),
+                Some(size) if Some(size) == chosen => (0, 0),
+                Some(size) if size <= extent => (1, extent - size),
+                Some(size) => (2, size - extent),
+            };
+            let rank = (distance, hint.priority, hint.resolution.is_none(), index);
+            let slot = selected.entry(channel.map_kind()).or_insert(rank);
+            *slot = (*slot).min(rank);
+        }
         let mut convention = NormalConvention::OpenGl;
         let rows = paths
             .into_iter()
-            .map(|path| {
-                let (channel, hint) = detect_map(&path);
-                let channel = channel.filter(|port| channels.insert(port.map_kind()));
+            .zip(hints)
+            .enumerate()
+            .map(|(index, (path, hint))| {
+                let channel = hint.channel.filter(|port| {
+                    selected
+                        .get(&port.map_kind())
+                        .is_some_and(|rank| rank.3 == index)
+                });
                 if channel == Some(OutputPort::Normal) {
-                    convention = hint.unwrap_or(NormalConvention::OpenGl);
+                    convention = hint.convention.unwrap_or(NormalConvention::OpenGl);
                 }
                 (path, channel)
             })
@@ -100,10 +188,10 @@ impl MaterialSetPicker {
             && path
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
-            && *self.alpha.entry(path.clone()).or_insert_with(|| {
-                texelith_io::decode_path(path, texelith_io::ColorIntent::PhotoSrgb)
-                    .is_ok_and(|image| image.has_transparency())
-            })
+            && *self
+                .alpha
+                .entry(path.clone())
+                .or_insert_with(|| texelith_io::material_set_has_alpha(path).unwrap_or(false))
         {
             maps.opacity = Some(path.clone());
         }
@@ -151,11 +239,25 @@ pub(crate) fn absolute_destination(path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Controls {
+    pub(crate) fn material_set_extent(&self) -> u32 {
+        self.session
+            .snapshot()
+            .and_then(|snapshot| {
+                let albedo = snapshot
+                    .graph
+                    .material_outputs()?
+                    .get(&texelith_core::MapKind::Albedo)?;
+                snapshot.graph.material_output_extent(*albedo).ok()
+            })
+            .map_or(2048, |extent| extent.width.max(extent.height))
+    }
+
     pub(crate) fn browse_material_set(&mut self) {
         #[cfg(test)]
         if !self.native_files.set_picker_paths.is_empty() {
             let paths = std::mem::take(&mut self.native_files.set_picker_paths);
-            self.native_files.material_set = Some(MaterialSetPicker::new(paths));
+            self.native_files.material_set =
+                Some(MaterialSetPicker::new(paths, self.material_set_extent()));
             return;
         }
         if self.native_files.enabled
@@ -164,7 +266,8 @@ impl Controls {
                 .add_filter("PNG / JPEG / EXR", &["png", "jpg", "jpeg", "exr"])
                 .pick_files()
         {
-            self.native_files.material_set = Some(MaterialSetPicker::new(paths));
+            self.native_files.material_set =
+                Some(MaterialSetPicker::new(paths, self.material_set_extent()));
         }
     }
 
@@ -173,7 +276,7 @@ impl Controls {
         let paths = std::mem::take(&mut self.native_files.set_picker_paths);
         #[cfg(not(test))]
         let paths = Vec::new();
-        let mut picker = MaterialSetPicker::new(paths);
+        let mut picker = MaterialSetPicker::new(paths, self.material_set_extent());
         picker.require_opacity = true;
         self.native_files.material_set = Some(picker);
     }
@@ -213,7 +316,7 @@ impl Controls {
         {
             return false;
         }
-        let picker = MaterialSetPicker::new(paths.to_vec());
+        let picker = MaterialSetPicker::new(paths.to_vec(), self.material_set_extent());
         if picker
             .rows
             .iter()
@@ -228,6 +331,7 @@ impl Controls {
     }
 
     pub(crate) fn show_material_set_picker(&mut self, ctx: &egui::Context) {
+        let extent = self.material_set_extent();
         let Some(picker) = self.native_files.material_set.as_mut() else {
             return;
         };
@@ -267,7 +371,7 @@ impl Controls {
                         None
                     };
                     if let Some(paths) = files {
-                        *picker = MaterialSetPicker::new(paths);
+                        *picker = MaterialSetPicker::new(paths, extent);
                         picker.require_opacity = true;
                     }
                 });
@@ -345,7 +449,7 @@ impl Controls {
             .map_err(|e| e.to_string())?;
         paths.retain(|p| p.is_file() && is_material_map(p));
         paths.sort();
-        let maps = MaterialSetPicker::new(paths)
+        let maps = MaterialSetPicker::new(paths, self.material_set_extent())
             .maps()
             .ok_or_else(|| text("native-material-map-unique"))?;
         self.request_material_set(maps);
@@ -539,6 +643,27 @@ fn open_folder(path: &Path) -> std::io::Result<()> {
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let mut command = std::process::Command::new("xdg-open");
     command.arg(path).spawn().map(|_| ())
+}
+
+pub(crate) fn reveal_in_file_manager(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer expects the comma and quoted path as one native argument.
+        let mut argument = std::ffi::OsString::from("/select,\"");
+        argument.push(path);
+        argument.push("\"");
+        std::process::Command::new("explorer.exe")
+            .raw_arg(argument)
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(not(windows))]
+    open_folder(if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    })
 }
 
 #[cfg(test)]

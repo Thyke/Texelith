@@ -1,4 +1,8 @@
-use super::{hex, smart};
+use super::{
+    hex,
+    manage::{Choice, MenuOptions, Target},
+    smart,
+};
 use crate::{command_adapter::UiAction, controls::Controls, workspace::labels::text};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -9,7 +13,7 @@ use std::{
 use texelith_core::*;
 
 pub(super) const FOLDER: &str = "Mask presets";
-const SUFFIX: &str = ".texelith-mask";
+pub(super) const SUFFIX: &str = ".texelith-mask";
 const BUILTINS: [&str; 4] = [
     "preset-edges",
     "preset-cavities",
@@ -242,7 +246,15 @@ impl Controls {
                 });
                 ui.menu_button(text("mask-preset-load"), |ui| {
                     for (i, key) in BUILTINS.iter().enumerate() {
-                        if ui.button(text(key)).clicked() {
+                        let target = Target::builtin(text(key), key);
+                        if !self.library.visible(&target) {
+                            continue;
+                        }
+                        let response = ui.button(&target.name);
+                        if self.library_item_menu(&response, &target, preset_actions(), Some(ui))
+                            == Some(Choice::Add)
+                            || response.clicked()
+                        {
                             let token = self.next_library_token();
                             self.apply_loaded_mask(
                                 node,
@@ -259,16 +271,24 @@ impl Controls {
                         self.refresh_library();
                     }
                     self.poll_library();
-                    let selected = self
-                        .library
-                        .masks
-                        .iter()
-                        .find(|path| {
-                            ui.button(path.file_stem().unwrap_or_default().to_string_lossy())
-                                .on_hover_text(path.display().to_string())
-                                .clicked()
-                        })
-                        .cloned();
+                    let selected = self.library.masks.clone().into_iter().find(|path| {
+                        let target = Target::file(
+                            path.file_stem()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned(),
+                            path.clone(),
+                        );
+                        if !self.library.visible(&target) {
+                            return false;
+                        }
+                        let response = ui
+                            .button(&target.name)
+                            .on_hover_text(path.display().to_string());
+                        self.library_item_menu(&response, &target, preset_actions(), Some(ui))
+                            == Some(Choice::Add)
+                            || response.clicked()
+                    });
                     if let Some(path) = selected {
                         let token = self.next_library_token();
                         if let Err(e) = self.library.smart.queue(smart::Job::MaskOpen(
@@ -283,6 +303,15 @@ impl Controls {
                     }
                 });
             });
+    }
+}
+
+fn preset_actions() -> MenuOptions {
+    MenuOptions {
+        add_key: "mask-preset-load",
+        can_add: true,
+        can_atlas: false,
+        normal: None,
     }
 }
 

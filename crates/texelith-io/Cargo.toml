@@ -19,3 +19,6 @@ tiff = { version = "=0.11.3", default-features = false }
 gltf.workspace = true
 tobj.workspace = true
 ufbx.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "=0.62.2", features = ["Win32_System_Com", "Win32_UI_Shell"] }

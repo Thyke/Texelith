@@ -305,6 +305,11 @@ struct Shell {
 }
 
 impl eframe::App for Shell {
+    #[cfg(feature = "harness")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.studio_snapshots.inject_input(input);
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(integration) = &mut self.integration {
             integration.poll_exports(&mut self.controls);
@@ -1031,7 +1036,11 @@ fn run_inner(
                 controls = crate::controls::Controls::new_material();
             }
             controls.workspace.debug_layers = app_config.debug_layers;
-            controls.enable_native_dialogs();
+            if app_config.library_menu_snapshots {
+                controls.library.default_folder = None;
+            } else {
+                controls.enable_native_dialogs();
+            }
             if app_config.ui_snapshot.is_none() {
                 cc.egui_ctx
                     .set_zoom_factor(controls.library.settings.ui_scale.factor());

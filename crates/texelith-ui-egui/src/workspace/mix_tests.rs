@@ -333,6 +333,40 @@ fn masked_solid(studio: &mut Studio) -> NodeId {
     node
 }
 
+#[test]
+fn mask_preset_library_context_stays_open_in_the_preset_menu() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    masked_solid(&mut studio);
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "mask-presets"));
+    let menu = studio.settle();
+    studio.click(workspace_item(&menu, "mask-preset-load"));
+    let presets = studio.settle();
+    let pos = workspace_item(&presets, "preset-edges");
+    studio.frame(vec![egui::Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        studio.frame(vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    let context = studio.settle();
+    studio.click(workspace_item(&context, "library-hide-item"));
+    assert!(studio.controls.library.management.is_some());
+    let dialog = studio.settle();
+    studio.click(workspace_item(&dialog, "library-hide-item"));
+    assert!(
+        studio
+            .controls
+            .library
+            .settings
+            .hidden
+            .contains("builtin:preset-edges")
+    );
+}
+
 fn mask_row(studio: &Studio, id: u64) -> layers::MaskRowRects {
     studio
         .layout()
@@ -458,6 +492,7 @@ fn mix_imports_mask_image_and_lists_only_earlier_layers() {
             crate::material_ui::SurfaceImport::Map {
                 channel: texelith_core::OutputPort::Mask,
                 convention: None,
+                library_map: None,
                 item: (path, upload.descriptor),
             },
         )
@@ -1843,6 +1878,83 @@ mod library {
     use texelith_core::OutputPort;
 
     #[test]
+    fn library_context_actions_confirm_rename_and_hide() {
+        use egui::{Event, PointerButton};
+        let (mut studio, root, project) = library_studio("library-context");
+        let external = root.join("External");
+        fs::create_dir_all(&external).unwrap();
+        let external_project = external.join("Outside.texelith");
+        fs::copy(&project, &external_project).unwrap();
+        studio.controls.add_library_folder(external);
+        studio.controls.remember_recent_project(&project);
+        wait_for_scan(&mut studio);
+        let right_click = |studio: &mut Studio, index: usize| {
+            let pos = studio.layout().library_items[index].center();
+            studio.frame(vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                studio.frame(vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Secondary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+            studio.settle()
+        };
+
+        let menu = right_click(&mut studio, 0);
+        if cfg!(windows) {
+            studio.click(workspace_item(&menu, "library-delete"));
+            assert!(studio.controls.library.management.is_some());
+            studio.key(Key::Escape, Modifiers::NONE);
+            assert!(project.is_file());
+        }
+        let menu = right_click(&mut studio, 0);
+        studio.click(workspace_item(&menu, "library-rename"));
+        assert!(studio.controls.library.management.is_some());
+        studio.settle();
+        studio.frame(vec![Event::Text("Updated Brick".into())]);
+        let dialog = studio.settle();
+        studio.click(workspace_item(&dialog, "library-rename"));
+        wait_for_scan(&mut studio);
+        let renamed = project.with_file_name("Updated Brick.texelith.json");
+        assert!(!project.exists());
+        assert!(renamed.is_file());
+        assert!(crate::library::thumbnail_path(&renamed).is_file());
+        assert_eq!(
+            studio.controls.library.settings.recent,
+            std::slice::from_ref(&renamed)
+        );
+        let provenance = texelith_core::SurfaceProvenance {
+            path: project.to_string_lossy().into_owned(),
+            relative_path: None,
+            digest: [0; 32],
+            flattened_from: None,
+        };
+        assert_eq!(
+            studio.controls.resolve_provenance(&provenance),
+            Some(renamed)
+        );
+
+        let menu = right_click(&mut studio, 1);
+        studio.click(workspace_item(&menu, "library-hide-item"));
+        assert!(studio.controls.library.management.is_some());
+        let dialog = studio.settle();
+        studio.click(workspace_item(&dialog, "library-hide-item"));
+        assert!(external_project.is_file());
+        assert_eq!(studio.controls.library.settings.hidden.len(), 1);
+        let library_menu = studio.layout().library_menu.unwrap().center();
+        studio.click(library_menu);
+        let header_menu = studio.settle();
+        studio.click(workspace_item(&header_menu, "library-show-hidden"));
+        assert!(studio.controls.library.settings.show_hidden);
+        studio.key(Key::Escape, Modifiers::NONE);
+        let menu = right_click(&mut studio, 1);
+        studio.click(workspace_item(&menu, "library-restore"));
+        assert!(studio.controls.library.settings.hidden.is_empty());
+    }
+
+    #[test]
     fn sending_edits_overwrites_one_copy_and_updates_one_layer() {
         let mut studio = Studio::new([1280., 800.], 1.);
         let folder_fixture = crate::test_support::unique_temp_dir("mix-library-import");
@@ -2058,6 +2170,7 @@ mod library {
                 crate::material_ui::SurfaceImport::Map {
                     channel: OutputPort::Mask,
                     convention: None,
+                    library_map: Some(OutputPort::Height),
                     item: (height_path, descriptor.clone()),
                 },
             )

@@ -124,6 +124,14 @@ pub(crate) struct State {
     saved_document_id: u64,
 }
 impl State {
+    pub(crate) fn uses_library_path(&self, path: &std::path::Path) -> bool {
+        let key = crate::library::path_key(path);
+        self.path
+            .iter()
+            .chain(self.source_paths.values())
+            .any(|source| PathBuf::from(crate::library::path_key(source)).starts_with(&key))
+    }
+
     pub(crate) fn remember_model(&mut self, binding: texelith_core::ModelBinding) {
         if let Some(model) = &self.model {
             self.model_sources
@@ -427,7 +435,15 @@ impl Controls {
                     .layer_document()
                     .into_iter()
                     .flat_map(|doc| doc.layers.walk())
-                    .filter_map(worker::LayerMetadata::from_layer)
+                    .filter_map(|layer| {
+                        let mut metadata = worker::LayerMetadata::from_layer(layer)?;
+                        if let Some(provenance) = metadata.provenance.as_mut()
+                            && let Some(path) = self.resolve_provenance(provenance)
+                        {
+                            provenance.path = path.to_string_lossy().into_owned();
+                        }
+                        Some(metadata)
+                    })
                     .collect();
                 self.project_enqueue(worker::Task::Save {
                     path,

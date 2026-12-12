@@ -5,7 +5,11 @@
 use super::labels::text as label;
 use crate::{
     controls::{Controls, LayerPhotoKind},
-    library::{self, SOLIDS, smart},
+    library::{
+        self, SOLIDS,
+        manage::{Choice, MenuOptions, Target},
+        smart,
+    },
     theme,
 };
 use texelith_core::{NodeId, WorkspaceMode};
@@ -62,7 +66,7 @@ pub(super) const PROCEDURAL_TILES: [(&str, LibraryDrag); 2] = [
 /// One tile of the grid: what it adds and how it looks.
 struct Tile {
     entry: LibraryDrag,
-    name: String,
+    target: Target,
     tip: String,
     color: Option<egui::Color32>,
     warning: Option<String>,
@@ -225,6 +229,15 @@ impl Controls {
                     self.refresh_library();
                     ui.close();
                 }
+                if ui
+                    .checkbox(
+                        &mut self.library.settings.show_hidden,
+                        label("library-show-hidden"),
+                    )
+                    .changed()
+                {
+                    self.library.save_settings();
+                }
                 let added = self.library.settings.folders.clone();
                 if !added.is_empty() {
                     theme::separator(ui);
@@ -279,7 +292,7 @@ impl Controls {
                 };
                 (filter.includes(group) && matches(&item.name)).then(|| Tile {
                     entry: LibraryDrag::Item(index),
-                    name: item.name.clone(),
+                    target: Target::file(item.name.clone(), item.path.clone()),
                     tip: item.path.display().to_string(),
                     color: None,
                     warning: match &item.kind {
@@ -296,7 +309,7 @@ impl Controls {
                 (filter.includes(LibraryFilter::Smart) && matches(&name)).then(|| Tile {
                     entry: LibraryDrag::BuiltinSmart(index),
                     tip: name.clone(),
-                    name,
+                    target: Target::builtin(name, builtin.label),
                     color: None,
                     warning: smart::builtin_manifest(index).err().map(str::to_owned),
                 })
@@ -310,7 +323,7 @@ impl Controls {
                 (filter.includes(LibraryFilter::Solids) && matches(&name)).then(|| Tile {
                     entry: LibraryDrag::Solid(index),
                     tip: name.clone(),
-                    name,
+                    target: Target::builtin(name, key),
                     color: Some(egui::Color32::from_rgb(r, g, b)),
                     warning: None,
                 })
@@ -320,18 +333,22 @@ impl Controls {
             (filter.includes(LibraryFilter::Procedural) && matches(&name)).then(|| Tile {
                 entry,
                 tip: name.clone(),
-                name,
+                target: Target::builtin(name, key),
                 color: None,
                 warning: None,
             })
         });
         if filter == LibraryFilter::Smart {
-            builtins.chain(items).collect()
+            builtins
+                .chain(items)
+                .filter(|tile| self.library.visible(&tile.target))
+                .collect()
         } else {
             items
                 .chain(builtins)
                 .chain(procedural)
                 .chain(solids)
+                .filter(|tile| self.library.visible(&tile.target))
                 .collect()
         }
     }
@@ -379,15 +396,37 @@ impl Controls {
     ) {
         let available = available && tile.warning.is_none();
         let name_height = theme::BODY + theme::XS * 2.;
-        let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(edge, edge + name_height),
+        let (_, rect) = ui.allocate_space(egui::vec2(edge, edge + name_height));
+        let response = ui.interact(
+            rect,
+            ui.make_persistent_id((&tile.target.name, &tile.tip)),
             if available {
                 egui::Sense::click_and_drag()
             } else {
-                egui::Sense::hover()
+                egui::Sense::click()
             },
         );
         self.workspace.layout.library_items.push(rect);
+        if !ui.is_rect_visible(rect) && !response.context_menu_opened() {
+            return;
+        }
+        let (downsample, normal, atlas) = match tile.entry {
+            LibraryDrag::Item(index) => match &self.library.items[index].kind {
+                library::ItemKind::Set(set) => {
+                    let (_, maps) = set.selected(self.material_set_extent());
+                    (
+                        response.hovered()
+                            && maps.iter().any(|(_, path)| {
+                                texelith_io::material_map_name(path).resolution == Some(8192)
+                            }),
+                        maps.normal.as_ref().map(|(_, convention)| *convention),
+                        maps.opacity.is_some(),
+                    )
+                }
+                _ => (false, None, false),
+            },
+            _ => (false, None, false),
+        };
         let image_rect = egui::Rect::from_min_size(rect.min, egui::Vec2::splat(edge));
         let painter = ui.painter_at(rect);
         let texture = match tile.entry {
@@ -420,9 +459,7 @@ impl Controls {
         }
         let builtin_marker = match tile.entry {
             LibraryDrag::BuiltinSmart(_) => Some(label("library-built-in")),
-            LibraryDrag::Item(i) if matches!(&self.library.items[i].kind, library::ItemKind::Set(m) if m.opacity.is_some()) => {
-                Some(label("atlas-type"))
-            }
+            _ if atlas => Some(label("atlas-type")),
             _ => None,
         };
         let baking = matches!(tile.entry, LibraryDrag::Item(index)
@@ -438,7 +475,7 @@ impl Controls {
                 egui::Rect::from_center_size(image_rect.center(), egui::Vec2::splat(theme::XL)),
             );
         }
-        let stroke = if response.hovered() && available {
+        let stroke = if response.has_focus() || response.hovered() && available {
             egui::Stroke::new(1., theme::ACCENT)
         } else {
             egui::Stroke::new(1., theme::SEPARATOR)
@@ -458,7 +495,7 @@ impl Controls {
         let name_rect =
             egui::Rect::from_min_max(egui::pos2(rect.left(), image_rect.bottom()), rect.max);
         let mut job = egui::text::LayoutJob::simple_singleline(
-            tile.name.clone(),
+            tile.target.name.clone(),
             egui::FontId::proportional(theme::SMALL),
             theme::TEXT,
         );
@@ -473,20 +510,47 @@ impl Controls {
             .galley(text_pos, galley, theme::TEXT);
         response.widget_info(|| {
             let name = match &builtin_marker {
-                Some(marker) => format!("{} ({marker})", tile.name),
-                None => tile.name.clone(),
+                Some(marker) => format!("{} ({marker})", tile.target.name),
+                None => tile.target.name.clone(),
             };
             egui::WidgetInfo::labeled(egui::Role::Button, available, name)
         });
         let response = match tile.warning.as_deref().or(hint) {
             Some(hint) => response.on_hover_text(hint),
-            None => response.on_hover_text(format!("{}\n{}", tile.tip, label("library-add-tip"))),
+            None => {
+                let mut tip = format!("{}\n{}", tile.tip, label("library-add-tip"));
+                if downsample {
+                    tip.push('\n');
+                    tip.push_str(&label("library-imported-at-4k"));
+                }
+                if self.library.hidden(&tile.target) {
+                    tip.push('\n');
+                    tip.push_str(&label("library-item-hidden"));
+                }
+                response.on_hover_text(tip)
+            }
         };
         if available {
             response.dnd_set_drag_payload(tile.entry);
             if response.clicked() {
                 self.add_library_entry(tile.entry, None);
             }
+        }
+        if matches!(
+            self.library_item_menu(
+                &response,
+                &tile.target,
+                MenuOptions {
+                    add_key: "library-add-current",
+                    can_add: available,
+                    can_atlas: atlas,
+                    normal
+                },
+                None,
+            ),
+            Some(Choice::Add | Choice::Atlas)
+        ) {
+            self.add_library_entry(tile.entry, None);
         }
     }
 
@@ -495,6 +559,8 @@ impl Controls {
         ctx: &egui::Context,
         index: usize,
     ) -> Option<egui::TextureId> {
+        self.poll_set_thumbnail();
+        self.request_set_thumbnail(ctx, index);
         let item = self.library.items.get_mut(index)?;
         let thumb = item.thumb.as_ref()?;
         let name = format!("library-{}", item.path.display());

@@ -18,6 +18,21 @@ pub fn detect_map(
     Option<texelith_core::OutputPort>,
     Option<texelith_core::NormalConvention>,
 ) {
+    let map = material_map_name(path);
+    (map.channel, map.convention)
+}
+
+/// Filename hints for choosing the defaults of a material set.
+pub struct MaterialMapName {
+    pub channel: Option<texelith_core::OutputPort>,
+    pub convention: Option<texelith_core::NormalConvention>,
+    pub resolution: Option<u32>,
+    pub priority: u8,
+    pub gloss: bool,
+    pub preview: bool,
+}
+
+pub fn material_map_name(path: &Path) -> MaterialMapName {
     use texelith_core::{NormalConvention, OutputPort::*};
     let stem = path
         .file_stem()
@@ -28,24 +43,53 @@ pub fn detect_map(
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect();
-    let channel = tokens.iter().rev().find_map(|token| {
-        Some(match *token {
-            "occlusion" | "ao" | "ambientocclusion" => Ao,
-            "albedo" | "basecolor" | "diffuse" | "diff" | "color" | "col" => Albedo,
-            "normal" | "nor" | "nrm" | "norm" | "normalgl" | "normaldx" => Normal,
-            "opacity" | "alpha" | "mask" | "cutout" => Mask,
-            "height" | "disp" | "displacement" | "bump" => Height,
-            "roughness" | "rough" | "rgh" => Roughness,
-            "metallic" | "metalness" | "metal" | "mtl" => Metallic,
-            _ => return None,
+    let (channel, priority, gloss) = tokens
+        .iter()
+        .rev()
+        .find_map(|token| {
+            Some(match *token {
+                "preview" | "cavity" | "specular" | "translucency" => (None, 0, false),
+                "occlusion" | "ao" | "ambientocclusion" => (Some(Ao), 0, false),
+                "albedo" | "basecolor" | "diffuse" | "diff" | "color" | "col" => {
+                    (Some(Albedo), 0, false)
+                }
+                "normal" | "nor" | "nrm" | "norm" | "normalgl" | "normaldx" => {
+                    (Some(Normal), 0, false)
+                }
+                "opacity" | "alpha" | "mask" | "cutout" => (Some(Mask), 0, false),
+                "disp" | "displacement" => (Some(Height), 0, false),
+                "height" => (Some(Height), 1, false),
+                "bump" => (Some(Height), 2, false),
+                "roughness" | "rough" | "rgh" => (Some(Roughness), 0, false),
+                "gloss" => (Some(Roughness), 1, true),
+                "metallic" | "metalness" | "metal" | "mtl" => (Some(Metallic), 0, false),
+                _ => return None,
+            })
         })
-    });
+        .unwrap_or_default();
     let convention = tokens.iter().rev().find_map(|token| match *token {
         "gl" | "opengl" | "normalgl" => Some(NormalConvention::OpenGl),
         "dx" | "directx" | "normaldx" => Some(NormalConvention::DirectX),
         _ => None,
     });
-    (channel, convention.filter(|_| channel == Some(Normal)))
+    let resolution = tokens.iter().rev().find_map(|token| match *token {
+        "1k" => Some(1024),
+        "2k" => Some(2048),
+        "4k" => Some(4096),
+        "8k" => Some(8192),
+        _ => None,
+    });
+    MaterialMapName {
+        channel,
+        convention: convention.filter(|_| channel == Some(Normal)),
+        resolution,
+        priority,
+        gloss,
+        preview: tokens.last() == Some(&"preview")
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("png")),
+    }
 }
 
 impl DecodedImage {
@@ -84,8 +128,12 @@ mod atlas_tests {
     }
 }
 
+mod material_set;
+mod recycle;
 mod source;
 mod typed;
+pub use material_set::{material_set_has_alpha, material_set_thumbnail, prepare_material_set_map};
+pub use recycle::recycle_library_paths;
 pub use typed::{NormalConvention, TypedImage, TypedIntent, decode_typed_bytes};
 
 // FAZ1_IO_MODULES: T-064 begin
@@ -145,7 +193,11 @@ impl From<image::ImageError> for IoError {
     }
 }
 fn pixels(width: u32, height: u32, channels: usize) -> Result<usize, IoError> {
-    if width == 0 || height == 0 || width > MAX_AXIS || height > MAX_AXIS {
+    bounded_pixels(width, height, channels, MAX_AXIS)
+}
+
+fn bounded_pixels(width: u32, height: u32, channels: usize, axis: u32) -> Result<usize, IoError> {
+    if width == 0 || height == 0 || width > axis || height > axis {
         return Err(IoError::LimitExceeded {
             reason: "image dimensions",
         });
@@ -169,7 +221,7 @@ fn decode_with_limit(
     color_intent: ColorIntent,
     max_alloc: u64,
 ) -> Result<DecodedImage, IoError> {
-    decode_with_input_cost(bytes, color_intent, max_alloc, bytes.len() as u64)
+    decode_with_input_cost(bytes, color_intent, max_alloc, bytes.len() as u64, MAX_AXIS)
 }
 
 fn decode_with_input_cost(
@@ -177,8 +229,9 @@ fn decode_with_input_cost(
     color_intent: ColorIntent,
     max_alloc: u64,
     input_cost: u64,
+    axis: u32,
 ) -> Result<DecodedImage, IoError> {
-    if bytes.len() as u64 > MAX_INPUT {
+    if axis == MAX_AXIS && bytes.len() as u64 > MAX_INPUT {
         return Err(IoError::LimitExceeded {
             reason: "compressed input",
         });
@@ -187,16 +240,16 @@ fn decode_with_input_cost(
     if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg) {
         return Err(IoError::UnsupportedFormat);
     }
-    let prepared = source::prepare(bytes, format, max_alloc, input_cost)?;
+    let prepared = source::prepare_with_axis(bytes, format, max_alloc, input_cost, axis)?;
     let mut reader = ImageReader::with_format(Cursor::new(prepared.bytes.as_slice()), format);
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_AXIS);
-    limits.max_image_height = Some(MAX_AXIS);
+    limits.max_image_width = Some(axis);
+    limits.max_image_height = Some(axis);
     limits.max_alloc = Some(prepared.decoder_budget);
     reader.limits(limits);
     let decoder = reader.into_decoder()?;
     let (width, height) = decoder.dimensions();
-    let size = pixels(width, height, 4)?;
+    let size = bounded_pixels(width, height, 4, axis)?;
     if (width, height) != prepared.dimensions || decoder.total_bytes() > size as u64 {
         return Err(IoError::InvalidPixels);
     }
@@ -218,9 +271,14 @@ fn decode_with_input_cost(
 }
 
 pub fn decode_path(path: impl AsRef<Path>, intent: ColorIntent) -> Result<DecodedImage, IoError> {
+    let bytes = read_limited(path.as_ref(), MAX_INPUT)?;
+    decode_with_input_cost(&bytes, intent, MAX_ALLOC, bytes.capacity() as u64, MAX_AXIS)
+}
+
+fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, IoError> {
     let mut file = fs::File::open(path)?;
     let length = file.metadata()?.len();
-    if length > MAX_INPUT {
+    if length > limit {
         return Err(IoError::LimitExceeded {
             reason: "compressed input",
         });
@@ -234,7 +292,7 @@ pub fn decode_path(path: impl AsRef<Path>, intent: ColorIntent) -> Result<Decode
         if read == 0 {
             break;
         }
-        if bytes.len() as u64 + read as u64 > MAX_INPUT {
+        if bytes.len() as u64 + read as u64 > limit {
             return Err(IoError::LimitExceeded {
                 reason: "compressed input",
             });
@@ -242,7 +300,7 @@ pub fn decode_path(path: impl AsRef<Path>, intent: ColorIntent) -> Result<Decode
         bytes.reserve_exact(read);
         bytes.extend_from_slice(&chunk[..read]);
     }
-    decode_with_input_cost(&bytes, intent, MAX_ALLOC, bytes.capacity() as u64)
+    Ok(bytes)
 }
 pub fn encode_height_png(width: u32, height: u32, values: &[u16]) -> Result<Vec<u8>, IoError> {
     if pixels(width, height, 1)? != values.len() {

@@ -33,7 +33,8 @@ mod export_controls;
 #[path = "native_files.rs"]
 mod native_files;
 pub(crate) use native_files::{
-    default_export_folder, detect_map, detect_material_set, is_material_map,
+    MaterialSet, default_export_folder, detect_map, detect_material_set, is_material_map,
+    reveal_in_file_manager,
 };
 
 #[derive(Clone, Copy)]

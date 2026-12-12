@@ -132,6 +132,7 @@ pub struct Config {
     pub panel_cleanup_snapshots: bool,
     pub mix_snapshots: bool,
     pub mix_base_snapshots: bool,
+    pub library_menu_snapshots: bool,
     pub painting_snapshots: bool,
     pub layer_tools_snapshots: bool,
     pub viewport_snapshots: bool,
@@ -199,6 +200,7 @@ impl Default for Config {
             panel_cleanup_snapshots: false,
             mix_snapshots: false,
             mix_base_snapshots: false,
+            library_menu_snapshots: false,
             painting_snapshots: false,
             layer_tools_snapshots: false,
             viewport_snapshots: false,
@@ -423,6 +425,11 @@ impl Config {
                     config.mix_base_snapshots = true;
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1600, 900]);
+                }
+                "--library-menu-snapshots" => {
+                    config.library_menu_snapshots = true;
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1440, 900]);
                 }
                 "--painting-snapshots" => {
                     config.painting_snapshots = true;
