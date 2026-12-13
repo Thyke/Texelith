@@ -850,6 +850,13 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
             PayloadSchema::ViewDisplacement,
         ),
         (
+            CommandRequest::SetPreviewSetup {
+                setup: Default::default(),
+            },
+            "view.set_setup",
+            PayloadSchema::ViewSetup,
+        ),
+        (
             CommandRequest::SetCamera {
                 camera: Default::default(),
             },

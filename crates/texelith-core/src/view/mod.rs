@@ -202,6 +202,47 @@ pub enum DisplacementQuality {
     Ultra,
 }
 
+/// How the 3D preview presents the document: the plane's size in metres and
+/// whether back faces are drawn. Projects saved before this existed load with
+/// the defaults, which match the earlier look.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PreviewSetup {
+    /// Edge length of the Plane preview. Materials keep their texel size, so a
+    /// larger plane repeats the material: 4 m shows it twice across.
+    pub plane_size: f32,
+    pub double_sided: bool,
+}
+
+impl Default for PreviewSetup {
+    fn default() -> Self {
+        Self {
+            plane_size: Self::DEFAULT_PLANE_SIZE,
+            double_sided: false,
+        }
+    }
+}
+
+impl PreviewSetup {
+    pub const DEFAULT_PLANE_SIZE: f32 = 2.0;
+    pub const MIN_PLANE_SIZE: f32 = 0.5;
+    pub const MAX_PLANE_SIZE: f32 = 10.0;
+
+    pub fn is_valid(self) -> bool {
+        (Self::MIN_PLANE_SIZE..=Self::MAX_PLANE_SIZE).contains(&self.plane_size)
+    }
+
+    /// Scale of the Plane preview relative to its default 2 m size. Both its
+    /// edge length and its UV repeat grow by this factor.
+    pub fn plane_scale(self) -> f32 {
+        self.plane_size / Self::DEFAULT_PLANE_SIZE
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Geometry displacement in the 3D preview.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -275,6 +316,8 @@ pub struct ViewState {
     pub pom: Pom,
     #[serde(default, skip_serializing_if = "Displacement::is_default")]
     pub displacement: Displacement,
+    #[serde(default, skip_serializing_if = "PreviewSetup::is_default")]
+    pub setup: PreviewSetup,
     pub camera: Camera,
     pub maps: BTreeMap<MapKind, MapView>,
     pub capture_a: Option<CaptureIdentity>,
@@ -292,11 +335,24 @@ impl Default for ViewState {
             tiles: Tiles::default(),
             pom: Pom::default(),
             displacement: Displacement::default(),
+            setup: PreviewSetup::default(),
             camera: Camera::for_preview(&PreviewMesh::default()),
             maps: BTreeMap::new(),
             capture_a: None,
             capture_b: None,
             split_fraction: 0.5,
+        }
+    }
+}
+
+impl ViewState {
+    /// Scale of the built-in preview geometry: the Plane follows the
+    /// project's plane size, other shapes and imported models keep theirs.
+    pub fn plane_scale(&self) -> f32 {
+        if self.mesh == PreviewMesh::Plane {
+            self.setup.plane_scale()
+        } else {
+            1.0
         }
     }
 }

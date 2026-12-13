@@ -272,9 +272,24 @@ impl Runtime {
                 maps[i - 9].0.id
             }
         });
+        // The Plane preview follows the project's plane size; imported models
+        // and other shapes keep their own scale.
+        let plane_scale = if matches!(request.content, PreviewContent::Mesh { .. }) {
+            1.0
+        } else {
+            request.view.plane_scale()
+        };
+        // Compile before taking the shared resource pool lock.
+        let two_sided = request.view.setup.double_sided.then(|| {
+            let viewport = self.viewport.as_ref().expect("viewport");
+            if environment.is_some() {
+                viewport.two_sided_ibl_pipeline(&self.device).clone()
+            } else {
+                viewport.two_sided_pipeline(&self.device).clone()
+            }
+        });
         if environment.is_none() {
             let viewport = self.viewport.as_ref().expect("viewport");
-            // Compile before taking the shared resource pool lock.
             viewport.direct_pipeline(&self.device);
             self.pool
                 .lock()
@@ -305,7 +320,7 @@ impl Runtime {
         self.queue
             .write_buffer(leases[3].buffer(), 0, bytemuck::cast_slice(&scene));
         let mut material = settings.material(request.material.normal_convention);
-        material[3] = crate::compare::tile_uniform(request.view.tiles);
+        material[3] = crate::compare::tile_uniform(request.view.tiles, plane_scale);
         let mut pom = request.view.pom;
         pom.enabled &= quality.is_none();
         material[2] = settings.surface.uniform(pom, height.is_some());
@@ -325,21 +340,48 @@ impl Runtime {
         }
         self.queue
             .write_buffer(leases[4].buffer(), 0, bytemuck::cast_slice(&material));
-        let identity: [f32; 16] = [
-            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        // Scale the plane across its surface only: displacement keeps its
+        // real-world height.
+        let object: [f32; 16] = [
+            plane_scale,
+            0.,
+            0.,
+            0.,
+            0.,
+            1.,
+            0.,
+            0.,
+            0.,
+            0.,
+            plane_scale,
+            0.,
+            0.,
+            0.,
+            0.,
+            1.,
         ];
         self.queue
-            .write_buffer(leases[5].buffer(), 0, bytemuck::cast_slice(&identity));
+            .write_buffer(leases[5].buffer(), 0, bytemuck::cast_slice(&object));
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("T-065 shared-device PBR"),
             });
         if let Some(env) = &environment {
-            self.encode_ibl(&mut encoder, (&leases, &maps, env), key, plan.extent, &mesh);
+            self.encode_ibl(
+                &mut encoder,
+                (&leases, &maps, env),
+                key,
+                plan.extent,
+                &mesh,
+                two_sided.as_ref(),
+            );
         } else {
-            self.pool.lock().unwrap().backing.pbr_bindings[&key]
-                .encode_with_welds(&mut encoder, mesh.weld_count);
+            self.pool.lock().unwrap().backing.pbr_bindings[&key].encode_with(
+                &mut encoder,
+                mesh.weld_count,
+                two_sided.as_ref(),
+            );
         }
         if let Some(env) = environment {
             leases.extend(env);

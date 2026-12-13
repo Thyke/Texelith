@@ -26,6 +26,7 @@ mod procedural_panels;
 
 #[path = "compare/controls.rs"]
 mod viewport_controls;
+pub(crate) use viewport_controls::builtin_mesh_label;
 
 #[path = "export_jobs/panel.rs"]
 mod export_controls;

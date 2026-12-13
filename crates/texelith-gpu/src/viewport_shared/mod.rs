@@ -101,6 +101,8 @@ pub struct ViewportBindings<'a> {
 pub struct ViewportRenderer {
     render: wgpu::RenderPipeline,
     pbr: std::sync::OnceLock<wgpu::RenderPipeline>,
+    /// The direct-light material pipeline without back-face culling.
+    pbr_two_sided: std::sync::OnceLock<wgpu::RenderPipeline>,
     pbr_display: wgpu::ComputePipeline,
     display: wgpu::ComputePipeline,
     scene_layout: wgpu::BindGroupLayout,
@@ -274,6 +276,7 @@ impl ViewportRenderer {
         Self {
             render,
             pbr: std::sync::OnceLock::new(),
+            pbr_two_sided: std::sync::OnceLock::new(),
             pbr_display,
             display,
             scene_layout,
@@ -423,6 +426,19 @@ impl ViewportRenderer {
         })
     }
 
+    pub(crate) fn two_sided_pipeline(&self, device: &wgpu::Device) -> &wgpu::RenderPipeline {
+        self.pbr_two_sided.get_or_init(|| {
+            crate::pbr::pipeline_with_source(
+                device,
+                &self.scene_layout,
+                &self.material_layout,
+                &self.object_layout,
+                &material_shader(false),
+                None,
+            )
+        })
+    }
+
     fn prepare_weld(
         &self,
         device: &wgpu::Device,
@@ -519,6 +535,17 @@ impl PreparedPreview {
     }
 
     pub(crate) fn encode_with_welds(&self, encoder: &mut wgpu::CommandEncoder, weld_count: u32) {
+        self.encode_with(encoder, weld_count, None);
+    }
+
+    /// `render` replaces the prepared material pipeline for this draw, as the
+    /// double-sided variant does, without rebuilding the bind groups.
+    pub(crate) fn encode_with(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        weld_count: u32,
+        render: Option<&wgpu::RenderPipeline>,
+    ) {
         // A recycled storage allocation can hold a different number of welds.
         // Use the current mesh's dispatch count independently of bind-group reuse.
         if let Some(weld) = &self.weld {
@@ -568,7 +595,7 @@ impl PreparedPreview {
                 pass.set_pipeline(background);
                 pass.draw(0..3, 0..1);
             }
-            pass.set_pipeline(&self.render_pipeline);
+            pass.set_pipeline(render.unwrap_or(&self.render_pipeline));
             if let Some((vertices, indices, count)) = &self.mesh {
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);

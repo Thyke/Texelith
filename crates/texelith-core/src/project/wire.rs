@@ -21,6 +21,8 @@ pub(super) struct SavedView {
     pom: crate::Pom,
     #[serde(default)]
     displacement: Displacement,
+    #[serde(default)]
+    setup: PreviewSetup,
     #[serde(deserialize_with = "Camera::deserialize")]
     camera: crate::Camera,
     #[serde(deserialize_with = "maps")]
@@ -38,6 +40,7 @@ impl From<SavedView> for super::SavedView {
             tiles: view.tiles,
             pom: view.pom,
             displacement: view.displacement,
+            setup: view.setup,
             camera: view.camera,
             maps: view.maps,
             split_fraction: view.split_fraction,

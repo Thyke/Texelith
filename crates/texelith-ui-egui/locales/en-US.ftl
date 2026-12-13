@@ -98,6 +98,7 @@ command-view-set-light = Set lighting
 command-view-set-tiles = Set tiling
 command-view-set-pom = Set parallax
 command-view-set-displacement = Set displacement
+command-view-set-setup = Set preview setup
 command-view-set-camera = Set camera
 command-view-capture-a = Capture A
 command-view-capture-b = Capture B

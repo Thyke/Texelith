@@ -630,3 +630,15 @@ mix-mask-section-count = Mask ({ $count ->
     [one] 1 item
    *[other] { $count } items
     })
+layer-hide = Hide
+layer-show = Show
+layer-add-mask = Add mask
+group-layer = Group
+new-mix-title = New mix
+new-mix-name = Name
+new-mix-default-name = Untitled mix
+new-mix-default-name-numbered = Untitled mix { $number }
+new-mix-resolution = Working resolution
+new-mix-resolution-tip = Texture size of every layer in the mix. It cannot be changed later yet.
+new-mix-create = Create
+new-mix-cancel = Cancel

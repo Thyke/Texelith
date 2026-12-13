@@ -888,13 +888,21 @@ impl Viewport {
         camera: ProjectionCamera,
     ) -> Option<[f32; 2]> {
         let screen = crate::inspectors::source_uv(rect, pos, 1)?;
-        let [u, v] = if matches!(self.view.mesh, PreviewMesh::Custom(_)) {
+        let custom = matches!(self.view.mesh, PreviewMesh::Custom(_));
+        let scale = if custom { 1.0 } else { self.view.plane_scale() };
+        let [u, v] = if custom {
             mesh_maps::pick_surface_uv(self.custom.as_ref()?, camera, screen)?
         } else {
-            let primitive = pbr::primitive(&self.view.mesh).ok()?;
+            let mut primitive = pbr::primitive(&self.view.mesh).ok()?;
+            // The renderer scales the Plane across its surface (see
+            // `ViewState::plane_scale`); pick on the geometry it drew.
+            for vertex in &mut primitive.vertices {
+                vertex.position[0] *= scale;
+                vertex.position[2] *= scale;
+            }
             mesh_maps::pick_surface_uv(&primitive, camera, screen)?
         };
-        Some(texelith_gpu::compare::tile_uv([u, v], self.view.tiles).0)
+        Some(texelith_gpu::compare::tile_uv_scaled([u, v], self.view.tiles, scale).0)
     }
 
     #[cfg(any(test, feature = "harness"))]

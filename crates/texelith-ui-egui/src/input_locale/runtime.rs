@@ -99,7 +99,7 @@ impl Controls {
                 self.palette.open = true;
                 self.input.palette_focus = true;
             }
-            InputAction::NewMix => self.request_intent(DropIntent::NewMix),
+            InputAction::NewMix => self.open_new_mix_dialog(),
             InputAction::NewMaterial => self.browse_image(),
             InputAction::OpenProject => {
                 if self.native_files.enabled {
@@ -260,12 +260,153 @@ impl Controls {
         self.execute_intent(captured);
     }
 
+    /// Every New Mix entry point opens the dialog: a name and the working
+    /// resolution. Flows that create a mix with a material skip it.
+    pub(crate) fn open_new_mix_dialog(&mut self) {
+        if self.input.new_mix.is_none() {
+            self.input.new_mix = Some(crate::input_locale::NewMixDraft {
+                name: self.next_mix_name(),
+                extent: 2048,
+                focus: true,
+            });
+        }
+    }
+
+    /// "Untitled mix", or the first numbered variant no library project or
+    /// open document uses.
+    pub(crate) fn next_mix_name(&self) -> String {
+        use crate::workspace::labels;
+        let taken: Vec<String> = self
+            .library
+            .items
+            .iter()
+            .filter(|item| item.is_project())
+            .map(|item| crate::library::project_name(&item.path))
+            .chain(self.docs.iter().filter_map(|doc| {
+                doc.projects
+                    .path
+                    .as_deref()
+                    .map(crate::library::project_name)
+                    .or_else(|| doc.projects.name.clone())
+            }))
+            .map(|name| name.to_lowercase())
+            .collect();
+        let free = |name: &str| !taken.contains(&name.to_lowercase());
+        let base = labels::text("new-mix-default-name");
+        if free(&base) {
+            return base;
+        }
+        (2u32..)
+            .map(|number| {
+                let mut args = fluent_bundle::FluentArgs::new();
+                args.set("number", number);
+                labels::format("new-mix-default-name-numbered", Some(&args))
+                    .replace(['\u{2068}', '\u{2069}'], "")
+            })
+            .find(|name| free(name))
+            .expect("a free mix name")
+    }
+
+    /// The dialog's Create: start an empty mix with this name and size,
+    /// after the usual unsaved-changes check.
+    pub(crate) fn create_new_mix(&mut self, name: &str, extent: u32) {
+        self.input.new_mix = None;
+        let name = name.trim();
+        let name = if name.is_empty() {
+            self.next_mix_name()
+        } else {
+            name.to_owned()
+        };
+        self.docs[DocumentFamily::Mix as usize].workspace.mix.extent = Some(extent);
+        self.input.new_mix_name = Some(name);
+        self.request_intent(DropIntent::NewMix);
+        // Started (the name was used) or refused: only a prompt keeps it.
+        if self.input.pending.is_none() {
+            self.input.new_mix_name = None;
+        }
+    }
+
+    /// Title the document and suggest the name for its first save and export.
+    pub(crate) fn set_document_name(&mut self, name: String) {
+        if texelith_io::export_transactions::validate_file_names(&[&name]).is_ok() {
+            let old = std::mem::replace(&mut self.export.options.material_name, name.clone());
+            let base = self.export.folder_base.clone().unwrap_or_else(|| {
+                crate::controls::default_export_folder(&old)
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+                    .unwrap_or_default()
+            });
+            if self.export.options.destination == base.join(&old) {
+                self.export.options.destination = base.join(&name);
+            }
+        }
+        self.projects.name = Some(name);
+    }
+
+    fn new_mix_dialog(&mut self, ctx: &egui::Context) {
+        use crate::workspace::labels::text as label;
+        let Some(mut draft) = self.input.new_mix.take() else {
+            return;
+        };
+        // The Enter that opened the dialog through a focused button must not
+        // also confirm it.
+        let opening = draft.focus;
+        let mut create = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::unique("new-mix-dialog")).show(ctx, |ui| {
+            ui.set_width(320.);
+            ui.heading(label("new-mix-title"));
+            egui::Grid::new("new-mix-fields")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label(label("new-mix-name"));
+                    let mut field = egui::TextEdit::singleline(&mut draft.name)
+                        .desired_width(200.)
+                        .show(ui);
+                    if std::mem::take(&mut draft.focus) {
+                        use egui::text::{CCursor, CCursorRange};
+                        field.state.cursor.set_char_range(Some(CCursorRange::two(
+                            CCursor::new(0),
+                            CCursor::new(draft.name.chars().count()),
+                        )));
+                        field.state.store(ui.ctx(), field.response.id);
+                        field.response.request_focus();
+                    }
+                    ui.end_row();
+                    ui.label(label("new-mix-resolution"));
+                    egui::ComboBox::from_id_salt("new-mix-resolution")
+                        .selected_text(format!("{} px", draft.extent))
+                        .show_ui(ui, |ui| {
+                            for size in [1024, 2048, 4096] {
+                                ui.selectable_value(&mut draft.extent, size, format!("{size} px"));
+                            }
+                        })
+                        .response
+                        .on_hover_text(label("new-mix-resolution-tip"));
+                    ui.end_row();
+                });
+            ui.add_space(crate::theme::SM);
+            ui.horizontal(|ui| {
+                cancel = ui.button(label("new-mix-cancel")).clicked();
+                create = ui.button(label("new-mix-create")).clicked();
+            });
+            create |= !opening && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        });
+        cancel |= modal.should_close();
+        if create {
+            self.create_new_mix(&draft.name, draft.extent);
+        } else if !cancel {
+            self.input.new_mix = Some(draft);
+        }
+    }
+
     pub fn resolve_dirty(&mut self, choice: DirtyChoice) {
         match choice {
             DirtyChoice::Cancel => {
                 if matches!(self.pending_replacement(), Some(DropIntent::Project(_))) {
                     self.cancel_project_open();
                 }
+                self.input.new_mix_name = None;
                 self.input.pending = None;
                 self.input.feedback = None;
             }
@@ -309,7 +450,14 @@ impl Controls {
                     .mix
                     .extent
                     .unwrap_or(2048);
+                let name = self.input.new_mix_name.take();
                 self.start_mix(None, extent);
+                if let Some(name) = name
+                    && self.session.has_document()
+                    && self.messages.command.is_empty()
+                {
+                    self.set_document_name(name);
+                }
             }
             DropIntent::Image(path) if self.material_mode && self.active == DocumentFamily::Mix => {
                 self.request_layer_photo(LayerPhotoKind::Material, path, None);
@@ -395,7 +543,8 @@ impl Controls {
             let packing_open = self.export.packing.open;
             self.action(UiAction::Escape);
             if !active {
-                if self.projects.save_picker {
+                if self.input.new_mix.take().is_some() {
+                } else if self.projects.save_picker {
                     self.projects.save_picker = false;
                 } else if !self.project_asset_issues().is_empty() {
                     self.cancel_project_open();
@@ -519,7 +668,9 @@ impl Controls {
         if self.projects.save_picker || !self.project_asset_issues().is_empty() {
             return;
         }
-        if self.input.image_choice.is_some() {
+        if self.input.new_mix.is_some() {
+            self.new_mix_dialog(&ctx);
+        } else if self.input.image_choice.is_some() {
             use texelith_core::MaterialIntent::{Tileable, UvTexture};
             egui::Modal::new(egui::Id::unique("photo-intent")).show(&ctx, |ui| {
                 ui.heading(text("image-intent"));

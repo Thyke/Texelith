@@ -138,6 +138,15 @@ impl Session {
                 self.view.displacement = displacement;
                 false
             }
+            CommandRequest::SetPreviewSetup { setup } => {
+                self.require_document()?;
+                if !setup.is_valid() {
+                    return Err(CoreError::InvalidMaterial("invalid preview setup").into());
+                }
+                state.preview_changed = self.view.setup != setup;
+                self.view.setup = setup;
+                false
+            }
             CommandRequest::SetCamera { camera } => {
                 self.require_document()?;
                 if !camera.yaw.is_finite()

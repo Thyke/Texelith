@@ -206,9 +206,10 @@ impl Controls {
             .or_else(|| (!self.path.is_empty()).then(|| Path::new(&self.path)))
     }
 
-    fn title_document_name(&self) -> String {
+    pub(crate) fn title_document_name(&self) -> String {
         self.title_document_path()
             .map(crate::library::project_name)
+            .or_else(|| self.projects.name.clone())
             .unwrap_or_else(|| text("untitled"))
     }
 

@@ -134,6 +134,7 @@ pub struct Config {
     pub mix_base_snapshots: bool,
     pub library_menu_snapshots: bool,
     pub painting_snapshots: bool,
+    pub mix_start_snapshots: bool,
     pub layer_tools_snapshots: bool,
     pub viewport_snapshots: bool,
     pub send_snapshots: bool,
@@ -202,6 +203,7 @@ impl Default for Config {
             mix_base_snapshots: false,
             library_menu_snapshots: false,
             painting_snapshots: false,
+            mix_start_snapshots: false,
             layer_tools_snapshots: false,
             viewport_snapshots: false,
             send_snapshots: false,
@@ -431,6 +433,11 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1440, 900]);
                 }
+                "--mix-start-snapshots" => {
+                    config.mix_start_snapshots = true;
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1600, 1000]);
+                }
                 "--painting-snapshots" => {
                     config.painting_snapshots = true;
                     config.studio_snapshots = true;
@@ -615,6 +622,9 @@ impl Config {
         }
         if config.mix_base_snapshots && config.input.is_none() {
             return Err("--mix-base-snapshots requires a base --input".into());
+        }
+        if config.mix_start_snapshots && config.input.is_none() {
+            return Err("--mix-start-snapshots requires a base --input".into());
         }
         if config.painting_snapshots && config.input.is_none() {
             return Err("--painting-snapshots requires a base --input".into());

@@ -77,7 +77,7 @@ pub struct Layout {
     pub mask_drop: Option<egui::Rect>,
     #[cfg(test)]
     pub mask_targets: BTreeMap<texelith_core::LayerId, egui::Rect>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "harness"))]
     pub(crate) mask_thumbs: BTreeMap<texelith_core::NodeId, egui::Rect>,
     #[cfg(test)]
     pub(crate) delete_layer: Option<egui::Rect>,
@@ -99,6 +99,9 @@ pub struct Layout {
     pub(crate) channel_enable: [Option<egui::Rect>; 6],
     #[cfg(test)]
     pub(crate) tag_swatches: Vec<(texelith_core::TagColour, egui::Rect)>,
+    /// Entries of the open layer menu (⋯ or right-click), by label key.
+    #[cfg(test)]
+    pub(crate) layer_menu_items: BTreeMap<&'static str, egui::Rect>,
     #[cfg(test)]
     pub(crate) height_invert: Option<egui::Rect>,
     #[cfg(test)]
@@ -120,7 +123,7 @@ pub struct Layout {
     /// The tool bar's note that the brush paints a mask.
     #[cfg(test)]
     pub(crate) mask_paint_hint: Option<egui::Rect>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "harness"))]
     pub(crate) layer_rows: BTreeMap<Option<texelith_core::NodeId>, egui::Rect>,
     #[cfg(test)]
     pub(crate) layer_grips: BTreeMap<texelith_core::NodeId, egui::Rect>,

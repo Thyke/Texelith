@@ -31,17 +31,27 @@ blending. Active mask shows the mask open for editing. Edge and Curvature
 appear when the document can supply them.
 
 The environment menu offers seven procedural lighting presets. A local HDRI
-can also be loaded through the same menu. Open the gear for background, field
-of view, light, anti-aliasing, displacement and grid controls. The grid follows
-the surface UVs. The 3D view uses the current environment as a blurred
-background by default. Display also offers gradient and flat backgrounds.
+can also be loaded through the same menu. The gear opens three tabs: **Setup**,
+**Display** and **Performance**. Display holds background, field of view,
+light, anti-aliasing, displacement and grid controls. The grid follows the
+surface UVs. The 3D view uses the current environment as a blurred background
+by default. Display also offers gradient and flat backgrounds.
+
+Setup chooses the model: Plane, Sphere, Cube or a custom model, with **Import
+model…** for a new one. **Plane size** sets the plane's edge from 0.5 to 10
+metres, 2 m by default. Materials keep their real-world size, so a larger plane
+repeats them: at 4 m a material made for 2 m appears twice across. **Double
+sided** draws the back of the surface too, so a plane stays visible from below.
+Setup also shows the working resolution. That resolution is chosen when a mix
+is created and cannot be changed later yet. Plane size and Double sided are
+saved with the project; older projects open with a 2 m single-sided plane.
 
 New documents start with Medium displacement and a strength of 0.075 scene
 units. An empty Mix shows a neutral checkerboard plane. With displacement off,
 tileable materials can use parallax occlusion mapping for relief. Saved
 projects keep their existing displacement settings.
 
-In Display → Performance, select Full, 75% or 50% viewport resolution.
+In the Performance tab, select Full, 75% or 50% viewport resolution.
 While-moving reductions can temporarily cap rendering at 50% or turn off
 geometry displacement. Both reductions start off. Display and performance
 preferences such as field of view, grid and resolution are shared app

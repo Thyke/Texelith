@@ -1,6 +1,6 @@
 use crate::{
     Camera, CoreError, Displacement, ExportPlan, Graph, GraphDto, InputInterpretation, Light,
-    MapKind, MapView, MaterialGraphDto, Pom, PreviewMesh, Tiles, ViewMode, ViewState,
+    MapKind, MapView, MaterialGraphDto, Pom, PreviewMesh, PreviewSetup, Tiles, ViewMode, ViewState,
     WorkspaceMode, validate_export_for_graph,
 };
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,8 @@ pub struct SavedView {
     pub pom: Pom,
     #[serde(skip_serializing_if = "Displacement::is_default")]
     pub displacement: Displacement,
+    #[serde(skip_serializing_if = "PreviewSetup::is_default")]
+    pub setup: PreviewSetup,
     pub camera: Camera,
     pub maps: BTreeMap<MapKind, MapView>,
     pub split_fraction: f32,
@@ -46,6 +48,7 @@ impl From<ViewState> for SavedView {
             tiles: v.tiles,
             pom: v.pom,
             displacement: v.displacement,
+            setup: v.setup,
             camera: v.camera,
             maps: v.maps,
             split_fraction: v.split_fraction,
@@ -62,6 +65,7 @@ impl From<SavedView> for ViewState {
             tiles: v.tiles,
             pom: v.pom,
             displacement: v.displacement,
+            setup: v.setup,
             camera: v.camera,
             maps: v.maps,
             split_fraction: v.split_fraction,
@@ -303,6 +307,7 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
         || !v.pom.scale.is_finite()
         || v.pom.scale < 0.0
         || !v.displacement.is_valid()
+        || !v.setup.is_valid()
         || !v.camera.yaw.is_finite()
         || !v.camera.pitch.is_finite()
         || !v.camera.distance.is_finite()
@@ -386,5 +391,48 @@ mod tests {
         let explicit: ProjectFile = serde_json::from_value(old).unwrap();
         assert_eq!(explicit.kind, DocumentKind::Material);
         assert_eq!(explicit.view.workspace, WorkspaceMode::Paint);
+    }
+
+    #[test]
+    fn preview_setup_round_trips_and_older_views_load_the_default_look() {
+        let view = ViewState {
+            mesh: PreviewMesh::Plane,
+            setup: PreviewSetup {
+                plane_size: 4.0,
+                double_sided: true,
+            },
+            ..ViewState::default()
+        };
+        assert_eq!(view.plane_scale(), 2.0);
+        let saved = serde_json::to_value(SavedView::from(view.clone())).unwrap();
+        assert_eq!(saved["setup"]["plane_size"], 4.0);
+        assert_eq!(saved["setup"]["double_sided"], true);
+        let reopened: SavedView = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(ViewState::from(reopened).setup, view.setup);
+
+        // Projects saved before the setup existed have no field and keep
+        // today's 2 m single-sided plane; the default is not written back.
+        let mut older = saved;
+        older.as_object_mut().unwrap().remove("setup");
+        let older: SavedView = serde_json::from_value(older).unwrap();
+        assert_eq!(older.setup, PreviewSetup::default());
+        assert_eq!(ViewState::from(older.clone()).plane_scale(), 1.0);
+        assert!(serde_json::to_value(older).unwrap().get("setup").is_none());
+
+        // Other shapes keep their size whatever the plane size.
+        let sphere = ViewState {
+            mesh: PreviewMesh::Sphere,
+            ..view
+        };
+        assert_eq!(sphere.plane_scale(), 1.0);
+        for size in [0.25, 10.5, f32::NAN] {
+            assert!(
+                !PreviewSetup {
+                    plane_size: size,
+                    double_sided: false
+                }
+                .is_valid()
+            );
+        }
     }
 }

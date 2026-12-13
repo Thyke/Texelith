@@ -44,6 +44,7 @@ layout; M2 completes all panels. M3 connects real export/project/batch effects.
 | view.set_mode / set_mesh / set_light | Validated preview intent, asset token | View only |
 | view.set_tiles / set_pom / set_camera | Tile seed/count, scale, camera | View only |
 | view.set_displacement | Enable, strength, midlevel, quality | View only |
+| view.set_setup | Plane size (0.5–10 m), double sided | View only |
 | view.capture_a / capture_b / set_split | Snapshot slot / fraction | View only |
 | export.configure / export.save_preset | Validated settings or destination token | Settings diff; save is effect |
 | export.material / export.cancel | Captured export ID / job ID | Effects, no graph edit |

@@ -133,16 +133,7 @@ impl Controls {
             ui.add_space((bounds.height() * 0.4).max(theme::SM));
             ui.weak(label("mix-start-hint"));
             ui.horizontal_wrapped(|ui| {
-                let extent = self.workspace.mix.extent.get_or_insert(2048);
-                egui::ComboBox::from_id_salt("new-mix-extent")
-                    .selected_text(format!("{}K", *extent / 1024))
-                    .show_ui(ui, |ui| {
-                        for size in [1024, 2048, 4096] {
-                            ui.selectable_value(extent, size, format!("{}K", size / 1024));
-                        }
-                    })
-                    .response
-                    .on_hover_text(label("resolution"));
+                // The New Mix dialog asks for the name and resolution.
                 if ui.button(label("mix-start")).clicked() {
                     self.input_action(crate::input_locale::InputAction::NewMix);
                 }

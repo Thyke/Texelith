@@ -16,6 +16,14 @@ const BUILTIN_MESHES: [(PreviewMesh, &str); 6] = [
     (PreviewMesh::Cylinder, "cylinder"),
 ];
 
+/// The display name of a built-in preview shape, or "Custom mesh".
+pub(crate) fn builtin_mesh_label(mesh: &PreviewMesh) -> String {
+    BUILTIN_MESHES
+        .iter()
+        .find(|(candidate, _)| candidate == mesh)
+        .map_or_else(|| text("custom"), |(_, key)| text(key))
+}
+
 impl Controls {
     pub(crate) fn mesh_loaded(&mut self, locator: texelith_core::OpaqueLocator, name: String) {
         if self.preview.mesh_hint == crate::compare::MeshHint::Unseen

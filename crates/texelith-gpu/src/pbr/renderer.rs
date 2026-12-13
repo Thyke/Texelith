@@ -10,14 +10,18 @@ pub(crate) fn pipeline(
         material,
         object,
         &crate::viewport_shared::material_shader(false),
+        Some(wgpu::Face::Back),
     )
 }
+/// `cull_mode` is `None` for a double-sided preview; the fragment shader
+/// flips the normal of back faces.
 pub(crate) fn pipeline_with_source(
     device: &wgpu::Device,
     scene: &wgpu::BindGroupLayout,
     material: &wgpu::BindGroupLayout,
     object: &wgpu::BindGroupLayout,
     source: &str,
+    cull_mode: Option<wgpu::Face>,
 ) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("T-065 PBR groups 0/1/2"),
@@ -44,7 +48,7 @@ pub(crate) fn pipeline_with_source(
             })],
         },
         primitive: wgpu::PrimitiveState {
-            cull_mode: Some(wgpu::Face::Back),
+            cull_mode,
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {

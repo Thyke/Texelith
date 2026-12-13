@@ -2,6 +2,8 @@ use super::*;
 pub(super) struct LightingPipeline {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    /// Built on first use by a double-sided preview.
+    two_sided: std::sync::OnceLock<wgpu::RenderPipeline>,
     background: wgpu::RenderPipeline,
 }
 impl LightingPipeline {
@@ -20,7 +22,14 @@ impl LightingPipeline {
             ],
         });
         let source = super::material_shader(true);
-        let pipeline = crate::pbr::pipeline_with_source(device, &layout, material, object, &source);
+        let pipeline = crate::pbr::pipeline_with_source(
+            device,
+            &layout,
+            material,
+            object,
+            &source,
+            Some(wgpu::Face::Back),
+        );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("environment background layout"),
             bind_group_layouts: &[Some(&layout), Some(material), Some(object)],
@@ -64,6 +73,7 @@ impl LightingPipeline {
         Self {
             layout,
             pipeline,
+            two_sided: std::sync::OnceLock::new(),
             background,
         }
     }
@@ -71,6 +81,21 @@ impl LightingPipeline {
 impl ViewportRenderer {
     pub(crate) fn warm_ibl(&self, device: &wgpu::Device) {
         self.lighting_pipeline(device);
+    }
+
+    /// The environment-lit material pipeline without back-face culling.
+    pub(crate) fn two_sided_ibl_pipeline(&self, device: &wgpu::Device) -> &wgpu::RenderPipeline {
+        let lighting = self.lighting_pipeline(device);
+        lighting.two_sided.get_or_init(|| {
+            crate::pbr::pipeline_with_source(
+                device,
+                &lighting.layout,
+                &self.material_layout,
+                &self.object_layout,
+                &super::material_shader(true),
+                None,
+            )
+        })
     }
 
     fn lighting_pipeline(&self, device: &wgpu::Device) -> &LightingPipeline {

@@ -119,6 +119,29 @@ impl Studio {
         self.press(pos, false);
     }
 
+    pub(crate) fn secondary_click(&mut self, pos: Pos2) {
+        self.frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            self.frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Secondary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+    }
+
+    /// Accept the open New Mix dialog with its defaults (Enter).
+    pub(crate) fn confirm_new_mix(&mut self) {
+        self.settle();
+        assert!(self.controls.input.new_mix.is_some(), "New Mix dialog");
+        self.key(Key::Enter, Modifiers::NONE);
+        self.settle();
+    }
+
     pub(crate) fn press(&mut self, pos: Pos2, pressed: bool) -> FullOutput {
         self.frame(vec![
             Event::PointerMoved(pos),

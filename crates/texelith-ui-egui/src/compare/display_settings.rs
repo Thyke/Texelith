@@ -1,9 +1,26 @@
 use crate::{command_adapter::UiAction, controls::Controls, theme};
 use serde::{Deserialize, Serialize};
-use texelith_core::{CommandRequest, MapKind, OutputPort, ViewMode};
+use texelith_core::{CommandRequest, MapKind, OutputPort, PreviewMesh, PreviewSetup, ViewMode};
 use texelith_gpu::{ibl::EnvironmentPreset, pbr::Background};
 
 use super::labels::text;
+
+/// Tabs of the viewport settings popup, in the order they appear.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SettingsTab {
+    Setup,
+    #[default]
+    Display,
+    Performance,
+}
+
+impl SettingsTab {
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::Setup, "setup"),
+        (Self::Display, "display"),
+        (Self::Performance, "performance"),
+    ];
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum ResolutionScale {
@@ -219,10 +236,174 @@ impl Controls {
         response.on_hover_text(text("view-mode"));
     }
 
+    /// The viewport settings popup: Setup, Display and Performance tabs.
     pub(crate) fn display_panel(&mut self, ui: &mut egui::Ui) {
         ui.set_width(285.);
-        ui.strong(text("display"));
+        ui.horizontal(|ui| {
+            for (tab, key) in SettingsTab::ALL {
+                let response = theme::segment(ui, self.preview.settings_tab == tab, text(key));
+                self.workspace
+                    .layout
+                    .viewport_buttons
+                    .insert(key, response.rect);
+                if response.clicked() {
+                    self.preview.settings_tab = tab;
+                }
+            }
+        });
+        ui.separator();
         let mut settings = self.library.settings.viewport.clone();
+        match self.preview.settings_tab {
+            SettingsTab::Setup => self.setup_panel(ui),
+            SettingsTab::Display => self.display_tab(ui, &mut settings),
+            SettingsTab::Performance => performance_tab(ui, &mut settings),
+        }
+        if settings.background != self.library.settings.viewport.background
+            && settings.background == Background::Environment
+        {
+            self.preview.background_visible = true;
+        }
+        if settings != self.library.settings.viewport {
+            self.library.settings.viewport = settings;
+            self.library.save_settings();
+        }
+    }
+
+    /// Model, plane size, double sided and the working resolution. The plane
+    /// size and double sided toggle are stored in the project.
+    pub(crate) fn setup_panel(&mut self, ui: &mut egui::Ui) {
+        let view = self.session.view_state().clone();
+        let shape = self.mix_preview_mesh().clone();
+        let has_document = self.session.has_document();
+        let in_mix = self.model_preview_active();
+        let custom_name = if in_mix {
+            self.projects
+                .model
+                .as_ref()
+                .and_then(|model| model.path().file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .or_else(|| {
+                    self.session
+                        .model_binding()
+                        .map(|binding| binding.mesh.relative_path.clone())
+                })
+        } else {
+            self.preview
+                .imported_mesh
+                .as_ref()
+                .map(|_| self.preview.imported_mesh_name.clone())
+                .filter(|name| !name.is_empty())
+        };
+        let custom_selected = matches!(shape, PreviewMesh::Custom(_));
+        let primitives = [
+            (PreviewMesh::Plane, "plane"),
+            (PreviewMesh::Sphere, "sphere"),
+            (PreviewMesh::Cube, "cube"),
+        ];
+        let current = primitives
+            .iter()
+            .find(|(mesh, _)| *mesh == shape)
+            .map(|(_, key)| text(key))
+            .unwrap_or_else(|| {
+                if custom_selected {
+                    custom_name
+                        .clone()
+                        .unwrap_or_else(|| text("setup-custom-model"))
+                } else {
+                    crate::controls::builtin_mesh_label(&shape)
+                }
+            });
+        let mut setup = view.setup;
+        egui::Grid::new("setup-settings").show(ui, |ui| {
+            ui.label(text("setup-model"));
+            let combo = ui
+                .add_enabled_ui(has_document, |ui| {
+                    egui::ComboBox::from_id_salt("setup-model")
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            for (primitive, key) in primitives {
+                                if ui.selectable_label(shape == primitive, text(key)).clicked() {
+                                    self.set_mix_preview_shape(Some(primitive));
+                                }
+                            }
+                            if let Some(name) = &custom_name
+                                && ui.selectable_label(custom_selected, name).clicked()
+                            {
+                                if in_mix {
+                                    self.set_mix_preview_shape(None);
+                                } else if let Some(mesh) = self.preview.imported_mesh.clone() {
+                                    self.action(UiAction::Request(CommandRequest::SetMesh {
+                                        mesh,
+                                    }));
+                                }
+                            }
+                            ui.separator();
+                            if ui.button(text("setup-import-model")).clicked() {
+                                self.browse_preview_asset(true);
+                                ui.close();
+                            }
+                        })
+                        .response
+                })
+                .inner;
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("setup-model", combo.rect);
+            ui.end_row();
+            ui.label(text("setup-plane-size"));
+            let plane = shape == PreviewMesh::Plane;
+            let size = ui
+                .add_enabled_ui(has_document && plane, |ui| {
+                    theme::slider(
+                        ui,
+                        egui::Slider::new(
+                            &mut setup.plane_size,
+                            PreviewSetup::MIN_PLANE_SIZE..=PreviewSetup::MAX_PLANE_SIZE,
+                        )
+                        .step_by(0.5)
+                        .suffix(" m"),
+                    )
+                })
+                .inner;
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("setup-plane-size", size.rect);
+            size.on_hover_text(text("setup-plane-size-tip"))
+                .on_disabled_hover_text(text("setup-plane-size-disabled"));
+            ui.end_row();
+            ui.label(text("setup-resolution"));
+            let resolution = self
+                .session
+                .snapshot()
+                .and_then(|snapshot| {
+                    snapshot
+                        .graph
+                        .material_output_extent(snapshot.graph.selected_output_ref())
+                        .ok()
+                })
+                .map_or_else(|| "—".to_owned(), |extent| format!("{} px", extent.width));
+            ui.label(resolution)
+                .on_hover_text(text("setup-resolution-tip"));
+            ui.end_row();
+        });
+        let double_sided = ui
+            .add_enabled(
+                has_document,
+                egui::Checkbox::new(&mut setup.double_sided, text("setup-double-sided")),
+            )
+            .on_hover_text(text("setup-double-sided-tip"));
+        self.workspace
+            .layout
+            .viewport_buttons
+            .insert("setup-double-sided", double_sided.rect);
+        if has_document && setup.is_valid() && setup != view.setup {
+            self.action(UiAction::Request(CommandRequest::SetPreviewSetup { setup }));
+        }
+    }
+
+    fn display_tab(&mut self, ui: &mut egui::Ui, settings: &mut DisplaySettings) {
         let mut light = self.session.view_state().light.clone();
         egui::Grid::new("display-settings").show(ui, |ui| {
             ui.label(text("background"));
@@ -274,46 +455,38 @@ impl Controls {
         ui.checkbox(&mut settings.grid, text("grid"));
         self.surface_controls(ui);
         ui.separator();
-        ui.strong(text("performance"));
-        ui.horizontal(|ui| {
-            ui.label(text("viewport-resolution"));
-            egui::ComboBox::from_id_salt("viewport-resolution")
-                .selected_text(match settings.resolution {
-                    ResolutionScale::Full => text("resolution-full"),
-                    ResolutionScale::ThreeQuarters => "75%".into(),
-                    ResolutionScale::Half => "50%".into(),
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut settings.resolution,
-                        ResolutionScale::Full,
-                        text("resolution-full"),
-                    );
-                    ui.selectable_value(
-                        &mut settings.resolution,
-                        ResolutionScale::ThreeQuarters,
-                        "75%",
-                    );
-                    ui.selectable_value(&mut settings.resolution, ResolutionScale::Half, "50%");
-                });
-        });
-        ui.checkbox(&mut settings.moving_resolution, text("moving-resolution"));
-        ui.checkbox(
-            &mut settings.moving_no_displacement,
-            text("moving-displacement"),
-        );
-        ui.separator();
         ui.add(egui::Label::new(egui::RichText::new(text("orbit")).weak()).wrap());
-        if settings.background != self.library.settings.viewport.background
-            && settings.background == Background::Environment
-        {
-            self.preview.background_visible = true;
-        }
-        if settings != self.library.settings.viewport {
-            self.library.settings.viewport = settings;
-            self.library.save_settings();
-        }
     }
+}
+
+fn performance_tab(ui: &mut egui::Ui, settings: &mut DisplaySettings) {
+    ui.horizontal(|ui| {
+        ui.label(text("viewport-resolution"));
+        egui::ComboBox::from_id_salt("viewport-resolution")
+            .selected_text(match settings.resolution {
+                ResolutionScale::Full => text("resolution-full"),
+                ResolutionScale::ThreeQuarters => "75%".into(),
+                ResolutionScale::Half => "50%".into(),
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(
+                    &mut settings.resolution,
+                    ResolutionScale::Full,
+                    text("resolution-full"),
+                );
+                ui.selectable_value(
+                    &mut settings.resolution,
+                    ResolutionScale::ThreeQuarters,
+                    "75%",
+                );
+                ui.selectable_value(&mut settings.resolution, ResolutionScale::Half, "50%");
+            });
+    });
+    ui.checkbox(&mut settings.moving_resolution, text("moving-resolution"));
+    ui.checkbox(
+        &mut settings.moving_no_displacement,
+        text("moving-displacement"),
+    );
 }
 
 #[cfg(test)]

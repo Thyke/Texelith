@@ -132,6 +132,8 @@ pub(crate) struct UiState {
     pub navigation: navigation::Navigation,
     pub inspect_map: Option<texelith_core::MapKind>,
     pub environment_preset: texelith_gpu::ibl::EnvironmentPreset,
+    /// The open tab of the viewport settings popup.
+    pub settings_tab: display_settings::SettingsTab,
 }
 impl Default for UiState {
     fn default() -> Self {
@@ -161,6 +163,7 @@ impl Default for UiState {
             navigation: Default::default(),
             inspect_map: None,
             environment_preset: Default::default(),
+            settings_tab: Default::default(),
         }
     }
 }

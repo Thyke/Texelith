@@ -96,6 +96,9 @@ pub(crate) struct State {
     uploading: Option<(ProjectOpenToken, [u8; 32])>,
     upload_pins: Option<ProjectOpenToken>,
     pub path: Option<PathBuf>,
+    /// The name given in the New Mix dialog. It titles an unsaved document
+    /// and suggests its first save; a saved file's own name takes over.
+    pub(crate) name: Option<String>,
     pub(crate) model: Option<std::sync::Arc<worker::LoadedModel>>,
     // Retain decoded sources for undo and redo until closing the document.
     model_sources: Vec<(
@@ -224,6 +227,7 @@ impl Controls {
         self.projects.send_copy = None;
         self.projects.sending_copy = false;
         self.projects.path = None;
+        self.projects.name = None;
         self.projects.model = None;
         self.projects.model_sources.clear();
         self.projects.pending_source = None;
@@ -334,7 +338,14 @@ impl Controls {
     }
     fn project_save_path(&self) -> PathBuf {
         self.projects.path.as_ref().map_or_else(
-            || PathBuf::from(format!("{}.texelith", self.family_label())),
+            || {
+                let name = self
+                    .projects
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| self.family_label());
+                PathBuf::from(format!("{name}.texelith"))
+            },
             |path| new_project_path(path.clone()),
         )
     }

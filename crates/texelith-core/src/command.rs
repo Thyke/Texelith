@@ -129,6 +129,8 @@ pub enum CommandId {
     SetPom,
     #[serde(rename = "view.set_displacement")]
     SetDisplacement,
+    #[serde(rename = "view.set_setup")]
+    SetPreviewSetup,
     #[serde(rename = "view.set_camera")]
     SetCamera,
     #[serde(rename = "view.capture_a")]
@@ -221,6 +223,7 @@ impl CommandId {
             Self::SetTiles => "view.set_tiles",
             Self::SetPom => "view.set_pom",
             Self::SetDisplacement => "view.set_displacement",
+            Self::SetPreviewSetup => "view.set_setup",
             Self::SetCamera => "view.set_camera",
             Self::CaptureA => "view.capture_a",
             Self::CaptureB => "view.capture_b",
@@ -581,6 +584,8 @@ pub enum CommandRequest {
     SetPom { pom: Pom },
     #[serde(rename = "view.set_displacement")]
     SetDisplacement { displacement: Displacement },
+    #[serde(rename = "view.set_setup")]
+    SetPreviewSetup { setup: PreviewSetup },
     #[serde(rename = "view.set_camera")]
     SetCamera { camera: Camera },
     #[serde(rename = "view.capture_a")]
@@ -702,6 +707,7 @@ impl CommandRequest {
             Self::SetTiles { .. } => CommandId::SetTiles,
             Self::SetPom { .. } => CommandId::SetPom,
             Self::SetDisplacement { .. } => CommandId::SetDisplacement,
+            Self::SetPreviewSetup { .. } => CommandId::SetPreviewSetup,
             Self::SetCamera { .. } => CommandId::SetCamera,
             Self::CaptureA { .. } => CommandId::CaptureA,
             Self::CaptureB { .. } => CommandId::CaptureB,
@@ -771,6 +777,7 @@ pub enum PayloadSchema {
     ViewTiles,
     ViewPom,
     ViewDisplacement,
+    ViewSetup,
     ViewCamera,
     ViewSplit,
     ExportSettings,
@@ -1235,6 +1242,13 @@ pub fn command_descriptors() -> &'static [CommandDescriptor] {
             id: C::SetDisplacement,
             label: "view.set_displacement",
             payload: P::ViewDisplacement,
+            availability: A::Document,
+            undo_policy: U::None,
+        },
+        CommandDescriptor {
+            id: C::SetPreviewSetup,
+            label: "view.set_setup",
+            payload: P::ViewSetup,
             availability: A::Document,
             undo_policy: U::None,
         },

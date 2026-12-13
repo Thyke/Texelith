@@ -1046,27 +1046,37 @@ impl Controls {
         root: LayerLevel<'_>,
         node_count: usize,
     ) -> Result<Vec<NodeId>, &'static str> {
-        let Some(position) = self
-            .session
-            .view_state()
-            .selected_layer
-            .and_then(|id| root.find(id))
-        else {
+        let Some(selected) = self.session.view_state().selected_layer else {
+            return Err("group-layer-select");
+        };
+        self.group_nodes_from(root, selected, node_count)
+    }
+
+    /// The layers "Group" puts in a new group when it starts from `node`: the
+    /// selection when `node` is part of it, otherwise `node` alone.
+    fn group_nodes_from(
+        &self,
+        root: LayerLevel<'_>,
+        node: NodeId,
+        node_count: usize,
+    ) -> Result<Vec<NodeId>, &'static str> {
+        let Some(position) = root.find(node) else {
             return Err("group-layer-select");
         };
         let selection = &self.workspace.layer_tree;
         let level = position.level;
-        let indices: Vec<_> = if selection.primary == Some(position.entry().node) {
-            level
-                .entries
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| selection.selected.contains(&entry.node))
-                .map(|(index, _)| index)
-                .collect()
-        } else {
-            vec![position.index]
-        };
+        let indices: Vec<_> =
+            if selection.primary == Some(node) || selection.selected.contains(&node) {
+                level
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| selection.selected.contains(&entry.node))
+                    .map(|(index, _)| index)
+                    .collect()
+            } else {
+                vec![position.index]
+            };
         let (Some(&first), Some(&last)) = (indices.first(), indices.last()) else {
             return Err("group-layer-select");
         };
@@ -1162,6 +1172,15 @@ impl Controls {
             let selection = &mut self.workspace.layer_tree;
             selection.sync_selection(primary);
             selection.select(position, modifiers);
+        }
+    }
+
+    /// Right-click selects the row first, unless it is already part of the
+    /// selection the menu can act on.
+    fn select_for_menu(&mut self, position: LayerPosition<'_>) {
+        let node = position.entry().node;
+        if !self.workspace.layer_tree.selected.contains(&node) {
+            self.select_layer_row(position, egui::Modifiers::NONE);
         }
     }
 
@@ -1406,121 +1425,218 @@ impl Controls {
         &mut self,
         ui: &mut egui::Ui,
         position: LayerPosition<'_>,
+        mask: Option<bool>,
     ) -> egui::Response {
-        let node = position.entry().node;
         let more = studio::small_button(ui, Icon::More, &label("more-layer"), false);
-        egui::Popup::menu(&more).show(|ui| {
-            let disabled = self.layer_edit_busy().then_some("layer-finish-edit");
-            if layer_menu_button(ui, "rename", disabled) {
-                self.begin_layer_rename(node);
-                ui.close();
-            }
-            if ui
-                .add_enabled(
-                    disabled.is_none(),
-                    egui::Button::new(label("duplicate-layer")).shortcut_text("Ctrl+D"),
-                )
-                .clicked()
-            {
-                self.duplicate_layer(node);
-                ui.close();
-            }
-            if position.children().is_some()
-                && self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix
-            {
-                let reason = self.flatten_disabled(Some(node));
-                let button =
-                    ui.add_enabled(reason.is_none(), egui::Button::new(label("flatten-group")));
-                if let Some(reason) = reason {
-                    button.on_disabled_hover_text(reason);
-                } else if button.clicked() {
-                    self.request_flatten(Some(node), self.flatten_layer_name(node));
+        egui::Popup::menu(&more).show(|ui| self.layer_menu_items(ui, position, mask));
+        more
+    }
+
+    /// One layer's actions, shared by its ⋯ button and its right-click menu.
+    /// `mask` is whether the layer has a mask when it can carry one in Mix.
+    /// Disabled entries explain why on hover.
+    fn layer_menu_items(
+        &mut self,
+        ui: &mut egui::Ui,
+        position: LayerPosition<'_>,
+        mask: Option<bool>,
+    ) {
+        let node = position.entry().node;
+        let mix = self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix;
+        let disabled = self.layer_edit_busy().then_some("layer-finish-edit");
+        if self.layer_menu_entry(ui, "rename", disabled) {
+            self.begin_layer_rename(node);
+            ui.close();
+        }
+        let duplicate = ui.add_enabled(
+            disabled.is_none(),
+            egui::Button::new(label("duplicate-layer")).shortcut_text("Ctrl+D"),
+        );
+        #[cfg(test)]
+        self.workspace
+            .layout
+            .layer_menu_items
+            .insert("duplicate-layer", duplicate.rect);
+        if let Some(reason) = disabled {
+            duplicate.on_disabled_hover_text(label(reason));
+        } else if duplicate.clicked() {
+            self.duplicate_layer(node);
+            ui.close();
+        }
+        let delete_hint = disabled.or_else(|| {
+            position
+                .removal_breaks_clip()
+                .then_some("layer-would-break-clip")
+        });
+        if self.layer_menu_entry(ui, "delete-layer", delete_hint) {
+            self.action(UiAction::Request(CommandRequest::RemoveLayer { node }));
+            ui.close();
+            return;
+        }
+        let visible = LayerRow::read(&self.session, node).is_some_and(|row| row.metadata().3);
+        if self.layer_menu_entry(ui, if visible { "layer-hide" } else { "layer-show" }, None) {
+            self.action(UiAction::Change {
+                address: ParameterAddress {
+                    node,
+                    parameter: ParameterId::LayerVisible,
+                },
+                value: ParameterValue::Bool(!visible),
+            });
+            ui.close();
+        }
+        if let Some(has_mask) = mask {
+            ui.separator();
+            if has_mask {
+                if self.layer_menu_entry(ui, "mix-mask-edit", None) {
+                    self.open_mask_view(node);
                     ui.close();
                 }
-            }
-            if self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix
-                && position.children().is_some()
-                && ui.button(label("smart-save-as")).clicked()
-            {
-                // Fluent isolates interpolated ordinals for display. Keep the
-                // visible name when using it as editable text and a filename.
-                let name = self
-                    .flatten_layer_name(node)
-                    .replace(['\u{2068}', '\u{2069}'], "");
-                self.library.smart.naming = Some((node, self.session.document_revision(), name));
+                if self.layer_menu_entry(ui, "mask-remove", disabled) {
+                    self.action(UiAction::Request(CommandRequest::RemoveMask { node }));
+                    ui.close();
+                }
+            } else if self.layer_menu_entry(ui, "layer-add-mask", disabled) {
+                self.add_mask_and_open(node);
                 ui.close();
             }
-            ui.menu_button(label("colour-tag"), |ui| {
-                ui.horizontal(|ui| {
-                    for (tag, name) in TAG_SWATCHES {
-                        let selected = position.entry().tag == Some(tag);
-                        let response = ui
-                            .add(
-                                egui::Button::new(if selected { "✓" } else { " " })
-                                    .fill(theme::layer_tag_colour(tag))
-                                    .min_size(egui::vec2(19., 20.)),
-                            )
-                            .on_hover_text(label(name));
-                        #[cfg(test)]
-                        self.workspace
-                            .layout
-                            .tag_swatches
-                            .push((tag, response.rect));
-                        if response.clicked() {
-                            self.action(UiAction::Request(CommandRequest::SetLayerTag {
-                                node,
-                                tag: Some(tag),
-                            }));
-                            ui.close();
-                        }
+        }
+        ui.separator();
+        let node_count = self
+            .session
+            .snapshot()
+            .map_or(0, |snapshot| snapshot.graph.material_nodes().len());
+        let tree = self.layer_tree();
+        let group = self.group_nodes_from(LayerLevel::root(&tree), node, node_count);
+        if self.layer_menu_entry(ui, "group-layer", group.as_ref().err().copied())
+            && let Ok(nodes) = group
+        {
+            self.dispatch_group(nodes);
+            ui.close();
+            return;
+        }
+        if position.children().is_some() && mix {
+            let reason = self.flatten_disabled(Some(node));
+            let button =
+                ui.add_enabled(reason.is_none(), egui::Button::new(label("flatten-group")));
+            if let Some(reason) = reason {
+                button.on_disabled_hover_text(reason);
+            } else if button.clicked() {
+                self.request_flatten(Some(node), self.flatten_layer_name(node));
+                ui.close();
+            }
+        }
+        if mix && position.children().is_some() && ui.button(label("smart-save-as")).clicked() {
+            // Fluent isolates interpolated ordinals for display. Keep the
+            // visible name when using it as editable text and a filename.
+            let name = self
+                .flatten_layer_name(node)
+                .replace(['\u{2068}', '\u{2069}'], "");
+            self.library.smart.naming = Some((node, self.session.document_revision(), name));
+            ui.close();
+        }
+        ui.menu_button(label("colour-tag"), |ui| {
+            ui.horizontal(|ui| {
+                for (tag, name) in TAG_SWATCHES {
+                    let selected = position.entry().tag == Some(tag);
+                    let response = ui
+                        .add(
+                            egui::Button::new(if selected { "✓" } else { " " })
+                                .fill(theme::layer_tag_colour(tag))
+                                .min_size(egui::vec2(19., 20.)),
+                        )
+                        .on_hover_text(label(name));
+                    #[cfg(test)]
+                    self.workspace
+                        .layout
+                        .tag_swatches
+                        .push((tag, response.rect));
+                    if response.clicked() {
+                        self.action(UiAction::Request(CommandRequest::SetLayerTag {
+                            node,
+                            tag: Some(tag),
+                        }));
+                        ui.close();
                     }
-                });
-                if ui
-                    .selectable_label(position.entry().tag.is_none(), label("tag-none"))
-                    .clicked()
-                {
-                    self.action(UiAction::Request(CommandRequest::SetLayerTag {
-                        node,
-                        tag: None,
-                    }));
-                    ui.close();
                 }
             });
-            let clipped = position.entry().clipped;
-            if layer_menu_button(ui, clip_label(clipped), self.clip_disabled(position)) {
-                self.toggle_clip(position);
-                ui.close();
-            }
-            if position.children().is_some()
-                && layer_menu_button(ui, "ungroup-layer", self.ungroup_disabled(position))
+            if ui
+                .selectable_label(position.entry().tag.is_none(), label("tag-none"))
+                .clicked()
             {
-                self.ungroup(node);
+                self.action(UiAction::Request(CommandRequest::SetLayerTag {
+                    node,
+                    tag: None,
+                }));
                 ui.close();
-            }
-            for (key, index) in [
-                (
-                    "move-layer-up",
-                    (position.index + 1 < position.level.entries.len())
-                        .then_some(position.index + 1),
-                ),
-                ("move-layer-down", position.index.checked_sub(1)),
-            ] {
-                let request = if self.layer_edit_busy() {
-                    Err("layer-finish-edit")
-                } else {
-                    index
-                        .ok_or("layer-move-boundary")
-                        .and_then(|index| layer_move(position, position.level, index))
-                };
-                if layer_menu_button(ui, key, request.as_ref().err().copied())
-                    && let Ok(request) = request
-                {
-                    self.action(UiAction::Request(request));
-                    ui.close();
-                }
             }
         });
-        more
+        let clipped = position.entry().clipped;
+        if layer_menu_button(ui, clip_label(clipped), self.clip_disabled(position)) {
+            self.toggle_clip(position);
+            ui.close();
+        }
+        if position.children().is_some()
+            && layer_menu_button(ui, "ungroup-layer", self.ungroup_disabled(position))
+        {
+            self.ungroup(node);
+            ui.close();
+        }
+        for (key, index) in [
+            (
+                "move-layer-up",
+                (position.index + 1 < position.level.entries.len()).then_some(position.index + 1),
+            ),
+            ("move-layer-down", position.index.checked_sub(1)),
+        ] {
+            let request = if self.layer_edit_busy() {
+                Err("layer-finish-edit")
+            } else {
+                index
+                    .ok_or("layer-move-boundary")
+                    .and_then(|index| layer_move(position, position.level, index))
+            };
+            if layer_menu_button(ui, key, request.as_ref().err().copied())
+                && let Ok(request) = request
+            {
+                self.action(UiAction::Request(request));
+                ui.close();
+            }
+        }
+    }
+
+    /// A menu entry that reports its rect to tests and explains why it is
+    /// disabled on hover.
+    fn layer_menu_entry(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: &'static str,
+        disabled: Option<&str>,
+    ) -> bool {
+        let button = ui.add_enabled(disabled.is_none(), egui::Button::new(label(key)));
+        #[cfg(test)]
+        self.workspace
+            .layout
+            .layer_menu_items
+            .insert(key, button.rect);
+        if let Some(disabled) = disabled {
+            button.on_disabled_hover_text(label(disabled));
+            false
+        } else {
+            button.clicked()
+        }
+    }
+
+    /// Right-click menu of the legacy base row: only its visibility applies.
+    fn base_row_menu(&mut self, ui: &mut egui::Ui, visible: bool) {
+        if self.layer_menu_entry(ui, if visible { "layer-hide" } else { "layer-show" }, None)
+            && let Some(snapshot) = self.session.snapshot()
+        {
+            self.action(UiAction::Request(CommandRequest::SetVisible {
+                map: self.map_under_mask(snapshot.graph.selected_output_ref()),
+                visible: !visible,
+            }));
+            ui.close();
+        }
     }
 
     /// Layer rows from the top of each level down to the base.
@@ -2785,8 +2901,11 @@ impl Controls {
             || self.session.view_state().selected_layer.is_none(),
             |node| self.workspace.layer_tree.selected.contains(&node),
         );
+        // While this layer's mask is open, the mask thumbnail carries the
+        // highlight instead of the row, showing which of the two is edited.
+        let mask_open = node.is_some() && self.workspace.mix.mask_view == node;
         let mut frame = egui::Frame::group(ui.style()).inner_margin(theme::XS);
-        if selected {
+        if selected && !mask_open {
             frame.fill = theme::HOVER;
         }
         let row = frame.show(ui, |ui| {
@@ -2859,7 +2978,6 @@ impl Controls {
                         .allocate_exact_size(egui::Vec2::splat(theme::ICON), egui::Sense::hover());
                     studio::paint_icon(ui, icon, rect.center(), theme::ICON, theme::TEXT);
                 }
-                let mask_open = node.is_some() && self.workspace.mix.mask_view == node;
                 let (grip, more_left, mask_rect, name_rect) = ui
                     .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let grip = node.map(|_| {
@@ -2869,8 +2987,8 @@ impl Controls {
                             )
                             .0
                         });
-                        let more_left =
-                            position.map(|position| self.layer_more_menu(ui, position).rect.left());
+                        let more_left = position
+                            .map(|position| self.layer_more_menu(ui, position, mask).rect.left());
                         let mask_rect =
                             mask.map(|has_mask| mix_mask_thumbnail(ui, mask_open, has_mask));
                         if !mix {
@@ -2919,7 +3037,7 @@ impl Controls {
             })
             .inner
         });
-        if selected {
+        if selected && !mask_open {
             let rect = row.response.rect.shrink(1.);
             ui.painter().vline(
                 rect.left() + 1.,
@@ -2963,7 +3081,9 @@ impl Controls {
                 )
                 .on_hover_text(&action)
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            thumb.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &action));
+            thumb.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, true, mask_open, &action)
+            });
             if thumb.clicked() {
                 if has_mask {
                     self.open_mask_view(node);
@@ -2971,11 +3091,18 @@ impl Controls {
                     self.add_mask_and_open(node);
                 }
             }
-            #[cfg(test)]
+            if let Some(position) = position {
+                if thumb.secondary_clicked() {
+                    self.select_for_menu(position);
+                }
+                thumb.context_menu(|ui| self.layer_menu_items(ui, position, mask));
+            }
+            #[cfg(any(test, feature = "harness"))]
             self.workspace.layout.mask_thumbs.insert(node, rect);
         }
-        response
-            .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name));
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, true, selected && !mask_open, &name)
+        });
         if response.has_focus() {
             ui.painter().rect_stroke(
                 row.response.rect,
@@ -2992,11 +3119,32 @@ impl Controls {
         {
             self.begin_layer_rename(node);
         } else if response.clicked() {
+            let modifiers = ui.input(|input| input.modifiers);
             if let Some(position) = position {
-                self.select_layer_row(position, ui.input(|input| input.modifiers));
+                self.select_layer_row(position, modifiers);
+                // Clicking the layer itself leaves its mask for its properties.
+                if mask_open
+                    && !(modifiers.shift || modifiers.ctrl || modifiers.command)
+                    && self.session.view_state().selected_layer == node
+                {
+                    self.workspace.mix.mask_view = None;
+                    self.workspace.mix.mask_item = None;
+                }
             } else {
                 self.select_single_layer(None);
             }
+        }
+        if response.secondary_clicked() {
+            if let Some(position) = position {
+                self.select_for_menu(position);
+            } else {
+                self.select_single_layer(None);
+            }
+        }
+        if let Some(position) = position {
+            response.context_menu(|ui| self.layer_menu_items(ui, position, mask));
+        } else {
+            response.context_menu(|ui| self.base_row_menu(ui, visible));
         }
         if let Some(channels) = channels {
             response.on_hover_text(channel_tooltip(channels));
@@ -3027,7 +3175,7 @@ impl Controls {
             #[cfg(test)]
             self.workspace.layout.layer_grips.insert(node, rect);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "harness"))]
         self.workspace
             .layout
             .layer_rows
@@ -3358,7 +3506,8 @@ fn mix_thumbnail(ui: &mut egui::Ui, data: Option<&LayerRow>) -> egui::Rect {
 }
 
 /// Placeholder mask thumbnail until real previews exist: a grey ramp for a
-/// layer with a mask (outlined while the mask view is open), and an empty
+/// layer with a mask (ringed in the accent colour while the mask view is
+/// open), and an empty
 /// outlined slot, where "+ Mask" lives, for a layer without one.
 fn mix_mask_thumbnail(ui: &mut egui::Ui, open: bool, has_mask: bool) -> egui::Rect {
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(MIX_THUMB), egui::Sense::hover());
@@ -3390,13 +3539,22 @@ fn mix_mask_thumbnail(ui: &mut egui::Ui, open: bool, has_mask: bool) -> egui::Re
             );
         }
     }
-    let stroke = if open {
-        egui::Stroke::new(1.5, theme::ACCENT)
+    if open {
+        // The open mask takes the row's selection highlight.
+        ui.painter().rect_stroke(
+            rect.expand(2.),
+            3,
+            egui::Stroke::new(2., theme::ACCENT),
+            egui::StrokeKind::Outside,
+        );
     } else {
-        egui::Stroke::new(1., theme::SEPARATOR)
-    };
-    ui.painter()
-        .rect_stroke(rect, 2, stroke, egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(
+            rect,
+            2,
+            egui::Stroke::new(1., theme::SEPARATOR),
+            egui::StrokeKind::Inside,
+        );
+    }
     rect
 }
 

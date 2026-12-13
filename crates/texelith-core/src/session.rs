@@ -612,7 +612,7 @@ impl Session {
             CommandId::CancelExport => self.export_active,
             CommandId::SetExportSettings | CommandId::SaveExportPreset | CommandId::SaveProject | CommandId::SaveProjectAs => self.document.is_some(),
             CommandId::RequestExport => self.document.is_some() && self.export_settings.is_some(),
-            CommandId::SetVisible | CommandId::SetLocked | CommandId::SetMode | CommandId::SetMesh | CommandId::SetLight | CommandId::SetTiles | CommandId::SetPom | CommandId::SetDisplacement | CommandId::SetCamera | CommandId::CaptureA | CommandId::CaptureB | CommandId::SetSplit => self.document.is_some(),
+            CommandId::SetVisible | CommandId::SetLocked | CommandId::SetMode | CommandId::SetMesh | CommandId::SetLight | CommandId::SetTiles | CommandId::SetPom | CommandId::SetDisplacement | CommandId::SetPreviewSetup | CommandId::SetCamera | CommandId::CaptureA | CommandId::CaptureB | CommandId::SetSplit => self.document.is_some(),
             CommandId::SetParameter => self.document.is_some() && self.stroke.is_none(),
             CommandId::SelectOutput => self.document.is_some(),
             CommandId::ConfigureMaterial | CommandId::SetMaterialIntent | CommandId::InspectSeams | CommandId::SelectMap => self
@@ -739,6 +739,7 @@ impl Session {
             | CommandRequest::SetTiles { .. }
             | CommandRequest::SetPom { .. }
             | CommandRequest::SetDisplacement { .. }
+            | CommandRequest::SetPreviewSetup { .. }
             | CommandRequest::SetCamera { .. }
             | CommandRequest::CaptureA { .. }
             | CommandRequest::CaptureB { .. }

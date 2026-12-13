@@ -184,8 +184,21 @@ pub enum DirtyChoice {
     Cancel,
 }
 
+/// The New Mix dialog's fields while it is open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NewMixDraft {
+    pub name: String,
+    pub extent: u32,
+    /// Select the name for typing on the next frame.
+    pub focus: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct InputState {
+    pub new_mix: Option<NewMixDraft>,
+    /// The name Create gave the empty mix that is about to start, kept while
+    /// an unsaved-changes prompt is open.
+    pub new_mix_name: Option<String>,
     pub image_choice: Option<PathBuf>,
     pub preferred_intent: Option<texelith_core::MaterialIntent>,
     pub import_intent: Option<(texelith_core::ImportToken, texelith_core::MaterialIntent)>,

@@ -65,6 +65,7 @@ fn empty_mix_starts_from_card_or_builtin_smart_material() {
             studio.click(tile);
         } else {
             studio.click(workspace_item(&frame, "mix-start"));
+            studio.confirm_new_mix();
         }
         let frame = studio.settle();
         let doc = studio.controls.session.layer_document().unwrap();
@@ -95,11 +96,13 @@ fn replacing_material_preserves_the_mix_and_its_history() {
     let mut studio = Studio::new([1280., 800.], 1.);
     let original = studio.controls.session.snapshot();
     studio.key(Key::N, Modifiers::CTRL | Modifiers::SHIFT);
+    studio.confirm_new_mix();
     assert!(studio.controls.pending_replacement().is_none());
     add_solid(&mut studio);
     let mix = studio.controls.session.snapshot();
     let undo = undo_entries(&studio);
     studio.key(Key::N, Modifiers::CTRL | Modifiers::SHIFT);
+    studio.confirm_new_mix();
     assert_eq!(
         studio.controls.pending_replacement(),
         Some(&DropIntent::NewMix)
@@ -2515,4 +2518,230 @@ mod library {
         let white = selected(&studio).unwrap();
         assert_eq!(stack(&studio), [bottom, added, white, top]);
     }
+}
+
+#[test]
+fn clicking_the_layer_row_leaves_its_mask_view_and_the_thumbnail_reopens_it() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let node = masked_solid(&mut studio);
+    let name = studio.layout().layer_rows[&Some(node)].center();
+    studio.click(name);
+    studio.settle();
+    assert_eq!(selected(&studio), Some(node));
+    assert_eq!(studio.controls.workspace.mix.mask_view, None);
+    assert!(studio.layout().mask_rows.is_empty());
+    assert!(studio.layout().height_blend.is_some(), "layer properties");
+    studio.click(studio.layout().mask_thumbs[&node].center());
+    studio.settle();
+    assert_eq!(studio.controls.workspace.mix.mask_view, Some(node));
+    assert!(!studio.layout().mask_rows.is_empty());
+}
+
+fn open_layer_menu(studio: &mut Studio, node: NodeId) {
+    studio.controls.workspace.layout.layer_menu_items.clear();
+    studio.secondary_click(studio.layout().layer_rows[&Some(node)].center());
+    studio.settle();
+    assert!(
+        !studio.layout().layer_menu_items.is_empty(),
+        "layer context menu"
+    );
+}
+
+fn click_layer_menu(studio: &mut Studio, key: &str) {
+    let item = studio.layout().layer_menu_items[key];
+    studio.click(item.center());
+    studio.settle();
+}
+
+#[test]
+fn right_click_selects_the_row_and_its_menu_edits_in_one_undo_step_each() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let first = add_solid(&mut studio);
+    let second = add_solid(&mut studio);
+    assert_eq!(selected(&studio), Some(second));
+    open_layer_menu(&mut studio, first);
+    assert_eq!(selected(&studio), Some(first));
+    for key in [
+        "rename",
+        "duplicate-layer",
+        "delete-layer",
+        "layer-hide",
+        "layer-add-mask",
+        "group-layer",
+    ] {
+        assert!(studio.layout().layer_menu_items.contains_key(key), "{key}");
+    }
+
+    let history = undo_entries(&studio);
+    let before = stack(&studio).len();
+    click_layer_menu(&mut studio, "duplicate-layer");
+    assert_eq!(undo_entries(&studio), history + 1);
+    assert_eq!(stack(&studio).len(), before + 1);
+
+    open_layer_menu(&mut studio, first);
+    let history = undo_entries(&studio);
+    click_layer_menu(&mut studio, "layer-add-mask");
+    assert_eq!(undo_entries(&studio), history + 1);
+    assert!(!mask_items(&studio, first).is_empty());
+    assert_eq!(studio.controls.workspace.mix.mask_view, Some(first));
+
+    open_layer_menu(&mut studio, first);
+    assert!(studio.layout().layer_menu_items.contains_key("mask-remove"));
+    let history = undo_entries(&studio);
+    let before = stack(&studio);
+    click_layer_menu(&mut studio, "delete-layer");
+    assert_eq!(undo_entries(&studio), history + 1);
+    assert_eq!(stack(&studio).len(), before.len() - 1);
+    assert!(!stack(&studio).contains(&first));
+}
+
+#[test]
+fn layer_menu_hides_and_groups_the_clicked_row() {
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let first = add_solid(&mut studio);
+    let _second = add_solid(&mut studio);
+    open_layer_menu(&mut studio, first);
+    click_layer_menu(&mut studio, "layer-hide");
+    let doc = studio.controls.session.layer_document().unwrap();
+    assert!(!doc.layers.layer(LayerId(first.0)).unwrap().visible);
+    open_layer_menu(&mut studio, first);
+    assert!(studio.layout().layer_menu_items.contains_key("layer-show"));
+    let history = undo_entries(&studio);
+    click_layer_menu(&mut studio, "group-layer");
+    assert_eq!(undo_entries(&studio), history + 1);
+    let doc = studio.controls.session.layer_document().unwrap();
+    assert!(doc.layers.walk().any(|layer| matches!(
+        &layer.kind,
+        texelith_core::LayerKind::Group { children }
+            if children.iter().map(|child| child.id.node()).collect::<Vec<_>>() == [first]
+    )));
+}
+
+#[test]
+fn new_mix_dialog_cancels_or_creates_a_named_mix_at_the_chosen_resolution() {
+    let mut studio = Studio::new([1280., 800.], 1.);
+    let original = studio.controls.session.snapshot();
+    studio.key(Key::N, Modifiers::CTRL | Modifiers::SHIFT);
+    studio.settle();
+    let draft = studio.controls.input.new_mix.clone().expect("dialog");
+    assert_eq!(draft.extent, 2048);
+    assert!(!draft.name.is_empty());
+    studio.key(Key::Escape, Modifiers::NONE);
+    studio.settle();
+    assert!(studio.controls.input.new_mix.is_none());
+    assert_eq!(studio.controls.session.snapshot(), original);
+
+    let frame = {
+        studio
+            .controls
+            .input_action(crate::input_locale::InputAction::NewMix);
+        studio.settle()
+    };
+    studio.click(workspace_item(&frame, "new-mix-cancel"));
+    studio.settle();
+    assert!(studio.controls.input.new_mix.is_none());
+    assert_eq!(studio.controls.session.snapshot(), original);
+
+    studio.key(Key::N, Modifiers::CTRL | Modifiers::SHIFT);
+    studio.settle();
+    let draft = studio.controls.input.new_mix.as_mut().unwrap();
+    draft.name = "Dune study".into();
+    draft.extent = 4096;
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "new-mix-create"));
+    studio.settle();
+    assert!(studio.controls.input.new_mix.is_none());
+    let snapshot = studio.controls.session.snapshot().unwrap();
+    let extent = snapshot
+        .graph
+        .material_output_extent(snapshot.graph.selected_output_ref())
+        .unwrap();
+    assert_eq!((extent.width, extent.height), (4096, 4096));
+    assert_eq!(
+        studio.controls.session.view_state().workspace,
+        WorkspaceMode::Mix
+    );
+    assert!(
+        studio
+            .controls
+            .session
+            .layer_document()
+            .unwrap()
+            .layers
+            .is_empty()
+    );
+    assert_eq!(studio.controls.title_document_name(), "Dune study");
+    assert_eq!(studio.controls.export_options().material_name, "Dune study");
+}
+
+#[test]
+fn the_next_mix_name_skips_names_in_use() {
+    let mut studio = Studio::new([1280., 800.], 1.);
+    let first = studio.controls.next_mix_name();
+    studio.controls.create_new_mix("", 1024);
+    studio.settle();
+    assert_eq!(studio.controls.title_document_name(), first);
+    assert_ne!(studio.controls.next_mix_name(), first);
+}
+
+#[test]
+fn the_setup_tab_edits_the_plane_size_and_double_sided_in_the_saved_view() {
+    use texelith_core::{CommandRequest, PreviewMesh, PreviewSetup};
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    studio
+        .controls
+        .action(crate::command_adapter::UiAction::Request(
+            CommandRequest::SetMesh {
+                mesh: PreviewMesh::Plane,
+            },
+        ));
+    studio
+        .controls
+        .action(crate::command_adapter::UiAction::Request(
+            CommandRequest::SetMode {
+                mode: texelith_core::ViewMode::ThreeD,
+            },
+        ));
+    studio.settle();
+    studio.click(studio.layout().viewport_buttons["light"].center());
+    studio.settle();
+    studio.click(studio.layout().viewport_buttons["setup"].center());
+    studio.settle();
+    for key in ["setup-model", "setup-plane-size", "setup-double-sided"] {
+        assert!(studio.layout().viewport_buttons.contains_key(key), "{key}");
+    }
+    assert_eq!(
+        studio.controls.session.view_state().setup,
+        PreviewSetup::default()
+    );
+    studio.click(studio.layout().viewport_buttons["setup-double-sided"].center());
+    studio.settle();
+    let slider = studio.layout().viewport_buttons["setup-plane-size"];
+    // The response spans the slider and its value field; the rail comes first.
+    studio.click(slider.left_center() + egui::vec2(70., 0.));
+    studio.settle();
+    let setup = studio.controls.session.view_state().setup;
+    assert!(setup.double_sided);
+    assert!(setup.plane_size > PreviewSetup::DEFAULT_PLANE_SIZE);
+
+    // The settings are part of the project view and survive a save and load.
+    let saved = serde_json::to_value(SavedView::from(
+        studio.controls.session.view_state().clone(),
+    ))
+    .unwrap();
+    let reopened: SavedView = serde_json::from_value(saved).unwrap();
+    assert_eq!(texelith_core::ViewState::from(reopened).setup, setup);
+
+    // Out-of-range sizes are refused and leave the view alone.
+    studio
+        .controls
+        .action(crate::command_adapter::UiAction::Request(
+            CommandRequest::SetPreviewSetup {
+                setup: PreviewSetup {
+                    plane_size: 20.,
+                    double_sided: false,
+                },
+            },
+        ));
+    assert_eq!(studio.controls.session.view_state().setup, setup);
 }

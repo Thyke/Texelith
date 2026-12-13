@@ -87,6 +87,7 @@ enum ScenarioKind {
     MixBase,
     LibraryMenu,
     Painting,
+    MixStart,
     LayerTools,
     Viewport,
     UvTexture,
@@ -115,6 +116,7 @@ impl Scenario {
             (|c| c.mix_base_snapshots, MixBase, 5),           // --mix-base-snapshots
             (|c| c.library_menu_snapshots, LibraryMenu, 3),   // --library-menu-snapshots
             (|c| c.painting_snapshots, Painting, 4),          // --painting-snapshots
+            (|c| c.mix_start_snapshots, MixStart, 6),         // --mix-start-snapshots
             (|c| c.layer_tools_snapshots, LayerTools, 6),     // --layer-tools-snapshots
             (|c| c.viewport_snapshots, Viewport, 9),          // --viewport-snapshots
             (|c| c.snapshot_displacement.is_some(), Displacement, 8), // --snapshot-displacement
@@ -307,7 +309,7 @@ impl Driver {
         use ScenarioKind::*;
         if matches!(
             kind,
-            Model | Displacement | MixBase | Painting | LayerTools | Viewport
+            Model | Displacement | MixBase | Painting | MixStart | LayerTools | Viewport
         ) && self.stage == 0
             && let Some([width, height]) = config.studio_snapshot_size
         {
@@ -325,6 +327,7 @@ impl Driver {
             MixBase => self.mix_base(ctx, c, settled, config, captures),
             LibraryMenu => self.library_menu(ctx, c, settled, captures),
             Painting => self.painting(ctx, c, settled, config, captures),
+            MixStart => self.mix_start(ctx, c, settled, config, captures),
             LayerTools => self.layer_tools(ctx, c, settled, config, captures),
             Viewport => self.viewport(ctx, c, settled, config, captures),
             Model => self.model(
@@ -1288,6 +1291,165 @@ impl Driver {
             }
         } else {
             StepResult::Pending
+        }
+    }
+
+    /// The New Mix dialog, a 4 m plane, the Setup tab, the layer menu and a
+    /// mask view closed by clicking its layer row.
+    fn mix_start(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        settled: bool,
+        config: &Config,
+        captures: &Captures,
+    ) -> StepResult {
+        let name = [
+            "new-mix-dialog",
+            "plane-4m-tiled",
+            "setup-tab",
+            "layer-menu",
+            "mask-view-open",
+            "mask-view-closed",
+        ][self.stage];
+        let click = |driver: &mut Self, pos: egui::Pos2, button: egui::PointerButton| {
+            driver
+                .library_input
+                .push_back(egui::Event::PointerMoved(pos));
+            driver
+                .library_input
+                .extend([true, false].map(|pressed| egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }));
+        };
+        let escape = |driver: &mut Self| {
+            for pressed in [true, false] {
+                driver.library_input.push_back(egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+        };
+        if self.step.started.is_none() {
+            if !settled || c.document_busy() || !c.session.has_document() {
+                return StepResult::Pending;
+            }
+            match self.stage {
+                0 => {
+                    c.start_screen = false;
+                    c.open_new_mix_dialog();
+                    if let Some(draft) = c.input.new_mix.as_mut() {
+                        draft.name = "Dune study".into();
+                        draft.extent = 4096;
+                    }
+                }
+                1 => {
+                    if c.mix_needs_material() || c.empty_mix() {
+                        return StepResult::Pending;
+                    }
+                    for request in [
+                        CommandRequest::SetMode {
+                            mode: ViewMode::ThreeD,
+                        },
+                        CommandRequest::SetMesh {
+                            mesh: PreviewMesh::Plane,
+                        },
+                        CommandRequest::SetPreviewSetup {
+                            setup: PreviewSetup {
+                                plane_size: 4.0,
+                                double_sided: false,
+                            },
+                        },
+                        CommandRequest::SetCamera {
+                            camera: Camera {
+                                yaw: 0.55,
+                                pitch: 0.62,
+                                distance: 4.4,
+                                ..Default::default()
+                            },
+                        },
+                    ] {
+                        c.action(UiAction::Request(request));
+                    }
+                }
+                2 => {
+                    c.preview.settings_tab = crate::compare::display_settings::SettingsTab::Setup;
+                    #[cfg(feature = "harness")]
+                    if let Some(id) = c.workspace.layout.viewport_popups.get("light") {
+                        egui::Popup::open_id(ctx, *id);
+                    } else {
+                        return StepResult::Pending;
+                    }
+                }
+                3 => {
+                    escape(self);
+                    c.add_library_solid(
+                        SolidValues {
+                            albedo: [0.42, 0.28, 0.16],
+                            roughness: 0.8,
+                            height: 0.55,
+                            ..Default::default()
+                        },
+                        None,
+                    );
+                    let Some(node) = c.session.view_state().selected_layer else {
+                        return StepResult::Pending;
+                    };
+                    let Some(row) = c.workspace.layout.layer_rows.get(&Some(node)).copied() else {
+                        return StepResult::Pending;
+                    };
+                    click(self, row.center(), egui::PointerButton::Secondary);
+                }
+                4 => {
+                    escape(self);
+                    let Some(node) = c.session.view_state().selected_layer else {
+                        return StepResult::Pending;
+                    };
+                    c.add_mask_and_open(node);
+                }
+                5 => {
+                    let Some(node) = c.workspace.mix.mask_view else {
+                        return StepResult::Pending;
+                    };
+                    let Some(row) = c.workspace.layout.layer_rows.get(&Some(node)).copied() else {
+                        return StepResult::Pending;
+                    };
+                    click(self, row.center(), egui::PointerButton::Primary);
+                }
+                _ => unreachable!(),
+            }
+            self.step.started = Some(Instant::now());
+            return StepResult::Pending;
+        }
+        let stable = self.library_input.is_empty()
+            && self
+                .step
+                .started
+                .is_some_and(|started| started.elapsed() >= Duration::from_millis(750));
+        if !self.capture_when(ctx, captures, name, stable && settled && !c.document_busy()) {
+            ctx.request_repaint_after(Duration::from_millis(30));
+            return StepResult::Pending;
+        }
+        match self.stage {
+            0 => {
+                // Create at 1024 px to keep the capture run light; the dialog
+                // above shows the 4096 choice.
+                c.create_new_mix("Dune study", 1024);
+                c.request_layer_photo(
+                    LayerPhotoKind::Material,
+                    config.input.clone().unwrap(),
+                    None,
+                );
+                StepResult::Advance
+            }
+            5 => StepResult::Complete,
+            _ => StepResult::Advance,
         }
     }
 

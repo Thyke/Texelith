@@ -411,7 +411,7 @@ fn start_screen_opens_from_the_logo_and_can_start_a_mix() {
     assert!(studio.layout().start_cards.iter().all(Option::is_some));
     assert!(!studio.layout().recent_items.is_empty());
     studio.click(studio.layout().start_cards[1].unwrap().center());
-    studio.settle();
+    studio.confirm_new_mix();
     assert!(!studio.controls.start_screen);
     assert!(studio.controls.session.has_document());
     assert_eq!(
