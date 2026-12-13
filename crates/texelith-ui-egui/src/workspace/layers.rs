@@ -1428,6 +1428,11 @@ impl Controls {
         mask: Option<bool>,
     ) -> egui::Response {
         let more = studio::small_button(ui, Icon::More, &label("more-layer"), false);
+        #[cfg(any(test, feature = "harness"))]
+        self.workspace
+            .layout
+            .layer_more
+            .insert(position.entry().node, more.rect);
         egui::Popup::menu(&more).show(|ui| self.layer_menu_items(ui, position, mask));
         more
     }
@@ -1443,6 +1448,8 @@ impl Controls {
     ) {
         let node = position.entry().node;
         let mix = self.session.view_state().workspace == texelith_core::WorkspaceMode::Mix;
+        // The Mix base covers the whole stack: it is not grouped or clipped.
+        let base = mix && self.is_mix_base(node);
         let disabled = self.layer_edit_busy().then_some("layer-finish-edit");
         if self.layer_menu_entry(ui, "rename", disabled) {
             self.begin_layer_rename(node);
@@ -1452,7 +1459,7 @@ impl Controls {
             disabled.is_none(),
             egui::Button::new(label("duplicate-layer")).shortcut_text("Ctrl+D"),
         );
-        #[cfg(test)]
+        #[cfg(any(test, feature = "harness"))]
         self.workspace
             .layout
             .layer_menu_items
@@ -1507,7 +1514,8 @@ impl Controls {
             .map_or(0, |snapshot| snapshot.graph.material_nodes().len());
         let tree = self.layer_tree();
         let group = self.group_nodes_from(LayerLevel::root(&tree), node, node_count);
-        if self.layer_menu_entry(ui, "group-layer", group.as_ref().err().copied())
+        if !base
+            && self.layer_menu_entry(ui, "group-layer", group.as_ref().err().copied())
             && let Ok(nodes) = group
         {
             self.dispatch_group(nodes);
@@ -1571,7 +1579,7 @@ impl Controls {
             }
         });
         let clipped = position.entry().clipped;
-        if layer_menu_button(ui, clip_label(clipped), self.clip_disabled(position)) {
+        if !base && layer_menu_button(ui, clip_label(clipped), self.clip_disabled(position)) {
             self.toggle_clip(position);
             ui.close();
         }
@@ -1613,7 +1621,7 @@ impl Controls {
         disabled: Option<&str>,
     ) -> bool {
         let button = ui.add_enabled(disabled.is_none(), egui::Button::new(label(key)));
-        #[cfg(test)]
+        #[cfg(any(test, feature = "harness"))]
         self.workspace
             .layout
             .layer_menu_items
@@ -2934,6 +2942,8 @@ impl Controls {
                     self.group_disclosure(ui, children);
                 }
                 let eye = studio::small_button(ui, Icon::Eye, &label("visible"), visible);
+                #[cfg(test)]
+                self.workspace.layout.layer_eyes.insert(node, eye.rect);
                 if eye.clicked() {
                     if let Some(node) = node {
                         self.action(UiAction::Change {

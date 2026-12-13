@@ -400,6 +400,11 @@ impl Controls {
             .insert("setup-double-sided", double_sided.rect);
         if has_document && setup.is_valid() && setup != view.setup {
             self.action(UiAction::Request(CommandRequest::SetPreviewSetup { setup }));
+            // A new plane size reframes the camera so the whole plane shows.
+            if setup.plane_size != view.setup.plane_size && self.session.view_state().setup == setup
+            {
+                self.reset_viewport_camera();
+            }
         }
     }
 

@@ -100,7 +100,7 @@ pub struct Layout {
     #[cfg(test)]
     pub(crate) tag_swatches: Vec<(texelith_core::TagColour, egui::Rect)>,
     /// Entries of the open layer menu (⋯ or right-click), by label key.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "harness"))]
     pub(crate) layer_menu_items: BTreeMap<&'static str, egui::Rect>,
     #[cfg(test)]
     pub(crate) height_invert: Option<egui::Rect>,
@@ -125,6 +125,12 @@ pub struct Layout {
     pub(crate) mask_paint_hint: Option<egui::Rect>,
     #[cfg(any(test, feature = "harness"))]
     pub(crate) layer_rows: BTreeMap<Option<texelith_core::NodeId>, egui::Rect>,
+    /// Each layer row's ⋮ button.
+    #[cfg(any(test, feature = "harness"))]
+    pub(crate) layer_more: BTreeMap<texelith_core::NodeId, egui::Rect>,
+    /// Each layer row's visibility toggle; `None` is the legacy base row.
+    #[cfg(test)]
+    pub(crate) layer_eyes: BTreeMap<Option<texelith_core::NodeId>, egui::Rect>,
     #[cfg(test)]
     pub(crate) layer_grips: BTreeMap<texelith_core::NodeId, egui::Rect>,
     #[cfg(test)]

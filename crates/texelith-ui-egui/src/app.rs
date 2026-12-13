@@ -423,14 +423,16 @@ impl eframe::App for Shell {
                 self.snapshot_scale_ready_at = Some(Instant::now() + Duration::from_millis(200));
             }
             // In the resize regression, allow a slow batch run to finish all
-            // states. Only a completed capture resets its stall deadline.
-            let snapshot_progress = if self.config.studio_resize_smoke {
-                self.studio_snapshots
-                    .last_capture_at
-                    .unwrap_or(self.started)
-            } else {
-                self.started
-            };
+            // states. Only a completed capture resets its stall deadline (in
+            // the panel click run, each scripted input does too).
+            let snapshot_progress =
+                if self.config.studio_resize_smoke || self.config.panel_click_snapshots {
+                    self.studio_snapshots
+                        .last_capture_at
+                        .unwrap_or(self.started)
+                } else {
+                    self.started
+                };
             if snapshot_progress.elapsed() > Duration::from_secs(60) {
                 self.progress.error("UI snapshot timed out");
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

@@ -135,6 +135,7 @@ pub struct Config {
     pub library_menu_snapshots: bool,
     pub painting_snapshots: bool,
     pub mix_start_snapshots: bool,
+    pub panel_click_snapshots: bool,
     pub layer_tools_snapshots: bool,
     pub viewport_snapshots: bool,
     pub send_snapshots: bool,
@@ -204,6 +205,7 @@ impl Default for Config {
             library_menu_snapshots: false,
             painting_snapshots: false,
             mix_start_snapshots: false,
+            panel_click_snapshots: false,
             layer_tools_snapshots: false,
             viewport_snapshots: false,
             send_snapshots: false,
@@ -437,6 +439,11 @@ impl Config {
                     config.mix_start_snapshots = true;
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1600, 1000]);
+                }
+                // Starts on the start screen and maximizes the window, as reported.
+                "--panel-click-snapshots" => {
+                    config.panel_click_snapshots = true;
+                    config.studio_snapshots = true;
                 }
                 "--painting-snapshots" => {
                     config.painting_snapshots = true;

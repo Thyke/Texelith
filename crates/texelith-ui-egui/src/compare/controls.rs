@@ -563,14 +563,39 @@ impl Controls {
     fn select_preview_mesh(&mut self, mesh: PreviewMesh) {
         self.action(UiAction::Request(CommandRequest::SetMesh { mesh }));
     }
-    fn reset_viewport_camera(&mut self) {
+    pub(crate) fn reset_viewport_camera(&mut self) {
         self.preview.navigation = Default::default();
-        let camera = crate::compare::frame_camera_with_fov(
-            self.mix_preview_mesh(),
+        let camera = self.framed_camera();
+        self.action(UiAction::Request(CommandRequest::SetCamera { camera }));
+    }
+
+    /// The camera that shows the whole preview shape in the viewport. The
+    /// Plane is framed at the project's plane size.
+    pub(crate) fn framed_camera(&self) -> texelith_core::Camera {
+        let mesh = self.mix_preview_mesh();
+        let mut camera = crate::compare::frame_camera_with_fov(
+            mesh,
             self.preview.aspect,
             self.library.settings.viewport.vertical_fov(),
         );
-        self.action(UiAction::Request(CommandRequest::SetCamera { camera }));
+        if *mesh == PreviewMesh::Plane {
+            camera.distance *= self.session.view_state().setup.plane_scale();
+        }
+        camera
+    }
+
+    /// F frames the 3D viewport while the pointer is over it, ahead of the
+    /// Fill tool's shortcut.
+    pub(crate) fn f_frames_viewport(&self, ctx: &egui::Context) -> bool {
+        self.session.view_state().mode == ViewMode::ThreeD
+            && self.session.has_document()
+            && !self.start_screen
+            && self
+                .workspace
+                .layout
+                .center
+                .zip(ctx.pointer_hover_pos())
+                .is_some_and(|(center, pointer)| center.contains(pointer))
     }
 }
 

@@ -388,7 +388,13 @@ impl Controls {
             ui.add_space(crate::theme::SM);
             ui.horizontal(|ui| {
                 cancel = ui.button(label("new-mix-cancel")).clicked();
-                create = ui.button(label("new-mix-create")).clicked();
+                let button = ui.button(label("new-mix-create"));
+                #[cfg(feature = "harness")]
+                self.workspace
+                    .layout
+                    .viewport_buttons
+                    .insert("new-mix-create", button.rect);
+                create = button.clicked();
             });
             create |= !opening && ui.input(|input| input.key_pressed(egui::Key::Enter));
         });
@@ -617,6 +623,16 @@ impl Controls {
                             | InputAction::AddPaintMask { .. }
                     )
                 {
+                    continue;
+                }
+                // Over the 3D viewport, F frames it instead of picking Fill.
+                if action == InputAction::SelectPaintTool(crate::inspectors::PaintTool::Fill)
+                    && self.f_frames_viewport(ctx)
+                {
+                    ctx.input_mut(|i| i.consume_key(modifiers, key));
+                    if !repeat {
+                        self.reset_viewport_camera();
+                    }
                     continue;
                 }
                 if action == InputAction::ToggleInterface {

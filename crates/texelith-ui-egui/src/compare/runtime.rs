@@ -654,11 +654,7 @@ impl Viewport {
         if c.preview.fit_pending && !flat {
             c.preview.fit_pending = false;
             c.preview.navigation = Default::default();
-            let mut camera = super::frame_camera_with_fov(
-                c.mix_preview_mesh(),
-                c.preview.aspect,
-                c.library.settings.viewport.vertical_fov(),
-            );
+            let mut camera = c.framed_camera();
             if model {
                 camera.distance *= 1.22;
             }

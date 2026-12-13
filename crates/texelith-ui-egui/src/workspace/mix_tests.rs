@@ -2745,3 +2745,135 @@ fn the_setup_tab_edits_the_plane_size_and_double_sided_in_the_saved_view() {
         ));
     assert_eq!(studio.controls.session.view_state().setup, setup);
 }
+
+/// Opens a row's ⋮ menu with a primary click and returns its entries, then
+/// closes it again with a second click on ⋮.
+fn layer_more_entries(studio: &mut Studio, node: NodeId) -> Vec<&'static str> {
+    studio.settle();
+    let more = studio.layout().layer_more[&node];
+    studio.click(more.center());
+    studio.settle();
+    let entries: Vec<_> = studio.layout().layer_menu_items.keys().copied().collect();
+    if !entries.is_empty() {
+        studio.click(more.center());
+        studio.settle();
+    }
+    entries
+}
+
+fn drag_pointer(studio: &mut Studio, from: egui::Pos2, to: egui::Pos2) {
+    studio.frame(vec![egui::Event::PointerMoved(from)]);
+    studio.press(from, true);
+    for step in 1..=8 {
+        let pos = from + (to - from) * (step as f32 / 8.);
+        studio.frame(vec![egui::Event::PointerMoved(pos)]);
+    }
+    studio.press(to, false);
+    studio.settle();
+}
+
+/// V-4b: the report's steps from the start screen. The layer panel keeps
+/// taking clicks, a new plane size and F frame the whole plane, and the
+/// base and a second material each offer the menu entries that apply.
+#[test]
+fn the_layer_panel_takes_clicks_after_new_mix_drop_plane_size_and_frame() {
+    let mut studio = Studio::new([1456., 819.], 1.);
+    studio.controls = Controls::new_material();
+    studio.controls.start_screen = true;
+    studio.settle();
+    let mix_card = studio.layout().start_cards[1].expect("Start a mix");
+    studio.click(mix_card.center());
+    assert!(studio.controls.input.new_mix.is_some(), "New Mix dialog");
+    studio.settle();
+    studio.frame(vec![egui::Event::Text("Dune".into())]);
+    studio.key(Key::Enter, Modifiers::NONE);
+    studio.settle();
+    assert!(studio.controls.input.new_mix.is_none());
+    assert!(!studio.controls.start_screen);
+    assert_eq!(studio.controls.title_document_name(), "Dune");
+
+    // A material card (a solid here; the report used a PBR set).
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "library-filter-solids"));
+    studio.settle();
+    let tile = studio.layout().library_items[0].center();
+    let center = studio.layout().center.unwrap().center();
+    drag_pointer(&mut studio, tile, center);
+    let layers = stack(&studio);
+    assert_eq!(layers.len(), 1, "the dropped material");
+    let base = layers[0];
+    let entries = layer_more_entries(&mut studio, base);
+    for key in ["rename", "duplicate-layer", "delete-layer", "layer-hide"] {
+        assert!(entries.contains(&key), "base {key}: {entries:?}");
+    }
+    assert!(!entries.contains(&"group-layer"), "{entries:?}");
+
+    studio.click(studio.layout().viewport_buttons["light"].center());
+    studio.settle();
+    studio.click(studio.layout().viewport_buttons["setup"].center());
+    studio.settle();
+    let slider = studio.layout().viewport_buttons["setup-plane-size"];
+    let rail = slider.left_center() + egui::vec2(4., 0.);
+    drag_pointer(&mut studio, rail, rail + egui::vec2(120., 0.));
+    let size = studio.controls.session.view_state().setup.plane_size;
+    assert!(size > 5., "plane size {size}");
+    let framed = studio.controls.framed_camera();
+    assert_eq!(studio.controls.session.view_state().camera, framed);
+    let default_plane = crate::compare::frame_camera_with_fov(
+        &texelith_core::PreviewMesh::Plane,
+        studio.controls.preview.aspect,
+        studio.controls.library.settings.viewport.vertical_fov(),
+    );
+    assert!(framed.distance > default_plane.distance * 2., "{framed:?}");
+    studio.key(Key::Escape, Modifiers::NONE);
+    studio.settle();
+    assert!(!layer_more_entries(&mut studio, base).is_empty());
+
+    // Moved away, then F over the viewport frames instead of picking Fill.
+    let mut camera = studio.controls.session.view_state().camera;
+    camera.distance *= 0.5;
+    studio
+        .controls
+        .action(UiAction::Request(CommandRequest::SetCamera { camera }));
+    studio.frame(vec![egui::Event::PointerMoved(center)]);
+    studio.key(Key::F, Modifiers::NONE);
+    studio.settle();
+    assert_eq!(studio.controls.session.view_state().camera, framed);
+    assert!(
+        studio.controls.messages.command.is_empty(),
+        "{}",
+        studio.controls.messages.command
+    );
+    assert!(!layer_more_entries(&mut studio, base).is_empty());
+    let visible = |studio: &Studio| {
+        let doc = studio.controls.session.layer_document().unwrap();
+        doc.layers.layer(LayerId(base.0)).unwrap().visible
+    };
+    for expected in [false, true] {
+        studio.click(studio.layout().layer_eyes[&Some(base)].center());
+        studio.settle();
+        assert_eq!(visible(&studio), expected, "eye toggle");
+    }
+    studio.controls.workspace.layout.layer_menu_items.clear();
+    studio.secondary_click(studio.layout().layer_rows[&Some(base)].center());
+    studio.settle();
+    assert!(
+        !studio.layout().layer_menu_items.is_empty(),
+        "base context menu"
+    );
+    studio.key(Key::Escape, Modifiers::NONE);
+    studio.settle();
+
+    let second = add_solid(&mut studio);
+    let entries = layer_more_entries(&mut studio, second);
+    for key in [
+        "rename",
+        "duplicate-layer",
+        "delete-layer",
+        "layer-hide",
+        "layer-add-mask",
+        "group-layer",
+    ] {
+        assert!(entries.contains(&key), "material {key}: {entries:?}");
+    }
+}
