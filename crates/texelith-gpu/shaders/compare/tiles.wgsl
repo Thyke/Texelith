@@ -5,12 +5,17 @@ fn tile_turn(cell: vec2<u32>, seed: u32) -> u32 {
     h ^= h >> 15u;
     return h & 3u;
 }
+// The repeat count may be fractional: a Plane preview smaller than its
+// default size shows part of the material. Unset (zero) means one tile.
+fn tile_count() -> f32 {
+    return select(1.0, material.reserved1.x, material.reserved1.x > 0.0);
+}
 fn tile_rotation(uv: vec2<f32>) -> u32 {
     if material.reserved1.w < 0.5 { return 0u; }
-    return tile_turn(vec2<u32>(max(floor(uv * max(material.reserved1.x,1.0)),vec2(0.0))), (u32(material.reserved1.y) | (u32(material.reserved1.z)<<16u)));
+    return tile_turn(vec2<u32>(max(floor(uv * tile_count()),vec2(0.0))), (u32(material.reserved1.y) | (u32(material.reserved1.z)<<16u)));
 }
 fn tiled_uv(uv: vec2<f32>, turns: u32) -> vec2<f32> {
-    let count = max(material.reserved1.x,1.0);
+    let count = tile_count();
     if count == 1.0 && material.reserved1.w < 0.5 { return uv; }
     var p = fract(uv * count) - 0.5;
     for (var i=0u; i<turns; i++) { p = vec2(-p.y,p.x); }

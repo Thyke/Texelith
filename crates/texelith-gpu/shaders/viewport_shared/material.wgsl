@@ -114,7 +114,7 @@ fn direct_brdf(color: vec3<f32>, r: f32, m: f32, nv: f32, nl: f32, nh: f32, vh: 
     let fresnel=f0+(1.0-f0)*pow(1.0-vh,5.0);
     return ((1.0-fresnel)*(1.0-m)*color/3.14159265359+distribution*visibility*fresnel)*nl;
 }
-@fragment fn fragment(s: Surface) -> @location(0) vec4<f32> {
+@fragment fn fragment(s: Surface, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Derivatives precede tile wrapping/POM so discontinuities cannot select
     // a spurious mip or violate derivative uniformity inside the ray march.
     let uv_dx = dpdx(s.uv);
@@ -134,7 +134,9 @@ fn direct_brdf(color: vec3<f32>, r: f32, m: f32, nv: f32, nl: f32, nh: f32, vh: 
         let checker = mix(select(0.135, 0.31, even), 0.215, smoothstep(0.3, 1.0, max(grid_width.x, grid_width.y)));
         return vec4(vec3(checker + grid * scene.options.z * 0.18), 0.75);
     }
-    let base_normal = unit(s.normal, vec3(0.0, 0.0, 1.0));
+    // Back faces reach here only in a double-sided preview: shade them with
+    // the reversed surface normal.
+    let base_normal = unit(s.normal, vec3(0.0, 0.0, 1.0)) * select(-1.0, 1.0, front);
     let u_axis = cross(base_dy, base_normal);
     let v_axis = cross(base_normal, base_dx);
     let area = dot(base_dx, u_axis);
