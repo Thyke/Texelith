@@ -9,10 +9,11 @@ use labels::text as label;
 use std::collections::BTreeSet;
 use studio::Icon;
 use texelith_core::{
-    CloneMode, CommandId, CommandRequest, Extent, Graph, InputPort, LayerBlend, LayerChannels,
-    LayerId, LayerKind, LayerMoveTarget, MapKind, NodeId, OutputPort, PaintStroke,
-    ParameterAddress, ParameterId, ParameterSchema, ParameterValue, Placement, PlacementMode,
-    SolidValues, SourceDescriptor, SurfaceMaps, SurfaceSource, TagColour,
+    CloneMode, CommandId, CommandRequest, Extent, Graph, HeightBlendMode, InputPort, LayerBlend,
+    LayerChannels, LayerId, LayerKind, LayerMoveTarget, MapKind, NodeId, NormalBlendMode,
+    OutputPort, PaintStroke, ParameterAddress, ParameterId, ParameterSchema, ParameterValue,
+    Placement, PlacementMode, SolidValues, SourceDescriptor, SurfaceBlendMode, SurfaceMaps,
+    SurfaceSource, TagColour,
 };
 
 mod mix;
@@ -300,6 +301,7 @@ impl MaterialPropertiesSource {
 }
 
 pub(crate) struct MaterialLayer {
+    pub blend: LayerBlend,
     pub placement: Placement,
     pub channels: LayerChannels,
     pub ordinal: u32,
@@ -344,6 +346,7 @@ pub(crate) fn material_layer(
         SurfaceSource::Liquid(v) => MaterialPropertiesSource::Liquid(*v),
     };
     Some(MaterialLayer {
+        blend: layer.blend,
         placement: layer.placement,
         channels: layer.channels,
         ordinal: layer.ordinal,
@@ -401,6 +404,7 @@ enum LayerRow {
         ordinal: u32,
         opacity: f32,
         visible: bool,
+        blend: LayerBlend,
     },
 }
 
@@ -413,6 +417,7 @@ impl LayerRow {
                 ordinal: layer.ordinal,
                 opacity: layer.opacity,
                 visible: layer.visible,
+                blend: layer.blend,
             }),
             LayerKind::Paint { strokes, .. } => {
                 Some(Self::Paint(PaintRow::read(doc, layer, strokes)))
@@ -456,6 +461,7 @@ impl LayerRow {
                 ordinal,
                 opacity,
                 visible,
+                ..
             } => (
                 "group-layer-name",
                 *ordinal,
@@ -629,45 +635,180 @@ impl LayerTreeState {
     }
 }
 
-fn blend_label(blend: LayerBlend) -> String {
-    label(match blend {
-        LayerBlend::Normal => "blend-normal",
-        LayerBlend::Multiply => "blend-multiply",
-        LayerBlend::Screen => "blend-screen",
-        LayerBlend::Overlay => "blend-overlay",
-        LayerBlend::Add => "blend-add",
-    })
+/// Label, tooltip and badge keys of one blend mode.
+#[derive(Clone, Copy)]
+struct ModeKeys {
+    name: &'static str,
+    tip: &'static str,
+    short: &'static str,
+}
+
+const fn keys(name: &'static str, tip: &'static str, short: &'static str) -> ModeKeys {
+    ModeKeys { name, tip, short }
+}
+
+fn colour_keys(blend: LayerBlend) -> ModeKeys {
+    match blend {
+        LayerBlend::Normal => keys("blend-normal", "blend-normal-tip", ""),
+        LayerBlend::Multiply => keys(
+            "blend-multiply",
+            "blend-multiply-tip",
+            "blend-multiply-short",
+        ),
+        LayerBlend::Screen => keys("blend-screen", "blend-screen-tip", "blend-screen-short"),
+        LayerBlend::Overlay => keys("blend-overlay", "blend-overlay-tip", "blend-overlay-short"),
+        LayerBlend::SoftLight => keys(
+            "blend-soft-light",
+            "blend-soft-light-tip",
+            "blend-soft-light-short",
+        ),
+        LayerBlend::Add => keys("blend-add", "blend-add-tip", "blend-add-short"),
+        LayerBlend::Subtract => keys(
+            "blend-subtract",
+            "blend-subtract-tip",
+            "blend-subtract-short",
+        ),
+        LayerBlend::Darken => keys("blend-darken", "blend-darken-tip", "blend-darken-short"),
+        LayerBlend::Lighten => keys("blend-lighten", "blend-lighten-tip", "blend-lighten-short"),
+    }
+}
+
+fn height_keys(mode: HeightBlendMode) -> ModeKeys {
+    match mode {
+        HeightBlendMode::Normal => keys("blend-normal", "blend-normal-tip", ""),
+        HeightBlendMode::Add => keys("blend-add", "blend-height-add-tip", "blend-add-short"),
+        HeightBlendMode::Subtract => keys(
+            "blend-subtract",
+            "blend-height-subtract-tip",
+            "blend-subtract-short",
+        ),
+        HeightBlendMode::Max => keys("blend-max", "blend-max-tip", "blend-max-short"),
+        HeightBlendMode::Min => keys("blend-min", "blend-min-tip", "blend-min-short"),
+    }
+}
+
+fn surface_keys(mode: SurfaceBlendMode) -> ModeKeys {
+    match mode {
+        SurfaceBlendMode::Normal => keys("blend-normal", "blend-normal-tip", ""),
+        SurfaceBlendMode::Multiply => keys(
+            "blend-multiply",
+            "blend-multiply-tip",
+            "blend-multiply-short",
+        ),
+        SurfaceBlendMode::Add => keys("blend-add", "blend-add-tip", "blend-add-short"),
+        SurfaceBlendMode::Subtract => keys(
+            "blend-subtract",
+            "blend-subtract-tip",
+            "blend-subtract-short",
+        ),
+        SurfaceBlendMode::Min => keys("blend-min", "blend-min-tip", "blend-min-short"),
+        SurfaceBlendMode::Max => keys("blend-max", "blend-max-tip", "blend-max-short"),
+    }
+}
+
+fn normal_keys(mode: NormalBlendMode) -> ModeKeys {
+    match mode {
+        NormalBlendMode::Normal => keys("blend-normal", "blend-normal-tip", ""),
+        NormalBlendMode::Combine => {
+            keys("blend-combine", "blend-combine-tip", "blend-combine-short")
+        }
+    }
+}
+
+fn change((address, channels): (ParameterAddress, LayerChannels)) -> UiAction {
+    UiAction::Change {
+        address,
+        value: ParameterValue::LayerChannels(channels),
+    }
+}
+
+/// A compact dropdown of blend modes. Every choice explains itself in a tooltip.
+fn mode_combo<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    current: T,
+    choices: &[T],
+    keys: impl Fn(T) -> ModeKeys,
+    width: Option<f32>,
+) -> (egui::Response, Option<T>) {
+    let mut picked = current;
+    // Tall enough for every mode without scrolling.
+    let mut combo = egui::ComboBox::from_id_salt(id)
+        .selected_text(label(keys(current).name))
+        .height(400.);
+    if let Some(width) = width {
+        combo = combo.width(width);
+    }
+    let response = combo
+        .show_ui(ui, |ui| {
+            for &mode in choices {
+                ui.selectable_value(&mut picked, mode, label(keys(mode).name))
+                    .on_hover_text(label(keys(mode).tip));
+            }
+        })
+        .response
+        .on_hover_text(label(keys(current).tip));
+    (response, (picked != current).then_some(picked))
+}
+
+/// The short badge and tooltip for a layer row whose blending is not Normal.
+fn blend_badge(data: &LayerRow) -> Option<(String, String)> {
+    let colour = match data {
+        LayerRow::Paint(paint) => paint.blend,
+        LayerRow::Decal(decal) => decal.blend,
+        LayerRow::Material(material) => material.blend,
+        LayerRow::Group { blend, .. } => *blend,
+    };
+    let mut modes = Vec::new();
+    if colour != LayerBlend::Normal {
+        modes.push(("blend-badge-colour", colour_keys(colour)));
+    }
+    if let LayerRow::Material(material) = data {
+        let c = material.channels;
+        if !c.height_mode.is_normal() {
+            modes.push(("blend-badge-height", height_keys(c.height_mode)));
+        }
+        if !c.surface_mode.is_normal() {
+            modes.push(("blend-badge-surface", surface_keys(c.surface_mode)));
+        }
+        if !c.normal_mode.is_normal() {
+            modes.push(("blend-badge-normal", normal_keys(c.normal_mode)));
+        }
+    }
+    let (_, first) = modes.first()?;
+    let tip = modes
+        .iter()
+        .map(|(channel, keys)| format!("{}: {}", label(channel), label(keys.name)))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some((
+        label(first.short),
+        format!("{}: {tip}", label("layer-blend")),
+    ))
 }
 
 pub(super) fn blend_picker(
     ui: &mut egui::Ui,
     selected: Option<(NodeId, LayerBlend)>,
 ) -> egui::InnerResponse<Option<CommandRequest>> {
-    let mut blend = selected.map(|(_, mode)| mode).unwrap_or_default();
+    let blend = selected.map(|(_, mode)| mode).unwrap_or_default();
     let ParameterSchema::LayerBlend { choices, .. } =
         &ParameterId::LayerBlend.material_descriptor().value_schema
     else {
         unreachable!("layer blend descriptor")
     };
-    let response = ui
+    let (response, picked) = ui
         .horizontal(|ui| {
             ui.label(label("layer-blend"));
             ui.add_enabled_ui(selected.is_some(), |ui| {
-                egui::ComboBox::from_id_salt("paint-blend")
-                    .selected_text(blend_label(blend))
-                    .show_ui(ui, |ui| {
-                        for &mode in *choices {
-                            ui.selectable_value(&mut blend, mode, blend_label(mode));
-                        }
-                    })
-                    .response
+                mode_combo(ui, "paint-blend", blend, choices, colour_keys, None)
             })
             .inner
         })
         .inner;
     let request = selected
-        .filter(|&(_, mode)| mode != blend)
-        .map(|(node, _)| CommandRequest::SetParameter {
+        .zip(picked)
+        .map(|((node, _), blend)| CommandRequest::SetParameter {
             address: ParameterAddress {
                 node,
                 parameter: ParameterId::LayerBlend,
@@ -1857,7 +1998,8 @@ impl Controls {
         let blend = match &data {
             LayerRow::Paint(paint) => Some(paint.blend),
             LayerRow::Decal(decal) => Some(decal.blend),
-            LayerRow::Material(_) | LayerRow::Group { .. } => None,
+            LayerRow::Group { blend, .. } => Some(*blend),
+            LayerRow::Material(_) => None,
         };
         if let Some(blend) = blend
             && let Some(request) = blend_picker(ui, Some((node, blend))).inner
@@ -1971,7 +2113,7 @@ impl Controls {
                     }
                 });
         }
-        self.channel_properties(ui, node, &material);
+        self.channel_properties(ui, node, &material, base);
         if !matches!(material.source, MaterialPropertiesSource::Solid(_)) {
             let seam_softness =
                 self.model_preview_active() && !material.placement.projection.is_uv();
@@ -2059,6 +2201,18 @@ impl Controls {
     fn blend_properties(&mut self, ui: &mut egui::Ui, node: NodeId, material: &MaterialLayer) {
         theme::separator(ui);
         ui.strong(label("blend"));
+        let picker = blend_picker(ui, Some((node, material.blend)));
+        #[cfg(any(test, feature = "harness"))]
+        {
+            self.workspace.layout.blend_mode = Some(picker.response.rect);
+        }
+        #[cfg(any(test, feature = "harness"))]
+        {
+            self.workspace.layout.blend_mode_ids[6] = Some(picker.response.id);
+        }
+        if let Some(request) = picker.inner {
+            self.action(UiAction::Request(request));
+        }
         let liquid = matches!(material.source, MaterialPropertiesSource::Liquid(_));
         if !liquid {
             self.height_blend_controls(ui, node, material);
@@ -2237,7 +2391,13 @@ impl Controls {
         });
     }
 
-    fn channel_properties(&mut self, ui: &mut egui::Ui, node: NodeId, material: &MaterialLayer) {
+    fn channel_properties(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: NodeId,
+        material: &MaterialLayer,
+        base: bool,
+    ) {
         let channels = material.channels;
         let opacity = matches!(&material.source, MaterialPropertiesSource::Set(maps) if maps.opacity.is_some());
         let address = ParameterAddress {
@@ -2325,7 +2485,101 @@ impl Controls {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::Vec2::splat(8.), egui::Sense::hover());
                     ui.painter().circle_filled(rect.center(), 4., dot);
-                    ui.add(egui::Label::new(name).truncate());
+                    // The mix base always covers, so it has no blend modes.
+                    if base || port == OutputPort::Ao {
+                        ui.add(egui::Label::new(name).truncate());
+                        return;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let salt = (node, i, "channel-mode");
+                        let width = Some(92.);
+                        let (response, change) = match port {
+                            OutputPort::Albedo => {
+                                let (response, picked) = mode_combo(
+                                    ui,
+                                    salt,
+                                    material.blend,
+                                    &LayerBlend::ALL,
+                                    colour_keys,
+                                    width,
+                                );
+                                (
+                                    response,
+                                    picked.map(|blend| UiAction::Change {
+                                        address: ParameterAddress {
+                                            node,
+                                            parameter: ParameterId::LayerBlend,
+                                        },
+                                        value: ParameterValue::LayerBlend(blend),
+                                    }),
+                                )
+                            }
+                            OutputPort::Height => {
+                                let (response, picked) = mode_combo(
+                                    ui,
+                                    salt,
+                                    channels.height_mode,
+                                    &HeightBlendMode::ALL,
+                                    height_keys,
+                                    width,
+                                );
+                                let value = picked.map(|height_mode| LayerChannels {
+                                    height_mode,
+                                    ..channels
+                                });
+                                (response, value.map(|v| (address, v)).map(change))
+                            }
+                            OutputPort::Normal => {
+                                let (response, picked) = mode_combo(
+                                    ui,
+                                    salt,
+                                    channels.normal_mode,
+                                    &NormalBlendMode::ALL,
+                                    normal_keys,
+                                    width,
+                                );
+                                let value = picked.map(|normal_mode| LayerChannels {
+                                    normal_mode,
+                                    ..channels
+                                });
+                                (response, value.map(|v| (address, v)).map(change))
+                            }
+                            _ => {
+                                let (response, picked) = mode_combo(
+                                    ui,
+                                    salt,
+                                    channels.surface_mode,
+                                    &SurfaceBlendMode::ALL,
+                                    surface_keys,
+                                    width,
+                                );
+                                let response =
+                                    response.on_hover_text(label("blend-surface-shared"));
+                                let value = picked.map(|surface_mode| LayerChannels {
+                                    surface_mode,
+                                    ..channels
+                                });
+                                (response, value.map(|v| (address, v)).map(change))
+                            }
+                        };
+                        let response = response.on_hover_text(label("blend-channel-mode"));
+                        #[cfg(any(test, feature = "harness"))]
+                        {
+                            self.workspace.layout.channel_modes[i] = Some(response.rect);
+                        }
+                        #[cfg(any(test, feature = "harness"))]
+                        {
+                            self.workspace.layout.blend_mode_ids[i] = Some(response.id);
+                        }
+                        #[cfg(not(any(test, feature = "harness")))]
+                        let _ = response;
+                        if let Some(action) = change {
+                            self.action(action);
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(name).truncate());
+                        });
+                    });
                 })
                 .body(|ui| {
                     ui.add_enabled_ui(next.enabled[i], |ui| {
@@ -2905,6 +3159,7 @@ impl Controls {
             LayerRow::Paint(paint) => Some(paint.painted_channels),
             _ => None,
         });
+        let badge = layer.and_then(|(_, data)| blend_badge(data));
         let selected = node.map_or_else(
             || self.session.view_state().selected_layer.is_none(),
             |node| self.workspace.layer_tree.selected.contains(&node),
@@ -3020,7 +3275,10 @@ impl Controls {
                                 if let Some(state) = source_state {
                                     source_dot(ui, state);
                                 }
-                                if let Some(channels) = channels.filter(|_| !mix) {
+                                let badge = badge.as_ref().map(|(short, tip)| {
+                                    (blend_badge_label(ui, short), tip.clone())
+                                });
+                                let name = if let Some(channels) = channels.filter(|_| !mix) {
                                     ui.vertical(|ui| {
                                         ui.spacing_mut().item_spacing.y = 0.;
                                         let name = ui.add(egui::Label::new(&name).truncate()).rect;
@@ -3030,12 +3288,14 @@ impl Controls {
                                     .inner
                                 } else {
                                     ui.add(egui::Label::new(&name).truncate()).rect
-                                }
+                                };
+                                (name, badge)
                             })
                             .inner;
                         (grip, more_left, mask_rect, name_rect)
                     })
                     .inner;
+                let (name_rect, badge) = name_rect;
                 RowParts {
                     eye_right: eye.rect.right(),
                     grip,
@@ -3043,6 +3303,7 @@ impl Controls {
                     mask: mask_rect,
                     name: name_rect,
                     clip,
+                    badge,
                 }
             })
             .inner
@@ -3068,11 +3329,20 @@ impl Controls {
         if let Some(more_left) = row.inner.more_left {
             select_rect.max.x = more_left;
         }
-        let response = ui.interact(
+        let mut response = ui.interact(
             select_rect,
             ui.scope_id().with(("layer-row", node)),
             egui::Sense::click(),
         );
+        if let Some((rect, tip)) = &row.inner.badge {
+            #[cfg(any(test, feature = "harness"))]
+            if let Some(node) = node {
+                self.workspace.layout.blend_badges.insert(node, *rect);
+            }
+            if ui.rect_contains_pointer(*rect) {
+                response = response.on_hover_text(tip);
+            }
+        }
         if let (Some(position), Some((button, hint))) = (position, row.inner.clip) {
             self.clip_button(ui, position, button, hint, row.response.contains_pointer());
         }
@@ -3480,6 +3750,21 @@ struct RowParts {
     mask: Option<egui::Rect>,
     name: egui::Rect,
     clip: Option<(egui::Response, Option<&'static str>)>,
+    /// The blend badge and its tooltip, shown by the row's own response.
+    badge: Option<(egui::Rect, String)>,
+}
+
+/// A small outlined tag naming a non-Normal blend mode.
+fn blend_badge_label(ui: &mut egui::Ui, short: &str) -> egui::Rect {
+    egui::Frame::new()
+        .stroke(egui::Stroke::new(1., theme::ACCENT))
+        .corner_radius(3.)
+        .inner_margin(egui::Margin::symmetric(3, 0))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(short).small().color(theme::ACCENT))
+        })
+        .response
+        .rect
 }
 
 const MIX_THUMB: f32 = 36.;

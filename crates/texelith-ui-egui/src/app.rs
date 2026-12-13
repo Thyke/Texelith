@@ -1087,6 +1087,7 @@ fn run_inner(
                     || app_config.snapshot_atlas.is_some()
                     || app_config.snapshot_placement.is_some()
                     || app_config.snapshot_channels.is_some()
+                    || app_config.snapshot_blend_modes
                 {
                     controls.activate_document(crate::controls::DocumentFamily::Mix);
                     controls.request_layer_photo(

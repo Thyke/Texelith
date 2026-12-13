@@ -3,8 +3,8 @@
 use super::{Layer, LayerDoc, LayerKind, MaskStack, PhotoGenerator, PrivateNode};
 use crate::layers::{CHANNELS, DETAIL_CHANNELS};
 use crate::{
-    CoreError, InputEdge, InputPort, LayerBlend, MAX_MATERIAL_NODES, MapKind, MaskSource,
-    MaterialGraphDto, MaterialNode, MaterialNodeParams as P, OutputPort, OutputRef,
+    CoreError, InputEdge, InputPort, MAX_MATERIAL_NODES, MapKind, MaskSource, MaterialGraphDto,
+    MaterialNode, MaterialNodeParams as P, OutputPort, OutputRef,
 };
 
 pub(crate) fn node_limit() -> CoreError {
@@ -344,11 +344,6 @@ fn compile_level(
                 inputs.push(edge(InputPort::DecalImage, image.node, OutputPort::Albedo));
             }
             LayerKind::Material { source, .. } => {
-                if layer.blend != LayerBlend::Normal {
-                    return Err(CoreError::InvalidMaterial(
-                        "material layers blend by height",
-                    ));
-                }
                 match source {
                     super::SurfaceSource::Generated { photo, generator } => {
                         dto.graph.push(MaterialNode {

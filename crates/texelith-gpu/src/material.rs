@@ -178,7 +178,10 @@ pub(crate) fn reads_input(
         return Some(edge.port) == output.stack_input();
     }
     let MaterialNodeParams::GroupLayer {
-        visible, opacity, ..
+        visible,
+        opacity,
+        blend,
+        ..
     } = node.params
     else {
         return true;
@@ -195,7 +198,11 @@ pub(crate) fn reads_input(
         return false;
     }
     match edge.port {
-        InputPort::ChildCoverage(_) => output == OutputPort::BlendMask && visible && opacity > 0.0,
+        InputPort::ChildCoverage(_) => {
+            (output == OutputPort::BlendMask || texelith_core::group_blends(blend, output))
+                && visible
+                && opacity > 0.0
+        }
         InputPort::LayerChannel(p) => p == output,
         InputPort::Mask | InputPort::Clip => true,
         // A neutral detail input or an empty union needs a dummy sampled view.

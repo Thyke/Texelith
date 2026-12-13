@@ -91,20 +91,6 @@ fn resample(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(output, id.xy, vec4<f32>(base_at(id.xy), 1.0));
 }
 
-fn blend(base: vec3<f32>, paint: vec3<f32>, mode: u32) -> vec3<f32> {
-    switch mode {
-        case 1u: { return base * paint; }
-        case 2u: { return 1.0 - (1.0 - base) * (1.0 - paint); }
-        case 3u: {
-            let low = 2.0 * base * paint;
-            let high = 1.0 - 2.0 * (1.0 - base) * (1.0 - paint);
-            return select(high, low, base < vec3<f32>(0.5));
-        }
-        case 4u: { return base + paint; }
-        default: { return paint; }
-    }
-}
-
 @compute @workgroup_size(8, 8)
 fn composite(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= u.dimensions.xy) { return; }
@@ -124,7 +110,7 @@ fn composite(@builtin(global_invocation_id) id: vec3<u32>) {
         // Normal can use premultiplied paint directly, preserving the original arithmetic.
         result = base * (1.0 - weight) + opacity * paint.rgb;
     } else {
-        result = mix(base, blend(base, paint.rgb / paint.a, u.flags.x), weight);
+        result = mix(base, blend_op(base, paint.rgb / paint.a, u.flags.x), weight);
     }
     if u.flags.y != 0u { result = clamp(result, vec3<f32>(0.0), vec3<f32>(1.0)); }
     if u.reserved.x != 0u { result += vec3<f32>(opacity * paint.g); }

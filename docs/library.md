@@ -26,6 +26,41 @@ While a layer's mask is open, its mask thumbnail is highlighted. Click the
 layer's name or thumbnail to return to the layer's properties, and click the
 mask thumbnail to open the mask again.
 
+## Blend modes
+
+A layer's **Blend mode** sets how its colour combines with the layers below.
+Material layers show it in the **Blend** section, and paint, decal and group
+layers show it under the opacity. Each row in **Channels** has its own dropdown
+for the height, roughness and metallic, and normal channels. Roughness and
+metallic share one mode. A layer row shows a small badge when any mode differs
+from Normal. Hover the badge to see the modes.
+
+Opacity, masks, clipping and height blending decide where a layer applies, in
+every mode. The result is `mix(below, mode(below, layer), coverage)`. Colour,
+roughness and metallic results stay in 0–1. The Base always covers, so it has
+no modes.
+
+| Channel | Mode | Result |
+| --- | --- | --- |
+| Colour | Normal | The layer's colour |
+| Colour | Multiply | below × layer; darkens, white changes nothing |
+| Colour | Screen | 1 − (1 − below)(1 − layer); lightens, black changes nothing |
+| Colour | Overlay | Multiply where below is dark, Screen where it is light |
+| Colour | Soft light | below²(1 − 2·layer) + 2·below·layer; a layer value of 0.5 changes nothing |
+| Colour | Add / Subtract | below + layer / below − layer |
+| Colour | Darken / Lighten | The darker / lighter value per channel |
+| Height | Normal | Height blending as before |
+| Height | Add / Subtract | below ± (layer − 0.5) × height scale; a flat layer changes nothing |
+| Height | Max / Min | The higher / lower of the two heights |
+| Roughness, metallic | Normal, Multiply, Add, Subtract, Min, Max | As for colour |
+| Normal | Normal | The layer's normal replaces the one below |
+| Normal | Combine | The layer's normal is bent by the normal below, as a detail normal |
+
+Colour maths runs on linear values. A group in a non-Normal mode first
+composites its children, then blends that result as one layer. Flatten bakes
+the blended result. Projects and smart materials keep the modes, and layers in
+Normal mode save exactly as before.
+
 ## Library items
 
 Right-click a library tile or a mask preset to see its actions. The **Delete**

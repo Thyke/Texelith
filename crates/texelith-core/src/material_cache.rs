@@ -33,17 +33,17 @@ pub fn material_node_cache_key(
             return Ok(inputs[i]);
         }
     }
-    if matches!(
-        node.params,
-        MaterialNodeParams::GroupLayer {
-            visible: true,
-            opacity: 1.0,
-            ..
-        }
-    ) && !node
-        .inputs
-        .iter()
-        .any(|e| matches!(e.port, InputPort::Mask | InputPort::Clip))
+    if let MaterialNodeParams::GroupLayer {
+        visible: true,
+        opacity: 1.0,
+        blend,
+        ..
+    } = node.params
+        && !group_blends(blend, output)
+        && !node
+            .inputs
+            .iter()
+            .any(|e| matches!(e.port, InputPort::Mask | InputPort::Clip))
         && let Some(i) = node
             .inputs
             .iter()
@@ -162,6 +162,26 @@ fn decal_value(
     }
 }
 
+/// Whether a group composites `output` with a non-Normal mode, reading its
+/// children's coverage to recover the group's own colour.
+pub fn group_blends(blend: LayerBlend, output: OutputPort) -> bool {
+    output == OutputPort::Albedo && blend != LayerBlend::Normal
+}
+
+/// The blend operation tag a material layer uses for `output`. The mix base
+/// always covers with Normal.
+pub fn material_layer_blend_tag(params: &MaterialNodeParams, output: OutputPort) -> u8 {
+    match params {
+        MaterialNodeParams::MaterialLayer {
+            full_coverage: false,
+            blend,
+            channels,
+            ..
+        } => channels.blend_tag(*blend, output),
+        _ => 0,
+    }
+}
+
 fn channel_index(node: &MaterialNode, output: OutputPort) -> usize {
     node.inputs
         .iter()
@@ -189,16 +209,25 @@ fn encode(
         bytes.extend_from_slice(&inputs[i].0);
     }
     if let MaterialNodeParams::GroupLayer {
-        visible, opacity, ..
+        visible,
+        opacity,
+        blend,
+        ..
     } = node.params
     {
         bytes.push(u8::from(visible));
         float_bytes(&mut bytes, opacity);
+        // Normal keeps the original group bytes.
+        let blends = group_blends(blend, output);
+        if blends {
+            bytes.extend_from_slice(b"group-blend-v1");
+            bytes.push(blend.tag());
+        }
         for (edge, key) in node.inputs.iter().zip(inputs) {
             let relevant = match edge.port {
                 InputPort::Mask => true,
                 InputPort::ChildCoverage(_) => {
-                    output == OutputPort::BlendMask && visible && opacity > 0.0
+                    (output == OutputPort::BlendMask || blends) && visible && opacity > 0.0
                 }
                 InputPort::LayerChannel(p) => p == output,
                 port => Some(port) == output.stack_input(),
@@ -275,12 +304,8 @@ fn encode(
         extent_bytes(&mut bytes, extent);
         extent_bytes(&mut bytes, source_extent);
         // Normal retains the original schema-2 bytes.
-        match blend {
-            LayerBlend::Normal => {}
-            LayerBlend::Multiply => bytes.push(1),
-            LayerBlend::Screen => bytes.push(2),
-            LayerBlend::Overlay => bytes.push(3),
-            LayerBlend::Add => bytes.push(4),
+        if *blend != LayerBlend::Normal {
+            bytes.push(blend.tag());
         }
         return bytes;
     }
@@ -313,13 +338,7 @@ fn encode(
         float_bytes(&mut bytes, crate::material::normalized_rotation(*rotation));
         bytes.extend([u8::from(*wrap), u8::from(*visible)]);
         float_bytes(&mut bytes, *opacity);
-        bytes.push(match blend {
-            LayerBlend::Normal => 0,
-            LayerBlend::Multiply => 1,
-            LayerBlend::Screen => 2,
-            LayerBlend::Overlay => 3,
-            LayerBlend::Add => 4,
-        });
+        bytes.push(blend.tag());
         if let Some(value) = decal_value(output, *roughness, *metallic, *height) {
             float_bytes(&mut bytes, value);
         }
@@ -414,6 +433,12 @@ fn encode(
             floats(&mut bytes, &rotation);
         }
         float_bytes(&mut bytes, if *full_coverage { 1.0 } else { *opacity });
+        // Blend modes (B-2). Normal adds nothing, so existing keys are unchanged.
+        let mode = material_layer_blend_tag(&node.params, output);
+        if mode != 0 {
+            bytes.extend_from_slice(b"blend-mode-v1");
+            bytes.push(mode);
+        }
         if height_blend {
             float_bytes(&mut bytes, *offset);
             float_bytes(&mut bytes, *softness);

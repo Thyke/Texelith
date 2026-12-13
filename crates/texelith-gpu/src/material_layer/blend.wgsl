@@ -22,6 +22,17 @@
 //       evaluated only when preserve is non-zero.
 //
 // Mode 3 writes the blend weight w itself as a greyscale diagnostic map.
+//
+// Blend modes (B-2): the main pass reads an operation tag from dimensions.w
+// (the shared tags of layer_blend_ops.wgsl; 0 is Normal and keeps the code
+// paths above bit for bit). Every mode keeps the coverage weight:
+//     out = mix(below, op(below, layer), w)
+// Colour, roughness and metallic clamp op() to [0, 1]. Height Add/Subtract
+// use the layer height relative to its scaled mid level (0.5 * height scale),
+// Max/Min compare the covering height with the stack height. Normal Combine
+// (tag 9) bends the layer normal by the stack normal before the usual
+// normalized mix. Groups (mode 4) recover their own colour from the
+// children's coverage c before blending: own = (result - below (1 - c)) / c.
 struct NodeUniform {
     dimensions: vec4<u32>,
     parameters: vec4<f32>, // opacity, offset, transition half-width, height scale
@@ -294,6 +305,32 @@ fn lowpass(p: vec2<i32>) -> f32 {
     return sum / 65536.0;
 }
 
+// Height of a non-Normal height mode before the coverage mix.
+fn height_op(below: f32, covered: f32, effective: f32, op: u32) -> f32 {
+    // Undo the height-blend offset, then measure from the scaled mid level, so
+    // a flat layer at 0.5 adds nothing.
+    var shift = 0.0;
+    if u.flags.x != 0u { shift = select(u.parameters.y, -u.parameters.y, u.flags.y != 0u); }
+    let relative = effective - shift - 0.5 * u.parameters.w;
+    switch op {
+        case 4u: { return below + relative; }
+        case 6u: { return below - relative; }
+        case 7u: { return min(below, covered); }
+        case 8u: { return max(below, covered); }
+        default: { return covered; }
+    }
+}
+
+// Rotate the layer normal d by the rotation that takes +Z onto the stack
+// normal n. With k = z x n (|k| = sin, n.z = cos) the rotation is
+//     r = d n.z + k x d + k (k . d) / (1 + n.z)
+// so a flat layer normal (0, 0, 1) returns n unchanged.
+fn combine_normal(n: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
+    if 1.0 + n.z <= 1e-4 { return n; }
+    let k = vec3<f32>(-n.y, n.x, 0.0);
+    return d * n.z + cross(k, d) + k * (dot(k, d) / (1.0 + n.z));
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= u.dimensions.xy) { return; }
@@ -324,6 +361,15 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         var above = textureLoad(layer, p, 0).rgb;
         if flag(16u) { below.y = -below.y; }
         if flag(32u) { above.y = -above.y; }
+        if u.dimensions.w != 0u {
+            let c = clamp(textureLoad(layer_height, p, 0).r, 0.0, 1.0);
+            var own = below;
+            if c > 1e-4 {
+                let alone = clamp((above - below * (1.0 - c)) / c, vec3<f32>(0.0), vec3<f32>(1.0));
+                own = clamp(blend_op(below, alone, u.dimensions.w), vec3<f32>(0.0), vec3<f32>(1.0));
+            }
+            above = mix(below, own, c);
+        }
         textureStore(output, p, vec4<f32>(mix(below, above, weight), 1.0));
     } else if u.flags.w == 5u {
         var value = 0.0;
@@ -342,8 +388,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let preserve = bitcast<f32>(u.reserved.y);
         var covered = effective_layer_h;
         if wrap != 0.0 { covered = mix(effective_layer_h, base_h, wrap); }
-        var h = mix(base_h, covered, weight);
-        if preserve != 0.0 && wrap != 1.0 {
+        let op = u.dimensions.w;
+        var shaped = covered;
+        if op != 0u { shaped = height_op(base_h, covered, effective_layer_h, op); }
+        var h = mix(base_h, shaped, weight);
+        // Add and Subtract already keep the underlying relief.
+        if preserve != 0.0 && wrap != 1.0 && op != 4u && op != 6u {
             h += weight * (1.0 - wrap) * preserve * (base_h - lowpass(p));
         }
         textureStore(output, p, vec4<f32>(h, 0.0, 0.0, 1.0));
@@ -355,7 +405,15 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         if flag(2u) || flag(256u) { above = textureLoad(layer, p, 0).rgb; }
         if flag(16u) { below.y = -below.y; }
         if flag(32u) { above.y = -above.y; }
-        var rgb = mix(below, above, weight);
+        let op = u.dimensions.w;
+        var rgb: vec3<f32>;
+        if op == 0u {
+            rgb = mix(below, above, weight);
+        } else if u.flags.w == 2u {
+            rgb = mix(below, combine_normal(below, above), weight);
+        } else {
+            rgb = mix(below, clamp(blend_op(below, above, op), vec3<f32>(0.0), vec3<f32>(1.0)), weight);
+        }
         if u.flags.w == 2u {
             // Normalized lerp in the OpenGL tangent frame. Opposing normals
             // at exactly half weight have no direction, so retain the lower one.

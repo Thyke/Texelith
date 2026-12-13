@@ -175,14 +175,31 @@ fn flatten_group_and_all_preserve_1k_composite_and_undo() {
             clip: true,
         })
         .unwrap();
-        let doc = s.layer_document().unwrap().clone();
-        let graph = s.snapshot().unwrap().graph;
         let channels = [MapKind::Albedo, MapKind::Height];
-        let baseline = full(&f, &graph, &channels, 1);
-        let expected = channels.map(|k| read(gpu, &baseline, k));
-        drop(baseline);
         let mut id = 1;
-        for target in [Some(group), None] {
+        // A Multiply layer flattens to its live composite like a Normal one (B-2).
+        let (normal, multiply) = (LayerBlend::Normal, LayerBlend::Multiply);
+        for (blend, target) in [
+            (normal, Some(group)),
+            (normal, None),
+            (multiply, Some(group)),
+            (multiply, None),
+        ] {
+            let layers = &s.layer_document().unwrap().layers;
+            if layers.layer(LayerId(above.0)).unwrap().blend != blend {
+                set(
+                    &mut s,
+                    above,
+                    ParameterId::LayerBlend,
+                    ParameterValue::LayerBlend(blend),
+                );
+            }
+            let doc = s.layer_document().unwrap().clone();
+            let graph = s.snapshot().unwrap().graph;
+            id += 1;
+            let baseline = full(&f, &graph, &channels, id);
+            let expected = channels.map(|k| read(gpu, &baseline, k));
+            drop(baseline);
             id += 1;
             let node = target.unwrap_or(above);
             let mut request = f.request(&graph, &channels, id, Quality::Full);

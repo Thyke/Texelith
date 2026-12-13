@@ -2877,3 +2877,70 @@ fn the_layer_panel_takes_clicks_after_new_mix_drop_plane_size_and_frame() {
         assert!(entries.contains(&key), "material {key}: {entries:?}");
     }
 }
+
+#[test]
+fn blend_modes_pick_from_the_blend_section_channel_rows_and_show_a_badge() {
+    // The first material of an empty mix is its base: it always covers, so it
+    // offers no blend modes.
+    let mut empty = Studio::new([1920., 1080.], 1.);
+    empty.controls.start_mix(None, 2048);
+    empty.settle();
+    let base = add_solid(&mut empty);
+    assert!(empty.controls.is_mix_base(base));
+    empty.open_property_section(0);
+    assert!(empty.layout().blend_mode.is_none());
+    assert!(empty.layout().channel_modes.iter().all(Option::is_none));
+
+    let mut studio = mix_studio([1920., 1080.], 1.);
+    let node = add_solid(&mut studio);
+    assert!(!studio.controls.is_mix_base(node));
+    studio.open_property_section(0);
+    let modes = studio.layout().channel_modes;
+    for (i, port) in texelith_core::LayerChannels::CHANNELS.iter().enumerate() {
+        assert_eq!(
+            modes[i].is_some(),
+            *port != texelith_core::OutputPort::Ao,
+            "{port:?}"
+        );
+    }
+    assert!(!studio.layout().blend_badges.contains_key(&node));
+
+    let before = undo_entries(&studio);
+    let picker = studio.layout().blend_mode.expect("Blend mode dropdown");
+    studio.scroll_property_into_view(picker);
+    studio.click(studio.layout().blend_mode.unwrap().center());
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "blend-multiply"));
+    studio.settle();
+    let layer = layers::material_layer(&studio.controls.session, node).unwrap();
+    assert_eq!(layer.blend, texelith_core::LayerBlend::Multiply);
+    assert_eq!(undo_entries(&studio), before + 1);
+    assert!(studio.layout().blend_badges.contains_key(&node));
+
+    let height = texelith_core::LayerChannels::CHANNELS
+        .iter()
+        .position(|p| *p == texelith_core::OutputPort::Height)
+        .unwrap();
+    studio.open_property_section(0);
+    let row = studio.layout().channel_modes[height].unwrap();
+    studio.scroll_property_into_view(row);
+    studio.click(studio.layout().channel_modes[height].unwrap().center());
+    let frame = studio.settle();
+    studio.click(workspace_item(&frame, "blend-max"));
+    studio.settle();
+    let layer = layers::material_layer(&studio.controls.session, node).unwrap();
+    assert_eq!(
+        layer.channels.height_mode,
+        texelith_core::HeightBlendMode::Max
+    );
+    assert_eq!(layer.blend, texelith_core::LayerBlend::Multiply);
+    assert_eq!(undo_entries(&studio), before + 2);
+
+    studio
+        .controls
+        .action(UiAction::Request(CommandRequest::Undo));
+    studio.settle();
+    let layer = layers::material_layer(&studio.controls.session, node).unwrap();
+    assert!(layer.channels.height_mode.is_normal());
+    assert_eq!(layer.blend, texelith_core::LayerBlend::Multiply);
+}

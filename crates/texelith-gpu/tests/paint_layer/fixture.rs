@@ -264,6 +264,10 @@ pub fn reference_blend_over(
                 LayerBlend::Overlay if b < 0.5 => 2.0 * b * p,
                 LayerBlend::Overlay => 1.0 - 2.0 * (1.0 - b) * (1.0 - p),
                 LayerBlend::Add => b + p,
+                LayerBlend::SoftLight => b * b * (1.0 - 2.0 * p) + 2.0 * b * p,
+                LayerBlend::Subtract => b - p,
+                LayerBlend::Darken => b.min(p),
+                LayerBlend::Lighten => b.max(p),
             };
             *premultiplied = (b * (1.0 - weight) + blended * weight).clamp(0.0, 1.0);
         }

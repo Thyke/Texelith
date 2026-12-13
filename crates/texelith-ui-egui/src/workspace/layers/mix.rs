@@ -517,10 +517,12 @@ impl Controls {
                 0.0..=1.0,
             );
         }
+        // Material layers show the picker in their Blend section.
         let blend = match &data {
             LayerRow::Paint(paint) => Some(paint.blend),
             LayerRow::Decal(decal) => Some(decal.blend),
-            LayerRow::Material(_) | LayerRow::Group { .. } => None,
+            LayerRow::Group { blend, .. } => Some(*blend),
+            LayerRow::Material(_) => None,
         };
         if let Some(blend) = blend
             && let Some(request) = blend_picker(ui, Some((node, blend))).inner

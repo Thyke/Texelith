@@ -355,16 +355,7 @@ fn albedo_modes_match_reference_and_reuse_accumulated_strokes() {
         let graph = |blend| f.layer_with_blend(&strokes, opacity, true, blend);
         let normal = render(&graph(LayerBlend::Normal), 2);
         let counters = diagnostics();
-        for (i, mode) in [
-            LayerBlend::Normal,
-            LayerBlend::Screen,
-            LayerBlend::Overlay,
-            LayerBlend::Add,
-            LayerBlend::Multiply,
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (i, mode) in LayerBlend::ALL.into_iter().enumerate() {
             let actual = render(&graph(mode), i as u64 + 3);
             compare(
                 &actual,
@@ -374,19 +365,19 @@ fn albedo_modes_match_reference_and_reuse_accumulated_strokes() {
             );
             assert_eq!(diagnostics(), counters, "{mode:?} reuses the accumulation");
         }
-        assert_eq!(render(&graph(LayerBlend::Normal), 8), normal);
+        assert_eq!(render(&graph(LayerBlend::Normal), 20), normal);
         assert_eq!(diagnostics(), counters);
 
         let white = [color(1, [0.5; 2], [1.0; 3])];
         assert_eq!(
             render(
                 &f.layer_with_blend(&white, opacity, true, LayerBlend::Multiply),
-                9
+                21
             ),
             base
         );
         f.clear();
-        assert_eq!(render(&graph(LayerBlend::Normal), 10), normal);
+        assert_eq!(render(&graph(LayerBlend::Normal), 22), normal);
         f.worker.join().unwrap();
     });
 }

@@ -27,14 +27,25 @@ pub(super) fn scratch(
     node: &MaterialNode,
     extent: Extent,
 ) -> std::result::Result<u64, MaterialError> {
-    if let MaterialNodeParams::GroupLayer { extent: tile, .. } = node.params {
+    if let MaterialNodeParams::GroupLayer {
+        extent: tile,
+        blend,
+        ..
+    } = node.params
+    {
         // A proxy mix may need to restrict both incoming and child colors.
         let proxies = if extent != tile {
             2 * crate::material::map_bytes(MapKind::Albedo, extent)
         } else {
             0
         };
-        return Ok(128 + proxies);
+        // A blending group reduces its children's coverage in two R32 buffers.
+        let coverage = if blend != texelith_core::LayerBlend::Normal {
+            2 * (crate::material::map_bytes(MapKind::Height, extent) + 128)
+        } else {
+            0
+        };
+        return Ok(128 + proxies + coverage);
     }
     let MaterialNodeParams::MaterialLayer {
         channels,
@@ -112,7 +123,7 @@ pub(super) fn coverage(
         | (u32::from(sample.is_some()) << 1)
         | (u32::from(alpha) << 7);
     params.parameters[0] = weight.unwrap_or(1.0);
-    mix_pass(runtime, context, previous, sample, params, weight.is_some())
+    mix_pass(runtime, context, previous, sample, None, params, weight.is_some())
 }
 
 fn texture_bindings(views: [&wgpu::TextureView; 5]) -> [wgpu::BindGroupEntry<'_>; 5] {
@@ -127,6 +138,7 @@ fn mix_pass(
     context: &NodeContext<'_>,
     below: Option<Lease>,
     above: Option<Lease>,
+    children: Option<Lease>,
     mut params: NodeUniform,
     weighted: bool,
 ) -> Result<Lease> {
@@ -170,7 +182,7 @@ fn mix_pass(
     let views = [
         result.view(),
         base.view(),
-        base.view(),
+        children.as_ref().unwrap_or(&base).view(),
         mask.as_ref().unwrap_or(&base).view(),
         clip.as_ref().unwrap_or(&base).view(),
     ];
@@ -186,6 +198,7 @@ fn mix_pass(
     }
     .encode(&runtime.device, &runtime.queue, &mut encoder, params);
     leases.extend([base, result]);
+    leases.extend(children);
     leases.extend(mask);
     leases.extend(clip);
     paint_layer::submit(runtime, context.work, encoder, &leases)?;
@@ -203,6 +216,7 @@ fn group(
     runtime: &mut Runtime,
     context: &NodeContext<'_>,
     weight: f32,
+    blend: texelith_core::LayerBlend,
     children: usize,
 ) -> Result<Lease> {
     let port = context.output.port;
@@ -241,10 +255,24 @@ fn group(
     {
         return Ok(above.expect("group result alias"));
     }
+    // A blending group recovers its own colour from the union of its
+    // children's coverage, reduced without the group's opacity, mask or clip.
+    let mut covered = None;
+    if texelith_core::group_blends(blend, port) {
+        for i in 0..children {
+            let sample = context.input_at(InputPort::ChildCoverage(i as u32));
+            covered = Some(coverage(runtime, context, covered, sample, false, None)?);
+        }
+    }
     let mut params = NodeUniform::new(context.extent, context.extent);
     params.parameters[0] = weight;
     params.flags[2] = u32::from(below.is_some()) << 3;
     params.flags[3] = 4;
+    params.dimensions[3] = if covered.is_some() {
+        u32::from(blend.tag())
+    } else {
+        0
+    };
     let neutral = if port == OutputPort::Normal {
         [0., 0., 1., 0.]
     } else {
@@ -262,7 +290,7 @@ fn group(
             }
         }
     }
-    mix_pass(runtime, context, below, above, params, true)
+    mix_pass(runtime, context, below, above, covered, params, true)
 }
 
 /// Pack only the settings for the requested source channel.
@@ -339,6 +367,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     if let MaterialNodeParams::GroupLayer {
         visible,
         opacity,
+        blend,
         ref children,
         ..
     } = context.node.params
@@ -347,6 +376,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             runtime,
             context,
             if visible { opacity } else { 0.0 },
+            blend,
             children.len(),
         );
     }
@@ -553,6 +583,11 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         height_scale,
     ];
     params.dimensions[2] = channels.height_contrast.to_bits();
+    // The blend operation tag; the main pass does not read the source height.
+    params.dimensions[3] = u32::from(texelith_core::material_layer_blend_tag(
+        &context.node.params,
+        port,
+    ));
     let values = match surface {
         texelith_core::SurfaceBinding::Solid(values) => values,
         _ => Default::default(),

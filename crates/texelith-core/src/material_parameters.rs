@@ -241,15 +241,9 @@ pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 75] = [
     },
     MaterialParameterDescriptor {
         id: ParameterId::LayerBlend,
-        node_kinds: &["PaintLayer", "DecalLayer"],
+        node_kinds: &["PaintLayer", "DecalLayer", "MaterialLayer", "GroupLayer"],
         value_schema: ParameterSchema::LayerBlend {
-            choices: &[
-                LayerBlend::Normal,
-                LayerBlend::Multiply,
-                LayerBlend::Screen,
-                LayerBlend::Overlay,
-                LayerBlend::Add,
-            ],
+            choices: &LayerBlend::ALL,
             default: LayerBlend::Normal,
         },
     },
@@ -580,6 +574,8 @@ material_parameters! {
     (PaintLayer, opacity, LayerOpacity, Float),
     (PaintLayer, visible, LayerVisible, Bool),
     (PaintLayer, blend, LayerBlend, LayerBlend),
+    (MaterialLayer, blend, LayerBlend, LayerBlend),
+    (GroupLayer, blend, LayerBlend, LayerBlend),
     (HeightFromAlbedo, band_weights, BandWeights, FloatVector),
     (HeightFromAlbedo, coarse_weight, CoarseWeight, Float),
     (HeightFromAlbedo, remove_coarse, RemoveCoarse, Bool),

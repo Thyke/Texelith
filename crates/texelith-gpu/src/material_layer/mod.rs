@@ -102,6 +102,7 @@ pub(crate) fn pipeline_with_projection(
             (concat!(
                 include_str!("placement.wgsl"),
                 include_str!("../smart_mask/noise.wgsl"),
+                include_str!("../layer_blend_ops.wgsl"),
                 include_str!("blend.wgsl")
             )
             .to_owned()

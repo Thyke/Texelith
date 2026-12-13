@@ -649,14 +649,8 @@ pub(super) fn composite(
         .get_or_insert_with(|| Kernels::new(&runtime.device));
     let mut params = NodeUniform::new(extent, extent);
     params.parameters[0] = opacity;
-    // Composite flags match the mode tags in blend.wgsl.
-    params.flags[0] = match blend {
-        LayerBlend::Normal => 0,
-        LayerBlend::Multiply => 1,
-        LayerBlend::Screen => 2,
-        LayerBlend::Overlay => 3,
-        LayerBlend::Add => 4,
-    };
+    // Composite flags match the operation tags in layer_blend_ops.wgsl.
+    params.flags[0] = u32::from(blend.tag());
     params.flags[1] = u32::from(port != OutputPort::Height);
     params.reserved[0] = u32::from(
         port == OutputPort::Height

@@ -139,6 +139,7 @@ fn photo_import_preserves_base_ids_and_generates_the_same_private_pipeline() {
     assert_eq!(
         layer.params,
         P::MaterialLayer {
+            blend: Default::default(),
             full_coverage: false,
             surface: SurfaceBinding::Generated,
             placement: Placement::default(),

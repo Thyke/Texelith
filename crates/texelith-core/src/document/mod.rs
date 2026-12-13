@@ -161,9 +161,6 @@ impl LayerDoc {
                             "groups may nest three levels deep",
                         ));
                     }
-                    if layer.blend != LayerBlend::Normal {
-                        return Err(CoreError::InvalidMaterial("groups require normal blending"));
-                    }
                     level(children, depth + 1)?;
                 }
             }
@@ -318,7 +315,9 @@ pub struct Layer {
     /// Multiply this layer's weight by the coverage of its clipping base.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clip_to_below: bool,
-    /// Paint and decal layers. Material layers blend by height and stay `Normal`.
+    /// Colour blend mode. Paint and decal layers apply it to every painted
+    /// channel; material and group layers apply it to albedo, and material
+    /// layers keep the other channels' modes in `channels` (B-2).
     #[serde(default, skip_serializing_if = "LayerBlend::is_normal")]
     pub blend: LayerBlend,
     pub extent: Extent,
@@ -376,6 +375,14 @@ pub struct LayerChannels {
     pub height_contrast: f32,
     pub normal_strength: f32,
     pub ao_strength: f32,
+    /// Per-channel blend modes (B-2). The colour mode is the layer's `blend`.
+    #[serde(skip_serializing_if = "crate::HeightBlendMode::is_normal")]
+    pub height_mode: crate::HeightBlendMode,
+    /// Shared by roughness and metallic.
+    #[serde(skip_serializing_if = "crate::SurfaceBlendMode::is_normal")]
+    pub surface_mode: crate::SurfaceBlendMode,
+    #[serde(skip_serializing_if = "crate::NormalBlendMode::is_normal")]
+    pub normal_mode: crate::NormalBlendMode,
 }
 
 impl Default for LayerChannels {
@@ -390,6 +397,9 @@ impl Default for LayerChannels {
             height_contrast: 1.,
             normal_strength: 1.,
             ao_strength: 1.,
+            height_mode: Default::default(),
+            surface_mode: Default::default(),
+            normal_mode: Default::default(),
         }
     }
 }
@@ -399,6 +409,18 @@ impl LayerChannels {
 
     pub fn is_identity(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The blend operation tag for one stack channel, given the layer's colour
+    /// mode. Zero is Normal; AO and diagnostics always mix normally.
+    pub fn blend_tag(&self, colour: crate::LayerBlend, port: crate::OutputPort) -> u8 {
+        match port {
+            crate::OutputPort::Albedo => colour.tag(),
+            crate::OutputPort::Height => self.height_mode.tag(),
+            crate::OutputPort::Roughness | crate::OutputPort::Metallic => self.surface_mode.tag(),
+            crate::OutputPort::Normal => self.normal_mode.tag(),
+            _ => 0,
+        }
     }
 
     pub fn contributes(&self, port: crate::OutputPort) -> bool {
@@ -1438,6 +1460,7 @@ impl Layer {
                 ordinal,
                 visible,
                 opacity,
+                blend,
                 extent,
                 children: children.iter().map(|l| l.id.node()).collect(),
             },
@@ -1482,6 +1505,7 @@ impl Layer {
                 source,
                 height_blend,
             } => P::MaterialLayer {
+                blend,
                 full_coverage: false,
                 surface: source.binding(),
                 placement: self.placement,
@@ -1518,11 +1542,12 @@ impl Layer {
                     ordinal,
                     opacity,
                     visible,
+                    blend,
                     extent,
                     ..
                 },
             ) => {
-                self.set_common(ordinal, opacity, visible, LayerBlend::Normal, extent);
+                self.set_common(ordinal, opacity, visible, blend, extent);
             }
             (
                 LayerKind::Paint {
@@ -1580,6 +1605,7 @@ impl Layer {
                     height_blend,
                 },
                 P::MaterialLayer {
+                    blend,
                     ordinal,
                     opacity,
                     visible,
@@ -1625,7 +1651,7 @@ impl Layer {
                     frequency_low,
                     frequency_high,
                 };
-                self.set_common(ordinal, opacity, visible, LayerBlend::Normal, extent);
+                self.set_common(ordinal, opacity, visible, blend, extent);
             }
             _ => {
                 return Err(CoreError::InvalidMaterial(

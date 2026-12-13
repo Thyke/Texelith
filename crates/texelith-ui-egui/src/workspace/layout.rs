@@ -97,6 +97,18 @@ pub struct Layout {
     pub(crate) preserve_details: Option<egui::Rect>,
     #[cfg(test)]
     pub(crate) channel_enable: [Option<egui::Rect>; 6],
+    /// The Blend section's mode dropdown and each channel row's mode dropdown,
+    /// in `LayerChannels::CHANNELS` order (B-2).
+    #[cfg(any(test, feature = "harness"))]
+    pub(crate) blend_mode: Option<egui::Rect>,
+    #[cfg(any(test, feature = "harness"))]
+    pub(crate) channel_modes: [Option<egui::Rect>; 6],
+    /// Widget IDs of the same dropdowns, so the harness can open their popups.
+    #[cfg(any(test, feature = "harness"))]
+    pub(crate) blend_mode_ids: [Option<egui::Id>; 7],
+    /// Layer rows showing a blend badge.
+    #[cfg(any(test, feature = "harness"))]
+    pub(crate) blend_badges: BTreeMap<texelith_core::NodeId, egui::Rect>,
     #[cfg(test)]
     pub(crate) tag_swatches: Vec<(texelith_core::TagColour, egui::Rect)>,
     /// Entries of the open layer menu (⋯ or right-click), by label key.

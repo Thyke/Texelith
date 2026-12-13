@@ -150,6 +150,7 @@ pub struct Config {
     pub snapshot_atlas: Option<PathBuf>,
     pub snapshot_placement: Option<PathBuf>,
     pub snapshot_channels: Option<PathBuf>,
+    pub snapshot_blend_modes: bool,
     pub snapshot_mask_source: Option<MaskSource>,
     pub snapshot_mask_breakup: Option<f32>,
     pub studio_snapshots: bool,
@@ -220,6 +221,7 @@ impl Default for Config {
             snapshot_atlas: None,
             snapshot_placement: None,
             snapshot_channels: None,
+            snapshot_blend_modes: false,
             snapshot_mask_source: None,
             snapshot_mask_breakup: None,
             studio_snapshots: false,
@@ -485,6 +487,11 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1600, 1000]);
                 }
+                "--snapshot-blend-modes" => {
+                    config.snapshot_blend_modes = true;
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1600, 1000]);
+                }
                 "--snapshot-atlas" => {
                     config.snapshot_atlas = Some(args.next().ok_or("missing atlas folder")?.into());
                     config.studio_snapshots = true;
@@ -650,6 +657,9 @@ impl Config {
         }
         if config.snapshot_channels.is_some() && config.input.is_none() {
             return Err("--snapshot-channels requires a base --input".into());
+        }
+        if config.snapshot_blend_modes && config.input.is_none() {
+            return Err("--snapshot-blend-modes requires a base --input".into());
         }
         if config.snapshot_atlas.is_some() && config.input.is_none() {
             return Err("--snapshot-atlas requires a base --input".into());

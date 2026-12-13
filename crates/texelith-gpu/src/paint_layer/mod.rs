@@ -59,9 +59,12 @@ impl Kernels {
                         )
                         .into()
                 } else {
-                    include_str!("blend.wgsl")
-                        .replace("OUTPUT_FORMAT", storage)
-                        .into()
+                    concat!(
+                        include_str!("../layer_blend_ops.wgsl"),
+                        include_str!("blend.wgsl")
+                    )
+                    .replace("OUTPUT_FORMAT", storage)
+                    .into()
                 }),
             });
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
