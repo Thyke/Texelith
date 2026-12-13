@@ -336,6 +336,77 @@ mod tests {
     }
 
     #[test]
+    fn piz_float_and_half_displacement_produce_float_height_derivatives() {
+        use exr::prelude::{
+            Blocks, Compression, Encoding, Image, Layer, LayerAttributes, LineOrder,
+            SpecificChannels, WritableImage, f16,
+        };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/verify4")
+            .join(format!("piz-set-map-test-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let value = |x: usize, y: usize| (x as f32 - 31.0) * 0.25 + y as f32 * 0.5;
+        let encoding = Encoding {
+            compression: Compression::PIZ,
+            blocks: Blocks::ScanLines,
+            line_order: LineOrder::Increasing,
+        };
+        let float = root.join("smspdebp_2K_Displacement.exr");
+        Image::from_layer(Layer::new(
+            (64, 64),
+            LayerAttributes::default(),
+            encoding,
+            SpecificChannels::build()
+                .with_channel("R")
+                .with_pixel_fn(|p| (value(p.x(), p.y()),)),
+        ))
+        .write()
+        .non_parallel()
+        .to_file(&float)
+        .unwrap();
+        // Values on a quarter grid below 64 are exact in half precision.
+        let half = root.join("smspdebp_2K_Height.exr");
+        Image::from_layer(Layer::new(
+            (64, 64),
+            LayerAttributes::default(),
+            encoding,
+            SpecificChannels::build()
+                .with_channel("Y")
+                .with_pixel_fn(|p| (f16::from_f32(value(p.x(), p.y())),)),
+        ))
+        .write()
+        .non_parallel()
+        .to_file(&half)
+        .unwrap();
+        for source in [float, half] {
+            let bytes = fs::read(&source).unwrap();
+            // Outside a library set, PIZ stays unsupported.
+            assert!(matches!(
+                crate::decode_typed_bytes(&bytes, TypedIntent::Height),
+                Err(IoError::UnsupportedFormat)
+            ));
+            let derivative =
+                prepare_material_set_map(&source, OutputPort::Height, Some(&root)).unwrap();
+            assert_ne!(derivative, source);
+            let TypedImage::HeightF32 {
+                width,
+                height,
+                values,
+            } = crate::decode_typed_bytes(&fs::read(derivative).unwrap(), TypedIntent::Height)
+                .unwrap()
+            else {
+                panic!("expected float height")
+            };
+            assert_eq!((width, height), (64, 64));
+            for (i, actual) in values.into_iter().enumerate() {
+                assert_eq!(actual, value(i % 64, i / 64), "{}", source.display());
+            }
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn large_float_height_and_gloss_produce_reopenable_derivatives() {
         use exr::prelude::{
             Encoding, Image, Layer, LayerAttributes, SpecificChannels, WritableImage,

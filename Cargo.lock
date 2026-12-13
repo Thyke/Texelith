@@ -2614,6 +2614,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui-wgpu",
+ "exr",
  "fluent-bundle",
  "rfd",
  "serde",

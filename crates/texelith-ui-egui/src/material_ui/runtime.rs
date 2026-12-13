@@ -118,6 +118,8 @@ struct SurfaceInstall {
     result: SurfaceImport<(PathBuf, SourceDescriptor)>,
     uploads: VecDeque<(PathBuf, TypedSourceUpload)>,
     uploading_path: Option<PathBuf>,
+    /// Maps replaced by a fallback, shown once the import completes.
+    warnings: Vec<String>,
 }
 
 pub(crate) fn decode_source(
@@ -142,14 +144,49 @@ pub(crate) fn decode_source(
     }
 }
 
+/// Decode one surface map. `prepare_as` names the library channel whose large,
+/// gloss or EXR files are first converted into the library cache.
+fn decode_map(
+    path: &Path,
+    kind: ImportKind,
+    convention: NormalConvention,
+    prepare_as: Option<OutputPort>,
+    cache: Option<&Path>,
+) -> Result<(PathBuf, TypedSourceUpload), String> {
+    let Some(channel) = prepare_as else {
+        return decode_source(path, kind, convention, true).map(|upload| (path.to_owned(), upload));
+    };
+    let hint = texelith_io::material_map_name(path);
+    if hint.resolution != Some(8192) && !(channel == OutputPort::Roughness && hint.gloss) {
+        // Keep ordinary material sets on the usual decode path. The library
+        // EXR decoder also accepts ZIP, PIZ and half-float files.
+        let ordinary = decode_source(path, kind, convention, true);
+        if ordinary.is_ok()
+            || !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exr"))
+        {
+            return ordinary.map(|upload| (path.to_owned(), upload));
+        }
+    }
+    let path = texelith_io::prepare_material_set_map(path, channel, cache)
+        .map_err(|error| error.to_string())?;
+    let upload = decode_source(&path, kind, convention, true)?;
+    Ok((path, upload))
+}
+
+/// Decode every map of an import. A set whose height map cannot be read
+/// derives its height from the albedo instead, and reports the unreadable
+/// file in the returned warnings.
 fn decode_surface(
     paths: &SurfaceImport<PathBuf>,
     quota: SourceQuota,
     cache: Option<&Path>,
-) -> Result<DecodedSurface, String> {
+) -> Result<(DecodedSurface, Vec<String>), String> {
     let mut seen = HashSet::new();
     let mut bytes = 0;
     let mut errors = Vec::new();
+    let mut warnings = Vec::new();
     let shared_alpha =
         matches!(paths, SurfaceImport::Set(m) if m.opacity.is_some() && m.opacity == m.albedo);
     let mut albedo = None;
@@ -173,36 +210,23 @@ fn decode_surface(
         let decoded: Result<_, String> = if shared_alpha && channel == OutputPort::Mask {
             albedo.take().expect("shared alpha has an albedo slot")
         } else {
-            (|| {
-                let prepare_as = match paths {
-                    SurfaceImport::Set(_) => Some(channel),
-                    SurfaceImport::Map { library_map, .. } => *library_map,
-                    SurfaceImport::Group(_) => None,
-                };
-                let Some(channel) = prepare_as else {
-                    return decode_source(path, kind, convention, true)
-                        .map(|upload| (path.clone(), upload));
-                };
-                let hint = texelith_io::material_map_name(path);
-                if hint.resolution != Some(8192)
-                    && !(channel == OutputPort::Roughness && hint.gloss)
-                {
-                    // Keep ordinary material sets on the usual decode path. The
-                    // library EXR decoder also accepts ZIP and half-float files.
-                    let ordinary = decode_source(path, kind, convention, true);
-                    if ordinary.is_ok()
-                        || !path
-                            .extension()
-                            .is_some_and(|ext| ext.eq_ignore_ascii_case("exr"))
-                    {
-                        return ordinary.map(|upload| (path.clone(), upload));
-                    }
-                }
-                let path = texelith_io::prepare_material_set_map(path, channel, cache)
-                    .map_err(|error| error.to_string())?;
-                let upload = decode_source(&path, kind, convention, true)?;
-                Ok((path, upload))
-            })()
+            let prepare_as = match paths {
+                SurfaceImport::Set(_) => Some(channel),
+                SurfaceImport::Map { library_map, .. } => *library_map,
+                SurfaceImport::Group(_) => None,
+            };
+            let mut decoded = decode_map(path, kind, convention, prepare_as, cache);
+            if let Err(error) = &decoded
+                && channel == OutputPort::Height
+                && let SurfaceImport::Set(maps) = paths
+                && let Some(photo) = maps.albedo.as_ref().filter(|photo| *photo != path)
+                && let Ok(derived) =
+                    decode_map(photo, kind, convention, Some(OutputPort::Height), cache)
+            {
+                warnings.push(format!("{}: {error}", path.display()));
+                decoded = Ok(derived);
+            }
+            decoded
         };
         if shared_alpha && channel == OutputPort::Albedo {
             albedo = Some(decoded.clone());
@@ -237,10 +261,11 @@ fn decode_surface(
         }
     }
     if errors.is_empty() {
-        decoded.try_map(|_, _, item| {
+        let decoded = decoded.try_map(|_, _, item| {
             item.clone()
                 .ok_or_else(|| crate::input_locale::labels::text("native-material-missing-map"))
-        })
+        })?;
+        Ok((decoded, warnings))
     } else {
         Err(errors.join("\n"))
     }
@@ -273,7 +298,7 @@ enum Event {
     },
     SurfaceLoaded {
         token: ImportToken,
-        result: Result<DecodedSurface, String>,
+        result: Result<(DecodedSurface, Vec<String>), String>,
     },
     Presented {
         id: u64,
@@ -694,7 +719,7 @@ impl MaterialIntegration {
                 Event::Loaded { .. } => {}
                 Event::SurfaceLoaded { token, result } if self.latest_import == Some(token) => {
                     match result {
-                        Ok(decoded) => {
+                        Ok((decoded, warnings)) => {
                             let uploads = decoded.items().cloned().collect();
                             let hashes = decoded
                                 .items()
@@ -715,6 +740,7 @@ impl MaterialIntegration {
                                     result,
                                     uploads,
                                     uploading_path: None,
+                                    warnings,
                                 },
                             ));
                         }
@@ -816,7 +842,12 @@ impl MaterialIntegration {
                                 let result =
                                     c.complete_material_surface(pending.token, install.result);
                                 match result {
-                                    Ok(()) => self.finish_import(c),
+                                    Ok(()) => {
+                                        self.finish_import(c);
+                                        if !install.warnings.is_empty() {
+                                            Self::warn_derived_height(c, &install.warnings);
+                                        }
+                                    }
                                     Err(error) => self.fail_surface(c, pending.token, error),
                                 }
                                 self.gpu.unpin_sources(pending.token);
@@ -1108,6 +1139,14 @@ impl MaterialIntegration {
             Ordering::Release,
         );
         self.status = "Preparing material...".into();
+    }
+
+    /// Report in the status bar that a set's height came from its albedo.
+    fn warn_derived_height(c: &mut Controls, warnings: &[String]) {
+        let mut args = fluent_bundle::FluentArgs::new();
+        args.set("error", warnings.join("; "));
+        let message = crate::workspace::labels::format("material-height-derived", Some(&args));
+        c.messages.toast = Some((message, Instant::now()));
     }
 
     fn fail_surface(&mut self, c: &mut Controls, token: ImportToken, error: String) {

@@ -118,7 +118,9 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
                     args.set("channel", "Roughness");
                     args.set("filename", "rock_rough.png");
                 }
-                "material-import-failed" => args.set("error", "Invalid image"),
+                "material-import-failed" | "material-height-derived" => {
+                    args.set("error", "Invalid image")
+                }
                 "library-baking"
                 | "library-source-project"
                 | "library-delete-prompt"

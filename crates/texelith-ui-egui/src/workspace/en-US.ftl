@@ -179,6 +179,7 @@ material-solid-roughness = Roughness
 material-solid-metallic = Metallic
 material-solid-height = Height
 material-import-failed = Material import failed. { $error }
+material-height-derived = The height map could not be read; height was derived from the albedo. { $error }
 material-layer-name = Material { $ordinal }
 noise-layer-name = Noise { $ordinal }
 liquid-layer-name = Liquid { $ordinal }

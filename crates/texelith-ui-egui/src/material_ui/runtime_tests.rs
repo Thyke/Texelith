@@ -342,7 +342,9 @@ fn atlas_library_detection_prefers_separate_opacity_and_reuses_albedo_alpha() {
         source_quota(256 << 20),
         None,
     )
-    .unwrap() else {
+    .unwrap()
+    .0
+    else {
         panic!("imported set");
     };
     assert_eq!(
@@ -351,6 +353,170 @@ fn atlas_library_detection_prefers_separate_opacity_and_reuses_albedo_alpha() {
     );
     let files = crate::controls::detect_material_set(vec![albedo, mask.clone()], 2048).unwrap();
     assert_eq!(files.opacity, Some(mask));
+}
+
+fn write_set_albedo(path: &Path) {
+    use texelith_io::encoders::{PngChannels, PngColorIntent, encode_png8};
+    let rgb: Vec<u8> = (0..64 * 64)
+        .flat_map(|i| [(i % 64 * 4) as u8, (i / 64 * 4) as u8, 90])
+        .collect();
+    let png = encode_png8(64, 64, PngChannels::Rgb, PngColorIntent::Srgb, &rgb).unwrap();
+    std::fs::write(path, png).unwrap();
+}
+
+fn decode_set(
+    albedo: &Path,
+    height: &Path,
+    cache: &Path,
+) -> (SurfaceMaps<(PathBuf, TypedSourceUpload)>, Vec<String>) {
+    let files = SurfaceMaps {
+        albedo: Some(albedo.to_owned()),
+        height: Some(height.to_owned()),
+        ..Default::default()
+    };
+    let (SurfaceImport::Set(maps), warnings) = decode_surface(
+        &SurfaceImport::Set(Box::new(files)),
+        source_quota(256 << 20),
+        Some(cache),
+    )
+    .unwrap() else {
+        panic!("imported set");
+    };
+    (*maps, warnings)
+}
+
+#[test]
+fn megascans_piz_float_displacement_imports_as_the_set_height() {
+    use exr::prelude::{
+        Blocks, Compression, Encoding, Image, Layer, LayerAttributes, LineOrder, SpecificChannels,
+        WritableImage,
+    };
+    let dir = crate::test_support::unique_temp_dir("piz-displacement");
+    let albedo = dir.join("smspdebp_2K_Albedo.png");
+    let height = dir.join("smspdebp_2K_Displacement.exr");
+    write_set_albedo(&albedo);
+    let value = |x: usize, y: usize| (x as f32 - 20.0) * 0.03125 + (y * y) as f32 / 512.0;
+    // Megascans layout: one R channel, float32 samples, PIZ scanline blocks.
+    let layer = Layer::new(
+        (64, 64),
+        LayerAttributes::default(),
+        Encoding {
+            compression: Compression::PIZ,
+            blocks: Blocks::ScanLines,
+            line_order: LineOrder::Increasing,
+        },
+        SpecificChannels::build()
+            .with_channel("R")
+            .with_pixel_fn(|p| (value(p.x(), p.y()),)),
+    );
+    Image::from_layer(layer)
+        .write()
+        .non_parallel()
+        .to_file(&height)
+        .unwrap();
+    let cache = dir.join("cache");
+    let (maps, warnings) = decode_set(&albedo, &height, &cache);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let (path, upload) = maps.height.unwrap();
+    assert!(
+        path.starts_with(cache.join("set-maps")),
+        "{}",
+        path.display()
+    );
+    assert_eq!(upload.descriptor.extent, Extent::new(64, 64).unwrap());
+    assert_eq!(
+        upload.descriptor.interpretation,
+        InputInterpretation::LinearHeight
+    );
+    let TypedSourcePixels::HeightF32(values) = &upload.pixels else {
+        panic!("expected float height");
+    };
+    for (i, actual) in values.iter().enumerate() {
+        assert_eq!(*actual, value(i % 64, i / 64), "pixel {i}");
+    }
+    // A reopened document decodes the recorded cache file to the same source.
+    let reopened = decode_source(&path, ImportKind::Height, NormalConvention::OpenGl, true);
+    assert_eq!(reopened.unwrap().descriptor, upload.descriptor);
+}
+
+/// Imports a real downloaded set in place, read-only. Run with
+/// `TEXELITH_REAL_SET=<set folder> cargo test -- --ignored real_material_set`.
+#[test]
+#[ignore = "needs TEXELITH_REAL_SET pointing at a local material set folder"]
+fn real_material_set_imports_its_displacement_as_height() {
+    let folder = PathBuf::from(std::env::var_os("TEXELITH_REAL_SET").unwrap());
+    let files = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let files = crate::controls::detect_material_set(files, 2048).unwrap();
+    let height = files.height.clone().unwrap();
+    let cache = crate::test_support::unique_temp_dir("real-set-cache");
+    let (SurfaceImport::Set(maps), warnings) = decode_surface(
+        &SurfaceImport::Set(Box::new(files)),
+        source_quota(4 << 30),
+        Some(&cache),
+    )
+    .unwrap() else {
+        panic!("imported set");
+    };
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let (path, upload) = maps.height.unwrap();
+    let TypedSourcePixels::HeightF32(values) = &upload.pixels else {
+        panic!("expected float height from {}", height.display());
+    };
+    let (min, max) = values
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    eprintln!(
+        "{} -> {} {:?} range {min}..{max}",
+        height.display(),
+        path.display(),
+        upload.descriptor.extent
+    );
+    assert!(max > min, "displacement must vary");
+}
+
+#[test]
+fn unreadable_set_height_derives_height_from_the_albedo_and_warns() {
+    let dir = crate::test_support::unique_temp_dir("height-fallback");
+    let albedo = dir.join("smspdebp_2K_Albedo.png");
+    let height = dir.join("smspdebp_2K_Displacement.exr");
+    write_set_albedo(&albedo);
+    std::fs::write(&height, b"not an exr file").unwrap();
+    let (maps, warnings) = decode_set(&albedo, &height, &dir.join("cache"));
+    assert_eq!(warnings.len(), 1);
+    assert!(
+        warnings[0].contains("smspdebp_2K_Displacement.exr"),
+        "{warnings:?}"
+    );
+    let (path, upload) = maps.height.unwrap();
+    assert_eq!(path, albedo);
+    let derived = decode_source(&albedo, ImportKind::Height, NormalConvention::OpenGl, true);
+    assert_eq!(upload.descriptor, derived.unwrap().descriptor);
+    assert_eq!(
+        upload.descriptor.interpretation,
+        InputInterpretation::LinearHeight
+    );
+    assert_eq!(
+        maps.albedo.unwrap().1.descriptor.interpretation,
+        InputInterpretation::SrgbPhoto
+    );
+
+    // Without an albedo to derive from, the set still fails with the file named.
+    let files = SurfaceMaps {
+        height: Some(height.clone()),
+        roughness: Some(albedo),
+        ..Default::default()
+    };
+    let error = decode_surface(
+        &SurfaceImport::Set(Box::new(files)),
+        source_quota(256 << 20),
+        Some(&dir.join("cache")),
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("smspdebp_2K_Displacement.exr"), "{error}");
 }
 
 #[test]

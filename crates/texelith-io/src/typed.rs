@@ -297,6 +297,20 @@ fn exr_block_scratch(header: &exr::meta::header::Header, set_import: bool) -> Re
         }
         return Ok(8 * bytes + 1024 * 1024);
     }
+    if set_import && header.compression == Compression::PIZ {
+        // Megascans displacement ships as PIZ. exr's PIZ decoder hard-limits
+        // the compressed chunk to the expected block length, pre-reserves its
+        // Huffman u16 output at that length and rejects any code that would
+        // grow past it, then interleaves into one more block-sized Vec. Charge
+        // four blocks for those buffers plus 4 MiB for the fixed bitmap,
+        // reverse lookup, encoding and decoding tables (about 2.2 MiB).
+        if bytes > 1024 * 1024 {
+            return Err(IoError::LimitExceeded {
+                reason: "decoder allocation",
+            });
+        }
+        return Ok(4 * bytes + 4 * 1024 * 1024);
+    }
     if !matches!(
         header.compression,
         Compression::Uncompressed | Compression::RLE

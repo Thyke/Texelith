@@ -179,6 +179,7 @@ material-solid-roughness = Pürüzlülük
 material-solid-metallic = Metallik
 material-solid-height = Yükseklik
 material-import-failed = Malzeme içe aktarılamadı. { $error }
+material-height-derived = Yükseklik haritası okunamadı; yükseklik albedodan türetildi. { $error }
 material-layer-name = Malzeme { $ordinal }
 noise-layer-name = Gürültü { $ordinal }
 liquid-layer-name = Sıvı { $ordinal }
