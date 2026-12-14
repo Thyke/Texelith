@@ -18,21 +18,30 @@ if (-not $SkipCapture) {
             throw "Missing Poly Haven CC0 input: $file"
         }
     }
-    cargo build -p texelith-ui-egui --locked --features harness
+    cargo build -p texelith-ui-egui --locked --release --features harness
     if ($LASTEXITCODE -ne 0) { throw 'Snapshot build failed' }
     # Sequential captures share the GPU. egui captures its own surface at scale 1.0.
-    $exe = Join-Path $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }) 'debug/texelith-ui-egui.exe'
+    $exe = Join-Path $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }) 'release/texelith-ui-egui.exe'
     New-Item -ItemType Directory -Force -Path $CaptureDirectory | Out-Null
+    # Start-Process joins arguments into one Windows command line; quote paths with spaces.
+    $photo = @{}
     foreach ($entry in $materials.GetEnumerator()) {
-        $out = Join-Path $CaptureDirectory $entry.Key
-        # Start-Process joins arguments into one Windows command line; quote paths with spaces.
-        $arguments = @('--ui-snapshot', "`"$out`"", '--readme-snapshots', '--scale', '1.0',
-            '--input', "`"$(Join-Path $InputDirectory $entry.Value)`"", '--report', "`"$out.json`"")
+        $photo[$entry.Key] = "`"$(Join-Path $InputDirectory $entry.Value)`""
+    }
+    $sessions = [ordered]@{}
+    foreach ($key in $materials.Keys) {
+        $sessions[$key] = @('--readme-snapshots', '--input', $photo[$key])
+    }
+    # The Mix gallery: red brick over the rock wall base, from the start screen.
+    $sessions['mix'] = @('--gallery-snapshots', $photo.brick, '--input', $photo.rock)
+    foreach ($session in $sessions.GetEnumerator()) {
+        $out = Join-Path $CaptureDirectory $session.Key
+        $arguments = @('--ui-snapshot', "`"$out`"", '--scale', '1.0', '--report', "`"$out.json`"") + $session.Value
         $process = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList $arguments -WindowStyle Hidden `
             -RedirectStandardError "$out.log" -PassThru -Wait
-        if ($process.ExitCode -ne 0) { throw "Snapshot failed for $($entry.Key); see $out.log" }
+        if ($process.ExitCode -ne 0) { throw "Snapshot failed for $($session.Key); see $out.log" }
         $report = Get-Content -Raw -LiteralPath "$out.json" | ConvertFrom-Json
-        if (-not $report.passed) { throw "Snapshot validation failed for $($entry.Key)" }
+        if (-not $report.passed) { throw "Snapshot validation failed for $($session.Key)" }
     }
 }
 @'
@@ -49,14 +58,16 @@ regular = lambda size: ImageFont.truetype(str(fonts / 'segoeui.ttf'), size)
 bold = lambda size: ImageFont.truetype(str(fonts / 'segoeuib.ttf'), size)
 bg, panel, white, muted, amber = '#1b1c1e', '#232427', '#eeeeee', '#a3a5ab', '#e8973a'
 
-# The 1× map and seam heatmap are centered. The 3× albedo preview is left-aligned.
+# The 1x map and seam heatmap are centered. The 3x albedo preview is left-aligned.
 # Keep all three crops below the top pills and above the bottom zoom controls.
-centered_texture = (325, 130, 1195, 1000)
-tiled_texture = (52, 130, 922, 1000)
+centered_texture = (330, 160, 1170, 1000)
+tiled_texture = (52, 160, 892, 1000)
 preview_ball = (485, 238, 1035, 920)
 
 def capture(material, state):
-    path = captures / material / f'studio-{state}-1920x1080-1.0.png'
+    # Material sessions name states studio-*; the Mix gallery uses plain names.
+    name = f'{state}-1.0.png' if material == 'mix' else f'studio-{state}-1920x1080-1.0.png'
+    path = captures / material / name
     with Image.open(path) as source:
         if source.size != (1920, 1080):
             raise ValueError(f'{path}: expected native 1920x1080, got {source.size}')
@@ -78,9 +89,12 @@ def save(image, name):
         raise ValueError(f'{path}: {path.stat().st_size:,} bytes exceeds 900 KB')
     print(f'{path}: {image.width}x{image.height}, {path.stat().st_size:,} bytes')
 
-save(capture('brick', 'workspace-generate'), 'hero')
-# Keep the workspace tabs, 3D pane and Export panel at their captured scale.
-save(capture('brick', 'workspace-export').crop((760, 0, 1920, 1080)), 'export')
+# The Mix gallery captures are used whole, at native size.
+save(capture('mix', 'hero'), 'hero')
+save(capture('mix', 'gallery-start'), 'start')
+save(capture('mix', 'mix-model'), 'mix-model')
+# The title bar's Export button and its Export panel, at their captured scale.
+save(capture('brick', 'workspace-export').crop((1439, 0, 1912, 492)), 'export')
 
 maps = canvas('Seven maps. One source photo.', 'Rock wall / generated in Texelith / individual map previews',
               height=790, width=1440)
@@ -135,26 +149,31 @@ for index, (state, label, note) in enumerate([
 draw.text((160, 912), 'Offset blending changes the pattern. Results depend on the source photo.', font=regular(22), fill=muted)
 save(seams, 'seamless')
 
-paint = canvas('Paint in layers.', 'Red brick / soft moss-green Color stroke / split preview', 850)
-draw = ImageDraw.Draw(paint)
-paint_state = capture('brick', 'workspace-paint')
-# Keep the title bar, tool options, Brush tool and Layers panel at capture scale.
-paint.paste(paint_state.crop((0, 0, 1920, 76)), (0, 126))
-paint.paste(paint_state.crop((0, 76, 80, 344)), (32, 239))
-paint.paste(paint_state.crop((1521, 103, 1920, 334)), (1489, 239))
-for bounds, size, position, label in [
-    ((88, 210, 796, 918), (480, 480), (201, 239), '2D albedo'),
-    ((884, 239, 1434, 921), (387, 480), (882, 239), '3D preview'),
-]:
-    pane = paint_state.crop(bounds).resize(size, Image.Resampling.LANCZOS)
-    paint.paste(pane, position)
-    draw.text((position[0], 746), label, font=bold(25), fill=white)
-save(paint, 'paint')
+blend = canvas('One layer, four blend modes.',
+               'Rock wall base / Rust stains Noise layer / 2D albedo, height map in the last panel', 610)
+draw = ImageDraw.Draw(blend)
+# The 2D map fills the viewport between the library edge and the Properties panel.
+# Stay inside the map, clear of the A / B and Preview pills.
+blend_texture = (276, 74, 1236, 1034)
+for index, (state, label, note) in enumerate([
+    ('base', 'Base', 'Rock wall alone'),
+    ('normal', 'Normal', 'Covers the layers below'),
+    ('multiply', 'Multiply', 'Darkens'),
+    ('overlay', 'Overlay', 'Adds contrast'),
+    ('height-add', 'Height: Add', 'Raises the relief below'),
+]):
+    x = 40 + index * 372
+    # Reduce only texture pixels; labels are drawn at native resolution.
+    tile = capture('mix', f'blend-{state}').crop(blend_texture)
+    blend.paste(tile.resize((340, 340), Image.Resampling.LANCZOS), (x, 140))
+    draw.text((x, 500), label, font=bold(25), fill=amber if index else white)
+    draw.text((x, 540), note, font=regular(21), fill=muted)
+save(blend, 'blend-modes')
 
-names = ['hero', 'maps', 'materials', 'seamless', 'export', 'paint']
+names = ['hero', 'start', 'mix-model', 'blend-modes', 'maps', 'materials', 'seamless', 'export']
 total = sum((output / f'{name}.png').stat().st_size for name in names)
-if total > 5_000_000:
-    raise ValueError(f'Gallery exceeds 5 MB: {total:,} bytes')
+if total > 7_200_000:
+    raise ValueError(f'Gallery exceeds 7.2 MB: {total:,} bytes')
 print(f'Gallery total: {total:,} bytes (lossless RGB PNG)')
 '@ | python - $CaptureDirectory
 if ($LASTEXITCODE -ne 0) { throw 'Gallery assembly or size validation failed' }

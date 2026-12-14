@@ -32,6 +32,35 @@ mod readme_tests {
     }
 
     #[test]
+    fn gallery_captures_need_a_base_photo_and_native_scale() {
+        let args = [
+            "--gallery-snapshots",
+            "brick.jpg",
+            "--input",
+            "rock.jpg",
+            "--ui-snapshot",
+            "captures",
+        ];
+        let config = Config::parse(args.map(str::to_owned)).unwrap();
+        assert_eq!(config.gallery_snapshots, Some("brick.jpg".into()));
+        assert!(config.studio_snapshots && !config.readme_snapshots);
+        assert_eq!(config.studio_snapshot_size, Some([1920, 1080]));
+        for invalid in [
+            vec!["--gallery-snapshots"],
+            vec![
+                "--gallery-snapshots",
+                "brick.jpg",
+                "--ui-snapshot",
+                "captures",
+            ],
+            [args.as_slice(), &["--scale", "1.5"]].concat(),
+            [args.as_slice(), &["--readme-snapshots"]].concat(),
+        ] {
+            assert!(Config::parse(invalid.into_iter().map(str::to_owned)).is_err());
+        }
+    }
+
+    #[test]
     fn material_layer_and_decal_snapshots_require_the_readme_capture_path() {
         for flag in ["--snapshot-decal", "--snapshot-material"] {
             assert!(Config::parse([flag, "photo.png"].map(str::to_owned)).is_err());
@@ -151,6 +180,8 @@ pub struct Config {
     pub snapshot_placement: Option<PathBuf>,
     pub snapshot_channels: Option<PathBuf>,
     pub snapshot_blend_modes: bool,
+    /// The README Mix gallery: this photo layered over the `--input` base.
+    pub gallery_snapshots: Option<PathBuf>,
     pub snapshot_mask_source: Option<MaskSource>,
     pub snapshot_mask_breakup: Option<f32>,
     pub studio_snapshots: bool,
@@ -222,6 +253,7 @@ impl Default for Config {
             snapshot_placement: None,
             snapshot_channels: None,
             snapshot_blend_modes: false,
+            gallery_snapshots: None,
             snapshot_mask_source: None,
             snapshot_mask_breakup: None,
             studio_snapshots: false,
@@ -492,6 +524,12 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1600, 1000]);
                 }
+                "--gallery-snapshots" => {
+                    config.gallery_snapshots =
+                        Some(args.next().ok_or("missing gallery layer photo")?.into());
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1920, 1080]);
+                }
                 "--snapshot-atlas" => {
                     config.snapshot_atlas = Some(args.next().ok_or("missing atlas folder")?.into());
                     config.studio_snapshots = true;
@@ -660,6 +698,14 @@ impl Config {
         }
         if config.snapshot_blend_modes && config.input.is_none() {
             return Err("--snapshot-blend-modes requires a base --input".into());
+        }
+        if config.gallery_snapshots.is_some()
+            && (config.input.is_none() || config.readme_snapshots || config.scale != "1.0")
+        {
+            return Err(
+                "--gallery-snapshots requires a base --input at scale 1.0, without --readme-snapshots"
+                    .into(),
+            );
         }
         if config.snapshot_atlas.is_some() && config.input.is_none() {
             return Err("--snapshot-atlas requires a base --input".into());

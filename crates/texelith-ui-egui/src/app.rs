@@ -425,14 +425,16 @@ impl eframe::App for Shell {
             // In the resize regression, allow a slow batch run to finish all
             // states. Only a completed capture resets its stall deadline (in
             // the panel click run, each scripted input does too).
-            let snapshot_progress =
-                if self.config.studio_resize_smoke || self.config.panel_click_snapshots {
-                    self.studio_snapshots
-                        .last_capture_at
-                        .unwrap_or(self.started)
-                } else {
-                    self.started
-                };
+            let snapshot_progress = if self.config.studio_resize_smoke
+                || self.config.panel_click_snapshots
+                || self.config.gallery_snapshots.is_some()
+            {
+                self.studio_snapshots
+                    .last_capture_at
+                    .unwrap_or(self.started)
+            } else {
+                self.started
+            };
             if snapshot_progress.elapsed() > Duration::from_secs(60) {
                 self.progress.error("UI snapshot timed out");
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1067,7 +1069,12 @@ fn run_inner(
                 controls.library.default_folder = None;
             }
             #[cfg(any(test, feature = "harness"))]
-            if app_config.send_snapshots || app_config.snapshot_flatten {
+            // Public screenshots never show the person's own library or recent files.
+            if app_config.send_snapshots
+                || app_config.snapshot_flatten
+                || app_config.readme_snapshots
+                || app_config.gallery_snapshots.is_some()
+            {
                 controls.library.settings_path = None;
                 controls.library.settings = Default::default();
                 let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1078,7 +1085,10 @@ fn run_inner(
             if app_config.ui_snapshot.is_some() && !app_config.studio_snapshots {
                 controls.set_inspector_advanced(true);
             }
-            if let Some(path) = &app_config.input
+            // The gallery starts on the start screen and opens its photos itself.
+            if app_config.gallery_snapshots.is_some() {
+                controls.start_screen = material_mode;
+            } else if let Some(path) = &app_config.input
                 && app_config.snapshot_model.is_none()
             {
                 if app_config.snapshot_mask_image.is_some()
@@ -1388,7 +1398,10 @@ fn finish_harness(
                 continue;
             }
             let path = dir.join(format!("{name}-{}.png", config.scale));
-            if config.readme_snapshots || config.studio_snapshot_only.is_some() {
+            if config.readme_snapshots
+                || config.gallery_snapshots.is_some()
+                || config.studio_snapshot_only.is_some()
+            {
                 write_screenshot(&path, image).map_err(|e| e.to_string())
             } else {
                 write_evidence_screenshot(&path, image)

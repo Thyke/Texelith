@@ -8,7 +8,7 @@
 - Phase 2: paint tools include layers with multi-channel strokes, an eraser, blend modes, and clone and heal across maps; decals.
 - Phase 2.5: interface redesign (design system, custom title bar, workspace modes, viewport controls, shortcuts).
 - Phase 3: material layers with height blending, smart masks, mask stacks, painted masks, groups and clipping, and layer placement.
-- Mix: the Mix workspace with a material library and smart materials, texturing imported models (OBJ, glTF, GLB, FBX), painting directly in 3D, displacement, and a Mixer-style viewport.
+- Mix (0.2.0): the Mix module with a material library and smart materials, per-channel blend modes, texturing imported models (OBJ, glTF, GLB, FBX), painting directly in 3D, displacement, a start screen, and a 3D viewport with orbit, dolly, pan and framing.
 
 ## Planned
 
