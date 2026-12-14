@@ -26,9 +26,10 @@
 - **Check the repeat.** Make textures seamless, preview tiling and inspect edge mismatch with a seam heatmap.
 - **Paint in layers.** Brush in color, roughness, metallic and height, erase strokes, and combine layers with blend modes.
 - **Retouch across maps.** Clone material detail from a sampled source or use Heal to blend it into the destination.
+- **Mix materials and masks.** Stack material, decal, noise and atlas layers with smart masks, height blending and a material library, then paint directly on an imported model in 3D.
 - **Go straight to your engine.** Export with Unreal, Unity and Godot presets, save projects or process images in batches.
 
-**Workflow** · Generate and tune maps, use Tile to check the repeat, retouch in Paint, and assemble your texture set in Export.
+**Workflow** · In the Material module, generate and tune maps, use Tile to check the repeat, retouch in Paint, and assemble your texture set in Export. In the Mix module, layer materials and masks over a base, on a plane or your own model.
 
 ## From source to surface
 
@@ -59,6 +60,7 @@
 3. In **Tile**, use **Make Seamless**, check a **3×3** repeat and enable **Seam heatmap** to inspect the edges.
 4. In **Paint**, add a layer, choose the channels to paint and brush on the 2D map. With Clone/Heal selected, use **Alt+click** to sample a source.
 5. In **Export**, choose a preset, folder, material name and maps, then click **Export** in the title bar.
+6. For layered materials, switch to **Mix** or start from **Mix materials** on the start screen. See [Texturing an existing model](docs/texturing-an-existing-model.md) for working on your own mesh.
 
 - **Ctrl+K** opens the command palette.
 - **B**, **E** and **S** select Brush, Eraser and Clone/Heal.
@@ -84,7 +86,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development and verification commands
 
 ## What's next
 
-The remaining Phase 2 plans include decals, painting directly in 3D, normal editing and AI layers. See the [roadmap](ROADMAP.md) for completed work and future ideas.
+Normal editing and AI-assisted layers are planned. See the [roadmap](ROADMAP.md) for completed work and future ideas.
 
 ## AI-assisted development
 

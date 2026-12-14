@@ -4,19 +4,42 @@ Changes are recorded using the [Keep a Changelog](https://keepachangelog.com/en/
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
 ### Added
 
+- Mix workspace for combining materials in a layer stack over a base, with a library of saved materials, built-in smart materials and an “Update from project” action for linked layers.
+- A start screen and a New Mix dialog, plus a Setup tab for the preview model, plane size and double-sided preview.
 - Decal layers for placing PNG and JPEG images on materials, with 2D transform controls, tile-edge wrapping, optional roughness, metallic and height values under the image, and image replacement.
-- Material layers generated from a second photo and blended over the layer stack by height, with offset, softness and fill-from-below or cover-from-above controls.
-- Smart masks for material and decal layers, computed from the material below using edges, cavities, ambient occlusion, height or noise, with invert, range, detail, breakup noise and mask view controls.
-- A 3D view mesh menu with “Load model…” and drag-and-drop support for OBJ, glTF and GLB models and HDR and EXR environments.
+- Material layers from a photo, a PBR texture set or a solid colour, blended over the stack by height with offset, softness, Wrap and Preserve details controls.
+- Noise, Liquid and Atlas layers. Atlas layers cut out PBR detail with opacity, region picking and freeform placement.
+- Smart masks computed from the material below (edges, cavities, ambient occlusion, height or noise), and a full mask stack with painted masks, masks from an image or another layer’s channel, Gradient Remap, Distort, Position Gradient, Normal direction, Projection and mask presets.
+- Groups with opacity and masks, clipping to the layer below, smart material packages saved from a group, and Flatten for a group or the whole mix.
+- Layer placement controls for tiling, offset, rotation, scale and freeform positioning, plus per-channel layer controls and colour tags.
+- Per-channel blend modes for colour, height, roughness and metallic, and normal, including Invert and Blur underlying.
+- Texturing models: import OBJ, glTF, GLB and FBX (including skinned and animated meshes, loaded in bind pose), UV texture mode that keeps each texel at its UV coordinates, mesh map baking, and Box or UV projection for material layers.
+- 3D painting on models, with projected brush strokes for paint layers and paint masks.
+- Real displacement in the 3D view, with subdivided preview meshes displaced by the height map.
+- A Mixer-style viewport: pivot navigation with free orbit, view modes, environments with a blurred background, display and performance settings, double-sided preview, and the F key to frame the model or plane.
+- More painting controls: displacement raise, lower and set, brush presets and shapes, spacing, flow, angle, jitter, falloff curves, and a colour picker with an eyedropper.
+- A library right-click menu to show in the file manager, rename, delete (Windows Recycle Bin) and hide items, and support for Megascans-style PBR set file names, including EXR displacement maps.
+- Export audit: per-map channel packing, bit depth, colour space and naming templates.
+- A 3D view mesh menu with “Load model…” and drag-and-drop for models and HDR and EXR environments.
 
 ### Changed
 
+- Texelith now has two modules, Material and Mix. Model projects open in Mix, and the former Model workspace is part of Mix.
+- Projects are saved with the `.texelith` extension. Files with the older `.texelith.json` extension still open.
+- The first layer in a Mix is its base, and a Mix uses a single Blend section.
+- The interface has progressive disclosure for panels, a simpler Export view, layer rename and duplicate, and a larger default UI scale.
 - Layer numbering is per kind: Paint 1, Decal 1 and Material 1.
+- Smart mask curvature and ambient occlusion follow surface features instead of photo micro-noise.
+- GPU memory limits now scale with the adapter, so 4K material layers and many photos evaluate.
 
 ### Fixed
 
+- Height blending no longer shows a cliff at the transition, and displacement no longer spikes at plane edges.
+- Importing Megascans PBR sets with EXR displacement no longer fails with an unsupported format error.
 - Dropping a model or environment file no longer reports it as unavailable.
 
 ## [0.1.0] - 2026-12-08

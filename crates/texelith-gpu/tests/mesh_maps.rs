@@ -859,15 +859,49 @@ fn mesh_normal_mask_selects_only_the_top_cube_face() {
 }
 
 fn write_png(folder: &Path, name: &str, extent: Extent, rgb: &[u8]) {
-    use texelith_io::encoders::{PngChannels, PngColorIntent, encode_png8};
-    let png = encode_png8(
-        extent.width,
-        extent.height,
-        PngChannels::Rgb,
-        PngColorIntent::Srgb,
-        rgb,
-    )
-    .unwrap();
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend(kind);
+        out.extend(data);
+        let mut crc = u32::MAX;
+        for &byte in &out[start..] {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+            }
+        }
+        out.extend((!crc).to_be_bytes());
+    }
+    let row = extent.width as usize * 3;
+    assert_eq!(rgb.len(), row * extent.height as usize);
+    let mut raw = Vec::with_capacity(rgb.len() + extent.height as usize);
+    for line in rgb.chunks(row) {
+        raw.push(0);
+        raw.extend(line);
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let mut blocks = raw.chunks(65_535).peekable();
+    while let Some(block) = blocks.next() {
+        zlib.push(u8::from(blocks.peek().is_none()));
+        zlib.extend((block.len() as u16).to_le_bytes());
+        zlib.extend((!(block.len() as u16)).to_le_bytes());
+        zlib.extend(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    zlib.extend(((b << 16) | a).to_be_bytes());
+    let mut header = Vec::new();
+    header.extend(extent.width.to_be_bytes());
+    header.extend(extent.height.to_be_bytes());
+    header.extend([8, 2, 0, 0, 0]);
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    chunk(&mut png, b"IHDR", &header);
+    chunk(&mut png, b"IDAT", &zlib);
+    chunk(&mut png, b"IEND", &[]);
     std::fs::write(folder.join(name), png).unwrap();
 }
 

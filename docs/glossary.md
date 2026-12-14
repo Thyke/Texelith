@@ -17,4 +17,4 @@
 | Library | The browser for reusable material sources, saved projects, and smart materials. |
 | Preview | The viewport that shows the current material, a map, or an active diagnostic on the selected preview shape. |
 | Material workspace | The workspace for generating, tiling, and painting a single material. |
-| Mix workspace | The workspace for combining layers and masks over a base. The Model workspace uses the same layer workflow with an imported mesh. |
+| Mix workspace | The workspace for combining layers and masks over a base. Import a model into Mix to texture it with the same layer workflow. |

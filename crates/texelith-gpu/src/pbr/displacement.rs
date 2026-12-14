@@ -190,26 +190,11 @@ mod tests {
             PreviewMesh::Cylinder,
             PreviewMesh::PreviewBall,
         ];
-        let imported = texelith_io::mesh::decode_mesh_path(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.crew/evidence/D-1/brick-block.obj"),
-        )
-        .ok()
-        .map(|mesh| mesh.into_model_geometry().mesh);
         for quality in [Low, Medium, High, Ultra] {
             for shape in &shapes {
                 let mesh = pack(primitive(shape, quality), *shape != PreviewMesh::Plane);
                 println!(
                     "{shape:?} {quality:?}: {} bytes, {} vertices, {} triangles",
-                    packed_bytes(&mesh),
-                    mesh.vertices.len(),
-                    mesh.indices.len() / 3
-                );
-            }
-            if let Some(imported) = &imported {
-                let mesh = pack(subdivide(imported, quality), true);
-                println!(
-                    "Brick block {quality:?}: {} bytes, {} vertices, {} triangles",
                     packed_bytes(&mesh),
                     mesh.vertices.len(),
                     mesh.indices.len() / 3

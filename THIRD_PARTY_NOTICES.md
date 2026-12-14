@@ -338,6 +338,7 @@ SOFTWARE.
 
 
 
+
 Source: `epaint_default_fonts` 0.37.0, `fonts/Hack-Regular.txt`.
 
 ```text
@@ -42940,6 +42941,12 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
+### MIT OR Unlicense
+
+#### ufbx 0.11.7
+
+Source: https://github.com/ufbx/ufbx-rust
+
 ### MIT OR Zlib OR Apache-2.0
 
 #### miniz_oxide 0.8.9
@@ -46857,4 +46864,5 @@ The following crate archives do not contain a root license file. Their upstream 
 - objc2-uniform-type-identifiers 0.3.2 (Zlib OR Apache-2.0 OR MIT)
 - profiling 1.0.18 (MIT OR Apache-2.0)
 - spirv 0.4.0+sdk-1.4.341.0 (Apache-2.0)
+- ufbx 0.11.7 (MIT OR Unlicense)
 - zune-inflate 0.2.54 (MIT OR Apache-2.0 OR Zlib)

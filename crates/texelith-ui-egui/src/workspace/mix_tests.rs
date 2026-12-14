@@ -1907,11 +1907,16 @@ mod library {
 
         let menu = right_click(&mut studio, 0);
         if cfg!(windows) {
+            // Delete goes to the Recycle Bin, which only Windows offers; the
+            // confirmation dialog closes with Escape.
             studio.click(workspace_item(&menu, "library-delete"));
             assert!(studio.controls.library.management.is_some());
-            studio.key(Key::Escape, Modifiers::NONE);
-            assert!(project.is_file());
         }
+        // Elsewhere the menu is still open and Escape closes it, so the next
+        // right click does not land on one of its items.
+        studio.key(Key::Escape, Modifiers::NONE);
+        assert!(studio.controls.library.management.is_none());
+        assert!(project.is_file());
         let menu = right_click(&mut studio, 0);
         studio.click(workspace_item(&menu, "library-rename"));
         assert!(studio.controls.library.management.is_some());
