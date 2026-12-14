@@ -1,4 +1,4 @@
-# Mixer presets
+# Mix presets
 
 The Mask presets menu saves the selected layer’s complete mask stack in
 `<Library>/Mask presets/<name>.texelith-mask/`. The folder contains

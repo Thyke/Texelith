@@ -20,7 +20,7 @@ Changes are recorded using the [Keep a Changelog](https://keepachangelog.com/en/
 - Texturing models: import OBJ, glTF, GLB and FBX (including skinned and animated meshes, loaded in bind pose), UV texture mode that keeps each texel at its UV coordinates, mesh map baking, and Box or UV projection for material layers.
 - 3D painting on models, with projected brush strokes for paint layers and paint masks.
 - Real displacement in the 3D view, with subdivided preview meshes displaced by the height map.
-- A Mixer-style viewport: pivot navigation with free orbit, view modes, environments with a blurred background, display and performance settings, double-sided preview, and the F key to frame the model or plane.
+- A new 3D viewport: pivot navigation with free orbit, view modes, environments with a blurred background, display and performance settings, double-sided preview, and the F key to frame the model or plane.
 - More painting controls: displacement raise, lower and set, brush presets and shapes, spacing, flow, angle, jitter, falloff curves, and a colour picker with an eyedropper.
 - A library right-click menu to show in the file manager, rename, delete (Windows Recycle Bin) and hide items, and support for Megascans-style PBR set file names, including EXR displacement maps.
 - Export audit: per-map channel packing, bit depth, colour space and naming templates.
