@@ -7,7 +7,7 @@ function CheckDocumentViews([string]$sourceRoot) {
     $views = @(
         'compare/controls.rs',
         'inspectors/gestures.rs', 'inspectors/panel.rs', 'inspectors/runtime.rs',
-        'workspace/layers.rs', 'workspace/layers/mask_components.rs', 'workspace/layers/mix.rs',
+        'workspace/layers.rs',
         'workspace/layout.rs', 'workspace/material.rs', 'workspace/model.rs', 'workspace/panels.rs'
     )
     $fixtures = @(
@@ -16,13 +16,14 @@ function CheckDocumentViews([string]$sourceRoot) {
         'material_ui/defaults_tests.rs', 'material_ui/live_drag_tests.rs',
         'material_ui/runtime_tests.rs', 'material_ui/smoke.rs', 'material_ui/thumbnail_tests.rs',
         'test_support/layers.rs', 'workspace/layer_tests.rs', 'workspace/mix_tests.rs',
-        'workspace/snapshots.rs', 'workspace/tool_bar_tests.rs'
+        'workspace/tool_bar_tests.rs'
     )
     $pattern = '\b(?:MaskComponent|SurfaceSource|LayerKind|MaterialNodeParams)\s*(?:::|as\s+\w)'
     $errors = @()
     foreach ($file in Get-ChildItem -LiteralPath $sourceRoot -Recurse -Filter '*.rs' -File) {
         $path = [IO.Path]::GetRelativePath($sourceRoot, $file.FullName).Replace('\', '/')
-        if ($path -in $views -or $path -in $fixtures) { continue }
+        # workspace/layers/ holds the split layer view; workspace/snapshots/ the split harness fixtures.
+        if ($path -in $views -or $path -in $fixtures -or $path.StartsWith('workspace/layers/') -or $path.StartsWith('workspace/snapshots/')) { continue }
         $enumHits = @(Select-String -LiteralPath $file.FullName -Pattern $pattern)
         foreach ($match in $enumHits) {
             $errors += "Document enum outside a named view or fixture module at ${path}:$($match.LineNumber)"
