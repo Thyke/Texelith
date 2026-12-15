@@ -19,8 +19,55 @@ impl Session {
 
     pub(super) fn insert_above_selection(
         &mut self,
-        layer: crate::Layer,
+        mut layer: crate::Layer,
     ) -> Result<(), CommandError> {
+        // A masked add (A-1) installs its mask with the layer, in the same step.
+        let waiting = match (&self.layer_mask, &self.pending_import) {
+            (Some(super::LayerMask { token: None, .. }), _) => true,
+            (
+                Some(super::LayerMask {
+                    token: Some(token), ..
+                }),
+                Some((pending, _)),
+            ) => token == pending,
+            _ => false,
+        };
+        if waiting
+            && matches!(layer.kind, crate::LayerKind::Material { .. })
+            && let Some(super::LayerMask { mut mask, name, .. }) = self.layer_mask.take()
+        {
+            let doc = self.material.as_ref().ok_or(CommandError::NoDocument)?;
+            mask.prepare_preset_after(doc.max_id().max(layer.max_id()), layer.extent)?;
+            layer.mask = Some(*mask);
+            if name.is_some() {
+                layer.name = name;
+            }
+            // The mask alone decides where a masked layer shows. A masked
+            // solid colours the surface and keeps the relief below it.
+            if let crate::LayerKind::Material {
+                height_blend,
+                source,
+            } = &mut layer.kind
+            {
+                height_blend.enabled = false;
+                if matches!(source, crate::SurfaceSource::Solid(_))
+                    && layer.channels.enabled.iter().all(|e| *e)
+                {
+                    for port in [
+                        crate::OutputPort::Height,
+                        crate::OutputPort::Normal,
+                        crate::OutputPort::Ao,
+                    ] {
+                        if let Some(i) = crate::LayerChannels::CHANNELS
+                            .iter()
+                            .position(|p| *p == port)
+                        {
+                            layer.channels.enabled[i] = false;
+                        }
+                    }
+                }
+            }
+        }
         let layers = &self
             .material
             .as_ref()

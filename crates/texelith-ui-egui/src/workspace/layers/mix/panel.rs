@@ -175,6 +175,7 @@ impl Controls {
             }
         }
         self.mix_layer_add_tools(ui);
+        self.masked_add_banner(ui);
         let snapshot = if self.session.document_revision() != revision {
             self.session.snapshot().unwrap_or(snapshot)
         } else {

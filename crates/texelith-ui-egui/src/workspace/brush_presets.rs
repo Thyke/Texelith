@@ -94,22 +94,114 @@ const PRESETS: [(&str, BrushShape, f32, f32); 10] = [
     ("brush-preset-large", BrushShape::Round, 0.12, 0.1),
 ];
 
+/// Textured stamps (A-1): the procedural shapes with spacing, flow and jitter
+/// tuned into noise, chalk, splatter, scratches, stipple and a rough edge.
+const TEXTURED: [(&str, Brush); 6] = [
+    (
+        "brush-preset-noise",
+        textured(0.05, 0.4, BrushShape::Grain, [0.12, 0.8, 0.5, 1.0, 0.5]),
+    ),
+    (
+        "brush-preset-chalk",
+        textured(0.03, 0.7, BrushShape::Grain, [0.06, 0.55, 0.15, 1.0, 0.6]),
+    ),
+    (
+        "brush-preset-splatter",
+        textured(0.06, 0.85, BrushShape::Scatter, [0.7, 1.0, 0.8, 1.0, 0.4]),
+    ),
+    (
+        "brush-preset-scratches",
+        textured(
+            0.012,
+            0.95,
+            BrushShape::Triangle,
+            [0.03, 0.9, 0.6, 0.05, 0.3],
+        ),
+    ),
+    (
+        "brush-preset-stipple",
+        textured(0.04, 0.9, BrushShape::Speckle, [0.35, 0.9, 0.3, 1.0, 0.2]),
+    ),
+    (
+        "brush-preset-rough-edge",
+        textured(
+            0.045,
+            0.75,
+            BrushShape::Hexagon,
+            [0.08, 1.0, 0.25, 1.0, 0.1],
+        ),
+    ),
+];
+
+/// A brush from radius, hardness, shape and [spacing, flow, size jitter,
+/// angle jitter, flow jitter].
+const fn textured(radius: f32, hardness: f32, shape: BrushShape, d: [f32; 5]) -> Brush {
+    Brush {
+        radius,
+        hardness,
+        opacity: 1.0,
+        mode: MaskMode::Replace,
+        dynamics: BrushDynamics {
+            spacing: d[0],
+            flow: d[1],
+            angle: 0.0,
+            center_curve: 0.0,
+            base_curve: 0.0,
+            size_jitter: d[2],
+            angle_jitter: d[3],
+            flow_jitter: d[4],
+            shape,
+            pressure: texelith_core::PressureTarget::Opacity,
+        },
+    }
+}
+
 impl Controls {
+    /// Size and Opacity pen pressure, once a pen has reported pressure.
+    pub(super) fn pen_pressure_toggles(&mut self, ui: &mut egui::Ui) {
+        if !self.inspectors.pen.seen {
+            return;
+        }
+        use texelith_core::PressureTarget;
+        let pressure = self.inspectors.brush.dynamics.pressure;
+        let mut size = matches!(pressure, PressureTarget::Size | PressureTarget::Both);
+        let mut opacity = self.inspectors.pen.opacity;
+        ui.horizontal(|ui| {
+            ui.label(text("brush-pressure"))
+                .on_hover_text(text("brush-pressure-tip"));
+            ui.toggle_value(&mut size, text("brush-pressure-size"));
+            ui.toggle_value(&mut opacity, text("brush-pressure-opacity"));
+        });
+        self.inspectors.pen.opacity = opacity;
+        self.inspectors.brush.dynamics.pressure = match (size, opacity) {
+            (true, true) => PressureTarget::Both,
+            (true, false) => PressureTarget::Size,
+            _ => PressureTarget::Opacity,
+        };
+    }
+
     pub(super) fn brush_preset_choices(&mut self, ui: &mut egui::Ui, apply_paint: bool) {
         ui.horizontal_wrapped(|ui| {
             let width = ((ui.available_width() - 4.0 * ui.spacing().item_spacing.x) / 5.0)
                 .clamp(20.0, 32.0);
-            for (key, shape, radius, hardness) in PRESETS {
-                let brush = Brush {
-                    radius,
-                    hardness,
-                    opacity: 1.0,
-                    mode: MaskMode::Replace,
-                    dynamics: BrushDynamics {
-                        shape,
-                        ..Default::default()
+            let plain = PRESETS.map(|(key, shape, radius, hardness)| {
+                (
+                    key,
+                    Brush {
+                        radius,
+                        hardness,
+                        opacity: 1.0,
+                        mode: MaskMode::Replace,
+                        dynamics: BrushDynamics {
+                            shape,
+                            ..Default::default()
+                        },
                     },
-                };
+                )
+            });
+            for (key, mut brush) in plain.into_iter().chain(TEXTURED) {
+                // The pen pressure toggle belongs to the user, not the preset.
+                brush.dynamics.pressure = self.inspectors.brush.dynamics.pressure;
                 let selected =
                     self.inspectors.presets.builtin == Some(key) && self.inspectors.brush == brush;
                 let response = ui
@@ -290,6 +382,7 @@ mod tests {
                 size_jitter: 0.2,
                 angle_jitter: 0.4,
                 flow_jitter: 0.1,
+                pressure: texelith_core::PressureTarget::Size,
             },
         };
         library.brushes.insert(

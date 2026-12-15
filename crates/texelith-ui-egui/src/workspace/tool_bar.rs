@@ -278,6 +278,7 @@ impl Controls {
                 doc.workspace.layout.brush_sliders[2] =
                     Some(brush_percent(ui, "opacity", &mut brush.opacity, 0.0..=1.0).rect);
                 brush_percent(ui, "brush-flow", &mut dynamics.flow, 0.0..=1.0);
+                self.pen_pressure_toggles(ui);
                 if self.model_preview_active() && !self.model_uv_visible() {
                     ui.checkbox(
                         &mut self.workspace.mix.model.paint_facing,

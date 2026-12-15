@@ -20,6 +20,7 @@ mod mix;
 #[cfg(test)]
 pub(crate) use mix::MaskRowRects;
 pub(crate) use mix::MixState;
+pub(crate) use mix::generators::generator_menu_entries;
 
 mod add;
 mod blend;

@@ -49,6 +49,7 @@ fn preview_value(kind: &MaskItemKind, u: f32, v: f32) -> f32 {
                 ((u - low) / (high - low).max(1e-3)).clamp(0., 1.)
             }
             MaskModifier::Invert => 1. - u,
+            MaskModifier::Normalize => u,
             MaskModifier::Blur { .. } => {
                 let t = ((u - 0.2) / 0.6).clamp(0., 1.);
                 t * t * (3. - 2. * t)

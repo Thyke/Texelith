@@ -313,7 +313,8 @@ impl Replay {
                 for (i, stamp) in stamps.iter().enumerate().take(end).skip(first) {
                     let b = sample(*stamp);
                     samples.push(if dabs {
-                        Segment::dab(b, stroke.brush.dab(stroke.id, i), diameter_axis)
+                        let (dab, b) = stroke.brush.pressure_dab(stroke.id, i, b);
+                        Segment::dab(b, dab, diameter_axis)
                     } else {
                         Segment::new(sample(stamps[i - 1]), b)
                     });

@@ -310,7 +310,8 @@ impl PreparedPaint {
         for (slot, i) in (start..end).enumerate() {
             let b = stroke.points[i];
             segments[slot] = if dabs {
-                Segment::dab(b, brush.dab(stroke.id, i), 1.0)
+                let (dab, b) = brush.pressure_dab(stroke.id, i, b);
+                Segment::dab(b, dab, 1.0)
             } else {
                 Segment::new(stroke.points[i.saturating_sub(1)], b)
             };

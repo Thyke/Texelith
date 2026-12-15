@@ -62,6 +62,9 @@ impl Controls {
             MaskItemKind::Modifier(MaskModifier::Invert) => {
                 ui.weak(label("mask-invert-hint"));
             }
+            MaskItemKind::Modifier(MaskModifier::Normalize) => {
+                ui.weak(label("mask-normalize-hint"));
+            }
             MaskItemKind::Modifier(MaskModifier::GradientRemap { ref stops }) => {
                 self.gradient_remap_fields(ui, node, id, stops);
             }

@@ -308,6 +308,8 @@ pub(crate) enum Job {
     MaskOpen(PathBuf, NodeId, u64, ImportToken),
     Save(Box<Save>),
     Open(PathBuf),
+    /// Identify the maps of the Quick ground template's sets (A-1).
+    QuickGround(Box<super::templates::Decode>),
 }
 
 pub(crate) enum Reply {
@@ -315,11 +317,15 @@ pub(crate) enum Reply {
     MaskOpened(Box<super::masks::Loaded>, NodeId, u64, ImportToken),
     Saved(String),
     Opened(Box<Loaded>),
+    QuickGround(Box<super::templates::Decoded>),
 }
 
 impl Job {
     pub(crate) fn run(self) -> Result<Reply, String> {
         match self {
+            Self::QuickGround(job) => job
+                .run()
+                .map(|decoded| Reply::QuickGround(Box::new(decoded))),
             Self::MaskSave(save) => save.write().map(|()| Reply::MaskSaved),
             Self::MaskOpen(path, node, revision, token) => super::masks::load(&path)
                 .map(|loaded| Reply::MaskOpened(Box::new(loaded), node, revision, token)),
@@ -393,6 +399,11 @@ impl Controls {
         if self.session.model_binding().is_some() && BUILTINS[index].id == "edge-wear" {
             manifest.group.use_mesh_curvature();
         }
+        // Built-ins were authored on the 2 m plane tile; keep their look in
+        // metres on this surface (A-1).
+        manifest
+            .group
+            .assume_world_scale(texelith_core::PLANE_TILE_METRES);
         let token = self.next_library_token();
         let above = above.or(self.session.view_state().selected_layer);
         self.insert_smart(manifest, BTreeMap::new(), token, above);
@@ -406,11 +417,17 @@ impl Controls {
 
     fn insert_smart(
         &mut self,
-        manifest: SmartMaterial,
+        mut manifest: SmartMaterial,
         paths: BTreeMap<AssetId, PathBuf>,
         token: ImportToken,
         above: Option<NodeId>,
     ) {
+        // World-scale masks keep their feature sizes in metres on this
+        // surface; packages saved before A-1 have none and stay unchanged.
+        let model = self.session.model_binding().is_some();
+        manifest
+            .group
+            .calibrate_world_scale(self.surface_tile_metres(), model);
         let files: BTreeMap<_, _> = paths
             .into_iter()
             .map(|(id, path)| (id, self.locator(path)))
@@ -554,6 +571,7 @@ impl Controls {
                 self.messages.command.clear();
                 self.refresh_library();
             }
+            Ok(Reply::QuickGround(decoded)) => self.finish_quick_ground(*decoded),
             Ok(Reply::MaskOpened(loaded, node, revision, token)) => {
                 if self.session.document_revision() == revision && self.next_import == token.0 {
                     self.apply_loaded_mask(node, token, *loaded);

@@ -12,6 +12,12 @@ pub struct MaskStack {
     /// Stable output address and the settings retained by the legacy inspector
     /// when switching sources (including detail on a Height or Noise mask).
     pub output: PrivateNode,
+    /// World-scale record (A-1). Absent: today's UV-relative periods.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub world: Option<super::WorldScale>,
+    /// The generator preset that made this stack and its exposed controls.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generator: Option<super::GeneratorRecord>,
 }
 
 /// Operation tags are shared by the cache encoder and WGSL. Add and Subtract
@@ -134,6 +140,14 @@ pub enum MaskComponent {
         colour: [f32; 3],
         tolerance: f32,
     },
+    /// World-space noise on a model (A-1): 3D value noise over the baked
+    /// object-space position, so it runs across UV seams and islands without
+    /// a break. `scale` counts cycles across the model's bounding box.
+    MeshNoise {
+        scale: u32,
+        octaves: u32,
+        seed: u32,
+    },
     Curvature {
         mode: CurvatureMode,
         detail: f32,
@@ -233,6 +247,7 @@ impl MaskComponent {
                 | Self::MeshNormalDirection { .. }
                 | Self::MeshPositionGradient { .. }
                 | Self::MeshId { .. }
+                | Self::MeshNoise { .. }
         )
     }
 }
@@ -302,6 +317,10 @@ pub enum MaskModifier {
         seed: u32,
         kind: NoiseKind,
     },
+    /// Stretch the field to the full 0..1 range over the tile (A-1), so a
+    /// preset reads the same on a shallow photo height as on a deep one. It
+    /// compiles to the existing min/max reduction stage.
+    Normalize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

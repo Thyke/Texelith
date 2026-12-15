@@ -222,7 +222,10 @@ impl Controls {
         if selected.is_none() && self.selected_locked() {
             return;
         }
-        let sample = BrushSample { uv, pressure: 1.0 };
+        let sample = BrushSample {
+            uv,
+            pressure: self.inspectors.pen.pressure(&self.inspectors.brush),
+        };
         if let Err(e) = sample.validate() {
             self.messages.command = e.to_string();
             return;
@@ -491,6 +494,7 @@ impl Controls {
             }
             return;
         }
+        self.inspectors.pen.observe(ui.ctx());
         let cloning = self.active_paint_tool() == Some(PaintTool::Clone);
         if cloning
             && pressed

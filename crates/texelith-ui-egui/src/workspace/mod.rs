@@ -19,6 +19,7 @@ mod title_bar;
 mod title_bar_tests;
 mod tool_bar;
 mod white_balance;
+pub(crate) use layers::generator_menu_entries;
 pub(crate) use layout::Workspace;
 pub(crate) use layout::bounded_panel_contents;
 pub use layout::{

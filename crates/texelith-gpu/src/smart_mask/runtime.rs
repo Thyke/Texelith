@@ -71,7 +71,9 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             MaskComponent::MeshCurvature { .. } => MeshMap::Curvature,
             MaskComponent::MeshAo => MeshMap::Ao,
             MaskComponent::MeshNormalDirection { .. } => MeshMap::Normal,
-            MaskComponent::MeshPositionGradient { .. } => MeshMap::Position,
+            MaskComponent::MeshPositionGradient { .. } | MaskComponent::MeshNoise { .. } => {
+                MeshMap::Position
+            }
             MaskComponent::MeshId { .. } => MeshMap::Id,
             _ => unreachable!("validated mesh mask"),
         };

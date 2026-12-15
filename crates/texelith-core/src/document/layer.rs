@@ -95,6 +95,14 @@ pub struct LayerChannels {
     pub surface_mode: crate::SurfaceBlendMode,
     #[serde(skip_serializing_if = "crate::NormalBlendMode::is_normal")]
     pub normal_mode: crate::NormalBlendMode,
+    /// Adjust layers (A-1): the layer's colour is the stack colour entering
+    /// it, so `albedo` adjusts what is below instead of the layer's surface.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub albedo_from_below: bool,
+    /// Adjust layers (A-1): the layer's height is the stack height entering
+    /// it, so `height_contrast` scales what is below about mid-grey.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub height_from_below: bool,
 }
 
 impl Default for LayerChannels {
@@ -112,6 +120,8 @@ impl Default for LayerChannels {
             height_mode: Default::default(),
             surface_mode: Default::default(),
             normal_mode: Default::default(),
+            albedo_from_below: false,
+            height_from_below: false,
         }
     }
 }
@@ -121,6 +131,29 @@ impl LayerChannels {
 
     pub fn is_identity(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The channel shape of an Adjust layer (A-1): it never writes its own
+    /// colour or metallic, and leaves at least one channel untouched.
+    pub fn adjusts_only(&self) -> bool {
+        let on = |port| {
+            Self::CHANNELS
+                .iter()
+                .position(|p| *p == port)
+                .is_some_and(|i| self.enabled[i])
+        };
+        !on(crate::OutputPort::Metallic)
+            && (!on(crate::OutputPort::Albedo) || self.albedo_from_below)
+            && self.enabled.iter().any(|e| !e)
+    }
+
+    /// Whether this channel reads the stack below instead of the layer's surface.
+    pub fn reads_below(&self, port: crate::OutputPort) -> bool {
+        match port {
+            crate::OutputPort::Albedo => self.albedo_from_below,
+            crate::OutputPort::Height => self.height_from_below,
+            _ => false,
+        }
     }
 
     /// The blend operation tag for one stack channel, given the layer's colour

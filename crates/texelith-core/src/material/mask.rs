@@ -84,6 +84,11 @@ impl MaskKernel {
                 range(offset, 0.0, 1.0)?;
                 range(softness, 0.0, 1.0)
             }
+            Self::Generate(C::MeshNoise { scale, octaves, .. })
+                if !(1..=64).contains(&scale) || !(1..=8).contains(&octaves) =>
+            {
+                Err(invalid("invalid mesh noise scale or octaves"))
+            }
             Self::Generate(C::MeshId { colour, tolerance }) => {
                 for value in colour {
                     range(value, 0.0, 1.0)?;
@@ -168,6 +173,8 @@ impl MaskKernel {
                 range(max, min, 1.0)
             }
             Self::Modify(M::Blur { radius_px }) => range(radius_px, 0.0, 2048.0),
+            // A stack's Normalize item compiles to the dedicated reduction stage.
+            Self::Modify(M::Normalize) => Err(invalid("normalize is its own mask stage")),
             Self::Modify(M::GradientRemap { ref stops }) => {
                 if !(1..=crate::GradientStop::MAX_COUNT).contains(&stops.len())
                     || stops

@@ -12,6 +12,7 @@ mod mask_components;
 pub(super) use mask_components::NOISES;
 
 mod entries;
+pub(crate) mod generators;
 mod item_params;
 mod item_row;
 mod mask_panel;
@@ -27,7 +28,6 @@ use item_params::remap_preset;
 use preview::{item_preview, noise_preview};
 
 /// Mix panel, mask stack and model interaction state for this document slot.
-#[derive(Default)]
 pub(crate) struct MixState {
     pub(crate) model: crate::workspace::model::State,
     pub(in crate::workspace) atlas: Option<crate::workspace::atlas::Picker>,
@@ -41,6 +41,33 @@ pub(crate) struct MixState {
     pub(crate) mask_paint: Option<(NodeId, u64)>,
     /// Whether leaving the paint item restores the map view.
     pub(crate) mask_paint_view: bool,
+    /// The mask the next material layer add takes (A-1).
+    pub(crate) masked_add: Option<Box<texelith_core::MaskStack>>,
+    /// Open the mask stack of the next layer that arrives with a mask.
+    pub(crate) open_masked: bool,
+    /// The generator the masked add flows use by default.
+    pub(crate) last_generator: texelith_core::GeneratorPreset,
+    /// A generator control being dragged: its node, value and last commit.
+    pub(crate) generator_drag: Option<generators::ControlDrag>,
+}
+
+impl Default for MixState {
+    fn default() -> Self {
+        Self {
+            model: Default::default(),
+            atlas: None,
+            extent: None,
+            mask_view: None,
+            mask_item: None,
+            mask_images: BTreeMap::new(),
+            mask_paint: None,
+            mask_paint_view: false,
+            masked_add: None,
+            open_masked: false,
+            last_generator: texelith_core::GeneratorPreset::EdgeWear,
+            generator_drag: None,
+        }
+    }
 }
 
 use mask_components::{

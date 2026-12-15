@@ -75,7 +75,15 @@ struct Tile {
 impl Controls {
     pub(crate) fn library_canvas_drop(&mut self, ui: &egui::Ui) {
         if let Some(entry) = ui.response().dnd_release_payload::<LibraryDrag>() {
+            self.arm_masked_drop(ui, *entry);
             self.add_library_entry(*entry, None);
+        }
+    }
+
+    /// Alt+drop adds the material with a black mask and the last generator (A-1).
+    pub(crate) fn arm_masked_drop(&mut self, ui: &egui::Ui, entry: LibraryDrag) {
+        if ui.input(|i| i.modifiers.alt) && !matches!(entry, LibraryDrag::BuiltinSmart(_)) {
+            self.arm_masked_add(self.workspace.mix.last_generator);
         }
     }
 
@@ -190,6 +198,7 @@ impl Controls {
             ui.colored_label(ui.visuals().error_fg_color, &self.library.feedback);
         }
         self.library_actions(ui);
+        self.library_templates(ui);
         if self
             .workspace
             .library_filter
@@ -536,21 +545,32 @@ impl Controls {
                 self.add_library_entry(tile.entry, None);
             }
         }
-        if matches!(
-            self.library_item_menu(
-                &response,
-                &tile.target,
-                MenuOptions {
-                    add_key: "library-add-current",
-                    can_add: available,
-                    can_atlas: atlas,
-                    normal
-                },
-                None,
+        let masked = match tile.entry {
+            LibraryDrag::Item(index) => !matches!(
+                self.library.items.get(index).map(|item| &item.kind),
+                Some(library::ItemKind::Smart { .. }) | None
             ),
-            Some(Choice::Add | Choice::Atlas)
+            LibraryDrag::BuiltinSmart(_) => false,
+            LibraryDrag::Solid(_) | LibraryDrag::Noise | LibraryDrag::Liquid => true,
+        };
+        match self.library_item_menu(
+            &response,
+            &tile.target,
+            MenuOptions {
+                add_key: "library-add-current",
+                can_add: available,
+                can_atlas: atlas,
+                normal,
+                masked,
+            },
+            None,
         ) {
-            self.add_library_entry(tile.entry, None);
+            Some(Choice::Add | Choice::Atlas) => self.add_library_entry(tile.entry, None),
+            Some(Choice::Masked(preset)) => {
+                self.arm_masked_add(preset);
+                self.add_library_entry(tile.entry, None);
+            }
+            None => {}
         }
     }
 

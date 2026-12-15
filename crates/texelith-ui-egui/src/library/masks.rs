@@ -312,6 +312,7 @@ fn preset_actions() -> MenuOptions {
         can_add: true,
         can_atlas: false,
         normal: None,
+        masked: false,
     }
 }
 

@@ -385,6 +385,9 @@ fn encode(
             bytes.extend_from_slice(b"height-contrast");
             float_bytes(&mut bytes, channels.height_contrast);
         }
+        if channels.reads_below(output) {
+            bytes.extend_from_slice(b"from-below-v1");
+        }
         match output {
             OutputPort::Albedo if channels.albedo != Default::default() => {
                 let a = channels.albedo;
@@ -859,6 +862,7 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams, output: OutputPo
                     u32_bytes(bytes, scale);
                     u32_bytes(bytes, seed);
                 }
+                K::Modify(M::Normalize) => unreachable!("validated: normalize is its own stage"),
                 K::Generate(_) => unreachable!("all mask components are encoded"),
             }
         }
@@ -1086,6 +1090,16 @@ fn mesh_component_bytes(bytes: &mut Vec<u8>, source: &crate::MaskComponent) {
             bytes.push(23);
             floats(bytes, &colour);
             float_bytes(bytes, tolerance);
+        }
+        C::MeshNoise {
+            scale,
+            octaves,
+            seed,
+        } => {
+            bytes.push(24);
+            u32_bytes(bytes, scale);
+            u32_bytes(bytes, octaves);
+            u32_bytes(bytes, seed);
         }
         _ => unreachable!("mesh mask component"),
     }

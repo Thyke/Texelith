@@ -157,6 +157,49 @@ pub(crate) struct InspectorState {
     /// The neutral-grey pick of the photo's white balance is armed.
     pub white_balance_sampling: bool,
     pub white_balance_failed: bool,
+    /// Pen pressure (A-1).
+    pub pen: PenState,
+}
+
+/// Pen pressure from egui touch events that carry a force (pens and
+/// tablets). Without such events the toggles stay hidden and every sample
+/// has full pressure.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PenState {
+    /// A pen or tablet has reported pressure in this session.
+    pub seen: bool,
+    /// The latest force while the pen touches, 0..1.
+    pub force: Option<f32>,
+    /// Pressure scales opacity. Size is the brush's own `dynamics.pressure`.
+    pub opacity: bool,
+}
+
+impl PenState {
+    pub(crate) fn observe(&mut self, ctx: &egui::Context) {
+        ctx.input(|input| {
+            for event in &input.events {
+                if let egui::Event::Touch { phase, force, .. } = event {
+                    match (phase, force) {
+                        (egui::TouchPhase::End | egui::TouchPhase::Cancel, _) => self.force = None,
+                        (_, Some(force)) if force.is_finite() => {
+                            self.seen = true;
+                            self.force = Some(force.clamp(0.0, 1.0));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        });
+    }
+
+    /// The pressure to record for a sample with this brush.
+    pub(crate) fn pressure(&self, brush: &Brush) -> f32 {
+        let wanted = self.opacity || !brush.dynamics.pressure.is_opacity();
+        match self.force {
+            Some(force) if wanted => force.max(0.01),
+            _ => 1.0,
+        }
+    }
 }
 impl Default for InspectorState {
     fn default() -> Self {
@@ -192,6 +235,7 @@ impl Default for InspectorState {
             advanced: false,
             white_balance_sampling: false,
             white_balance_failed: false,
+            pen: PenState::default(),
         }
     }
 }

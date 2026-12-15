@@ -30,6 +30,15 @@ mod stroke;
 mod surface_import;
 mod view;
 
+/// A masked add waiting for its layer (A-1): the import token it waits for
+/// (`None` for an add that installs at once), the mask and the layer name.
+#[derive(Debug)]
+struct LayerMask {
+    token: Option<ImportToken>,
+    mask: Box<crate::MaskStack>,
+    name: Option<String>,
+}
+
 #[derive(Default)]
 struct DispatchState {
     effects: Vec<Effect>,
@@ -59,6 +68,9 @@ pub struct Session {
     view_revision: u64,
     saved_view_revision: u64,
     pending_import: Option<(ImportToken, ImportPurpose)>,
+    /// The mask the next added material layer takes (A-1), with the import
+    /// token it waits for; `None` for an add that installs at once.
+    layer_mask: Option<LayerMask>,
     pending_model: Option<(crate::OpaqueLocator, crate::Extent)>,
     pending_project_open: Option<crate::ProjectOpenToken>,
     project_assets: Vec<crate::AssetRef>,
@@ -94,6 +106,14 @@ impl Session {
     /// legacy graph or without a document.
     pub fn layer_document(&self) -> Option<&MaterialDocument> {
         self.material.as_ref()
+    }
+
+    /// Whether a masked add (A-1) is still waiting for its import.
+    pub fn masked_add_pending(&self) -> bool {
+        matches!(
+            (&self.layer_mask, &self.pending_import),
+            (Some(LayerMask { token: Some(token), .. }), Some((pending, _))) if token == pending
+        )
     }
 
     pub fn batch(&self) -> Option<&crate::BatchJob> {

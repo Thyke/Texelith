@@ -61,6 +61,12 @@ impl LayerRow {
                     }
                     MaterialPropertiesSource::Noise(_) => "noise-layer-name",
                     MaterialPropertiesSource::Liquid(_) => "liquid-layer-name",
+                    // An Adjust layer (A-1): a full-coverage solid writing some channels.
+                    MaterialPropertiesSource::Solid(_)
+                        if !data.height_blend && data.channels.adjusts_only() =>
+                    {
+                        "adjust-layer-name"
+                    }
                     _ => "material-layer-name",
                 },
                 data.ordinal,
@@ -198,6 +204,7 @@ impl Controls {
                     if let Some(entry) =
                         row.dnd_release_payload::<crate::workspace::library::LibraryDrag>()
                     {
+                        self.arm_masked_drop(ui, *entry);
                         self.add_library_entry(*entry, Some(node));
                     }
                 }

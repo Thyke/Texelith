@@ -46,6 +46,8 @@ enum Owned {
 pub(crate) enum Choice {
     Add,
     Atlas,
+    /// Add with a black mask and this generator inside (A-1).
+    Masked(texelith_core::GeneratorPreset),
 }
 
 pub(crate) struct MenuOptions {
@@ -53,6 +55,8 @@ pub(crate) struct MenuOptions {
     pub can_add: bool,
     pub can_atlas: bool,
     pub normal: Option<texelith_core::NormalConvention>,
+    /// Offer "Add masked" with a generator (material items only).
+    pub masked: bool,
 }
 
 enum Operation {
@@ -136,6 +140,7 @@ impl Controls {
             can_add,
             can_atlas,
             normal,
+            masked,
         } = options;
         let hidden = self.library.hidden(target);
         let owned = || {
@@ -165,6 +170,16 @@ impl Controls {
             {
                 choice = Some(Choice::Add);
                 ui.close();
+            }
+            if masked {
+                ui.add_enabled_ui(can_add, |ui| {
+                    ui.menu_button(text("library-add-masked"), |ui| {
+                        if let Some(preset) = crate::workspace::generator_menu_entries(ui) {
+                            choice = Some(Choice::Masked(preset));
+                            ui.close();
+                        }
+                    });
+                });
             }
             if can_atlas
                 && ui

@@ -51,6 +51,19 @@ pub(crate) fn uniform(
                     u.parameters = [colour[0], colour[1], colour[2], tolerance];
                     20
                 }
+                C::MeshNoise {
+                    scale,
+                    octaves,
+                    seed,
+                } => {
+                    // The noise stage over the baked position (mask.wgsl,
+                    // `filtered_noise`): value noise on a 1024-period lattice.
+                    u.flags = [2, 0, 1024, seed];
+                    u.reserved[0] = octaves;
+                    u.reserved[1] = 1;
+                    u.parameters[0] = scale as f32;
+                    2
+                }
                 _ => unreachable!("validated mesh mask"),
             },
             K::Generate(C::Height | C::Curvature { .. } | C::Paint { white: false }) => 0,
@@ -139,7 +152,9 @@ pub(crate) fn uniform(
                 21
             }
             K::Generate(_) => unreachable!("mesh components use a bound mesh stage"),
-            K::Normalize => unreachable!("normalize uses the min/max reduction"),
+            K::Normalize | K::Modify(M::Normalize) => {
+                unreachable!("normalize uses the min/max reduction")
+            }
             K::Combine { op, opacity } => {
                 u.flags[1] = op as u32;
                 u.parameters[0] = opacity;

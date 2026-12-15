@@ -75,7 +75,9 @@ pub(super) fn scratch(
         0
     };
     let needs_adjustment = texelith_core::LayerChannels::CHANNELS.into_iter().any(|p| {
-        node.has_output(p) && channels.contributes(p) && adjustment(channels, p, extent).is_some()
+        node.has_output(p)
+            && channels.contributes(p)
+            && (adjustment(channels, p, extent).is_some() || channels.reads_below(p))
     });
     let needs_source_uniform = matches!(
         surface,
@@ -533,8 +535,12 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
     } else {
         source_uniform(surface, port, extent)
     };
-    let prepare =
-        active && !(full_coverage && diagnostic) && (place || adjust.is_some() || source.is_some());
+    // Adjust layers (A-1) read this channel from the stack below in the
+    // placement pass, then apply the channel adjustment to it.
+    let from_below = channels.reads_below(port) && !diagnostic;
+    let prepare = active
+        && !(full_coverage && diagnostic)
+        && (place || adjust.is_some() || source.is_some() || from_below);
     let mut allocations = vec![
         texture_desc(extent, format),
         AllocationDesc::Buffer { bytes: 64 },
@@ -625,7 +631,8 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         | (u32::from(layer_height.is_some()) << 2)
         | (u32::from(has_below) << 3)
         | (u32::from(clip.is_some()) << 6)
-        | (u32::from(full_coverage) << 9);
+        | (u32::from(full_coverage) << 9)
+        | (u32::from(from_below && has_below) << 10);
     if port == OutputPort::Normal {
         flags |= (u32::from(directx(input)?) << 4)
             | (u32::from(directx(InputPort::LayerChannel(port))?) << 5);

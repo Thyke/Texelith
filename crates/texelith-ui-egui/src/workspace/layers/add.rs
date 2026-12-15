@@ -11,10 +11,14 @@ enum MixLayerAdd {
     Noise,
     Paint,
     Group,
+    /// A material with a black mask and a generator inside (A-1).
+    Masked,
+    /// A layer that changes only chosen channels of the stack below (A-1).
+    Adjust,
 }
 
 impl MixLayerAdd {
-    const TOOLS: [(Self, Icon, &'static str, &'static str); 8] = [
+    const TOOLS: [(Self, Icon, &'static str, &'static str); 10] = [
         (
             Self::Material,
             Icon::Layers,
@@ -62,6 +66,18 @@ impl MixLayerAdd {
             Icon::Folder,
             "layer-add-group",
             "layer-add-group-tip",
+        ),
+        (
+            Self::Masked,
+            Icon::Mask,
+            "layer-add-masked",
+            "layer-add-masked-tip",
+        ),
+        (
+            Self::Adjust,
+            Icon::Settings,
+            "adjust-layer-type",
+            "layer-add-adjust-tip",
         ),
     ];
 }
@@ -124,6 +140,13 @@ impl Controls {
         }));
     }
 
+    /// An Adjust layer (A-1), starting as a gentle roughness offset.
+    pub(in crate::workspace) fn add_adjust_layer(&mut self) {
+        self.action(UiAction::Request(CommandRequest::AddAdjustLayer {
+            settings: texelith_core::AdjustSettings::default(),
+        }));
+    }
+
     /// The "+ Layer" menu shared by Paint and Mix: one list of layer kinds.
     pub(in crate::workspace) fn add_layer_menu(&mut self, ui: &mut egui::Ui) {
         let (menu, _) =
@@ -174,6 +197,10 @@ impl Controls {
                         ui.close();
                         self.add_material_solid();
                     }
+                    if ui.button(label("adjust-layer-type")).clicked() {
+                        ui.close();
+                        self.add_adjust_layer();
+                    }
                 })
                 .response
             })
@@ -204,9 +231,24 @@ impl Controls {
     }
 
     pub(super) fn mix_layer_add_tools(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.;
-            for (index, (add, icon, name, tip)) in MixLayerAdd::TOOLS.into_iter().enumerate() {
+        // Explicit rows: the enabled-state scopes around each button do not
+        // wrap inside a wrapped layout. 22 px buttons, 2 px apart.
+        let per_row = (((ui.available_width() + 2.) / 24.).floor() as usize).max(1);
+        let count = MixLayerAdd::TOOLS.len() + 1;
+        for start in (0..count).step_by(per_row) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.;
+                for index in start..(start + per_row).min(count) {
+                    self.mix_layer_add_tool(ui, index);
+                }
+            });
+        }
+    }
+
+    /// One button of the tool strip: a layer kind, or "More" at the end.
+    fn mix_layer_add_tool(&mut self, ui: &mut egui::Ui, index: usize) {
+        {
+            if let Some(&(add, icon, name, tip)) = MixLayerAdd::TOOLS.get(index) {
                 let tooltip = format!("{}\n{}", label(name), label(tip));
                 let button = ui
                     .add_enabled_ui(self.mix_layer_add_enabled(add), |ui| {
@@ -220,11 +262,15 @@ impl Controls {
                 }
                 #[cfg(not(test))]
                 let _ = index;
-                if matches!(add, MixLayerAdd::Material | MixLayerAdd::Atlas) {
+                if matches!(
+                    add,
+                    MixLayerAdd::Material | MixLayerAdd::Atlas | MixLayerAdd::Masked
+                ) {
                     self.mix_layer_source_menu(&button, add, "layer-tools-source");
                 } else if button.clicked() {
                     self.add_mix_layer(add);
                 }
+                return;
             }
             let button = studio::small_button(ui, Icon::More, &label("add-layer"), false);
             #[cfg(test)]
@@ -235,7 +281,10 @@ impl Controls {
             egui::Popup::menu(&button).show(|ui| {
                 for (add, _, name, _) in MixLayerAdd::TOOLS {
                     ui.add_enabled_ui(self.mix_layer_add_enabled(add), |ui| {
-                        if matches!(add, MixLayerAdd::Material | MixLayerAdd::Atlas) {
+                        if matches!(
+                            add,
+                            MixLayerAdd::Material | MixLayerAdd::Atlas | MixLayerAdd::Masked
+                        ) {
                             ui.menu_button(label(name), |ui| {
                                 self.mix_layer_source_choices(ui, add)
                             });
@@ -246,17 +295,22 @@ impl Controls {
                     });
                 }
             });
-        });
+        }
     }
 
     fn mix_layer_source_menu(&mut self, button: &egui::Response, add: MixLayerAdd, salt: &str) {
-        egui::Popup::menu(button)
-            .id(button.id.with(salt))
-            .show(|ui| self.mix_layer_source_choices(ui, add));
+        let mut popup = egui::Popup::menu(button).id(button.id.with(salt));
+        if matches!(add, MixLayerAdd::Masked) {
+            // Picking a generator keeps the menu open for the source.
+            popup = popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        }
+        popup.show(|ui| self.mix_layer_source_choices(ui, add));
     }
 
     fn mix_layer_source_choices(&mut self, ui: &mut egui::Ui, add: MixLayerAdd) {
-        if matches!(add, MixLayerAdd::Atlas) {
+        if matches!(add, MixLayerAdd::Masked) {
+            self.masked_add_choices(ui);
+        } else if matches!(add, MixLayerAdd::Atlas) {
             if ui.button(label("atlas-add")).clicked() {
                 ui.close();
                 self.browse_atlas();
@@ -303,6 +357,7 @@ impl Controls {
             MixLayerAdd::Liquid => self.add_library_entry(LibraryDrag::Liquid, None),
             MixLayerAdd::Noise => self.add_library_entry(LibraryDrag::Noise, None),
             MixLayerAdd::Paint => self.add_paint_layer(),
+            MixLayerAdd::Adjust => self.add_adjust_layer(),
             MixLayerAdd::Group => {
                 let Some(snapshot) = self.session.snapshot() else {
                     return;
@@ -344,7 +399,9 @@ impl Controls {
                     self.expand_inserted_group();
                 }
             }
-            MixLayerAdd::Material | MixLayerAdd::Atlas => unreachable!("layer source menu"),
+            MixLayerAdd::Material | MixLayerAdd::Atlas | MixLayerAdd::Masked => {
+                unreachable!("layer source menu")
+            }
         }
     }
 }

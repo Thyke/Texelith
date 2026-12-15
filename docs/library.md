@@ -80,6 +80,20 @@ library. Linked Mix layers resolve project renames through library settings,
 and their next save records the new path. A project that is itself open or a
 preset whose files are in use needs to be closed before it can be renamed.
 
+## Masked adds and templates
+
+A tile's right-click menu has **Add masked**: the material arrives with a
+black mask and the chosen generator, its mask stack open. **Alt + drag** a
+tile does the same with the last generator. Smart materials are already
+masked groups and do not offer it. See [Mix: the daily loop](mix.md).
+
+**Templates → Quick ground** builds a height-blended ground group from two or
+three library sets, built-in solids or noise, with optional puddles and dirt.
+
+Smart materials keep their noise sizes in metres: the built-ins were authored
+on the 2 m plane tile and recalibrate to a model's texel density when
+inserted. Packages saved before world scale insert unchanged.
+
 ## Import a PBR folder
 
 Add the folder or its parent through **Library options → Add folder**. Texelith

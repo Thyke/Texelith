@@ -110,7 +110,11 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
                 | "atlas-layer-name"
                 | "noise-layer-name"
                 | "liquid-layer-name"
+                | "adjust-layer-name"
                 | "group-layer-name" => args.set("ordinal", 1),
+                "masked-add-armed" => args.set("generator", "Edge wear"),
+                "generator-world-tile" => args.set("metres", "2.00"),
+                "quick-ground-material" => args.set("index", 1),
                 "base-photo" | "decal-image" | "material-source-file" => {
                     args.set("filename", "layer.png")
                 }

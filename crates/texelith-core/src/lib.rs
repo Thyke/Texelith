@@ -57,6 +57,12 @@ mod stroke;
 
 pub use cache::*;
 pub use command::*;
+/// Daily-loop building blocks (A-1): generator presets, world scale, Adjust
+/// layers and the Quick ground template.
+pub use document::{
+    AdjustSettings, GeneratorPreset, GeneratorRecord, HeightOp, PLANE_TILE_METRES, QuickGround,
+    RoughnessOp, WorldScale, uv_tile_metres,
+};
 pub use document::{
     AlbedoAdjustment, CurvatureMode, GradientStop, HeightBlend, ImageSource, Layer, LayerChannels,
     LayerDoc, LayerId, LayerKind, LayerMaskChannel, LiquidSurface, MaskChannel, MaskComponent,

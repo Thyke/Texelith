@@ -14,6 +14,7 @@ pub(crate) mod manage;
 pub(crate) mod masks;
 mod scan;
 pub(crate) mod smart;
+pub(crate) mod templates;
 #[cfg(test)]
 mod tests;
 
@@ -191,6 +192,8 @@ pub(crate) enum SourceState {
 pub(crate) struct LibraryState {
     pub(crate) flatten: flatten::State,
     pub(crate) smart: smart::State,
+    /// The Quick ground template dialog (A-1).
+    pub(crate) quick: templates::State,
     /// `None` (tests, headless hosts) keeps settings in memory only.
     pub settings_path: Option<PathBuf>,
     /// Documents/Texelith/Library; also holds the bake cache.
@@ -230,6 +233,7 @@ impl LibraryState {
         Self {
             flatten: Default::default(),
             smart: smart::State::default(),
+            quick: Default::default(),
             settings_path: None,
             default_folder: (!cfg!(test))
                 .then(|| crate::controls::default_export_folder("Library")),

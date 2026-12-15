@@ -293,6 +293,12 @@ pub enum MaskItemEdit {
     ClearPaint {
         id: u64,
     },
+    /// Replace the whole stack in one step (A-1): generator controls, an
+    /// appended generator, or a preset applied to an existing layer. Items
+    /// whose ID and private branch are unchanged keep their private nodes.
+    Replace {
+        stack: Box<crate::MaskStack>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -393,6 +399,21 @@ pub enum CommandRequest {
         mask: Box<crate::MaskStack>,
         files: std::collections::BTreeMap<crate::AssetId, GroupAssetFile>,
     },
+    /// Add a material layer (photo, set, solid, noise or liquid) that already
+    /// owns `mask`, in one undo step (A-1). `add` is the plain add request.
+    /// The layer is available as `layer.add_material` is.
+    #[serde(rename = "layer.add_masked")]
+    AddMaskedLayer {
+        add: Box<CommandRequest>,
+        mask: Box<crate::MaskStack>,
+        /// The new layer's name, such as the generator's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Add an Adjust layer (A-1): a full-coverage solid that changes only the
+    /// chosen channels of the stack below. Available as a solid layer is.
+    #[serde(rename = "layer.add_adjust")]
+    AddAdjustLayer { settings: crate::AdjustSettings },
     #[serde(rename = "layer.add_material_noise")]
     AddMaterialNoise { values: crate::NoiseSurface },
     #[serde(rename = "layer.add_material_liquid")]
@@ -651,6 +672,8 @@ impl CommandRequest {
             Self::AddMaterialSet { .. } => CommandId::AddMaterialSet,
             Self::InsertGroup { .. } => CommandId::InsertGroup,
             Self::LoadMaskPreset { .. } => CommandId::EditMaskItem,
+            Self::AddMaskedLayer { .. } => CommandId::AddMaterialLayer,
+            Self::AddAdjustLayer { .. } => CommandId::AddMaterialSolid,
             Self::AddMaterialSolid { .. } => CommandId::AddMaterialSolid,
             Self::AddMaterialNoise { .. } => CommandId::AddMaterialNoise,
             Self::AddMaterialLiquid { .. } => CommandId::AddMaterialLiquid,

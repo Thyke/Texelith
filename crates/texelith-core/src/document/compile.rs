@@ -794,11 +794,15 @@ fn compile_mask(
                 let Some(below) = value else {
                     continue;
                 };
+                let kernel = match modifier {
+                    crate::MaskModifier::Normalize => K::Normalize,
+                    _ => K::Modify(modifier.clone()),
+                };
                 value = Some(push_stage(
                     graph,
                     temporary(),
                     layer.extent,
-                    K::Modify(modifier.clone()),
+                    kernel,
                     vec![edge(InputPort::Mask, below, OutputPort::Mask)],
                 ));
             }

@@ -248,9 +248,13 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
             rgb = vec3<f32>(level);
         }
     } else {
+        // Adjust layers (flag 1024) read the stack below in place of their surface.
+        let from_below = (blend.flags.z & 1024u) != 0u;
         if blend.flags.x != 0u || blend.flags.w == 1u {
             var h = bitcast<f32>(blend.reserved.w);
-            if (blend.flags.z & 4u) != 0u {
+            if from_below && blend.flags.w == 1u {
+                h = textureLoad(base_height, id.xy, 0).r;
+            } else if (blend.flags.z & 4u) != 0u {
                 if placed || u.flags.w == 3u { h = sample_projected(layer_height, coords, repeat, 0u, false).r; }
                 else { h = textureLoad(layer_height, id.xy, 0).r; }
                 h = placed_frequency(coords, h, repeat, false);
@@ -265,6 +269,7 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
             if placed || u.flags.w == 3u { rgb = sample_projected(layer, coords, repeat, source.flags.z, blend.flags.w == 2u).rgb; }
             else { rgb = textureLoad(layer, id.xy, 0).rgb; }
         }
+        if from_below && blend.flags.w != 1u { rgb = textureLoad(base, id.xy, 0).rgb; }
     }
     if u.flags.w == 3u && source.flags.w != 0u {
         let opacity = sample_projected(mask, coords, repeat, 0u, false);

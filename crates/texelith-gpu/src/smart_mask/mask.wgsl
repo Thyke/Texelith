@@ -61,9 +61,21 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
 fn filtered_noise(pixel: vec2<u32>) -> f32 {
     let extent = vec2<f32>(u.dimensions.xy);
-    let center = (vec2<f32>(pixel) + 0.5) / extent;
+    var center = (vec2<f32>(pixel) + 0.5) / extent;
+    // World-space noise on a model (A-1, reserved.y = 1): the input is the
+    // baked object-space position. The noise samples a long-period lattice on
+    // an oblique plane through it, so it depends on position alone and has no
+    // UV seams. It shares the one noise call below; FXC rejects another.
+    let mesh = u.reserved.y == 1u;
+    if mesh {
+        let size = vec2<f32>(textureDimensions(input));
+        let position = textureLoad(input, vec2<i32>(center * size), 0);
+        if position.w <= 0. { return 0.0; }
+        let q = position.xyz * u.parameters.x;
+        center = (vec2<f32>(q.x + 0.618034 * q.z, q.y + 0.381966 * q.z) + vec2<f32>(37.0, 59.0)) / 1024.0;
+    }
     // Preserve K26's sampling for both its fused and expanded representations.
-    if (u.flags.y == 0u && u.reserved.x == 3u) || all(u.dimensions.xy == u.dimensions.zw) {
+    if mesh || (u.flags.y == 0u && u.reserved.x == 3u) || all(u.dimensions.xy == u.dimensions.zw) {
         return stack_noise(center, u.flags.y, u.flags.z, u.reserved.x, u.flags.w);
     }
     let full = vec2<f32>(u.dimensions.zw);

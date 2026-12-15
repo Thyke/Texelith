@@ -156,6 +156,75 @@ impl Session {
                 self.insert_surface(|_| Ok(crate::SurfaceSource::Solid(values)))?;
                 true
             }
+            CommandRequest::AddMaskedLayer { add, mask, name } => {
+                mask.validate()?;
+                let doc = self.material.as_ref().ok_or(CommandError::NoDocument)?;
+                if mask.images().next().is_some() {
+                    return Err(CoreError::InvalidMaterial(
+                        "a masked layer takes a mask without images",
+                    )
+                    .into());
+                }
+                if doc.model.is_none()
+                    && mask.items.iter().any(|i| {
+                        matches!(&i.kind, crate::MaskItemKind::Component { source, .. }
+                            if source.is_mesh_component())
+                    })
+                {
+                    return Err(
+                        CoreError::InvalidMaterial("mesh mask requires a Model document").into(),
+                    );
+                }
+                let token = match &*add {
+                    CommandRequest::AddMaterialLayer { token, .. }
+                    | CommandRequest::AddMaterialSet { token, .. } => Some(*token),
+                    CommandRequest::AddMaterialSolid { .. }
+                    | CommandRequest::AddMaterialNoise { .. }
+                    | CommandRequest::AddMaterialLiquid { .. }
+                    | CommandRequest::AddAdjustLayer { .. } => None,
+                    _ => {
+                        return Err(CoreError::InvalidMaterial(
+                            "a masked layer wraps a material layer add",
+                        )
+                        .into());
+                    }
+                };
+                let name = name
+                    .map(|n| n.trim().to_owned())
+                    .filter(|n| !n.is_empty() && n.len() <= 180);
+                let previous = self
+                    .layer_mask
+                    .replace(super::LayerMask { token, mask, name });
+                match self.dispatch_layer(*add, state) {
+                    Ok(changed) => {
+                        if token.is_none() {
+                            self.layer_mask = None;
+                        }
+                        changed
+                    }
+                    Err(error) => {
+                        self.layer_mask = previous;
+                        return Err(error);
+                    }
+                }
+            }
+            CommandRequest::AddAdjustLayer { settings } => {
+                self.require_surface_edit(CommandId::AddMaterialSolid)?;
+                let (values, channels) = settings.layer_values();
+                values.validate()?;
+                channels.validate()?;
+                let doc = self.material.as_ref().ok_or(CommandError::NoDocument)?;
+                let mut layer =
+                    crate::document::new_surface(doc, &self.require_document()?.graph, |_| {
+                        Ok(crate::SurfaceSource::Solid(values))
+                    })?;
+                layer.channels = channels;
+                if let LayerKind::Material { height_blend, .. } = &mut layer.kind {
+                    height_blend.enabled = false;
+                }
+                self.insert_above_selection(layer)?;
+                true
+            }
             CommandRequest::AddMaterialNoise { values } => {
                 self.require_surface_edit(CommandId::AddMaterialNoise)?;
                 self.insert_surface(|_| Ok(crate::SurfaceSource::Noise(values)))?;

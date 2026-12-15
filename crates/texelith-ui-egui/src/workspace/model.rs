@@ -372,6 +372,8 @@ impl Controls {
             return;
         }
         let tool = self.active_paint_tool();
+        self.inspectors.pen.observe(ui.ctx());
+        let pressure = self.inspectors.pen.pressure(&self.inspectors.brush);
         let rect = response.rect;
         let (focused, escape, pos, pressed, released, right_pressed, right_down, modifiers, delta) =
             ui.input(|i| {
@@ -442,7 +444,7 @@ impl Controls {
             {
                 self.action(UiAction::Request(CommandRequest::AppendStroke {
                     stroke_id,
-                    samples: vec![BrushSample { uv, pressure: 1. }],
+                    samples: vec![BrushSample { uv, pressure }],
                 }));
                 self.inspectors.last_uv = Some(uv);
             }
@@ -480,7 +482,7 @@ impl Controls {
             } else {
                 ProjectedFootprint::Stamps {
                     camera,
-                    stamps: vec![BrushSample { uv, pressure: 1. }],
+                    stamps: vec![BrushSample { uv, pressure }],
                     facing: self.workspace.mix.model.paint_facing,
                 }
             };

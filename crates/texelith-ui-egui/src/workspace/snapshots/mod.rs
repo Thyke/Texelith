@@ -16,6 +16,7 @@ use std::{
 use texelith_core::*;
 
 mod blend_modes;
+mod daily_loop;
 mod gallery;
 mod mix;
 mod pack;
@@ -115,6 +116,7 @@ enum ScenarioKind {
     Gallery,
     QuickWins,
     Pack,
+    DailyLoop,
 }
 
 struct Scenario {
@@ -126,6 +128,12 @@ type ScenarioFlag = (fn(&Config) -> bool, ScenarioKind, usize);
 impl Scenario {
     fn from_config(config: &Config) -> Self {
         use ScenarioKind::*;
+        // --snapshot-daily-loop <part> (A-1).
+        if let Some(part) = &config.snapshot_daily_loop {
+            return Self {
+                steps: vec![DailyLoop; daily_loop::part(part).len()],
+            };
+        }
         // In precedence order, matching the CLI selectors for the Studio harness.
         const FLAGS: &[ScenarioFlag] = &[
             (|c| c.gallery_snapshots.is_some(), Gallery, GALLERY.len()), // --gallery-snapshots
@@ -244,6 +252,8 @@ pub(crate) struct Driver {
     quick_document: Option<u64>,
     /// Where the quick-wins scenario picks neutral grey on its tinted photo.
     quick_pick: Option<[f32; 2]>,
+    /// The layer the daily-loop scenario replaces at each preset step.
+    daily_layer: Option<NodeId>,
     /// The Pack scenario's export folder, next to its generated inputs.
     pack_output: Option<std::path::PathBuf>,
 }
@@ -357,6 +367,7 @@ impl Driver {
                 | Viewport
                 | QuickWins
                 | Pack
+                | DailyLoop
         ) && self.stage == 0
             && let Some([width, height]) = config.studio_snapshot_size
         {
@@ -432,6 +443,7 @@ impl Driver {
             Gallery => self.gallery(ctx, c, settled, config, captures),
             QuickWins => self.quick_wins(ctx, c, settled, config, captures),
             Pack => self.pack(ctx, c, config.snapshot_pack.as_deref().unwrap(), captures),
+            DailyLoop => self.daily_loop(ctx, c, settled, config, captures),
         };
         match result {
             StepResult::Pending => false,

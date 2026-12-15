@@ -66,6 +66,33 @@ pub struct BrushDynamics {
     pub angle_jitter: f32,
     pub flow_jitter: f32,
     pub shape: BrushShape,
+    /// What pen pressure changes (A-1). Strokes before it always scaled
+    /// opacity, which stays the default.
+    #[serde(skip_serializing_if = "PressureTarget::is_opacity")]
+    pub pressure: PressureTarget,
+}
+
+/// What a sample's pen pressure scales.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PressureTarget {
+    #[default]
+    Opacity,
+    Size,
+    Both,
+}
+
+impl PressureTarget {
+    pub fn is_opacity(&self) -> bool {
+        *self == Self::Opacity
+    }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::Opacity => 0,
+            Self::Size => 1,
+            Self::Both => 2,
+        }
+    }
 }
 
 impl Default for BrushDynamics {
@@ -80,6 +107,7 @@ impl Default for BrushDynamics {
             angle_jitter: 0.0,
             flow_jitter: 0.0,
             shape: BrushShape::Round,
+            pressure: PressureTarget::Opacity,
         }
     }
 }
@@ -406,6 +434,27 @@ impl Brush {
         !self.dynamics.is_default()
     }
 
+    /// The dab at `index` and the sample it is drawn with, after pen
+    /// pressure: Size scales the dab radius, and a target without Opacity
+    /// draws at full sample opacity.
+    pub fn pressure_dab(
+        self,
+        seed: StrokeId,
+        index: usize,
+        mut sample: BrushSample,
+    ) -> (BrushDab, BrushSample) {
+        let mut dab = self.dab(seed, index);
+        match self.dynamics.pressure {
+            PressureTarget::Opacity => {}
+            PressureTarget::Size => {
+                dab.radius *= sample.pressure.max(0.05);
+                sample.pressure = 1.0;
+            }
+            PressureTarget::Both => dab.radius *= sample.pressure.max(0.05),
+        }
+        (dab, sample)
+    }
+
     pub fn dab(self, seed: StrokeId, index: usize) -> BrushDab {
         let random = |stream: u64| {
             // A SplitMix64 permutation gives each dab three independent streams.
@@ -548,6 +597,11 @@ pub(crate) fn hash_geometry(hash: &mut blake3::Hasher, stroke: &BrushStroke) {
         hash.update(&u64::MAX.to_le_bytes());
         hash_floats(hash, stroke.brush.dynamics.scalars().into_iter());
         hash.update(&stroke.brush.dynamics.shape.tag().to_le_bytes());
+        // Pen pressure on size (A-1); opacity-only strokes keep their digest.
+        if !stroke.brush.dynamics.pressure.is_opacity() {
+            hash.update(b"pressure");
+            hash.update(&[stroke.brush.dynamics.pressure.tag()]);
+        }
         if stroke.brush.dynamics.has_jitter() {
             hash.update(&stroke.id.0.to_le_bytes());
         }

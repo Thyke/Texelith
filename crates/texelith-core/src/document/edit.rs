@@ -682,6 +682,9 @@ pub(crate) fn edit_item(
         .layers
         .layer(LayerId(layer.0))
         .ok_or(CoreError::MissingNode(layer))?;
+    if let E::Replace { stack } = &edit {
+        return replace_stack(doc, owner, (**stack).clone());
+    }
     let mut changed = owner.clone();
     // Fresh private IDs for this edit: a new mask output, then a new branch.
     let mut next = doc.max_id();
@@ -701,6 +704,8 @@ pub(crate) fn edit_item(
         changed.mask = Some(MaskStack {
             items: Vec::new(),
             output: new_mask_output(allocate()?, stack_height),
+            world: None,
+            generator: None,
         });
     }
     let extent = changed.extent;
@@ -799,7 +804,7 @@ pub(crate) fn edit_item(
             }
             None
         }
-        E::BeginGesture { .. } => {
+        E::BeginGesture { .. } | E::Replace { .. } => {
             return Err(CoreError::InvalidMaterial("expected a mask item edit"));
         }
     };
@@ -877,6 +882,97 @@ pub(crate) fn edit_item(
             *document = None;
         }
     }
+    Ok((changed != *owner).then_some(changed))
+}
+
+/// The layer with its whole mask stack replaced (A-1). An item that keeps its
+/// ID keeps the private node IDs of the same branch and its image node, so
+/// unchanged components stay cached; anything new gets fresh IDs. New images
+/// cannot arrive this way: every image must already be in the old stack.
+fn replace_stack(
+    doc: &MaterialDocument,
+    owner: &Layer,
+    mut next: MaskStack,
+) -> Result<Option<Layer>, CoreError> {
+    use crate::{MaskComponent as C, MaskItemKind as I};
+    if !owner.supports_mask() {
+        return Err(CoreError::InvalidMaterial(
+            "smart masks require a material layer, decal or group",
+        ));
+    }
+    if doc.model.is_none()
+        && next
+            .items
+            .iter()
+            .any(|i| matches!(&i.kind, I::Component { source, .. } if source.is_mesh_component()))
+    {
+        return Err(CoreError::InvalidMaterial(
+            "mesh mask requires a Model document",
+        ));
+    }
+    let previous = owner.mask.as_ref();
+    let old_item = |id: u64| previous.and_then(|s| s.items.iter().find(|i| i.id == id));
+    for item in &next.items {
+        if let Some(target) = item.kind.layer_target()
+            && old_item(item.id).and_then(|i| i.kind.layer_target()) != Some(target)
+            && !doc.layers.valid_mask_target(owner.id, target)
+        {
+            return Err(CoreError::InvalidMaterial(
+                "mask target must be an earlier layer outside the consumer's ancestry",
+            ));
+        }
+    }
+    let mut last = doc.max_id();
+    let mut allocate = || {
+        last = last.checked_add(1).ok_or_else(exhausted)?;
+        Ok::<_, CoreError>(NodeId(last))
+    };
+    next.output.id = match previous {
+        Some(stack) => stack.output.id,
+        None => allocate()?,
+    };
+    for item in &mut next.items {
+        let old = old_item(item.id);
+        if let I::Component {
+            source: C::TextureMap { image, .. },
+            ..
+        } = &mut item.kind
+        {
+            image.node = old
+                .and_then(|o| match &o.kind {
+                    I::Component {
+                        source: C::TextureMap { image: before, .. },
+                        ..
+                    } if before.source == image.source => Some(before.node),
+                    _ => None,
+                })
+                .ok_or(CoreError::InvalidMaterial(
+                    "a replaced mask cannot bring new images",
+                ))?;
+        }
+        for (index, node) in item.derived.iter_mut().enumerate() {
+            let kept = old.and_then(|o| o.derived.get(index)).filter(|before| {
+                std::mem::discriminant(&before.params) == std::mem::discriminant(&node.params)
+            });
+            node.id = match kept {
+                Some(before) => before.id,
+                None => allocate()?,
+            };
+            if let P::PaintMask { extent, .. } = &mut node.params {
+                *extent = owner.extent;
+            }
+        }
+    }
+    next.sync_detail();
+    next.validate()?;
+    if let Some((fused, _)) = next.fused() {
+        next.output = fused;
+        if let P::SmartMask { document, .. } = &mut next.output.params {
+            *document = None;
+        }
+    }
+    let mut changed = owner.clone();
+    changed.mask = Some(next);
     Ok((changed != *owner).then_some(changed))
 }
 

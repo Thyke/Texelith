@@ -106,6 +106,7 @@ impl Controls {
         base: bool,
     ) {
         if !base {
+            self.adjust_properties(ui, node);
             self.blend_properties(ui, node, &material);
         }
         self.material_source_properties(ui, node, &material.source);

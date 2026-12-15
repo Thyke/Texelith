@@ -14,6 +14,10 @@ impl<'de> Deserialize<'de> for MaskStack {
         struct Stack {
             items: Vec<MaskItem>,
             output: PrivateNode,
+            #[serde(default)]
+            world: Option<super::WorldScale>,
+            #[serde(default)]
+            generator: Option<super::GeneratorRecord>,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -35,7 +39,17 @@ impl<'de> Deserialize<'de> for MaskStack {
             Old(OldStack),
         }
         match Wire::deserialize(deserializer)? {
-            Wire::Stack(Stack { items, output }) => Ok(Self { items, output }),
+            Wire::Stack(Stack {
+                items,
+                output,
+                world,
+                generator,
+            }) => Ok(Self {
+                items,
+                output,
+                world,
+                generator,
+            }),
             Wire::Old(OldStack {
                 items: [OldItem::Smart { mask, derived }],
             }) => Self::from_smart(mask, derived).map_err(serde::de::Error::custom),
@@ -82,6 +96,12 @@ impl MaskStack {
             return Err(CoreError::InvalidMaterial("invalid mask stack"));
         }
         self.output.params.validate()?;
+        if let Some(world) = &self.world {
+            world.validate()?;
+        }
+        if let Some(record) = &self.generator {
+            record.validate()?;
+        }
         let mut ids = std::collections::BTreeSet::new();
         for item in &self.items {
             if !ids.insert(item.id) {
@@ -124,7 +144,9 @@ impl MaskStack {
                     }
                 }
                 MaskItemKind::Modifier(ref modifier) => {
-                    MaskKernel::Modify(modifier.clone()).validate()?;
+                    if *modifier != MaskModifier::Normalize {
+                        MaskKernel::Modify(modifier.clone()).validate()?;
+                    }
                     item.derived.is_empty()
                 }
             };
@@ -333,7 +355,12 @@ impl MaskStack {
                 },
             ));
         }
-        Ok(Self { items, output })
+        Ok(Self {
+            items,
+            output,
+            world: None,
+            generator: None,
+        })
     }
 
     /// The stroke node of a Paint component and whether it starts white. The
@@ -388,8 +415,17 @@ impl MaskStack {
         doc: &MaterialDocument,
         extent: Extent,
     ) -> Result<(), CoreError> {
+        self.prepare_preset_after(doc.max_id(), extent)
+    }
+
+    /// Give every private node an ID above `last` and bind Paint rasters to
+    /// `extent`; layer references cannot travel and are unbound.
+    pub(crate) fn prepare_preset_after(
+        &mut self,
+        mut last: u64,
+        extent: Extent,
+    ) -> Result<(), CoreError> {
         self.validate()?;
-        let mut last = doc.max_id();
         let mut allocate = || {
             last = last
                 .checked_add(1)

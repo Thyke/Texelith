@@ -2949,3 +2949,142 @@ fn blend_modes_pick_from_the_blend_section_channel_rows_and_show_a_badge() {
     assert!(layer.channels.height_mode.is_normal());
     assert_eq!(layer.blend, texelith_core::LayerBlend::Multiply);
 }
+
+fn layer_mask(studio: &Studio, node: NodeId) -> Option<texelith_core::MaskStack> {
+    studio
+        .controls
+        .session
+        .layer_document()
+        .and_then(|d| d.layers.layer(LayerId(node.0)))
+        .and_then(|l| l.mask.clone())
+}
+
+#[test]
+fn a_masked_add_arrives_with_its_generator_open_in_one_undo_step() {
+    use texelith_core::GeneratorPreset;
+    let mut studio = mix_studio([1600., 1000.], 1.);
+    add_solid(&mut studio);
+    let before = undo_entries(&studio);
+    studio
+        .controls
+        .arm_masked_add(GeneratorPreset::DirtInCavities);
+    let frame = studio.settle();
+    // The armed add says so and can be cancelled.
+    workspace_item(&frame, "masked-add-cancel");
+    let node = add_solid(&mut studio);
+    assert_eq!(
+        undo_entries(&studio),
+        before + 1,
+        "layer and mask: one step"
+    );
+    let mask = layer_mask(&studio, node).expect("the layer arrives masked");
+    assert_eq!(
+        mask.generator.unwrap().preset,
+        GeneratorPreset::DirtInCavities
+    );
+    assert!(studio.controls.workspace.mix.masked_add.is_none());
+    studio.settle();
+    assert_eq!(studio.controls.workspace.mix.mask_view, Some(node));
+    assert!(
+        studio
+            .layout()
+            .generator_sliders
+            .contains_key("generator-amount"),
+        "the preset's controls come first"
+    );
+    // The next plain add is not masked.
+    let plain = add_solid(&mut studio);
+    assert!(layer_mask(&studio, plain).is_none());
+    studio.controls.action(UiAction::UndoShortcut);
+    studio.controls.action(UiAction::UndoShortcut);
+    studio.settle();
+    assert!(!stack(&studio).contains(&node), "one undo removes it");
+}
+
+#[test]
+fn the_masked_layer_tool_picks_a_generator_then_a_source() {
+    use texelith_core::GeneratorPreset;
+    let mut studio = mix_studio([1920., 1200.], 1.);
+    add_solid(&mut studio);
+    studio.settle();
+    studio.click(studio.layout().mix_layer_tools[8].unwrap().center());
+    studio.settle();
+    let tile = studio.layout().generator_tiles["snow-top"];
+    studio.click(tile.center());
+    let frame = studio.settle();
+    assert_eq!(
+        studio.controls.workspace.mix.last_generator,
+        GeneratorPreset::SnowOnTop
+    );
+    let before = undo_entries(&studio);
+    studio.click(workspace_item(&frame, "material-source-solid"));
+    studio.settle();
+    assert_eq!(undo_entries(&studio), before + 1);
+    let node = selected(&studio).unwrap();
+    assert_eq!(
+        layer_mask(&studio, node).unwrap().generator.unwrap().preset,
+        GeneratorPreset::SnowOnTop
+    );
+}
+
+#[test]
+fn the_adjust_tool_adds_a_layer_with_its_own_controls() {
+    let mut studio = mix_studio([1600., 1000.], 1.);
+    add_solid(&mut studio);
+    studio.settle();
+    let before = undo_entries(&studio);
+    studio.click(studio.layout().mix_layer_tools[9].unwrap().center());
+    let frame = studio.settle();
+    assert_eq!(undo_entries(&studio), before + 1);
+    let node = selected(&studio).unwrap();
+    let layer = studio
+        .controls
+        .session
+        .layer_document()
+        .and_then(|d| d.layers.layer(LayerId(node.0)).cloned())
+        .unwrap();
+    assert_eq!(
+        texelith_core::AdjustSettings::of_layer(&layer),
+        Some(texelith_core::AdjustSettings::default())
+    );
+    workspace_item(&frame, "adjust-layer-hint");
+    workspace_item(&frame, "adjust-roughness");
+}
+
+#[test]
+fn quick_ground_from_solids_is_one_named_group_and_one_undo_step() {
+    let mut studio = mix_studio([1600., 1000.], 1.);
+    add_solid(&mut studio);
+    studio.settle();
+    let before = undo_entries(&studio);
+    studio.controls.build_quick_ground();
+    studio.settle();
+    assert_eq!(undo_entries(&studio), before + 1);
+    let doc = studio.controls.session.layer_document().unwrap();
+    let group = doc.layers.layers.last().unwrap();
+    assert_eq!(
+        group.name.as_deref(),
+        Some(super::labels::text("quick-ground-name").as_str())
+    );
+    let texelith_core::LayerKind::Group { children } = &group.kind else {
+        panic!("a group")
+    };
+    assert_eq!(children.len(), 4, "two materials, dirt and puddles");
+    // Named after their sources and roles (the default picks: clay and noise).
+    let text = super::labels::text;
+    assert_eq!(
+        children
+            .iter()
+            .map(|l| l.name.clone().unwrap_or_default())
+            .collect::<Vec<_>>(),
+        [
+            text("library-solid-clay"),
+            text("material-source-noise"),
+            text("quick-ground-dirt"),
+            text("quick-ground-puddles"),
+        ]
+    );
+    studio.controls.action(UiAction::UndoShortcut);
+    studio.settle();
+    assert_eq!(undo_entries(&studio), before);
+}

@@ -120,6 +120,8 @@ impl Session {
             | CommandRequest::UpdateMaterialSet { .. }
             | CommandRequest::ReplaceMaterialMap { .. }
             | CommandRequest::AddMaterialSolid { .. }
+            | CommandRequest::AddMaskedLayer { .. }
+            | CommandRequest::AddAdjustLayer { .. }
             | CommandRequest::AddMaterialNoise { .. }
             | CommandRequest::AddMaterialLiquid { .. }
             | CommandRequest::ReplaceDecalImage { .. }

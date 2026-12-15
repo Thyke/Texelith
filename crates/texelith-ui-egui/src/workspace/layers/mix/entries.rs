@@ -32,7 +32,7 @@ fn model_mask_entries_are_first_and_only_offered_to_model_documents() {
     let plane = component_entries(true, false);
     let is_mesh = |entry: &(String, MaskItemKind, bool)| matches!(&entry.1, MaskItemKind::Component { source, .. } if source.is_mesh_component());
     let split = model.iter().take_while(|entry| is_mesh(entry)).count();
-    assert_eq!(split, 6);
+    assert_eq!(split, 7);
     assert_eq!(model[split..], plane);
     assert!(!plane.iter().any(is_mesh));
 }
@@ -59,6 +59,7 @@ pub(super) fn modifier_entries() -> Vec<(String, MaskItemKind, bool)> {
             high: 0.8,
         },
         MaskModifier::Invert,
+        MaskModifier::Normalize,
         MaskModifier::Blur { radius_px: 4.0 },
         MaskModifier::Clamp { min: 0.0, max: 1.0 },
         MaskModifier::Projection {
@@ -152,6 +153,9 @@ pub(super) fn target_label(layer: &texelith_core::Layer) -> (&'static str, Icon)
             source: SurfaceSource::Imported(ref maps),
             ..
         } if maps.opacity.is_some() => ("atlas-layer-name", Icon::Layers),
+        LayerKind::Material { .. } if texelith_core::AdjustSettings::of_layer(layer).is_some() => {
+            ("adjust-layer-name", Icon::Settings)
+        }
         LayerKind::Material { .. } => ("material-layer-name", Icon::Layers),
     }
 }
@@ -167,6 +171,7 @@ pub(super) fn item_name(kind: &MaskItemKind) -> String {
             MaskModifier::Projection { .. } => "mask-projection",
             MaskModifier::GradientRemap { .. } => "mask-gradient-remap",
             MaskModifier::Distort { .. } => "mask-distort",
+            MaskModifier::Normalize => "mask-normalize",
         }),
     }
 }

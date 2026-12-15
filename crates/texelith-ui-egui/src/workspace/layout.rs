@@ -85,7 +85,7 @@ pub struct Layout {
     #[cfg(test)]
     pub(crate) add_layer: Option<egui::Rect>,
     #[cfg(test)]
-    pub(crate) mix_layer_tools: [Option<egui::Rect>; 8],
+    pub(crate) mix_layer_tools: [Option<egui::Rect>; 10],
     #[cfg(test)]
     pub(crate) replace_layer_photo: Option<egui::Rect>,
     #[cfg(test)]
@@ -129,6 +129,16 @@ pub struct Layout {
     pub(crate) mask_add: [Option<egui::Rect>; 2],
     #[cfg(test)]
     pub(crate) mask_remove: Option<egui::Rect>,
+    /// The Quick ground template button and its Build button (A-1).
+    #[cfg(any(test, feature = "harness"))]
+    pub(crate) quick_ground: Option<egui::Rect>,
+    #[cfg(any(test, feature = "harness"))]
+    pub(crate) quick_ground_build: Option<egui::Rect>,
+    /// Generator thumbnails by preset ID, and the generator control sliders.
+    #[cfg(test)]
+    pub(crate) generator_tiles: BTreeMap<&'static str, egui::Rect>,
+    #[cfg(test)]
+    pub(crate) generator_sliders: BTreeMap<&'static str, egui::Rect>,
     #[cfg(test)]
     pub(crate) blend_eye: Option<egui::Rect>,
     #[cfg(test)]

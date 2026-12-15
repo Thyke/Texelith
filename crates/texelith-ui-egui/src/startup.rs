@@ -61,6 +61,29 @@ mod readme_tests {
     }
 
     #[test]
+    fn daily_loop_captures_name_a_part_and_need_the_brick_photo() {
+        let args = [
+            "--snapshot-daily-loop",
+            "cube",
+            "--input",
+            "brick.jpg",
+            "--ui-snapshot",
+            "captures",
+        ];
+        let config = Config::parse(args.map(str::to_owned)).unwrap();
+        assert_eq!(config.snapshot_daily_loop.as_deref(), Some("cube"));
+        assert!(config.studio_snapshots);
+        assert_eq!(config.studio_snapshot_size, Some([1600, 900]));
+        for invalid in [
+            vec!["--snapshot-daily-loop"],
+            vec!["--snapshot-daily-loop", "cube"],
+            vec!["--snapshot-daily-loop", "walls", "--input", "brick.jpg"],
+        ] {
+            assert!(Config::parse(invalid.into_iter().map(str::to_owned)).is_err());
+        }
+    }
+
+    #[test]
     fn material_layer_and_decal_snapshots_require_the_readme_capture_path() {
         for flag in ["--snapshot-decal", "--snapshot-material"] {
             assert!(Config::parse([flag, "photo.png"].map(str::to_owned)).is_err());
@@ -176,6 +199,9 @@ pub struct Config {
     pub snapshot_weathering: bool,
     /// Tone mapping, PBR validator and triplanar evidence (`--snapshot-quick-wins`).
     pub snapshot_quick_wins: bool,
+    /// The Mix daily-loop evidence (`--snapshot-daily-loop <part>`, A-1):
+    /// `brick`, `rock`, `misc`, `cube` or `all`.
+    pub snapshot_daily_loop: Option<String>,
     /// Pack & optimize evidence from the CC0 photos in this folder (`--snapshot-pack`).
     pub snapshot_pack: Option<PathBuf>,
     /// Pack polish and recovery evidence from the CC0 photos in this folder
@@ -255,6 +281,7 @@ impl Default for Config {
             snapshot_displacement: None,
             snapshot_weathering: false,
             snapshot_quick_wins: false,
+            snapshot_daily_loop: None,
             snapshot_pack: None,
             snapshot_a2: None,
             snapshot_flatten: false,
@@ -518,6 +545,17 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1600, 900]);
                 }
+                "--snapshot-daily-loop" => {
+                    let part = next_text(&mut args, "--snapshot-daily-loop")?;
+                    if !["brick", "rock", "misc", "cube", "all"].contains(&part.as_str()) {
+                        return Err(
+                            "--snapshot-daily-loop takes brick, rock, misc, cube or all".into()
+                        );
+                    }
+                    config.snapshot_daily_loop = Some(part);
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1600, 900]);
+                }
                 "--snapshot-weathering" => {
                     config.snapshot_weathering = true;
                     config.studio_snapshots = true;
@@ -717,6 +755,9 @@ impl Config {
         }
         if config.snapshot_quick_wins && config.input.is_none() {
             return Err("--snapshot-quick-wins requires a photo --input".into());
+        }
+        if config.snapshot_daily_loop.is_some() && config.input.is_none() {
+            return Err("--snapshot-daily-loop requires the brick photo --input".into());
         }
         if config.snapshot_weathering && config.input.is_none() {
             return Err("--snapshot-weathering requires a base --input".into());

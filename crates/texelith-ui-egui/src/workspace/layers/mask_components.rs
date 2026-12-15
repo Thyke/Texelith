@@ -160,6 +160,7 @@ pub(super) fn component_info(source: &MaskComponent) -> &'static MaskComponentIn
         MaskComponent::MeshNormalDirection { .. } => &MESH_NORMAL_DIRECTION,
         MaskComponent::MeshPositionGradient { .. } => &MESH_POSITION_GRADIENT,
         MaskComponent::MeshId { .. } => &MESH_ID,
+        MaskComponent::MeshNoise { .. } => &MESH_NOISE,
         MaskComponent::Curvature { .. } => &CURVATURE,
         MaskComponent::AmbientOcclusion { .. } => &AMBIENT_OCCLUSION,
         MaskComponent::Height => &HEIGHT,
@@ -181,6 +182,7 @@ const MASK_COMPONENTS: &[&MaskComponentInfo] = &[
     &MESH_NORMAL_DIRECTION,
     &MESH_POSITION_GRADIENT,
     &MESH_ID,
+    &MESH_NOISE,
     &CURVATURE,
     &AMBIENT_OCCLUSION,
     &HEIGHT,
@@ -291,6 +293,34 @@ const MESH_ID: MaskComponentInfo = MaskComponentInfo {
         MaskComponent::MeshId {
             colour: [121. / 255., 55. / 255., 158. / 255.],
             tolerance: 0.01,
+        },
+    )],
+    decoration: Decoration::None,
+};
+
+/// World-space noise on a model (A-1): no seams across UV islands.
+const MESH_NOISE: MaskComponentInfo = MaskComponentInfo {
+    key: "mask-mesh-noise",
+    basis: MaskBasis::Mesh,
+    needs_height: false,
+    parameters: &[
+        Parameter::UInt("mask-noise-scale", 1..=64, field!(MeshNoise, scale)),
+        Parameter::UInt("mask-octaves", 1..=8, field!(MeshNoise, octaves)),
+        Parameter::Seed(field!(MeshNoise, seed)),
+    ],
+    preview: |source, u, v| {
+        let MaskComponent::MeshNoise { seed, .. } = *source else {
+            unreachable!()
+        };
+        noise_preview(NoiseKind::Value, seed, u, v)
+    },
+    defaults: &[(
+        // Last of the mesh entries (after the mesh ID, by catalog order).
+        4,
+        MaskComponent::MeshNoise {
+            scale: 6,
+            octaves: 4,
+            seed: 1,
         },
     )],
     decoration: Decoration::None,

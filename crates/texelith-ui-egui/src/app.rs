@@ -433,6 +433,7 @@ impl eframe::App for Shell {
             } else if self.config.studio_resize_smoke
                 || self.config.panel_click_snapshots
                 || self.config.gallery_snapshots.is_some()
+                || self.config.snapshot_daily_loop.is_some()
             {
                 self.studio_snapshots
                     .last_capture_at
@@ -1096,6 +1097,7 @@ fn run_inner(
                 || app_config.snapshot_flatten
                 || app_config.readme_snapshots
                 || app_config.gallery_snapshots.is_some()
+                || app_config.snapshot_daily_loop.is_some()
             {
                 controls.library.settings_path = None;
                 controls.library.settings = Default::default();

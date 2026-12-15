@@ -60,7 +60,13 @@ mod layer_doc;
 pub use layer_doc::*;
 mod mask;
 pub use mask::*;
+mod generator;
 mod mask_stack;
+pub use generator::{
+    GeneratorPreset, GeneratorRecord, PLANE_TILE_METRES, WorldScale, uv_tile_metres,
+};
+mod adjust;
+pub use adjust::*;
 mod material_doc;
 pub use material_doc::*;
 

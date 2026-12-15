@@ -23,6 +23,7 @@ impl Controls {
         ui: &mut egui::Ui,
         graph: &Graph,
     ) {
+        self.open_pending_masked();
         self.sync_mask_view();
         if self.workspace.mix.mask_view.is_some() {
             self.mix_mask_panel(ui, graph);
@@ -174,6 +175,7 @@ impl Controls {
         if !self.messages.command.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.messages.command);
         }
+        self.generator_controls(ui, node);
         let items = self.mask_items(node);
         if self
             .workspace
@@ -224,6 +226,7 @@ impl Controls {
             ui.spacing_mut().item_spacing.x = theme::XS;
             self.mask_add_menu(ui, node, &items, has_height, true);
             self.mask_add_menu(ui, node, &items, has_height, false);
+            self.mask_generator_menu(ui, node);
         });
         theme::separator(ui);
         let remove = ui.button(label("mask-remove"));

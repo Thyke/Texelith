@@ -66,6 +66,41 @@ impl Controls {
         let previous = self.adapter.clone();
         let active_address = previous.active_address();
         for request in self.adapter.handle(action) {
+            // An armed masked add (A-1) wraps the next material layer add, so
+            // the layer arrives with its mask in one undo step.
+            let request = match request {
+                CommandRequest::AddMaterialLayer { .. }
+                | CommandRequest::AddMaterialSet { .. }
+                | CommandRequest::AddMaterialSolid { .. }
+                | CommandRequest::AddMaterialNoise { .. }
+                | CommandRequest::AddMaterialLiquid { .. }
+                | CommandRequest::AddAdjustLayer { .. }
+                    if self.workspace.mix.masked_add.is_some() =>
+                {
+                    let mask = self.workspace.mix.masked_add.take().expect("armed mask");
+                    self.workspace.mix.open_masked = true;
+                    // A procedural fill is named after its generator; photos
+                    // and sets keep their file names.
+                    let name = matches!(
+                        request,
+                        CommandRequest::AddMaterialSolid { .. }
+                            | CommandRequest::AddMaterialNoise { .. }
+                            | CommandRequest::AddMaterialLiquid { .. }
+                    )
+                    .then(|| {
+                        mask.generator
+                            .map(|g| crate::workspace::labels::text(g.preset.key()))
+                    })
+                    .flatten();
+                    CommandRequest::AddMaskedLayer {
+                        add: Box::new(request),
+                        mask,
+                        name,
+                    }
+                }
+                request => request,
+            };
+            let masked_add = matches!(request, CommandRequest::AddMaskedLayer { .. });
             let previous_layer = self.session.view_state().selected_layer;
             let entering_paint = matches!(
                 request,
@@ -117,6 +152,8 @@ impl Controls {
                         | CommandRequest::SetMaterialIntent { .. }
                         | CommandRequest::AddPaintLayer {}
                         | CommandRequest::AddMaterialSolid { .. }
+                        | CommandRequest::AddAdjustLayer { .. }
+                        | CommandRequest::AddMaskedLayer { .. }
                         | CommandRequest::AddMaterialNoise { .. }
                         | CommandRequest::AddMaterialLiquid { .. }
                         | CommandRequest::AddMask { .. }
@@ -264,6 +301,9 @@ impl Controls {
                 Err(error) => {
                     self.messages.command = error.to_string();
                     self.adapter = previous.clone();
+                    if masked_add {
+                        self.workspace.mix.open_masked = false;
+                    }
                 }
             }
         }
