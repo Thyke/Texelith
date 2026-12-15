@@ -2570,7 +2570,7 @@ dependencies = [
 
 [[package]]
 name = "texelith-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "serde",
@@ -2579,7 +2579,7 @@ dependencies = [
 
 [[package]]
 name = "texelith-gpu"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "crossbeam-channel",
@@ -2592,7 +2592,7 @@ dependencies = [
 
 [[package]]
 name = "texelith-io"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "exr",
  "gltf",
@@ -2607,7 +2607,7 @@ dependencies = [
 
 [[package]]
 name = "texelith-ui-egui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "eframe",

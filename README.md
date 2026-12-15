@@ -25,6 +25,7 @@
 
 - Generate albedo, height, normal, ambient occlusion, roughness, metallic and edge maps from a single photo.
 - Make the texture seamless, check the repeat in a 3×3 preview and find leftover seams with a heatmap.
+- Correct a colour cast with a white-balance eyedropper, and check the albedo against PBR ranges with the Validate overlay.
 - Paint color, roughness, metallic and height in layers, and retouch with Clone and Heal across all maps.
 - Export with Unreal, Unity and Godot presets, or process a folder of photos in one batch.
 
@@ -35,6 +36,7 @@
 - Choose a blend mode per channel: color, height, roughness and metallic, and normal.
 - Control coverage with smart masks (edges, cavities, ambient occlusion, height, noise), mask stacks and painted masks.
 - See real displacement on a plane, a preview shape or your own OBJ, glTF, GLB or FBX model, and paint on the model in 3D.
+- Wrap models without clean UVs with triplanar projection, and preview with Standard, ACES Filmic or Neutral tonemapping and exposure.
 - Build a material library from your Material projects, the built-in smart materials and your own downloaded PBR sets. Megascans-style file naming is recognised.
 
 **Pack & optimize** turns texture sets you already have into engine-ready files.

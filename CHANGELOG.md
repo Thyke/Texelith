@@ -4,6 +4,23 @@ Changes are recorded using the [Keep a Changelog](https://keepachangelog.com/en/
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+### Added
+
+- Pack & optimize, a third module for texture sets you already have: files are grouped into sets by name, with warnings for missing maps, mixed resolutions, gloss maps, unknown normal conventions and duplicates.
+- Engine targets for Pack & optimize: Unreal (ORM), Unity URP/HDRP (Mask map), Unity Built-in (Metallic/Smoothness), Godot and custom channel layouts, with normal Y flip, gloss to roughness, resizing, file naming templates and saved profiles.
+- PNG, TGA, TIFF, EXR, DDS (RGBA8, BC4, BC5, with mipmaps) and KTX2 output, a channel-by-channel preview, a compressed versus original comparison and a GPU memory estimate per map, per set and in total.
+- A white-balance eyedropper in the Material module: pick a pixel that should be neutral and every generated map uses the corrected colour.
+- A Validate overlay that marks albedo pixels outside the recommended PBR range in 2D and 3D, with the share of pixels out of range.
+- Triplanar projection for material layers on models, with scale, rotation and blend sharpness.
+- Viewport tonemapping (Standard, ACES Filmic, Neutral) and exposure. They change only the preview, not exported maps.
+
+### Changed
+
+- The start screen and title bar show three modules: Material, Mix and Pack.
+- Large source files were split into smaller modules. Behaviour and project files are unchanged.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added
