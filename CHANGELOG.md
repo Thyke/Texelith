@@ -4,6 +4,23 @@ Changes are recorded using the [Keep a Changelog](https://keepachangelog.com/en/
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+### Added
+
+- One-click masked layers in Mix: add a material, solid or PBR set with an empty mask and a generator already inside it, opened in the mask view.
+- Eight generator presets for masks: Edge wear, Dirt in cavities, Dust on top, Rust patches, Leaks, Wet / puddles, Moss in crevices and Snow on top, each with a few simple sliders over a fully editable mask stack. They work on planes and models.
+- Adjust layers that change only the roughness, height or colour (tint, hue, saturation, brightness, contrast) of the stack below.
+- A Quick ground template: pick two or three materials and get a height-blended group with dirt and puddles, named by role.
+- World scale for generator presets and smart materials, so they keep the same physical size on models of different sizes. Masks you build by hand keep their UV scale.
+- New brush presets and a pen pressure toggle for size and opacity.
+- Pack & optimize: invert any output channel, unpack ORM or Mask map files back into separate maps, edge padding before mipmaps, Godot Terrain3D and Separate maps presets, and an engine import checklist that can be saved as `IMPORT.txt` next to each exported set.
+- Autosave and crash recovery: recovery copies of unsaved Material and Mix documents every few minutes (File menu), and a "Recover unsaved work?" prompt after a crash. Your own project files are never overwritten.
+
+### Changed
+
+- Pack & optimize warns about colour space only when a data map is marked sRGB. Linear data in 8-bit PNG, TGA or TIFF is covered by the import checklist instead.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

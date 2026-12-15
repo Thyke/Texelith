@@ -92,7 +92,7 @@ jobs:
           $dir = 'target-evidence/T-094/package'
           New-Item -ItemType Directory -Force $dir | Out-Null
           $outcome = @{ windows = $env:WINDOWS_OUTCOME; macos = $env:MACOS_OUTCOME; linux = $env:LINUX_OUTCOME }[$env:PACKAGE_PLATFORM]
-          $names = @{ windows = 'Texelith-0.3.0-windows-x64.zip'; macos = 'Texelith-macos-arm64.dmg'; linux = @(Get-ChildItem $dir -Filter 'texelith_*_amd64.deb' | Select-Object -ExpandProperty Name) }
+          $names = @{ windows = 'Texelith-0.4.0-windows-x64.zip'; macos = 'Texelith-macos-arm64.dmg'; linux = @(Get-ChildItem $dir -Filter 'texelith_*_amd64.deb' | Select-Object -ExpandProperty Name) }
           $candidates = @($names[$env:PACKAGE_PLATFORM]); $artifact = $null
           if ($candidates.Count -eq 1 -and $candidates[0]) { $artifact = Get-Item (Join-Path $dir $candidates[0]) -ErrorAction SilentlyContinue }
           $ok = $outcome -eq 'success'

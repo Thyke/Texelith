@@ -63,8 +63,8 @@ try {
     foreach ($f in @('LICENSE','THIRD_PARTY_NOTICES.md')) { Copy-Item -LiteralPath (Join-Path $repo $f) -Destination $payload }
     Copy-Item -LiteralPath (Join-Path $repo 'target/release/texelith-ui-egui.exe') -Destination $payload
     Copy-Item -LiteralPath (Join-Path $repo 'target/release/texelith-ui-egui.exe') -Destination (Join-Path $payload 'Texelith.exe')
-    Set-Content -LiteralPath (Join-Path $payload 'README.txt') -Encoding UTF8 -Value 'Texelith 0.3.0 for Windows x64. Extract the archive and run Texelith.exe, or run install.ps1 for a per-user installation. This build is unsigned. See LICENSE and THIRD_PARTY_NOTICES.md.'
-    $zip = Join-Path $out 'Texelith-0.3.0-windows-x64.zip'
+    Set-Content -LiteralPath (Join-Path $payload 'README.txt') -Encoding UTF8 -Value 'Texelith 0.4.0 for Windows x64. Extract the archive and run Texelith.exe, or run install.ps1 for a per-user installation. This build is unsigned. See LICENSE and THIRD_PARTY_NOTICES.md.'
+    $zip = Join-Path $out 'Texelith-0.4.0-windows-x64.zip'
     Compress-Archive -Path (Join-Path $payload '*') -DestinationPath $zip -Force
     $size = (Get-Item -LiteralPath $zip).Length
     Assert ($size -lt 50000000) "ZIP exceeds 50 MB: $size bytes"
