@@ -52,10 +52,27 @@ tileable materials can use parallax occlusion mapping for relief. Saved
 projects keep their existing displacement settings.
 
 In the Performance tab, select Full, 75% or 50% viewport resolution.
-While-moving reductions can temporarily cap rendering at 50% or turn off
-geometry displacement. Both reductions start off. Display and performance
+While the camera moves, you can cap rendering at 50% or pause geometry
+displacement and shadows. Each option starts off. Display and performance
 preferences such as field of view, grid and resolution are shared app
 settings. Light intensity and displacement remain in the document's saved view.
+
+## Shadows
+
+**Display → Shadow resolution** offers **Off**, **1K**, **2K** (default) and
+**4K**. Higher resolutions resolve smaller relief details. Use **Shadow
+softness** to widen the filtered edge. **Shadow strength** controls how much
+direct light the shadow blocks, from 0 to 1 (0.85 by default). Environment
+lighting and reflections continue to light shaded surfaces. With geometry displacement active,
+raised material details can shade the lower parts of the same surface. Models
+and solid preview shapes also cast onto the ground beneath them. The Plane
+preview receives its own relief shadows.
+
+**Light rotation** turns the light and its shadows together. An imported
+HDRI with a distinct bright region supplies the shadow direction. You can
+pause shadows during navigation and turntable playback in **Performance**.
+The 2D view and exported maps are unaffected. If the device cannot support
+the requested depth map, the viewport renders without shadows.
 
 ## Tonemapping and exposure
 

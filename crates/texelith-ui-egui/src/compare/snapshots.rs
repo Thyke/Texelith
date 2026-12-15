@@ -96,6 +96,20 @@ pub(crate) fn initialize(config: &crate::startup::Config, c: &mut Controls) -> b
         mode: ViewMode::ThreeD,
     }));
     c.action(UiAction::Request(CommandRequest::SetMesh { mesh }));
+    if config.studio_snapshots
+        && let Some(shadows) = std::env::var_os("TEXELITH_STUDIO_SHADOW_EVIDENCE")
+    {
+        // Use the standard mesh-change fit, Studio lighting, and imported photo's
+        // default displacement. Lower only the key light to reveal relief.
+        let mut light = Light::default();
+        light.direction[1] *= 0.65;
+        c.action(UiAction::Request(CommandRequest::SetLight { light }));
+        if shadows == "off" {
+            c.library.settings.viewport.shadow_resolution =
+                texelith_gpu::pbr::ShadowResolution::Off;
+        }
+        return true;
+    }
     c.action(UiAction::Request(CommandRequest::SetCamera {
         camera: super::reset_camera(&c.session().view_state().mesh),
     }));

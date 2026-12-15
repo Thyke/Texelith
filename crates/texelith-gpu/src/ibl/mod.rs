@@ -35,6 +35,7 @@ pub struct Environment {
     extent: Extent,
     pixels: Arc<[[f32; 4]]>,
     key: [u64; 2],
+    dominant_direction: Option<[f32; 3]>,
 }
 impl Environment {
     pub fn new(extent: Extent, rgb: &[[f32; 3]]) -> Result<Self, GpuError> {
@@ -72,6 +73,7 @@ impl Environment {
             extent,
             pixels,
             key,
+            dominant_direction: dominant_direction(extent, rgb),
         })
     }
     pub fn extent(&self) -> Extent {
@@ -82,6 +84,14 @@ impl Environment {
     }
     pub fn pixels(&self) -> &[[f32; 4]] {
         &self.pixels
+    }
+
+    /// Direction to the brightest HDRI lobe in world space after environment yaw.
+    /// Built-in presets retain the existing editable preview key light.
+    pub(crate) fn shadow_direction(&self, yaw: f32) -> Option<[f32; 3]> {
+        let [x, y, z] = self.dominant_direction?;
+        let (s, c) = yaw.sin_cos();
+        Some([c * x - s * z, y, s * x + c * z])
     }
     pub fn procedural() -> Self {
         Self::preset(EnvironmentPreset::Studio)
@@ -192,8 +202,37 @@ impl Environment {
                 })
             })
             .collect::<Vec<_>>();
-        Self::new(extent, &pixels).expect("finite procedural sky")
+        let mut environment = Self::new(extent, &pixels).expect("finite procedural sky");
+        environment.dominant_direction = None;
+        environment
     }
+}
+
+fn dominant_direction(extent: Extent, rgb: &[[f32; 3]]) -> Option<[f32; 3]> {
+    let luma = |[r, g, b]: [f32; 3]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let mut peak = 0.0;
+    let mut peak_index = 0;
+    let mut sum = 0.0;
+    for (index, &color) in rgb.iter().enumerate() {
+        let value = luma(color);
+        sum += value;
+        if value > peak {
+            peak = value;
+            peak_index = index;
+        }
+    }
+    if peak <= 1.05 * sum / rgb.len() as f32 {
+        return None;
+    }
+    // Use the source texel center and the same equirectangular convention as IBL.
+    let width = extent.width as usize;
+    let u = (peak_index % width) as f32 + 0.5;
+    let v = (peak_index / width) as f32 + 0.5;
+    let azimuth = (u / extent.width as f32 - 0.5) * std::f32::consts::TAU;
+    let polar = v / extent.height as f32 * std::f32::consts::PI;
+    let (sin_azimuth, cos_azimuth) = azimuth.sin_cos();
+    let (sin_polar, cos_polar) = polar.sin_cos();
+    Some([sin_polar * cos_azimuth, cos_polar, sin_polar * sin_azimuth])
 }
 
 /// Output order: converted cube, irradiance E/pi, specular chain, RG BRDF LUT.
@@ -231,4 +270,30 @@ pub fn roughness_lod(roughness: f32) -> (u32, u32, f32) {
         (lod.floor() as u32 + 1).min(7),
         lod.fract(),
     )
+}
+
+#[cfg(test)]
+mod shadow_tests {
+    use super::*;
+
+    #[test]
+    fn hdr_shadow_direction_rotates_with_environment() {
+        let extent = Extent::new(3, 3).unwrap();
+        let mut pixels = [[1.0; 3]; 9];
+        assert!(
+            Environment::new(extent, &pixels)
+                .unwrap()
+                .shadow_direction(0.0)
+                .is_none()
+        );
+        pixels[4] = [16.0; 3];
+        let environment = Environment::new(extent, &pixels).unwrap();
+        let direction = environment.shadow_direction(0.0).unwrap();
+        assert!((direction[0] - 1.0).abs() < 1e-6);
+        let rotated = environment
+            .shadow_direction(std::f32::consts::FRAC_PI_2)
+            .unwrap();
+        assert!(rotated[0].abs() < 1e-6);
+        assert!((rotated[2] - 1.0).abs() < 1e-6);
+    }
 }

@@ -1,8 +1,10 @@
 use super::viewport_runtime::RenderedPreview;
 use super::*;
-use crate::pbr::{displacement, mesh_index, primitive};
+use crate::pbr::{displacement, mesh_index, primitive, shadow};
 use crate::viewport_resources::ViewportTargetPlan;
-use crate::viewport_shared::{MATERIAL_MAPS, PreviewContent, ViewportBindings, ViewportRenderer};
+use crate::viewport_shared::{
+    MATERIAL_MAPS, PbrPasses, PreviewContent, ViewportBindings, ViewportRenderer,
+};
 use std::collections::VecDeque;
 use std::sync::Weak;
 use texelith_core::{DisplacementQuality, MapKind, MeshData, PreviewMesh};
@@ -21,6 +23,7 @@ pub(super) struct CachedMesh {
     pub(super) weld_count: u32,
     uv_spacing: f32,
     bytes: u64,
+    bounds: shadow::Bounds,
 }
 
 impl CachedMesh {
@@ -41,12 +44,23 @@ impl CachedMesh {
 pub(super) struct MeshCache {
     entries: VecDeque<CachedMesh>,
     imported: Option<(Weak<MeshData>, [u8; 32])>,
+    shadow: Option<ShadowMap>,
 }
 
 impl MeshCache {
     pub(super) fn evict_oldest(&mut self) -> bool {
-        self.entries.pop_front().is_some()
+        self.shadow.take().is_some() || self.entries.pop_front().is_some()
     }
+}
+
+type GeometryMaterial = (Weak<CompletedMaterial>, [[f32; 4]; 3]);
+
+#[derive(Clone)]
+struct ShadowMap {
+    buffers: [Lease; 2], // depth texture, light projection uniform
+    mesh: (MeshSource, Option<DisplacementQuality>),
+    uniform: [[f32; 4]; 5],
+    displaced: Option<GeometryMaterial>,
 }
 
 impl Runtime {
@@ -95,6 +109,7 @@ impl Runtime {
         let weld =
             quality.is_some() && (imported.is_some() || request.view.mesh != PreviewMesh::Plane);
         let uv_spacing = quality.map_or(0., |_| displacement::uv_spacing(&mesh));
+        let bounds = shadow::Bounds::of(&mesh);
         let mesh = displacement::pack(mesh, weld);
         let data: [&[u8]; 3] = [
             bytemuck::cast_slice(&mesh.vertices),
@@ -139,11 +154,70 @@ impl Runtime {
             weld_count: mesh.seams[0][0],
             uv_spacing,
             bytes,
+            bounds,
         };
         if bytes <= CACHE_BYTES {
             self.preview_meshes.entries.push_back(cached.clone());
         }
         Ok(cached)
+    }
+
+    fn prepare_shadow_map(
+        &mut self,
+        resolution: u32,
+        mesh: &CachedMesh,
+        uniform: [[f32; 4]; 5],
+        displaced: Option<GeometryMaterial>,
+    ) -> Result<Option<(ShadowMap, Option<Lease>)>> {
+        if let Some(old) = &self.preview_meshes.shadow
+            && old.mesh == mesh.key
+            && old.buffers[0].texture().width() == resolution
+            && old.uniform == uniform
+            && match (&old.displaced, &displaced) {
+                (None, None) => true,
+                (Some((old_bundle, old_material)), Some((new_bundle, new_material))) => {
+                    old_bundle.ptr_eq(new_bundle) && old_material == new_material
+                }
+                _ => false,
+            }
+        {
+            return Ok(Some((old.clone(), None)));
+        }
+        self.preview_meshes.shadow = None;
+        let allocated = self.allocate(&[
+            AllocationDesc::Texture {
+                extent: Extent {
+                    width: resolution,
+                    height: resolution,
+                },
+                format: shadow::FORMAT,
+                usage: shadow::USAGE,
+            },
+            AllocationDesc::Buffer {
+                bytes: shadow::UNIFORM_BYTES,
+            },
+            AllocationDesc::Staging {
+                bytes: shadow::UNIFORM_BYTES,
+            },
+        ]);
+        let [depth, buffer, staging] = match allocated {
+            Ok(leases) => leases
+                .try_into()
+                .unwrap_or_else(|_| unreachable!("three shadow leases")),
+            Err(Failure::Pool(PoolError::BudgetExceeded { .. })) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        self.queue
+            .write_buffer(buffer.buffer(), 0, bytemuck::cast_slice(&uniform));
+        Ok(Some((
+            ShadowMap {
+                buffers: [depth, buffer],
+                mesh: mesh.key,
+                uniform,
+                displaced,
+            },
+            Some(staging),
+        )))
     }
 
     pub(super) fn render_pbr(&mut self, work: &Work) -> Result<RenderedPreview> {
@@ -171,6 +245,13 @@ impl Runtime {
         self.viewport_reservation = None;
         self.viewport_bytes = 0;
         self.shared.lock().unwrap().viewport_reserved_bytes = 0;
+        let hdr_direction = environment.as_ref().and_then(|env| {
+            env.shadow_direction(
+                settings
+                    .environment_rotation
+                    .rem_euclid(std::f32::consts::TAU),
+            )
+        });
         let environment = environment
             .map(|e| self.environment(work, &e))
             .transpose()?;
@@ -280,14 +361,6 @@ impl Runtime {
             request.view.plane_scale()
         };
         // Compile before taking the shared resource pool lock.
-        let two_sided = request.view.setup.double_sided.then(|| {
-            let viewport = self.viewport.as_ref().expect("viewport");
-            if environment.is_some() {
-                viewport.two_sided_ibl_pipeline(&self.device).clone()
-            } else {
-                viewport.two_sided_pipeline(&self.device).clone()
-            }
-        });
         if environment.is_none() {
             let viewport = self.viewport.as_ref().expect("viewport");
             viewport.direct_pipeline(&self.device);
@@ -317,8 +390,6 @@ impl Runtime {
         }
         let mut scene = settings.scene(request.view.camera, &request.view.light, plan.extent);
         scene[3][0] = environment_exposure;
-        self.queue
-            .write_buffer(leases[3].buffer(), 0, bytemuck::cast_slice(&scene));
         let mut material = settings.material(request.material.normal_convention);
         material[3] = crate::compare::tile_uniform(request.view.tiles, plane_scale);
         let mut pom = request.view.pom;
@@ -338,6 +409,84 @@ impl Runtime {
                 material[2][3] = 0.02;
             }
         }
+        let resolution = settings.shadow_resolution.pixels();
+        let light_dir = hdr_direction.unwrap_or([scene[2][0], scene[2][1], scene[2][2]]);
+        let shadow = if request.view.mode == texelith_core::ViewMode::ThreeD
+            && settings.inspect.is_none()
+            && !settings.checker
+            && scene[2][3] > 0.0
+            && settings.shadow_strength > 0.0
+            && shadow::supported(&self.device, resolution, environment.is_some())
+        {
+            let relief = if quality.is_some() {
+                match self.preview_height_range(work, &maps[5]) {
+                    Ok([lo, hi]) if lo.is_finite() && hi.is_finite() => Some(
+                        displacement.strength
+                            * (lo - displacement.midlevel)
+                                .abs()
+                                .max((hi - displacement.midlevel).abs()),
+                    ),
+                    Ok(_) | Err(Failure::Pool(PoolError::BudgetExceeded { .. })) => None,
+                    Err(error) => return Err(error),
+                }
+            } else {
+                Some(0.0)
+            };
+            if let Some(mut uniform) = relief.and_then(|relief| {
+                mesh.bounds
+                    .shadow_uniform(light_dir, plane_scale, relief, resolution)
+            }) {
+                uniform[4][2] = settings.shadow_strength;
+                let displaced = quality.map(|_| {
+                    let geometry = [
+                        [material[1][2], material[1][3], 0.0, 0.0],
+                        material[2],
+                        material[3],
+                    ];
+                    (Arc::downgrade(&request.material), geometry)
+                });
+                self.prepare_shadow_map(resolution, &mesh, uniform, displaced)?
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let viewport = self.viewport.as_ref().expect("viewport");
+        let prepared_shadow = shadow.as_ref().map(|(shadow, staging)| {
+            scene[2][..3].copy_from_slice(&light_dir);
+            scene[6][3] = settings.shadow_softness;
+            let ground = light_dir[1] > 0.0
+                && (request.view.mesh != PreviewMesh::Plane
+                    || matches!(request.content, PreviewContent::Mesh { .. }));
+            viewport.prepare_shadow(
+                &self.device,
+                shadow.buffers[0].view(),
+                shadow.buffers[1].buffer(),
+                crate::viewport_shared::ShadowDraw {
+                    ibl: environment.is_some(),
+                    double_sided: request.view.setup.double_sided,
+                    ground,
+                    update: staging.is_some(),
+                },
+            )
+        });
+        let two_sided = (prepared_shadow.is_none() && request.view.setup.double_sided).then(|| {
+            if environment.is_some() {
+                viewport.two_sided_ibl_pipeline(&self.device)
+            } else {
+                viewport.two_sided_pipeline(&self.device)
+            }
+        });
+        let passes = PbrPasses {
+            render: prepared_shadow
+                .as_ref()
+                .map(|shadow| &shadow.render)
+                .or(two_sided),
+            shadow: prepared_shadow.as_ref(),
+        };
+        self.queue
+            .write_buffer(leases[3].buffer(), 0, bytemuck::cast_slice(&scene));
         self.queue
             .write_buffer(leases[4].buffer(), 0, bytemuck::cast_slice(&material));
         // Scale the plane across its surface only: displacement keeps its
@@ -374,13 +523,13 @@ impl Runtime {
                 key,
                 plan.extent,
                 &mesh,
-                two_sided.as_ref(),
+                passes,
             );
         } else {
             self.pool.lock().unwrap().backing.pbr_bindings[&key].encode_with(
                 &mut encoder,
                 mesh.weld_count,
-                two_sided.as_ref(),
+                passes,
             );
         }
         if let Some(env) = environment {
@@ -388,9 +537,16 @@ impl Runtime {
         }
         leases.extend(maps);
         leases.extend(mesh.buffers);
+        if let Some((shadow, staging)) = &shadow {
+            leases.extend(shadow.buffers.iter().cloned());
+            leases.extend(staging.iter().cloned());
+        }
         let (_, done, _) = self.submit(encoder, &leases)?;
         self.shared.lock().unwrap().compute_submissions += 1;
         self.wait(&done)?;
+        if let Some((shadow, Some(_))) = shadow {
+            self.preview_meshes.shadow = Some(shadow);
+        }
         if !self.current(work) {
             return Err(Failure::Cancelled);
         }

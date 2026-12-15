@@ -6,9 +6,7 @@ pub(crate) fn pipeline(
 ) -> wgpu::RenderPipeline {
     pipeline_with_source(
         device,
-        scene,
-        material,
-        object,
+        &[Some(scene), Some(material), Some(object)],
         &crate::viewport_shared::material_shader(false),
         Some(wgpu::Face::Back),
     )
@@ -17,23 +15,19 @@ pub(crate) fn pipeline(
 /// flips the normal of back faces.
 pub(crate) fn pipeline_with_source(
     device: &wgpu::Device,
-    scene: &wgpu::BindGroupLayout,
-    material: &wgpu::BindGroupLayout,
-    object: &wgpu::BindGroupLayout,
+    bindings: &[Option<&wgpu::BindGroupLayout>],
     source: &str,
     cull_mode: Option<wgpu::Face>,
 ) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("T-065 PBR groups 0/1/2"),
-        bind_group_layouts: &[Some(scene), Some(material), Some(object)],
+        label: Some("PBR material layout"),
+        bind_group_layouts: bindings,
         immediate_size: 0,
     });
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("T-065 direct GGX"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
-        wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x4];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("T-065 direct PBR"),
         layout: Some(&layout),
@@ -41,11 +35,7 @@ pub(crate) fn pipeline_with_source(
             module: &shader,
             entry_point: Some("vertex"),
             compilation_options: Default::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: 48,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &ATTRIBUTES,
-            })],
+            buffers: &[Some(MESH_VERTEX_LAYOUT)],
         },
         primitive: wgpu::PrimitiveState {
             cull_mode,
@@ -73,6 +63,14 @@ pub(crate) fn pipeline_with_source(
         cache: None,
     })
 }
+
+const MESH_ATTRIBUTES: [wgpu::VertexAttribute; 4] =
+    wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x4];
+pub(crate) const MESH_VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: 48,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &MESH_ATTRIBUTES,
+};
 pub(crate) fn display_pipeline(
     device: &wgpu::Device,
     bindings: &wgpu::BindGroupLayout,

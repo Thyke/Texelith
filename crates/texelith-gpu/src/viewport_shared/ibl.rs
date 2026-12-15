@@ -1,6 +1,6 @@
 use super::*;
 pub(super) struct LightingPipeline {
-    layout: wgpu::BindGroupLayout,
+    pub(super) layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     /// Built on first use by a double-sided preview.
     two_sided: std::sync::OnceLock<wgpu::RenderPipeline>,
@@ -24,9 +24,7 @@ impl LightingPipeline {
         let source = super::material_shader(true);
         let pipeline = crate::pbr::pipeline_with_source(
             device,
-            &layout,
-            material,
-            object,
+            &[Some(&layout), Some(material), Some(object)],
             &source,
             Some(wgpu::Face::Back),
         );
@@ -89,16 +87,18 @@ impl ViewportRenderer {
         lighting.two_sided.get_or_init(|| {
             crate::pbr::pipeline_with_source(
                 device,
-                &lighting.layout,
-                &self.material_layout,
-                &self.object_layout,
+                &[
+                    Some(&lighting.layout),
+                    Some(&self.material_layout),
+                    Some(&self.object_layout),
+                ],
                 &super::material_shader(true),
                 None,
             )
         })
     }
 
-    fn lighting_pipeline(&self, device: &wgpu::Device) -> &LightingPipeline {
+    pub(super) fn lighting_pipeline(&self, device: &wgpu::Device) -> &LightingPipeline {
         self.ibl.get_or_init(|| {
             LightingPipeline::new(device, &self.material_layout, &self.object_layout)
         })

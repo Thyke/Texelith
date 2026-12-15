@@ -38,8 +38,14 @@ pub fn run(config: &Config) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let device = Arc::new(device);
     let queue = Arc::new(queue);
+    let shadow_input = std::env::var_os("TEXELITH_SHADOW_PERF_INPUT");
+    let gpu_config = if shadow_input.is_some() {
+        GpuConfig::for_adapter(&adapter)
+    } else {
+        GpuConfig::default()
+    };
     let gpu = Arc::new(
-        GpuWorker::spawn_for_viewport(device.clone(), queue.clone(), Default::default())
+        GpuWorker::spawn_for_viewport(device.clone(), queue.clone(), gpu_config)
             .map_err(|e| e.to_string())?,
     );
     let mut runtime =
@@ -47,6 +53,29 @@ pub fn run(config: &Config) -> Result<(), String> {
     let mut c = Controls::new_material();
     // Start the import in 2D so the subsequent mode command is the first lit request.
     c.preview.split_view = false;
+    if let Some(input) = shadow_input {
+        c.open_image(input.into());
+        wait(&mut runtime, &mut c, &device, |r| r.publications > 0)?;
+        let evidence = shadow_evidence(&mut runtime, &mut c, &device, &queue)?;
+        drop(c);
+        gpu.close();
+        gpu.join().map_err(|e| e.to_string())?;
+        require(
+            gpu.diagnostics().validation_errors == 0,
+            "Shadow validation errors",
+        )?;
+        return std::fs::write(
+            report,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "adapter": info.name,
+                "backend": format!("{:?}", info.backend),
+                "viewport": [1920, 1080],
+                "evidence": evidence,
+            }))
+            .unwrap(),
+        )
+        .map_err(|e| e.to_string());
+    }
     let mut checks = Vec::new();
     let mut camera_perf = serde_json::Value::Null;
     let mut first_2d_publication_ms = None;
@@ -408,6 +437,107 @@ pub fn run(config: &Config) -> Result<(), String> {
     result?;
     split?;
     require(passed, "Viewport validation or budget failed")
+}
+
+fn shadow_evidence(
+    r: &mut crate::material_ui::MaterialIntegration,
+    c: &mut Controls,
+    d: &wgpu::Device,
+    q: &wgpu::Queue,
+) -> Result<serde_json::Value, String> {
+    use pbr::ShadowResolution::*;
+    r.viewport_mut(c)
+        .set_extent(Extent::new(1920, 1080).unwrap());
+    dispatch(
+        c,
+        CommandRequest::SetMode {
+            mode: ViewMode::ThreeD,
+        },
+    );
+    dispatch(
+        c,
+        CommandRequest::SetMesh {
+            mesh: PreviewMesh::Plane,
+        },
+    );
+    dispatch(
+        c,
+        CommandRequest::SetCamera {
+            camera: super::frame_camera(&PreviewMesh::Plane, 1920. / 1080.),
+        },
+    );
+    let mut light = Light::default();
+    light.direction[1] *= 0.65;
+    dispatch(c, CommandRequest::SetLight { light });
+
+    c.library.settings.viewport.shadow_resolution = Off;
+    let off = readback(d, q, &frame(r, c, d)?.0)?;
+    c.library.settings.viewport.shadow_resolution = K1;
+    let low = readback(d, q, &frame(r, c, d)?.0)?;
+    c.library.settings.viewport.shadow_resolution = K4;
+    let high = readback(d, q, &frame(r, c, d)?.0)?;
+    require(
+        off != high && low != high,
+        "Plane frames did not show both shadow differences",
+    )?;
+    c.library.settings.viewport.moving_no_shadows = true;
+    c.preview.navigation.moving = true;
+    let moving = readback(d, q, &frame(r, c, d)?.0)?;
+    require(moving == off, "Motion did not disable the shadow pass")?;
+    c.preview.navigation.moving = false;
+    let still = readback(d, q, &frame(r, c, d)?.0)?;
+    require(still == high, "Shadows did not resume after motion")?;
+    c.library.settings.viewport.moving_no_shadows = false;
+
+    let mesh = PreviewMesh::RoundedCube;
+    let camera = super::frame_camera(&mesh, 1920. / 1080.);
+    dispatch(c, CommandRequest::SetMesh { mesh });
+    dispatch(
+        c,
+        CommandRequest::SetLight {
+            light: Light::default(),
+        },
+    );
+    let material_extent = c.session().snapshot().and_then(|snapshot| {
+        snapshot
+            .graph
+            .material_output_extent(snapshot.graph.selected_output_ref())
+            .ok()
+    });
+
+    let mut timings = Vec::new();
+    for (name, resolution) in [("off", Off), ("2k", K2), ("4k", K4)] {
+        c.library.settings.viewport.shadow_resolution = resolution;
+        let mut timings_ms = Vec::new();
+        for i in 0..48 {
+            let mut sample_camera = camera;
+            sample_camera.yaw += 0.008 * i as f32;
+            dispatch(
+                c,
+                CommandRequest::SetCamera {
+                    camera: sample_camera,
+                },
+            );
+            let started = Instant::now();
+            drop(frame(r, c, d)?);
+            if i >= 8 {
+                timings_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        timings_ms.sort_by(f64::total_cmp);
+        timings.push(serde_json::json!({
+            "resolution": name,
+            "samples": timings_ms.len(),
+            "median_ms": timings_ms[timings_ms.len() / 2],
+            "p95_ms": timings_ms[(timings_ms.len() * 95).div_ceil(100) - 1],
+        }));
+    }
+    Ok(serde_json::json!({
+        "material_extent": material_extent,
+        "motion_disables_and_restores_shadows": true,
+        "frame_timings": timings,
+        "timing_scope": "Headless UI intent through completed GPU frame, warm camera orbit; excludes readback and native presentation",
+    }))
 }
 
 fn split_import(

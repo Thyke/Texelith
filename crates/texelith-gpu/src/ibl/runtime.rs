@@ -11,7 +11,7 @@ impl Runtime {
         key: [AllocationId; 15],
         extent: Extent,
         mesh: &super::pbr_runtime::CachedMesh,
-        render: Option<&wgpu::RenderPipeline>,
+        passes: crate::viewport_shared::PbrPasses<'_>,
     ) {
         let (leases, maps, env) = resources;
         let key: [AllocationId; 18] =
@@ -41,7 +41,7 @@ impl Runtime {
                         mesh.welds(),
                     )
             })
-            .encode_with(encoder, mesh.weld_count, render);
+            .encode_with(encoder, mesh.weld_count, passes);
     }
     pub(super) fn environment(
         &mut self,

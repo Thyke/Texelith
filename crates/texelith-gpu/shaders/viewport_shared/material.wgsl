@@ -1,7 +1,7 @@
 struct Scene {
     camera: vec4<f32>, focus: vec4<f32>, light: vec4<f32>, reserved: vec4<f32>,
     options: vec4<f32>, background: vec4<f32>,
-    // x: tone mapping mode, y: display exposure (stops), z: validation overlay.
+    // x: tone mapping, y: display exposure, z: validation, w: shadow softness.
     display: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -197,7 +197,10 @@ fn direct_brdf(color: vec3<f32>, r: f32, m: f32, nv: f32, nl: f32, nh: f32, vh: 
     let m=clamp(select(sample_map(metallic_map,uv,dx,dy).x,material.metal_normal.x,material.metal_normal.x>=0.0),0.0,1.0);
     // AO attenuates indirect diffuse only.
     let direct=direct_brdf(color,r,m,max(dot(n,v),0.0),max(dot(n,l),0.0),clamp(dot(n,h),0.0,1.0),clamp(dot(v,h),0.0,1.0));
-    let lit=direct*scene.light.w+indirect(color,r,m,n,v,clamp(sample_map(ao_map,uv,dx,dy).x,0.0,1.0));
+    let direct_radiance = direct * scene.light.w * direct_visibility(s.position, geometric);
+    let ao = clamp(sample_map(ao_map, uv, dx, dy).x, 0.0, 1.0);
+    // The directional shadow never attenuates the environment's diffuse or specular light.
+    let lit = direct_radiance + indirect(color, r, m, n, v, ao);
     if scene.display.z > 0.5 {
         // Albedo outside the PBR range: a flat mark (alpha 0.75 skips the curve).
         let mark = albedo_mark(color, m);

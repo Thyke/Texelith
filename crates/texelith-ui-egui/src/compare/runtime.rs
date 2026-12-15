@@ -106,6 +106,7 @@ pub(crate) struct Viewport {
     background_visible: bool,
     background_blur: f32,
     display: DisplaySettings,
+    shadow_resolution: pbr::ShadowResolution,
     checker: bool,
     inspect: Option<MapKind>,
     depth_picker: Option<DepthPicker>,
@@ -159,6 +160,7 @@ impl Viewport {
             background_visible: true,
             background_blur: super::DEFAULT_BACKGROUND_BLUR,
             display: DisplaySettings::default(),
+            shadow_resolution: pbr::ShadowResolution::default(),
             checker: false,
             inspect: None,
             depth_picker: None,
@@ -332,6 +334,7 @@ impl Viewport {
             self.mask_view = flat_mask;
             self.view = view;
             self.display = c.library.settings.viewport.clone();
+            self.shadow_resolution = requested_shadow_resolution(c);
             self.checker = c.mix_needs_material();
             self.split_view = c.preview.split_view && self.view.mode == ViewMode::ThreeD;
             // Stored A/B comparisons retain ADR 0008's bounded proxy recipes.
@@ -504,6 +507,9 @@ impl Viewport {
             grid: self.display.grid,
             checker: self.checker,
             pick_depth: true,
+            shadow_resolution: self.shadow_resolution,
+            shadow_softness: self.display.shadow_softness(),
+            shadow_strength: self.display.shadow_strength(),
             inspect: self.inspect,
             ..Default::default()
         };
@@ -583,6 +589,7 @@ impl Viewport {
             inspect_map(c),
             c.mix_needs_material(),
             &c.library.settings.viewport,
+            requested_shadow_resolution(c),
             self.extent,
             c.preview.exposure,
             c.validate,
@@ -948,6 +955,13 @@ pub(super) fn inspect_map(c: &Controls) -> Option<MapKind> {
                 })
             }
     })
+}
+
+fn requested_shadow_resolution(c: &Controls) -> pbr::ShadowResolution {
+    c.library
+        .settings
+        .viewport
+        .effective_shadow_resolution(c.preview.navigation.moving || c.preview.turntable)
 }
 
 fn requested_view(c: &Controls) -> ViewState {

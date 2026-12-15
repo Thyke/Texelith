@@ -20,10 +20,12 @@ fn color_at(pixel: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
     let p = clamp(pixel, vec2<i32>(0), size - 1);
     let value = textureLoad(hdr, p, 0);
     if value.a > 0.9 { return encode_srgb(tone_map(value.rgb)); }
-    if value.a > 0.5 || scene.environment.z > 0.5 { return encode_srgb(value.rgb); }
+    if value.a > 0.5 { return encode_srgb(value.rgb); }
+    let ground_visibility = 1.0 + min(value.a, 0.0);
+    if scene.environment.z > 0.5 { return encode_srgb(value.rgb * ground_visibility); }
     let t = f32(p.y) / f32(max(size.y - 1, 1));
     let gradient = mix(vec3(0.055, 0.064, 0.083), vec3(0.012, 0.014, 0.02), t);
-    return encode_srgb(select(scene.background.rgb, gradient, scene.options.y > 0.5));
+    return encode_srgb(select(scene.background.rgb, gradient, scene.options.y > 0.5) * ground_visibility);
 }
 
 fn luma(color: vec3<f32>) -> f32 {

@@ -4,8 +4,9 @@ pub mod albedo_range;
 pub(crate) mod displacement;
 mod mesh;
 mod renderer;
+pub(crate) mod shadow;
 pub use mesh::primitive;
-pub(crate) use renderer::pipeline_with_source; // T-067 shared vertex/material ABI
+pub(crate) use renderer::{MESH_VERTEX_LAYOUT, pipeline_with_source};
 pub(crate) use renderer::{display_pipeline, pipeline};
 use texelith_core::{Camera, Extent, Light, NormalConvention};
 
@@ -119,6 +120,30 @@ fn neutral(rgb: [f32; 3]) -> [f32; 3] {
 
 pub(crate) const SCENE_BYTES: u64 = 112;
 
+/// Depth-map size for directional shadows in the 3D viewport.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ShadowResolution {
+    Off,
+    K1,
+    #[default]
+    K2,
+    K4,
+}
+
+impl ShadowResolution {
+    pub const fn pixels(self) -> u32 {
+        match self {
+            Self::Off => 0,
+            Self::K1 => 1024,
+            Self::K2 => 2048,
+            Self::K4 => 4096,
+        }
+    }
+}
+
+pub const DEFAULT_SHADOW_SOFTNESS: f32 = 0.45;
+pub const DEFAULT_SHADOW_STRENGTH: f32 = 0.85;
+
 /// Material multipliers/overrides for inspection. Maps remain authoritative.
 #[derive(Clone, Copy, Debug)]
 pub struct PbrSettings {
@@ -148,6 +173,11 @@ pub struct PbrSettings {
     pub grid: bool,
     pub checker: bool,
     pub pick_depth: bool,
+    pub shadow_resolution: ShadowResolution,
+    /// Filter radius between zero and one, independent of the depth-map size.
+    pub shadow_softness: f32,
+    /// Fraction of direct radiance removed in fully occluded areas.
+    pub shadow_strength: f32,
     /// Unlit inspection of a material channel. A layer mask uses the AO slot.
     pub inspect: Option<texelith_core::MapKind>,
 }
@@ -172,6 +202,10 @@ impl Default for PbrSettings {
             grid: false,
             checker: false,
             pick_depth: false,
+            // The interactive viewport opts in through its display preferences.
+            shadow_resolution: ShadowResolution::Off,
+            shadow_softness: DEFAULT_SHADOW_SOFTNESS,
+            shadow_strength: DEFAULT_SHADOW_STRENGTH,
             inspect: None,
         }
     }
@@ -186,6 +220,8 @@ impl PbrSettings {
             || !self.background_blur.is_finite()
             || !(0.0..=1.0).contains(&self.background_blur)
             || !(15.0..=100.0).contains(&self.vertical_fov)
+            || !(0.0..=1.0).contains(&self.shadow_softness)
+            || !(0.0..=1.0).contains(&self.shadow_strength)
             || self
                 .background_color
                 .iter()

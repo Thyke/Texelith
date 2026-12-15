@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use texelith_core::{CommandRequest, MapKind, OutputPort, PreviewMesh, PreviewSetup, ViewMode};
 use texelith_gpu::{
     ibl::EnvironmentPreset,
-    pbr::{Background, ToneMapping},
+    pbr::{
+        Background, DEFAULT_SHADOW_SOFTNESS, DEFAULT_SHADOW_STRENGTH, ShadowResolution, ToneMapping,
+    },
 };
 
 use super::labels::text;
@@ -54,6 +56,10 @@ pub(crate) struct DisplaySettings {
     pub resolution: ResolutionScale,
     pub moving_resolution: bool,
     pub moving_no_displacement: bool,
+    pub moving_no_shadows: bool,
+    pub shadow_resolution: ShadowResolution,
+    pub shadow_softness: f32,
+    pub shadow_strength: f32,
     /// Display curve for the lit material and the sky. Exported maps never use it.
     pub tone_mapping: ToneMapping,
     /// Display exposure in stops, see [`Self::exposure`].
@@ -73,6 +79,10 @@ impl Default for DisplaySettings {
             resolution: ResolutionScale::Full,
             moving_resolution: false,
             moving_no_displacement: false,
+            moving_no_shadows: false,
+            shadow_resolution: ShadowResolution::default(),
+            shadow_softness: DEFAULT_SHADOW_SOFTNESS,
+            shadow_strength: DEFAULT_SHADOW_STRENGTH,
         }
     }
 }
@@ -102,6 +112,39 @@ impl DisplaySettings {
         } else {
             scale
         }
+    }
+
+    pub fn effective_shadow_resolution(&self, moving: bool) -> ShadowResolution {
+        if moving && self.moving_no_shadows {
+            ShadowResolution::Off
+        } else {
+            self.shadow_resolution
+        }
+    }
+
+    pub fn shadow_softness(&self) -> f32 {
+        if self.shadow_softness.is_finite() {
+            self.shadow_softness.clamp(0., 1.)
+        } else {
+            DEFAULT_SHADOW_SOFTNESS
+        }
+    }
+
+    pub fn shadow_strength(&self) -> f32 {
+        if self.shadow_strength.is_finite() {
+            self.shadow_strength.clamp(0., 1.)
+        } else {
+            DEFAULT_SHADOW_STRENGTH
+        }
+    }
+}
+
+fn shadow_resolution_label(resolution: ShadowResolution) -> String {
+    match resolution {
+        ShadowResolution::Off => text("shadow-off"),
+        ShadowResolution::K1 => "1K".into(),
+        ShadowResolution::K2 => "2K".into(),
+        ShadowResolution::K4 => "4K".into(),
     }
 }
 
@@ -517,6 +560,54 @@ impl Controls {
                 egui::Slider::new(&mut self.preview.environment_rotation, 0.0..=360.).suffix("°"),
             );
             ui.end_row();
+            ui.label(text("shadow-resolution"));
+            let resolution = egui::ComboBox::from_id_salt("viewport-shadow-resolution")
+                .selected_text(shadow_resolution_label(settings.shadow_resolution))
+                .show_ui(ui, |ui| {
+                    use ShadowResolution::*;
+                    for resolution in [Off, K1, K2, K4] {
+                        ui.selectable_value(
+                            &mut settings.shadow_resolution,
+                            resolution,
+                            shadow_resolution_label(resolution),
+                        );
+                    }
+                })
+                .response;
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("shadow-resolution", resolution.rect);
+            ui.end_row();
+            ui.label(text("shadow-softness"));
+            let softness = ui
+                .add_enabled_ui(settings.shadow_resolution != ShadowResolution::Off, |ui| {
+                    theme::slider(
+                        ui,
+                        egui::Slider::new(&mut settings.shadow_softness, 0.0..=1.0).step_by(0.01),
+                    )
+                })
+                .inner;
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("shadow-softness", softness.rect);
+            ui.end_row();
+            ui.label(text("shadow-strength"))
+                .on_hover_text(text("shadow-strength-tip"));
+            let strength = ui
+                .add_enabled_ui(settings.shadow_resolution != ShadowResolution::Off, |ui| {
+                    theme::slider(
+                        ui,
+                        egui::Slider::new(&mut settings.shadow_strength, 0.0..=1.0).step_by(0.01),
+                    )
+                })
+                .inner;
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("shadow-strength", strength.rect);
+            ui.end_row();
         });
         if light != self.session.view_state().light.clone() {
             self.action(UiAction::Request(CommandRequest::SetLight { light }));
@@ -557,6 +648,7 @@ fn performance_tab(ui: &mut egui::Ui, settings: &mut DisplaySettings) {
         &mut settings.moving_no_displacement,
         text("moving-displacement"),
     );
+    ui.checkbox(&mut settings.moving_no_shadows, text("moving-shadows"));
 }
 
 #[cfg(test)]
@@ -575,6 +667,10 @@ mod tests {
             resolution: ResolutionScale::ThreeQuarters,
             moving_resolution: true,
             moving_no_displacement: true,
+            moving_no_shadows: true,
+            shadow_resolution: ShadowResolution::K4,
+            shadow_softness: 0.75,
+            shadow_strength: 0.55,
             tone_mapping: ToneMapping::AcesFilmic,
             exposure: -1.5,
         };
@@ -589,9 +685,31 @@ mod tests {
         assert_eq!(reopened.library.settings.viewport, settings);
         assert_eq!(settings.render_scale(false), 0.75);
         assert_eq!(settings.render_scale(true), 0.5);
+        assert_eq!(
+            reopened
+                .library
+                .settings
+                .viewport
+                .effective_shadow_resolution(false),
+            ShadowResolution::K4
+        );
+        assert_eq!(
+            reopened
+                .library
+                .settings
+                .viewport
+                .effective_shadow_resolution(true),
+            ShadowResolution::Off
+        );
         let legacy: crate::library::Settings = serde_json::from_str("{}").unwrap();
         assert!(!legacy.viewport.moving_no_displacement);
         assert_eq!(legacy.viewport.render_scale(true), 1.);
+        assert_eq!(
+            legacy.viewport.effective_shadow_resolution(true),
+            ShadowResolution::K2
+        );
+        assert_eq!(legacy.viewport.shadow_softness(), DEFAULT_SHADOW_SOFTNESS);
+        assert_eq!(legacy.viewport.shadow_strength(), DEFAULT_SHADOW_STRENGTH);
         // Older settings files open with today's Standard curve at 0 EV.
         assert_eq!(legacy.viewport.tone_mapping, ToneMapping::Standard);
         assert_eq!(legacy.viewport.exposure(), 0.);

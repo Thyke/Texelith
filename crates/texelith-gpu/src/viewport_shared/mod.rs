@@ -8,6 +8,8 @@
 use crate::NodeUniform;
 use texelith_core::{Extent, MapKind};
 mod ibl;
+mod shadow;
+pub(crate) use shadow::{PreparedShadow, ShadowDraw};
 
 pub const MATERIAL_MAPS: [MapKind; 6] = [
     MapKind::Albedo,
@@ -112,6 +114,7 @@ pub struct ViewportRenderer {
     weld: std::sync::OnceLock<(wgpu::BindGroupLayout, wgpu::ComputePipeline)>,
     display_layout: wgpu::BindGroupLayout,
     ibl: std::sync::OnceLock<ibl::LightingPipeline>,
+    shadow: std::sync::OnceLock<shadow::ShadowPipelines>,
 }
 
 fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -286,6 +289,7 @@ impl ViewportRenderer {
             weld: std::sync::OnceLock::new(),
             display_layout,
             ibl,
+            shadow: std::sync::OnceLock::new(),
         }
     }
 
@@ -430,9 +434,11 @@ impl ViewportRenderer {
         self.pbr_two_sided.get_or_init(|| {
             crate::pbr::pipeline_with_source(
                 device,
-                &self.scene_layout,
-                &self.material_layout,
-                &self.object_layout,
+                &[
+                    Some(&self.scene_layout),
+                    Some(&self.material_layout),
+                    Some(&self.object_layout),
+                ],
                 &material_shader(false),
                 None,
             )
@@ -528,6 +534,13 @@ pub struct PreparedPreview {
     background: Option<wgpu::RenderPipeline>,
     weld: Option<WeldPass>,
 }
+
+#[derive(Default)]
+pub(crate) struct PbrPasses<'a> {
+    pub render: Option<&'a wgpu::RenderPipeline>,
+    pub shadow: Option<&'a PreparedShadow>,
+}
+
 impl PreparedPreview {
     /// Encoding does not allocate textures, submit, poll or read back.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
@@ -535,7 +548,7 @@ impl PreparedPreview {
     }
 
     pub(crate) fn encode_with_welds(&self, encoder: &mut wgpu::CommandEncoder, weld_count: u32) {
-        self.encode_with(encoder, weld_count, None);
+        self.encode_with(encoder, weld_count, PbrPasses::default());
     }
 
     /// `render` replaces the prepared material pipeline for this draw, as the
@@ -544,7 +557,7 @@ impl PreparedPreview {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         weld_count: u32,
-        render: Option<&wgpu::RenderPipeline>,
+        passes: PbrPasses<'_>,
     ) {
         // A recycled storage allocation can hold a different number of welds.
         // Use the current mesh's dispatch count independently of bind-group reuse.
@@ -556,6 +569,9 @@ impl PreparedPreview {
             pass.set_pipeline(&weld.pipeline);
             pass.set_bind_group(0, &weld.group, &[]);
             pass.dispatch_workgroups(weld_count.div_ceil(64), 1, 1);
+        }
+        if let Some(shadow) = passes.shadow {
+            shadow.encode_depth(encoder, self);
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -595,11 +611,18 @@ impl PreparedPreview {
                 pass.set_pipeline(background);
                 pass.draw(0..3, 0..1);
             }
-            pass.set_pipeline(render.unwrap_or(&self.render_pipeline));
+            if let Some(shadow) = passes.shadow {
+                pass.set_bind_group(3, &shadow.receiver, &[]);
+            }
+            pass.set_pipeline(passes.render.unwrap_or(&self.render_pipeline));
             if let Some((vertices, indices, count)) = &self.mesh {
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..*count, 0, 0..1);
+                if let Some(ground) = passes.shadow.and_then(|shadow| shadow.ground.as_ref()) {
+                    pass.set_pipeline(ground);
+                    pass.draw(0..4, 0..1);
+                }
             } else {
                 pass.draw(0..3, 0..1);
             }
@@ -620,6 +643,10 @@ impl PreparedPreview {
 
 /// One material sampler/TBN/BRDF implementation for direct and environment light.
 pub(crate) fn material_shader(ibl: bool) -> String {
+    material_shader_with_shadow(ibl, false)
+}
+
+fn material_shader_with_shadow(ibl: bool, shadow: bool) -> String {
     let lighting = if ibl {
         format!(
             "{}\n{}",
@@ -630,12 +657,17 @@ pub(crate) fn material_shader(ibl: bool) -> String {
         include_str!("../../shaders/viewport_shared/direct.wgsl").to_owned()
     };
     format!(
-        "{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}",
         height_sampling_shader(),
         include_str!("../../shaders/viewport_shared/tone.wgsl"),
         crate::pbr::albedo_range::shader_source(),
         lighting,
-        include_str!("../../shaders/viewport_shared/material.wgsl")
+        include_str!("../../shaders/viewport_shared/material.wgsl"),
+        if shadow {
+            include_str!("../../shaders/viewport_shared/shadow.wgsl")
+        } else {
+            "fn direct_visibility(position: vec3<f32>, normal: vec3<f32>) -> f32 { return 1.0; }"
+        }
     )
 }
 
