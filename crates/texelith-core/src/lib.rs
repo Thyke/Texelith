@@ -76,6 +76,8 @@ pub use stroke::*;
 // FAZ1_CORE_MODULES: T-075 begin
 mod export;
 mod export_presets;
+/// Pack & optimize module: existing texture sets → engine-ready files.
+pub mod pack;
 pub use export::*;
 pub use export_presets::*;
 // FAZ1_CORE_MODULES: T-075 end

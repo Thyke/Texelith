@@ -93,6 +93,10 @@ impl Studio {
                         control.show_start_screen(ui);
                         return;
                     }
+                    if control.pack_active() {
+                        control.show_pack_center(ui);
+                        return;
+                    }
                     if control.atlas_canvas(ui) {
                         return;
                     }

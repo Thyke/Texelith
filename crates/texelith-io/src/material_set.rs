@@ -283,7 +283,7 @@ fn downsample_extent([width, height]: [u32; 2]) -> [u32; 2] {
 
 /// Integrate the source samples over each destination pixel's footprint. For
 /// 8K to 4K this averages a 2x2 block, preserving DC and rejecting Nyquist noise.
-fn reduce<T: Copy, const CHANNELS: usize>(
+pub(crate) fn reduce<T: Copy, const CHANNELS: usize>(
     input: Vec<T>,
     [width, height]: [u32; 2],
     [out_width, out_height]: [u32; 2],

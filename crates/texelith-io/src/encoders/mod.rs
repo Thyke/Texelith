@@ -1,9 +1,20 @@
-use crate::{IoError, pixels};
+use crate::IoError;
 use exr::prelude::{
     Encoding, Image, Layer, LayerAttributes, SpecificChannels, Vec2, WritableImage,
 };
 use image::ImageEncoder;
 use std::io::Cursor;
+
+mod containers;
+pub use containers::*;
+
+/// Encoders accept 8K, the Pack module's largest output; material exports are
+/// bounded earlier by the core export plan.
+const ENCODE_AXIS: u32 = 8192;
+
+fn pixels(width: u32, height: u32, channels: usize) -> Result<usize, IoError> {
+    crate::bounded_pixels(width, height, channels, ENCODE_AXIS)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PngChannels {
@@ -224,48 +235,5 @@ tiff_encoder!(encode_tiff32, f32, Gray32Float, RGB32Float);
 
 /// Wraps preencoded BC5 blocks in a DX10 DDS texture with a contiguous mip chain.
 pub fn encode_dds_bc5(width: u32, height: u32, mips: &[&[u8]]) -> Result<Vec<u8>, IoError> {
-    pixels(width, height, 1)?;
-    if mips.is_empty() {
-        return Err(IoError::InvalidPixels);
-    }
-    let max_mips = 32 - width.max(height).leading_zeros();
-    if mips.len() > max_mips as usize {
-        return Err(IoError::InvalidPixels);
-    }
-    let (mut w, mut h) = (width, height);
-    let mut size = 148usize;
-    for mip in mips {
-        let expected = (w.div_ceil(4) as usize)
-            .checked_mul(h.div_ceil(4) as usize)
-            .and_then(|n| n.checked_mul(16))
-            .ok_or(IoError::InvalidPixels)?;
-        if mip.len() != expected {
-            return Err(IoError::InvalidPixels);
-        }
-        size = size.checked_add(expected).ok_or(IoError::InvalidPixels)?;
-        w = (w / 2).max(1);
-        h = (h / 2).max(1);
-    }
-    let mut out = vec![0u8; 148];
-    out[..4].copy_from_slice(b"DDS ");
-    let mut set =
-        |offset: usize, value: u32| out[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-    set(4, 124);
-    set(8, 0x81007 | if mips.len() > 1 { 0x20000 } else { 0 });
-    set(12, height);
-    set(16, width);
-    set(20, mips[0].len() as u32);
-    set(28, mips.len() as u32);
-    set(76, 32);
-    set(80, 4);
-    set(84, u32::from_le_bytes(*b"DX10"));
-    set(108, 0x1000 | if mips.len() > 1 { 0x400008 } else { 0 });
-    set(128, 83);
-    set(132, 3);
-    set(140, 1);
-    out.reserve_exact(size - 148);
-    for mip in mips {
-        out.extend_from_slice(mip);
-    }
-    Ok(out)
+    encode_dds(width, height, DdsFormat::Bc5, mips)
 }

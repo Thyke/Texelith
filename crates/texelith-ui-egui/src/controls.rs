@@ -125,6 +125,8 @@ pub struct Controls {
     pub(crate) library: crate::library::LibraryState,
     pub(crate) batch: BatchController,
     pub(crate) packing_library: crate::packing_editor::State,
+    /// The Pack & optimize workspace; independent of both documents.
+    pub(crate) pack: crate::pack::PackState,
     exports: ExportController,
     pub(crate) input: crate::input_locale::InputState,
     pub(crate) material_mode: bool,
@@ -174,6 +176,7 @@ impl Controls {
             library: crate::library::LibraryState::new(),
             batch: Default::default(),
             packing_library: Default::default(),
+            pack: Default::default(),
             exports: Default::default(),
             input: Default::default(),
             material_mode: false,

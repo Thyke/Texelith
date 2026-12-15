@@ -11,12 +11,13 @@ pub struct Layout {
     pub title_bar: Option<egui::Rect>,
     pub logo_menu: Option<egui::Rect>,
     pub document_name: Option<egui::Rect>,
-    /// Material and Mix, in that order.
-    pub workspace_tabs: [Option<egui::Rect>; 2],
+    /// Material, Mix and Pack, in that order.
+    pub workspace_tabs: [Option<egui::Rect>; 3],
     /// Generate, Tile and Paint, in that order.
     pub material_steps: [Option<egui::Rect>; 3],
     pub send_to_mix: Option<egui::Rect>,
-    pub start_cards: [Option<egui::Rect>; 2],
+    /// Material, Mix and Pack start buttons.
+    pub start_cards: [Option<egui::Rect>; 3],
     pub recent_items: Vec<egui::Rect>,
     pub preview_shape: Option<egui::Rect>,
     pub mix_tools: [Option<egui::Rect>; 4],

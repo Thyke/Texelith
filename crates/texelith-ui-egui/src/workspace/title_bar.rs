@@ -22,7 +22,8 @@ impl Controls {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(theme::SM);
                     self.window_commands(ui, maximized);
-                    if !start {
+                    // Pack has no document: its export lives in its own panel.
+                    if !start && !self.pack_active() {
                         self.title_bar_commands(ui, compact);
                     }
                     ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
@@ -66,14 +67,15 @@ impl Controls {
         use crate::controls::DocumentFamily;
         let end = ui.max_rect().right();
         let cursor = ui.cursor().left();
+        let pack = self.pack_active();
         let width = ((end - cursor) * 0.75)
-            .clamp(76., 216.)
+            .clamp(114., 324.)
             .min((end - cursor).max(1.));
         let left = (bounds.center().x - width / 2.)
             .min(end - width)
             .max(cursor);
         let document_width = left - cursor - theme::SM;
-        if document_width >= theme::XL {
+        if document_width >= theme::XL && !pack {
             self.title_bar_document(ui, document_width);
         }
         let rect = Rect::from_min_size(pos2(left, bounds.top()), vec2(width, bounds.height()));
@@ -92,14 +94,22 @@ impl Controls {
         tabs.spacing_mut().item_spacing.x = 0.;
         tabs.spacing_mut().button_padding.x = theme::XS;
         for (index, (family, key)) in [
-            (DocumentFamily::Material, "workspace-material"),
-            (DocumentFamily::Mix, "workspace-mix"),
+            (Some(DocumentFamily::Material), "workspace-material"),
+            (Some(DocumentFamily::Mix), "workspace-mix"),
+            (None, "workspace-pack"),
         ]
         .into_iter()
         .enumerate()
         {
-            let selected = self.active == family;
-            let title = RichText::new(text(key)).color(if selected {
+            let selected = match family {
+                Some(family) => !pack && self.active == family,
+                None => pack,
+            };
+            let label = match family {
+                Some(_) => text(key),
+                None => crate::pack::labels::text(key),
+            };
+            let title = RichText::new(label).color(if selected {
                 theme::ON_ACCENT
             } else {
                 theme::TEXT
@@ -112,9 +122,21 @@ impl Controls {
                 } else {
                     theme::PANEL
                 });
-            let response = tabs.add_sized(vec2(width / 2., theme::CHROME_CONTROL_HEIGHT), button);
+            let mut response =
+                tabs.add_sized(vec2(width / 3., theme::CHROME_CONTROL_HEIGHT), button);
+            if family.is_none() {
+                response = response.on_hover_text(crate::pack::labels::text("workspace-pack-tip"));
+            }
             self.workspace.layout.workspace_tabs[index] = Some(response.rect);
             if response.clicked() && !selected {
+                let Some(family) = family else {
+                    self.open_pack();
+                    continue;
+                };
+                self.pack.active = false;
+                if self.active == family {
+                    continue;
+                }
                 let mode = match family {
                     DocumentFamily::Material => {
                         self.docs[family as usize].session.view_state().workspace

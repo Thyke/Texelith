@@ -18,6 +18,7 @@ use texelith_core::*;
 mod blend_modes;
 mod gallery;
 mod mix;
+mod pack;
 mod paint;
 mod panel_clicks;
 mod quick_wins;
@@ -113,6 +114,7 @@ enum ScenarioKind {
     BlendModes,
     Gallery,
     QuickWins,
+    Pack,
 }
 
 struct Scenario {
@@ -156,6 +158,7 @@ impl Scenario {
                 QuickWins,
                 quick_wins::QUICK_WINS_CAPTURES,
             ), // --snapshot-quick-wins
+            (|c| c.snapshot_pack.is_some(), Pack, pack::PACK_CAPTURES), // --snapshot-pack
         ];
         let (kind, count) = FLAGS
             .iter()
@@ -241,6 +244,8 @@ pub(crate) struct Driver {
     quick_document: Option<u64>,
     /// Where the quick-wins scenario picks neutral grey on its tinted photo.
     quick_pick: Option<[f32; 2]>,
+    /// The Pack scenario's export folder, next to its generated inputs.
+    pack_output: Option<std::path::PathBuf>,
 }
 
 impl Driver {
@@ -351,6 +356,7 @@ impl Driver {
                 | LayerTools
                 | Viewport
                 | QuickWins
+                | Pack
         ) && self.stage == 0
             && let Some([width, height]) = config.studio_snapshot_size
         {
@@ -425,6 +431,7 @@ impl Driver {
             BlendModes => self.blend_modes(ctx, c, settled, captures),
             Gallery => self.gallery(ctx, c, settled, config, captures),
             QuickWins => self.quick_wins(ctx, c, settled, config, captures),
+            Pack => self.pack(ctx, c, config.snapshot_pack.as_deref().unwrap(), captures),
         };
         match result {
             StepResult::Pending => false,

@@ -22,16 +22,23 @@ impl Controls {
         export: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
         let ctx = root.ctx().clone();
-        self.global_input(&ctx);
+        // The Pack workspace has its own input and panels; document shortcuts,
+        // drops and the export overlay stay with Material and Mix.
+        let pack = self.pack_active();
+        if !pack {
+            self.global_input(&ctx);
+        }
         self.workspace.layout = crate::workspace::Layout::default();
         Self::show_resize_grips(&ctx);
-        if self.start_screen || !self.workspace.interface_hidden {
+        if self.start_screen || !self.workspace.interface_hidden || pack {
             self.show_title_bar(root);
         }
-        if !self.start_screen && !self.workspace.interface_hidden {
+        if pack {
+            self.show_pack_workspace(root);
+        } else if !self.start_screen && !self.workspace.interface_hidden {
             self.workspace_panels(root, inspector);
         }
-        if !self.start_screen {
+        if !self.start_screen && !pack {
             self.show_export_overlay(root, export);
         }
         self.studio_menu_dialogs(root);

@@ -338,7 +338,7 @@ pub fn convert_normal_convention(
     normal
 }
 
-fn valid_name(name: &str, tokens: bool) -> bool {
+pub(crate) fn valid_name(name: &str, tokens: bool) -> bool {
     if name.trim().is_empty()
         || name.ends_with(['.', ' '])
         || name.contains("..")

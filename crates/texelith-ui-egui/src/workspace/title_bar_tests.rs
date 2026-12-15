@@ -486,6 +486,7 @@ fn assert_title_bar_fits() {
                 layout.logo_menu,
                 layout.workspace_tabs[0],
                 layout.workspace_tabs[1],
+                layout.workspace_tabs[2],
                 layout.command_field,
                 layout.title_bar_export,
                 layout.window_buttons[0],

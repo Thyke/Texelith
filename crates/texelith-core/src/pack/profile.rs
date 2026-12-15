@@ -1,0 +1,598 @@
+//! The output profile: engine target, channel layouts, formats, naming and size.
+use crate::{Component, NormalConvention};
+use serde::{Deserialize, Serialize};
+
+/// Bumped when a saved `*.texelith-pack.json` changes incompatibly.
+pub const PACK_PROFILE_VERSION: u32 = 1;
+/// Largest output edge. Inputs above it are reduced to fit.
+pub const PACK_MAX_AXIS: u32 = 8192;
+/// Choices for the "max size" resize policy.
+pub const PACK_MAX_SIZES: [u32; 5] = [512, 1024, 2048, 4096, 8192];
+pub const PACK_PROFILE_EXTENSION: &str = "texelith-pack.json";
+
+/// A source map of a texture set, whatever its file was called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PackMap {
+    BaseColor,
+    Normal,
+    Roughness,
+    Metallic,
+    Ao,
+    Height,
+    Opacity,
+    Emissive,
+}
+
+impl PackMap {
+    pub const ALL: [Self; 8] = [
+        Self::BaseColor,
+        Self::Normal,
+        Self::Roughness,
+        Self::Metallic,
+        Self::Ao,
+        Self::Height,
+        Self::Opacity,
+        Self::Emissive,
+    ];
+
+    /// Value used when a set lacks this map: white AO and opacity, neutral
+    /// height, a flat normal, mid-grey colour and roughness, no metal or glow.
+    pub const fn default_value(self, component: Component) -> f32 {
+        match (self, component) {
+            (_, Component::A) => 1.0,
+            (Self::Normal, Component::R | Component::G) => 0.5,
+            (Self::Normal, Component::B) => 1.0,
+            (Self::Ao | Self::Opacity, _) => 1.0,
+            (Self::BaseColor | Self::Roughness | Self::Height, _) => 0.5,
+            (Self::Metallic | Self::Emissive, _) => 0.0,
+        }
+    }
+
+    /// Colour maps carry sRGB-encoded values; everything else is linear data.
+    pub const fn is_color(self) -> bool {
+        matches!(self, Self::BaseColor | Self::Emissive)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PackSource {
+    Map(PackMap, Component),
+    Constant(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PackChannel {
+    pub source: PackSource,
+    /// Applied after gloss conversion and the normal Y flip: `1 - value`.
+    #[serde(default)]
+    pub invert: bool,
+}
+
+impl PackChannel {
+    pub const fn map(map: PackMap, component: Component) -> Self {
+        Self {
+            source: PackSource::Map(map, component),
+            invert: false,
+        }
+    }
+    pub const fn constant(value: f32) -> Self {
+        Self {
+            source: PackSource::Constant(value),
+            invert: false,
+        }
+    }
+    pub const fn inverted(mut self) -> Self {
+        self.invert = true;
+        self
+    }
+}
+
+/// Output file formats of this slice. Formats a later encoder adds (BC1, BC3,
+/// BC7, ASTC) are listed by the frontend as unavailable, not stored here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PackFormat {
+    Png8,
+    Png16,
+    Tga8,
+    Tiff8,
+    Tiff16,
+    Exr32,
+    /// DX10 DDS, uncompressed R8G8B8A8; fewer channels are expanded.
+    DdsRgba8,
+    DdsBc4,
+    DdsBc5,
+    /// KTX2, uncompressed R8, R8G8 or R8G8B8A8 by channel count.
+    Ktx2,
+    Ktx2Bc4,
+    Ktx2Bc5,
+}
+
+impl PackFormat {
+    pub const ALL: [Self; 12] = [
+        Self::Png8,
+        Self::Png16,
+        Self::Tga8,
+        Self::Tiff8,
+        Self::Tiff16,
+        Self::Exr32,
+        Self::DdsRgba8,
+        Self::DdsBc4,
+        Self::DdsBc5,
+        Self::Ktx2,
+        Self::Ktx2Bc4,
+        Self::Ktx2Bc5,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Png8 => "PNG 8",
+            Self::Png16 => "PNG 16",
+            Self::Tga8 => "TGA 8",
+            Self::Tiff8 => "TIFF 8",
+            Self::Tiff16 => "TIFF 16",
+            Self::Exr32 => "EXR 32F",
+            Self::DdsRgba8 => "DDS RGBA8",
+            Self::DdsBc4 => "DDS BC4",
+            Self::DdsBc5 => "DDS BC5",
+            Self::Ktx2 => "KTX2",
+            Self::Ktx2Bc4 => "KTX2 BC4",
+            Self::Ktx2Bc5 => "KTX2 BC5",
+        }
+    }
+
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Png8 | Self::Png16 => "png",
+            Self::Tga8 => "tga",
+            Self::Tiff8 | Self::Tiff16 => "tiff",
+            Self::Exr32 => "exr",
+            Self::DdsRgba8 | Self::DdsBc4 | Self::DdsBc5 => "dds",
+            Self::Ktx2 | Self::Ktx2Bc4 | Self::Ktx2Bc5 => "ktx2",
+        }
+    }
+
+    pub const fn allows_channels(self, count: usize) -> bool {
+        match self {
+            Self::DdsBc4 | Self::Ktx2Bc4 => count == 1,
+            Self::DdsBc5 | Self::Ktx2Bc5 => count == 2,
+            Self::DdsRgba8 | Self::Ktx2 => matches!(count, 1..=4),
+            _ => matches!(count, 1 | 3 | 4),
+        }
+    }
+
+    /// Whether the file can carry a mip chain.
+    pub const fn has_mips(self) -> bool {
+        matches!(
+            self,
+            Self::DdsRgba8
+                | Self::DdsBc4
+                | Self::DdsBc5
+                | Self::Ktx2
+                | Self::Ktx2Bc4
+                | Self::Ktx2Bc5
+        )
+    }
+
+    /// Block-compressed formats, previewed as their decoded result.
+    pub const fn is_block_compressed(self) -> bool {
+        matches!(
+            self,
+            Self::DdsBc4 | Self::DdsBc5 | Self::Ktx2Bc4 | Self::Ktx2Bc5
+        )
+    }
+
+    /// sRGB tagging needs 8-bit colour channels; KTX2 and DDS tag RGBA8 only.
+    pub const fn allows_srgb(self, count: usize) -> bool {
+        match self {
+            Self::Png8 | Self::Tga8 | Self::Tiff8 => count >= 3,
+            Self::DdsRgba8 => true,
+            Self::Ktx2 => count >= 3,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PackOutput {
+    /// Shown in the list, e.g. "Base color" or "Mask map".
+    pub label: String,
+    /// The per-map suffix `{map}` expands to, e.g. `D`, `N` or `ORM`.
+    pub suffix: String,
+    /// Destination channels in RGBA order.
+    pub channels: Vec<PackChannel>,
+    pub format: PackFormat,
+    #[serde(default)]
+    pub srgb: bool,
+    /// Convert normal sources to the profile's target convention.
+    #[serde(default)]
+    pub normal: bool,
+    /// Store a mip chain in DDS/KTX2; other formats count engine-made mips.
+    #[serde(default = "yes")]
+    pub mips: bool,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Skip the output, without a warning, when the set has none of its maps.
+    #[serde(default)]
+    pub optional: bool,
+}
+
+const fn yes() -> bool {
+    true
+}
+
+impl PackOutput {
+    pub fn maps(&self) -> impl Iterator<Item = PackMap> + '_ {
+        self.channels
+            .iter()
+            .filter_map(|channel| match channel.source {
+                PackSource::Map(map, _) => Some(map),
+                PackSource::Constant(_) => None,
+            })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EnginePreset {
+    #[default]
+    Unreal,
+    UnityUrpHdrp,
+    UnityBuiltIn,
+    Godot,
+    Custom,
+}
+
+impl EnginePreset {
+    pub const ALL: [Self; 5] = [
+        Self::Unreal,
+        Self::UnityUrpHdrp,
+        Self::UnityBuiltIn,
+        Self::Godot,
+        Self::Custom,
+    ];
+
+    pub const fn normal_convention(self) -> NormalConvention {
+        match self {
+            Self::Unreal => NormalConvention::DirectX,
+            _ => NormalConvention::OpenGl,
+        }
+    }
+}
+
+/// The convention normals are written in. Auto follows the engine preset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NormalTarget {
+    #[default]
+    Auto,
+    DirectX,
+    OpenGl,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ResizePolicy {
+    #[default]
+    Keep,
+    /// Longest edge at most this many pixels, aspect kept.
+    MaxSize(u32),
+    /// Each edge to the nearest power of two (ties round up).
+    NearestPowerOfTwo,
+}
+
+impl ResizePolicy {
+    /// Output extent for a set whose largest map is `extent`.
+    pub fn target(self, [width, height]: [u32; 2]) -> [u32; 2] {
+        let fit = |[w, h]: [u32; 2], limit: u32| {
+            let longest = w.max(h);
+            if longest <= limit {
+                [w, h]
+            } else {
+                let scale = |d: u32| {
+                    ((u64::from(d) * u64::from(limit) + u64::from(longest) / 2)
+                        / u64::from(longest))
+                    .max(1) as u32
+                };
+                [scale(w), scale(h)]
+            }
+        };
+        let source = fit([width.max(1), height.max(1)], PACK_MAX_AXIS);
+        match self {
+            Self::Keep => source,
+            Self::MaxSize(limit) => fit(source, limit.clamp(1, PACK_MAX_AXIS)),
+            Self::NearestPowerOfTwo => source.map(|d| {
+                let below = 1u32 << (31 - d.leading_zeros());
+                let above = below.saturating_mul(2).min(PACK_MAX_AXIS);
+                if d - below >= above.saturating_sub(d) && above > below {
+                    above
+                } else {
+                    below
+                }
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PackProfile {
+    pub version: u32,
+    pub preset: EnginePreset,
+    #[serde(default)]
+    pub normal: NormalTarget,
+    #[serde(default)]
+    pub resize: ResizePolicy,
+    /// Tokens: `{name}`, `{map}` (the output's suffix) and `{res}`.
+    pub naming: String,
+    /// Read gloss maps as roughness (`1 - gloss`).
+    #[serde(default = "yes")]
+    pub convert_gloss: bool,
+    pub outputs: Vec<PackOutput>,
+}
+
+impl Default for PackProfile {
+    fn default() -> Self {
+        Self::preset(EnginePreset::Unreal)
+    }
+}
+
+/// Why a profile cannot export. The frontend shows its own label per variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileError {
+    Version,
+    NoOutputs,
+    NamingTemplate,
+    Suffix,
+    DuplicateName,
+    ChannelCount,
+    Srgb,
+    Constant,
+    MaxSize,
+}
+
+impl std::fmt::Display for ProfileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Version => "unsupported pack profile version",
+            Self::NoOutputs => "enable at least one output",
+            Self::NamingTemplate => "naming template has an invalid character or token",
+            Self::Suffix => "an output suffix is empty or has an invalid character",
+            Self::DuplicateName => "two outputs produce the same file name",
+            Self::ChannelCount => "the format does not support this channel count",
+            Self::Srgb => "sRGB is only available for 8-bit colour formats",
+            Self::Constant => "channel constants must be between zero and one",
+            Self::MaxSize => "max size must be between 1 and 8192",
+        })
+    }
+}
+
+impl std::error::Error for ProfileError {}
+
+fn output(label: &str, suffix: &str, format: PackFormat, channels: Vec<PackChannel>) -> PackOutput {
+    let color = channels
+        .first()
+        .is_some_and(|c| matches!(c.source, PackSource::Map(map, _) if map.is_color()));
+    let normal = channels
+        .first()
+        .is_some_and(|c| matches!(c.source, PackSource::Map(PackMap::Normal, _)));
+    PackOutput {
+        label: label.into(),
+        suffix: suffix.into(),
+        srgb: color && format.allows_srgb(channels.len()),
+        channels,
+        format,
+        normal,
+        mips: true,
+        enabled: true,
+        optional: false,
+    }
+}
+
+fn rgb(map: PackMap) -> Vec<PackChannel> {
+    use Component::{B, G, R};
+    vec![
+        PackChannel::map(map, R),
+        PackChannel::map(map, G),
+        PackChannel::map(map, B),
+    ]
+}
+
+fn gray(map: PackMap) -> Vec<PackChannel> {
+    vec![PackChannel::map(map, Component::R)]
+}
+
+fn optional(mut output: PackOutput) -> PackOutput {
+    output.optional = true;
+    output
+}
+
+impl PackProfile {
+    /// The engine's channel layouts and suffixes; Custom starts as Unreal's.
+    pub fn preset(preset: EnginePreset) -> Self {
+        use Component::R;
+        use PackFormat::{Png8, Png16};
+        use PackMap::*;
+        let orm = || {
+            vec![
+                PackChannel::map(Ao, R),
+                PackChannel::map(Roughness, R),
+                PackChannel::map(Metallic, R),
+            ]
+        };
+        let (naming, outputs) = match preset {
+            EnginePreset::Unreal | EnginePreset::Custom => (
+                "T_{name}_{map}",
+                vec![
+                    output("Base color", "D", Png8, rgb(BaseColor)),
+                    output("Normal", "N", Png8, rgb(Normal)),
+                    output("Occlusion/Roughness/Metallic", "ORM", Png8, orm()),
+                    optional(output("Height", "H", Png16, gray(Height))),
+                    optional(output("Opacity", "A", Png8, gray(Opacity))),
+                    optional(output("Emissive", "E", Png8, rgb(Emissive))),
+                ],
+            ),
+            EnginePreset::UnityUrpHdrp => (
+                "{name}_{map}",
+                vec![
+                    output("Base map", "BaseMap", Png8, rgb(BaseColor)),
+                    output("Normal", "Normal", Png8, rgb(Normal)),
+                    output(
+                        "Mask map",
+                        "MaskMap",
+                        Png8,
+                        vec![
+                            PackChannel::map(Metallic, R),
+                            PackChannel::map(Ao, R),
+                            PackChannel::constant(1.0),
+                            PackChannel::map(Roughness, R).inverted(),
+                        ],
+                    ),
+                    optional(output("Height", "Height", Png16, gray(Height))),
+                    optional(output("Opacity", "Opacity", Png8, gray(Opacity))),
+                    optional(output("Emission", "Emission", Png8, rgb(Emissive))),
+                ],
+            ),
+            EnginePreset::UnityBuiltIn => (
+                "{name}_{map}",
+                vec![
+                    output("Albedo", "Albedo", Png8, rgb(BaseColor)),
+                    output("Normal", "Normal", Png8, rgb(Normal)),
+                    output(
+                        "Metallic/Smoothness",
+                        "MetallicSmoothness",
+                        Png8,
+                        vec![
+                            PackChannel::map(Metallic, R),
+                            PackChannel::map(Metallic, R),
+                            PackChannel::map(Metallic, R),
+                            PackChannel::map(Roughness, R).inverted(),
+                        ],
+                    ),
+                    output("Occlusion", "Occlusion", Png8, gray(Ao)),
+                    optional(output("Height", "Height", Png16, gray(Height))),
+                    optional(output("Opacity", "Opacity", Png8, gray(Opacity))),
+                    optional(output("Emission", "Emission", Png8, rgb(Emissive))),
+                ],
+            ),
+            EnginePreset::Godot => (
+                "{name}_{map}",
+                vec![
+                    output("Albedo", "albedo", Png8, rgb(BaseColor)),
+                    output("Normal", "normal", Png8, rgb(Normal)),
+                    output("ORM", "orm", Png8, orm()),
+                    optional(output("Height", "height", Png16, gray(Height))),
+                    optional(output("Opacity", "opacity", Png8, gray(Opacity))),
+                    optional(output("Emission", "emission", Png8, rgb(Emissive))),
+                ],
+            ),
+        };
+        Self {
+            version: PACK_PROFILE_VERSION,
+            preset,
+            normal: NormalTarget::Auto,
+            resize: ResizePolicy::Keep,
+            naming: naming.into(),
+            convert_gloss: true,
+            outputs,
+        }
+    }
+
+    pub fn normal_convention(&self) -> NormalConvention {
+        match self.normal {
+            NormalTarget::Auto => self.preset.normal_convention(),
+            NormalTarget::DirectX => NormalConvention::DirectX,
+            NormalTarget::OpenGl => NormalConvention::OpenGl,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), ProfileError> {
+        if self.version == 0 || self.version > PACK_PROFILE_VERSION {
+            return Err(ProfileError::Version);
+        }
+        if let ResizePolicy::MaxSize(limit) = self.resize
+            && !(1..=PACK_MAX_AXIS).contains(&limit)
+        {
+            return Err(ProfileError::MaxSize);
+        }
+        if !template_tokens_valid(&self.naming) {
+            return Err(ProfileError::NamingTemplate);
+        }
+        let mut names = std::collections::BTreeSet::new();
+        let mut any = false;
+        for output in &self.outputs {
+            if output.suffix.trim().is_empty() || !crate::export::valid_name(&output.suffix, false)
+            {
+                return Err(ProfileError::Suffix);
+            }
+            if !output.enabled {
+                continue;
+            }
+            any = true;
+            if !output.format.allows_channels(output.channels.len()) {
+                return Err(ProfileError::ChannelCount);
+            }
+            if output.srgb && !output.format.allows_srgb(output.channels.len()) {
+                return Err(ProfileError::Srgb);
+            }
+            if output.channels.iter().any(|channel| {
+                matches!(channel.source, PackSource::Constant(v) if !v.is_finite() || !(0.0..=1.0).contains(&v))
+            }) {
+                return Err(ProfileError::Constant);
+            }
+            let name = expand_pack_name(&self.naming, "set", &output.suffix, "2K")?;
+            if !names.insert(format!("{name}.{}", output.format.extension()).to_lowercase()) {
+                return Err(ProfileError::DuplicateName);
+            }
+        }
+        if any {
+            Ok(())
+        } else {
+            Err(ProfileError::NoOutputs)
+        }
+    }
+}
+
+fn template_tokens_valid(template: &str) -> bool {
+    let mut rest = template;
+    while let Some(position) = rest.find(['{', '}']) {
+        if rest.as_bytes()[position] != b'{' {
+            return false;
+        }
+        let tail = &rest[position + 1..];
+        let Some(end) = tail.find('}') else {
+            return false;
+        };
+        if !matches!(&tail[..end], "name" | "map" | "res") {
+            return false;
+        }
+        rest = &tail[end + 1..];
+    }
+    true
+}
+
+/// Expand `{name}`, `{map}` and `{res}`, then check the stem is a valid file name.
+pub fn expand_pack_name(
+    template: &str,
+    name: &str,
+    map: &str,
+    res: &str,
+) -> Result<String, ProfileError> {
+    if !template_tokens_valid(template) {
+        return Err(ProfileError::NamingTemplate);
+    }
+    let stem = template
+        .replace("{name}", name)
+        .replace("{map}", map)
+        .replace("{res}", res);
+    if crate::export::valid_name(&stem, false) && stem.len() <= 200 {
+        Ok(stem)
+    } else {
+        Err(ProfileError::NamingTemplate)
+    }
+}
+
+/// `{res}`: whole kibi-pixel edges as `2K`, anything else as the pixel count.
+pub fn resolution_token([width, height]: [u32; 2]) -> String {
+    let edge = width.max(height);
+    if edge >= 1024 && edge.is_multiple_of(1024) {
+        format!("{}K", edge / 1024)
+    } else {
+        edge.to_string()
+    }
+}

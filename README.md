@@ -19,7 +19,7 @@
 
 *Red brick over rock wall in Mix. Height blending lets the rock's stones push through the brick in large patches, the built-in Moss in crevices smart material fills the gaps, and displacement shows the relief.*
 
-## Two modules
+## Three modules
 
 **Material** turns one photo into a seamless PBR set.
 
@@ -36,6 +36,12 @@
 - Control coverage with smart masks (edges, cavities, ambient occlusion, height, noise), mask stacks and painted masks.
 - See real displacement on a plane, a preview shape or your own OBJ, glTF, GLB or FBX model, and paint on the model in 3D.
 - Build a material library from your Material projects, the built-in smart materials and your own downloaded PBR sets. Megascans-style file naming is recognised.
+
+**Pack & optimize** turns texture sets you already have into engine-ready files.
+
+- Drop folders of maps; files are grouped into sets by name, with warnings for missing maps, mixed resolutions, gloss maps, unknown normal conventions and duplicates.
+- Pack for Unreal (ORM), Unity (Mask map, Metallic/Smoothness), Godot or your own channel layout, with normal Y flip, gloss to roughness, resizing and file naming.
+- Write PNG, TGA, TIFF, EXR, DDS (RGBA8, BC4, BC5) or KTX2, compare the compressed result and see each set's GPU memory before exporting.
 
 ## Gallery
 
@@ -95,6 +101,15 @@ Download the latest Windows build from [Releases](https://github.com/Thyke/Texel
 | F | Frame the plane or model |
 
 More on the viewport and painting in [docs/viewport.md](docs/viewport.md), and on the library and layers in [docs/library.md](docs/library.md).
+
+### Pack & optimize
+
+1. Choose **Pack & optimize** on the start screen (or the **Pack** tab) and drop folders of texture maps.
+2. Check each set's chips and warnings; click a chip to use a file as another map or ignore it.
+3. Pick an engine target, normal convention, resize and per-output formats; the centre shows the packed result per channel and the GPU memory.
+4. Choose an output folder and **Export N sets**. Each set gets its own subfolder; nothing is overwritten without confirmation.
+
+See [docs/pack-and-optimize.md](docs/pack-and-optimize.md) for naming rules, channel layouts, containers and the memory formula.
 
 ## Keyboard
 

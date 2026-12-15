@@ -883,7 +883,7 @@ fn mix_tab_switches_mode_and_the_project_view_keeps_it() {
         studio.controls.session.view_state().workspace,
         WorkspaceMode::Generate
     );
-    let [material, mix] = studio.layout().workspace_tabs.map(Option::unwrap);
+    let [material, mix, _pack] = studio.layout().workspace_tabs.map(Option::unwrap);
     assert!(material.right() <= mix.left());
     assert!(
         studio

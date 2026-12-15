@@ -82,6 +82,8 @@ pub(crate) struct Settings {
     pub ui_scale: UiScale,
     pub turkish: Option<bool>,
     pub viewport: crate::compare::display_settings::DisplaySettings,
+    /// Last output folder chosen in the Pack module.
+    pub pack_output: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]

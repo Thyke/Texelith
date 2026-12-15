@@ -176,6 +176,8 @@ pub struct Config {
     pub snapshot_weathering: bool,
     /// Tone mapping, PBR validator and triplanar evidence (`--snapshot-quick-wins`).
     pub snapshot_quick_wins: bool,
+    /// Pack & optimize evidence from the CC0 photos in this folder (`--snapshot-pack`).
+    pub snapshot_pack: Option<PathBuf>,
     pub snapshot_flatten: bool,
     pub snapshot_surface: Option<SnapshotSurface>,
     pub snapshot_atlas: Option<PathBuf>,
@@ -250,6 +252,7 @@ impl Default for Config {
             snapshot_displacement: None,
             snapshot_weathering: false,
             snapshot_quick_wins: false,
+            snapshot_pack: None,
             snapshot_flatten: false,
             snapshot_surface: None,
             snapshot_atlas: None,
@@ -538,6 +541,11 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1920, 1080]);
                 }
+                "--snapshot-pack" => {
+                    config.snapshot_pack = Some(args.next().ok_or("missing photo folder")?.into());
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1600, 1000]);
+                }
                 "--snapshot-atlas" => {
                     config.snapshot_atlas = Some(args.next().ok_or("missing atlas folder")?.into());
                     config.studio_snapshots = true;
@@ -585,9 +593,10 @@ impl Config {
                                 "1920x1080" => [1920, 1080],
                                 "1600x1000" => [1600, 1000],
                                 "1280x800" => [1280, 800],
+                                "1152x720" => [1152, 720],
                                 "960x600" => [960, 600],
                                 _ => return Err(
-                                    "--studio-snapshot-size must be 1920x1080, 1600x1000, 1280x800 or 960x600"
+                                    "--studio-snapshot-size must be 1920x1080, 1600x1000, 1280x800, 1152x720 or 960x600"
                                         .into(),
                                 ),
                             },

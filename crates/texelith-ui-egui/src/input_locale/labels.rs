@@ -150,6 +150,22 @@ pub fn check_coverage(english: &str, translated: &str) -> Result<(), String> {
                     args.set("layer", "Paint 1");
                     args.set("channels", "Albedo");
                 }
+                key if key.starts_with("pack-") => {
+                    for (name, value) in [
+                        ("set", "rock"),
+                        ("map", "Occlusion"),
+                        ("file", "rock_ao.png"),
+                        ("error", "Invalid image"),
+                        ("size", "1024 × 1024"),
+                    ] {
+                        args.set(name, value);
+                    }
+                    for name in [
+                        "count", "done", "total", "sets", "files", "skipped", "warnings",
+                    ] {
+                        args.set(name, 2);
+                    }
+                }
                 _ => {}
             }
             if find(&catalog, key, Some(&args)).is_none() {
@@ -178,6 +194,7 @@ pub fn validate_catalogs() -> Result<(), String> {
             include_str!("../compare/en-US.ftl"),
             include_str!("../compare/tr-TR.ftl"),
         ),
+        (crate::pack::labels::EN, crate::pack::labels::TR),
     ] {
         check_coverage(en, tr)?;
     }

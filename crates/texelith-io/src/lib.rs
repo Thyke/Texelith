@@ -33,7 +33,7 @@ pub struct MaterialMapName {
 }
 
 pub fn material_map_name(path: &Path) -> MaterialMapName {
-    use texelith_core::{NormalConvention, OutputPort::*};
+    use texelith_core::OutputPort::Normal;
     let stem = path
         .file_stem()
         .unwrap_or_default()
@@ -46,32 +46,12 @@ pub fn material_map_name(path: &Path) -> MaterialMapName {
     let (channel, priority, gloss) = tokens
         .iter()
         .rev()
-        .find_map(|token| {
-            Some(match *token {
-                "preview" | "cavity" | "specular" | "translucency" => (None, 0, false),
-                "occlusion" | "ao" | "ambientocclusion" => (Some(Ao), 0, false),
-                "albedo" | "basecolor" | "diffuse" | "diff" | "color" | "col" => {
-                    (Some(Albedo), 0, false)
-                }
-                "normal" | "nor" | "nrm" | "norm" | "normalgl" | "normaldx" => {
-                    (Some(Normal), 0, false)
-                }
-                "opacity" | "alpha" | "mask" | "cutout" => (Some(Mask), 0, false),
-                "disp" | "displacement" => (Some(Height), 0, false),
-                "height" => (Some(Height), 1, false),
-                "bump" => (Some(Height), 2, false),
-                "roughness" | "rough" | "rgh" => (Some(Roughness), 0, false),
-                "gloss" => (Some(Roughness), 1, true),
-                "metallic" | "metalness" | "metal" | "mtl" => (Some(Metallic), 0, false),
-                _ => return None,
-            })
-        })
+        .find_map(|token| map_token(token))
         .unwrap_or_default();
-    let convention = tokens.iter().rev().find_map(|token| match *token {
-        "gl" | "opengl" | "normalgl" => Some(NormalConvention::OpenGl),
-        "dx" | "directx" | "normaldx" => Some(NormalConvention::DirectX),
-        _ => None,
-    });
+    let convention = tokens
+        .iter()
+        .rev()
+        .find_map(|token| convention_token(token));
     let resolution = tokens.iter().rev().find_map(|token| match *token {
         "1k" => Some(1024),
         "2k" => Some(2048),
@@ -89,6 +69,36 @@ pub fn material_map_name(path: &Path) -> MaterialMapName {
             && path
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("png")),
+    }
+}
+
+/// One lowercase filename token as a material map: channel (None for maps a
+/// set deliberately skips), priority among same-channel files, and gloss.
+pub(crate) fn map_token(token: &str) -> Option<(Option<texelith_core::OutputPort>, u8, bool)> {
+    use texelith_core::OutputPort::*;
+    Some(match token {
+        "preview" | "cavity" | "specular" | "translucency" => (None, 0, false),
+        "occlusion" | "ao" | "ambientocclusion" => (Some(Ao), 0, false),
+        "albedo" | "basecolor" | "diffuse" | "diff" | "color" | "col" => (Some(Albedo), 0, false),
+        "normal" | "nor" | "nrm" | "norm" | "normalgl" | "normaldx" => (Some(Normal), 0, false),
+        "opacity" | "alpha" | "mask" | "cutout" => (Some(Mask), 0, false),
+        "disp" | "displacement" => (Some(Height), 0, false),
+        "height" => (Some(Height), 1, false),
+        "bump" => (Some(Height), 2, false),
+        "roughness" | "rough" | "rgh" => (Some(Roughness), 0, false),
+        "gloss" => (Some(Roughness), 1, true),
+        "metallic" | "metalness" | "metal" | "mtl" => (Some(Metallic), 0, false),
+        _ => return None,
+    })
+}
+
+/// A lowercase filename token naming a normal-map convention.
+pub(crate) fn convention_token(token: &str) -> Option<texelith_core::NormalConvention> {
+    use texelith_core::NormalConvention;
+    match token {
+        "gl" | "opengl" | "normalgl" => Some(NormalConvention::OpenGl),
+        "dx" | "directx" | "normaldx" => Some(NormalConvention::DirectX),
+        _ => None,
     }
 }
 
@@ -129,6 +139,8 @@ mod atlas_tests {
 }
 
 mod material_set;
+/// Pack & optimize: texture sets on disk → engine-ready files.
+pub mod pack;
 mod recycle;
 mod source;
 mod typed;

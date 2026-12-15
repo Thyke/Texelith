@@ -21,6 +21,7 @@ mod library;
 pub mod material_ui;
 #[cfg(any(test, feature = "harness"))]
 pub mod measurement;
+pub mod pack;
 pub mod packing_editor;
 #[cfg(any(test, feature = "harness"))]
 pub mod perf_metrics;

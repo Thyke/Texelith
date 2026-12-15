@@ -14,7 +14,7 @@ impl Controls {
         ui.painter().rect_filled(bounds, 0, theme::BACKGROUND);
         let width = (bounds.width() * 0.77).max(bounds.width().min(540.));
         let gap = theme::XL;
-        let two_columns = width >= 640.;
+        let columns = width >= 860.;
         let art_height = (bounds.height() * 0.28).clamp(138., 300.);
         egui::ScrollArea::vertical()
             .id_salt("start-screen")
@@ -49,15 +49,15 @@ impl Controls {
                         .layout(egui::Layout::top_down(Align::Min)),
                     |ui| {
                         ui.set_width(width);
-                        if two_columns {
+                        if columns {
                             ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing.x = gap;
-                                for index in 0..2 {
-                                    self.start_card(ui, index, (width - gap) / 2., art_height);
+                                for index in 0..3 {
+                                    self.start_card(ui, index, (width - 2. * gap) / 3., art_height);
                                 }
                             });
                         } else {
-                            for index in 0..2 {
+                            for index in 0..3 {
                                 self.start_card(ui, index, width, art_height);
                                 ui.add_space(theme::MD);
                             }
@@ -82,6 +82,7 @@ impl Controls {
 
     fn start_card(&mut self, ui: &mut Ui, index: usize, width: f32, art_height: f32) {
         let photo = index == 0;
+        let pack = index == 2;
         let response = egui::Frame::new()
             .fill(theme::PANEL)
             .stroke(egui::Stroke::new(1., theme::SEPARATOR))
@@ -93,10 +94,17 @@ impl Controls {
                     let (art, _) = ui.allocate_exact_size(vec2(width, art_height), Sense::hover());
                     let painter = ui.painter_at(art);
                     painter.rect_filled(art, 0, theme::RAISED);
-                    if let Some(texture) =
-                        self.builtin_smart_texture(ui.ctx(), if photo { 0 } else { 3 })
-                    {
-                        if photo {
+                    if let Some(texture) = self.builtin_smart_texture(
+                        ui.ctx(),
+                        match index {
+                            0 => 0,
+                            1 => 3,
+                            _ => 2,
+                        },
+                    ) {
+                        if pack {
+                            paint_pack_art(&painter, art, texture);
+                        } else if photo {
                             let edge = art.height() * 0.74;
                             let left = art.center() - vec2(art.width() * 0.25, 0.);
                             let right = art.center() + vec2(art.width() * 0.25, 0.);
@@ -133,34 +141,41 @@ impl Controls {
                         .inner_margin(padding)
                         .show(ui, |ui| {
                             ui.set_width(width - 2. * padding);
-                            let (title, subtitle, action) = if photo {
-                                (
-                                    "start-material",
-                                    "start-material-description",
-                                    "start-open-photo",
-                                )
-                            } else {
-                                ("start-mix", "start-mix-description", "mix-start-button")
+                            let (title, subtitle, action) = match index {
+                                0 => (
+                                    text("start-material"),
+                                    text("start-material-description"),
+                                    text("start-open-photo"),
+                                ),
+                                1 => (
+                                    text("start-mix"),
+                                    text("start-mix-description"),
+                                    text("mix-start-button"),
+                                ),
+                                _ => {
+                                    use crate::pack::labels::text;
+                                    (
+                                        text("start-pack"),
+                                        text("start-pack-description"),
+                                        text("start-pack-button"),
+                                    )
+                                }
                             };
-                            ui.label(
-                                egui::RichText::new(text(title)).font(theme::semibold(ui, 27.)),
-                            );
+                            ui.label(egui::RichText::new(title).font(theme::semibold(ui, 27.)));
                             ui.allocate_ui_with_layout(
                                 vec2(ui.available_width(), 40.),
                                 egui::Layout::top_down(Align::Min),
                                 |ui| {
                                     ui.add(
                                         egui::Label::new(
-                                            egui::RichText::new(text(subtitle))
-                                                .color(theme::SECONDARY),
+                                            egui::RichText::new(subtitle).color(theme::SECONDARY),
                                         )
                                         .wrap(),
                                     );
                                 },
                             );
-                            let caption = egui::RichText::new(text(action))
-                                .color(theme::ON_ACCENT)
-                                .strong();
+                            let caption =
+                                egui::RichText::new(action).color(theme::ON_ACCENT).strong();
                             let button = ui.add_sized(
                                 [210., 43.],
                                 egui::Button::new((
@@ -178,9 +193,13 @@ impl Controls {
                 .inner
             });
         if response.inner {
-            if photo {
+            if pack {
+                self.open_pack();
+            } else if photo {
+                self.pack.active = false;
                 self.browse_photo();
             } else {
+                self.pack.active = false;
                 self.input_action(InputAction::NewMix);
             }
         }
@@ -318,4 +337,46 @@ impl Controls {
             self.library.save_settings();
         }
     }
+}
+
+/// Pack card art: the material split into red, green and blue channel tiles
+/// that merge into one packed texture.
+fn paint_pack_art(painter: &egui::Painter, art: Rect, texture: egui::TextureId) {
+    let edge = (art.height() * 0.42).min(art.width() * 0.17);
+    let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
+    let left = art.center().x - art.width() * 0.22;
+    for (i, tint) in [
+        Color32::from_rgb(255, 110, 100),
+        Color32::from_rgb(120, 230, 120),
+        Color32::from_rgb(120, 150, 255),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let center = pos2(
+            left + (i as f32 - 1.) * edge * 0.42,
+            art.center().y + (i as f32 - 1.) * edge * 0.3,
+        );
+        let rect = Rect::from_center_size(center, Vec2::splat(edge));
+        painter.rect_filled(rect.expand(2.), 4, theme::BACKGROUND);
+        painter.image(texture, rect, uv, tint);
+    }
+    painter.text(
+        art.center() + vec2(art.width() * 0.04, 0.),
+        Align2::CENTER_CENTER,
+        "→",
+        FontId::proportional(30.),
+        theme::TEXT,
+    );
+    let packed = Rect::from_center_size(
+        art.center() + vec2(art.width() * 0.25, 0.),
+        Vec2::splat(edge * 1.35),
+    );
+    painter.image(texture, packed, uv, Color32::WHITE);
+    painter.rect_stroke(
+        packed,
+        0,
+        egui::Stroke::new(1., theme::SEPARATOR),
+        egui::StrokeKind::Outside,
+    );
 }

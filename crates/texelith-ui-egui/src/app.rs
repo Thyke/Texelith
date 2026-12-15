@@ -712,6 +712,10 @@ impl eframe::App for Shell {
                 self.controls.show_start_screen(ui);
                 return;
             }
+            if self.controls.material_mode && self.controls.pack_active() {
+                self.controls.show_pack_center(ui);
+                return;
+            }
             if self.controls.atlas_canvas(ui) {
                 return;
             }
