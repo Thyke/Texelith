@@ -10,8 +10,8 @@ use std::{
 };
 use texelith_core::pack::{PackProfile, PackSet};
 use texelith_io::pack::{
-    SourceCache, pack_file_name, pack_output, pack_set_destination, publish_pack_set,
-    scan_pack_folder, scan_pack_sets,
+    SourceCache, pack_file_name, pack_output, pack_set_destination, png_tagged_srgb,
+    publish_pack_set, scan_pack_folder, scan_pack_sets,
 };
 
 /// Longest edge of preview images.
@@ -29,6 +29,8 @@ pub(crate) enum Task {
         output: usize,
     },
     Export {
+        /// `IMPORT.txt` per set, None when switched off.
+        notes: Vec<Option<String>>,
         sets: Vec<PackSet>,
         profile: Box<PackProfile>,
         folder: PathBuf,
@@ -57,6 +59,7 @@ pub(crate) enum Reply {
     Scanned {
         sets: Vec<PackSet>,
         unrecognized: usize,
+        srgb_tagged: Vec<PathBuf>,
     },
     Preview {
         key: u64,
@@ -115,7 +118,20 @@ fn run(task: Task, reply: &Sender<Reply>, cache: &mut SourceCache) -> bool {
                 }
             }
             let (sets, unrecognized) = scan_pack_sets(&files);
-            reply.send(Reply::Scanned { sets, unrecognized }).is_ok()
+            let srgb_tagged = sets
+                .iter()
+                .flat_map(|set| &set.files)
+                .map(|file| &file.path)
+                .filter(|path| png_tagged_srgb(path))
+                .cloned()
+                .collect();
+            reply
+                .send(Reply::Scanned {
+                    sets,
+                    unrecognized,
+                    srgb_tagged,
+                })
+                .is_ok()
         }
         Task::Preview {
             key,
@@ -128,6 +144,7 @@ fn run(task: Task, reply: &Sender<Reply>, cache: &mut SourceCache) -> bool {
             reply.send(Reply::Preview { key, result }).is_ok()
         }
         Task::Export {
+            notes,
             sets,
             profile,
             folder,
@@ -139,9 +156,13 @@ fn run(task: Task, reply: &Sender<Reply>, cache: &mut SourceCache) -> bool {
                 let outcome = if cancel.load(Ordering::Acquire) {
                     SetOutcome::Cancelled
                 } else {
-                    export_set(
-                        index, set, &profile, &folder, replace, &cancel, reply, cache,
-                    )
+                    let target = Target {
+                        profile: &profile,
+                        folder: &folder,
+                        replace,
+                        note: notes.get(index).and_then(Option::as_deref),
+                    };
+                    export_set(index, set, target, &cancel, reply, cache)
                 };
                 cache.clear();
                 if reply
@@ -188,17 +209,32 @@ fn preview(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Where and how one set is exported.
+struct Target<'a> {
+    profile: &'a PackProfile,
+    folder: &'a std::path::Path,
+    replace: bool,
+    /// Text of `IMPORT.txt`, written beside the outputs.
+    note: Option<&'a str>,
+}
+
+/// File name of the engine import checklist in each set folder.
+pub(crate) const IMPORT_NOTE: &str = "IMPORT.txt";
+
 fn export_set(
     index: usize,
     set: &PackSet,
-    profile: &PackProfile,
-    folder: &std::path::Path,
-    replace: bool,
+    target: Target<'_>,
     cancel: &AtomicBool,
     reply: &Sender<Reply>,
     cache: &mut SourceCache,
 ) -> SetOutcome {
+    let Target {
+        profile,
+        folder,
+        replace,
+        note,
+    } = target;
     let Some(extent) = output_extent(set, profile) else {
         return SetOutcome::Failed("no readable maps".into());
     };
@@ -218,6 +254,11 @@ fn export_set(
     if names.is_empty() {
         return SetOutcome::Failed("no outputs".into());
     }
+    let mut names = names;
+    let images = names.len();
+    if note.is_some() {
+        names.push(IMPORT_NOTE.into());
+    }
     let destination = pack_set_destination(folder, set);
     let total = names.len();
     let mut notes = 0;
@@ -227,6 +268,9 @@ fn export_set(
                 std::io::ErrorKind::Interrupted,
                 "cancelled",
             ));
+        }
+        if file >= images {
+            return writer.write_all(note.unwrap_or_default().as_bytes());
         }
         let output = outputs[file];
         let (image, normalized) = pack_output(set, profile, output, extent, cache)
@@ -244,7 +288,8 @@ fn export_set(
     });
     match result {
         Ok(_) => SetOutcome::Written {
-            files: names,
+            // Texture files only; the checklist note is not counted.
+            files: names[..images].to_vec(),
             warnings: set.warnings(profile).len() + notes,
         },
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => SetOutcome::Exists,

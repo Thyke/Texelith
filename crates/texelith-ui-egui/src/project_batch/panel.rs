@@ -78,6 +78,7 @@ impl Controls {
                 ui.close();
             }
             theme::separator(ui);
+            self.autosave_menu(ui);
             if ui.button(text("batch-title")).clicked() {
                 self.projects.batch_open = true;
                 ui.close();
@@ -176,6 +177,9 @@ impl Controls {
     pub(crate) fn studio_menu_dialogs(&mut self, root: &mut egui::Ui) {
         use crate::input_locale::InputAction;
         use crate::workspace::labels::text as label;
+        // Autosave rides on this per-frame pass of the Studio shell.
+        self.autosave_tick();
+        self.recovery_dialog(root.ctx());
         if self.settings_open {
             self.app_settings(root);
         }

@@ -6,7 +6,7 @@ use std::{
 };
 use texelith_core::{
     NormalConvention, OutputPort,
-    pack::{FileRole, PackMap, PackSet, PackSetFile},
+    pack::{FileRole, PackMap, PackSet, PackSetFile, PackedLayout, SetWarning},
 };
 
 /// File extensions the Pack module reads.
@@ -44,6 +44,9 @@ fn pack_token(token: &str) -> Option<(FileRole, u8)> {
     match token {
         "emissive" | "emission" | "emit" | "glow" => Some((FileRole::Map(PackMap::Emissive), 0)),
         "orm" | "arm" | "occlusionroughnessmetallic" | "aorm" => Some((FileRole::Orm, 0)),
+        "maskmap" => Some((FileRole::Packed(PackedLayout::MASK_MAP), 0)),
+        "metallicsmoothness" => Some((FileRole::Packed(PackedLayout::METALLIC_SMOOTHNESS), 0)),
+        "uvmask" | "coverage" | "uvcoverage" => Some((FileRole::Coverage, 0)),
         "glossiness" | "smoothness" => Some((FileRole::Gloss, 1)),
         _ => {
             let (channel, priority, gloss) = map_token(token)?;
@@ -297,6 +300,68 @@ pub fn probe_pack_dimensions(path: &Path) -> Result<[u32; 2], IoError> {
             Ok([w, h])
         }
     }
+}
+
+/// Whether an 8-bit PNG says it holds sRGB colour (an `sRGB` or `iCCP`
+/// chunk, or `gAMA` near 1/2.2). Other containers say nothing either way.
+pub fn png_tagged_srgb(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    // Colour-space chunks must come before the image data, near the start.
+    let mut head = Vec::new();
+    if file.take(64 * 1024).read_to_end(&mut head).is_err()
+        || !head.starts_with(b"\x89PNG\r\n\x1a\n")
+    {
+        return false;
+    }
+    let mut offset = 8;
+    let mut eight_bit = false;
+    while offset + 8 <= head.len() {
+        let length = u32::from_be_bytes(head[offset..offset + 4].try_into().unwrap()) as usize;
+        let kind = &head[offset + 4..offset + 8];
+        let data = head.get(offset + 8..offset + 8 + length);
+        match (kind, data) {
+            (b"IHDR", Some(data)) if data.len() >= 9 => eight_bit = data[8] == 8,
+            (b"sRGB" | b"iCCP", _) => return eight_bit,
+            // gAMA stores gamma × 100000; 45455 is 1/2.2.
+            (b"gAMA", Some(data)) if data.len() >= 4 => {
+                let gamma = u32::from_be_bytes(data[..4].try_into().unwrap());
+                return eight_bit && (40000..=50000).contains(&gamma);
+            }
+            (b"IDAT" | b"IEND", _) => return false,
+            _ => {}
+        }
+        offset += 12 + length;
+    }
+    false
+}
+
+/// Data maps of `set` read from files tagged as sRGB colour: their values
+/// are probably gamma-encoded. `tagged` answers per file path.
+pub fn gamma_warnings(set: &PackSet, tagged: impl Fn(&Path) -> bool) -> Vec<SetWarning> {
+    let mut warnings = Vec::new();
+    for map in PackMap::ALL {
+        if map.is_color() || map == PackMap::Normal {
+            continue;
+        }
+        let Some(source) = set.resolve(map) else {
+            continue;
+        };
+        let file = &set.files[source.file];
+        if tagged(&file.path) {
+            warnings.push(SetWarning::GammaEncoded {
+                file: file
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                map,
+            });
+        }
+    }
+    warnings
 }
 
 /// Group `paths` and read every file's pixel size.

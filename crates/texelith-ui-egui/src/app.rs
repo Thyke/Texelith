@@ -264,6 +264,9 @@ impl egui_wgpu::CallbackTrait for FrameCompletion {
 struct Shell {
     #[cfg(any(test, feature = "harness"))]
     studio_snapshots: crate::workspace::snapshots::Driver,
+    /// Pack polish and recovery evidence (`--snapshot-a2`).
+    #[cfg(any(test, feature = "harness"))]
+    a2_snapshots: crate::pack::evidence::Driver,
     export_close_prompt: bool,
     export_close_after: bool,
     #[cfg(any(test, feature = "harness"))]
@@ -425,7 +428,9 @@ impl eframe::App for Shell {
             // In the resize regression, allow a slow batch run to finish all
             // states. Only a completed capture resets its stall deadline (in
             // the panel click run, each scripted input does too).
-            let snapshot_progress = if self.config.studio_resize_smoke
+            let snapshot_progress = if self.config.snapshot_a2.is_some() {
+                self.a2_snapshots.last_capture_at.unwrap_or(self.started)
+            } else if self.config.studio_resize_smoke
                 || self.config.panel_click_snapshots
                 || self.config.gallery_snapshots.is_some()
             {
@@ -440,7 +445,17 @@ impl eframe::App for Shell {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 return;
             }
-            if self.config.studio_snapshots {
+            if let Some(photos) = self.config.snapshot_a2.clone() {
+                if self.a2_snapshots.tick(
+                    &ctx,
+                    &mut self.controls,
+                    &photos,
+                    &self.progress.material_captures,
+                ) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    return;
+                }
+            } else if self.config.studio_snapshots {
                 if let Some(load) = &self.progress.resize_probe_load {
                     let progress = self.progress.clone();
                     if let Err(error) =
@@ -794,6 +809,9 @@ impl eframe::App for Shell {
 
 impl Drop for Shell {
     fn drop(&mut self) {
+        // Copies of clean or reviewed documents go; dirty documents keep
+        // theirs when the app ends any other way (a panic unwinding here).
+        self.controls.autosave_exit();
         #[cfg(any(test, feature = "harness"))]
         if let Some(perf) = &self.perf
             && let Some(monitor) = &perf.lock().unwrap().measurement
@@ -1118,6 +1136,16 @@ fn run_inner(
             if app_config.integration_smoke || app_config.perf_scenario {
                 controls.use_scripted_input();
             }
+            // Autosave and recovery belong to a person's own session, never to
+            // snapshot, smoke or performance runs.
+            if material_mode
+                && app_config.ui_snapshot.is_none()
+                && !app_config.integration_smoke
+                && !app_config.perf_scenario
+                && !app_config.command_smoke
+            {
+                controls.enable_autosave(crate::autosave::recovery_dir());
+            }
             *creator_runtime.lock().unwrap() = Runtime {
                 gpu: Some(gpu),
                 compute,
@@ -1142,6 +1170,8 @@ fn run_inner(
             Ok(Box::new(Shell {
                 #[cfg(any(test, feature = "harness"))]
                 studio_snapshots: Default::default(),
+                #[cfg(any(test, feature = "harness"))]
+                a2_snapshots: Default::default(),
                 export_close_prompt: false,
                 export_close_after: false,
                 #[cfg(any(test, feature = "harness"))]
@@ -1381,7 +1411,7 @@ fn finish_harness(
                     )
                     .map_err(|error| error.to_string())?
                 }
-                None if config.studio_snapshots => {}
+                None if config.studio_snapshots || config.snapshot_a2.is_some() => {}
                 None => progress.error(format!("missing {name} UI snapshot")),
             }
         }

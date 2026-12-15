@@ -4,6 +4,97 @@ use crate::{Component, NormalConvention};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// One input channel of a packed file: the map it holds and whether it is
+/// stored inverted (smoothness for roughness).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct PackTap {
+    pub map: PackMap,
+    pub invert: bool,
+}
+
+/// Input-side channel mapping of a packed file, in RGBA order. It is what
+/// lets a packed ORM or MaskMap be split back into separate maps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct PackedLayout {
+    pub channels: [Option<PackTap>; 4],
+}
+
+const fn tap(map: PackMap) -> Option<PackTap> {
+    Some(PackTap { map, invert: false })
+}
+
+const fn inverted(map: PackMap) -> Option<PackTap> {
+    Some(PackTap { map, invert: true })
+}
+
+impl PackedLayout {
+    /// Unity HDRP/URP mask map: metallic, occlusion, detail mask, smoothness.
+    pub const MASK_MAP: Self = Self {
+        channels: [
+            tap(PackMap::Metallic),
+            tap(PackMap::Ao),
+            None,
+            inverted(PackMap::Roughness),
+        ],
+    };
+    /// Unity Built-in metallic map: metallic in RGB, smoothness in alpha.
+    pub const METALLIC_SMOOTHNESS: Self = Self {
+        channels: [
+            tap(PackMap::Metallic),
+            None,
+            None,
+            inverted(PackMap::Roughness),
+        ],
+    };
+    /// Terrain3D albedo: colour in RGB, height in alpha.
+    pub const ALBEDO_HEIGHT: Self = Self {
+        channels: [
+            tap(PackMap::BaseColor),
+            tap(PackMap::BaseColor),
+            tap(PackMap::BaseColor),
+            tap(PackMap::Height),
+        ],
+    };
+    /// Terrain3D normal: normal in RGB, roughness in alpha.
+    pub const NORMAL_ROUGHNESS: Self = Self {
+        channels: [
+            tap(PackMap::Normal),
+            tap(PackMap::Normal),
+            tap(PackMap::Normal),
+            tap(PackMap::Roughness),
+        ],
+    };
+    pub const PRESETS: [Self; 4] = [
+        Self::MASK_MAP,
+        Self::METALLIC_SMOOTHNESS,
+        Self::ALBEDO_HEIGHT,
+        Self::NORMAL_ROUGHNESS,
+    ];
+
+    /// The slot holding `map` at `component` (RGB maps keep their own
+    /// component), or None.
+    pub fn find(&self, map: PackMap, component: Component) -> Option<(Component, bool)> {
+        const SLOTS: [Component; 4] = [Component::R, Component::G, Component::B, Component::A];
+        let slots = || {
+            self.channels
+                .iter()
+                .zip(SLOTS)
+                .filter_map(|(slot, c)| slot.filter(|t| t.map == map).map(|t| (c, t.invert)))
+        };
+        let count = slots().count();
+        if count == 0 {
+            return None;
+        }
+        if count > 1 {
+            // A colour map spread over several slots keeps its component.
+            if let Some(found) = slots().find(|(c, _)| *c == component) {
+                return Some(found);
+            }
+        }
+        slots().next()
+    }
+}
+
 /// What a file contributes to its set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum FileRole {
@@ -12,12 +103,17 @@ pub enum FileRole {
     Gloss,
     /// An already packed occlusion/roughness/metallic (or ARM) file.
     Orm,
+    /// Any other packed file, read through its channel mapping.
+    Packed(PackedLayout),
+    /// A UV coverage mask: white where the mesh uses the texture. It drives
+    /// edge padding and is never written.
+    Coverage,
     Ignored,
 }
 
 impl FileRole {
     /// Every role a chip can be reassigned to, in menu order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 16] = [
         Self::Map(PackMap::BaseColor),
         Self::Map(PackMap::Normal),
         Self::Map(PackMap::Roughness),
@@ -25,22 +121,56 @@ impl FileRole {
         Self::Map(PackMap::Metallic),
         Self::Map(PackMap::Ao),
         Self::Orm,
+        Self::Packed(PackedLayout::MASK_MAP),
+        Self::Packed(PackedLayout::METALLIC_SMOOTHNESS),
+        Self::Packed(PackedLayout::ALBEDO_HEIGHT),
+        Self::Packed(PackedLayout::NORMAL_ROUGHNESS),
         Self::Map(PackMap::Height),
         Self::Map(PackMap::Opacity),
         Self::Map(PackMap::Emissive),
+        Self::Coverage,
         Self::Ignored,
     ];
 
+    /// The input mapping of a packed role.
+    pub const fn layout(self) -> Option<PackedLayout> {
+        match self {
+            Self::Orm => Some(PackedLayout {
+                channels: [
+                    tap(PackMap::Ao),
+                    tap(PackMap::Roughness),
+                    tap(PackMap::Metallic),
+                    None,
+                ],
+            }),
+            Self::Packed(layout) => Some(layout),
+            _ => None,
+        }
+    }
+
     /// How this role supplies `map`, if it does.
     pub fn tap(self, map: PackMap) -> Option<SourceTap> {
+        self.tap_component(map, Component::R)
+    }
+
+    /// How this role supplies `map` when `component` of it is asked for.
+    pub fn tap_component(self, map: PackMap, component: Component) -> Option<SourceTap> {
         match (self, map) {
             (Self::Map(own), _) if own == map => Some(SourceTap::Direct),
             (Self::Gloss, PackMap::Roughness) => Some(SourceTap::Gloss),
-            (Self::Orm, PackMap::Ao) => Some(SourceTap::Packed(Component::R)),
-            (Self::Orm, PackMap::Roughness) => Some(SourceTap::Packed(Component::G)),
-            (Self::Orm, PackMap::Metallic) => Some(SourceTap::Packed(Component::B)),
-            _ => None,
+            _ => {
+                let (slot, invert) = self.layout()?.find(map, component)?;
+                Some(if invert {
+                    SourceTap::PackedInverted(slot)
+                } else {
+                    SourceTap::Packed(slot)
+                })
+            }
         }
+    }
+
+    pub const fn is_packed(self) -> bool {
+        matches!(self, Self::Orm | Self::Packed(_))
     }
 }
 
@@ -53,6 +183,19 @@ pub enum SourceTap {
     Gloss,
     /// One component of a packed file, whatever the channel asked for.
     Packed(Component),
+    /// One component of a packed file stored as `1 - value` (smoothness).
+    PackedInverted(Component),
+}
+
+/// Where edge padding learns which texels are covered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoverageSource {
+    /// A UV coverage mask file (red channel).
+    Mask(usize),
+    /// The set's opacity map.
+    Opacity(MapSource),
+    /// The base colour file's alpha, when it has one.
+    BaseAlpha(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +242,9 @@ pub enum SetWarning {
     Duplicate(String),
     /// A file whose header could not be read.
     Unreadable(String),
+    /// An 8-bit data map (roughness, AO, ...) saved as sRGB colour: its
+    /// values are probably gamma-encoded. Found by IO from the file's tags.
+    GammaEncoded { file: String, map: PackMap },
 }
 
 impl PackSet {
@@ -133,10 +279,19 @@ impl PackSet {
             .collect()
     }
 
-    /// The source of `map`: its own file before a gloss file before a packed file.
+    /// The source of `map`: its own file before a gloss file before a packed
+    /// file (ORM first, then other packed files in list order).
     pub fn resolve(&self, map: PackMap) -> Option<MapSource> {
+        let mut packed: Vec<FileRole> = self
+            .files
+            .iter()
+            .map(|file| file.role)
+            .filter(|role| matches!(role, FileRole::Packed(_)))
+            .collect();
+        packed.dedup();
         [FileRole::Map(map), FileRole::Gloss, FileRole::Orm]
             .into_iter()
+            .chain(packed)
             .filter_map(|role| {
                 let tap = role.tap(map)?;
                 Some(MapSource {
@@ -145,6 +300,19 @@ impl PackSet {
                 })
             })
             .next()
+    }
+
+    /// Where padding finds coverage: a UV mask, else the opacity map, else
+    /// the base colour file (used only if it has an alpha channel).
+    pub fn coverage(&self) -> Option<CoverageSource> {
+        if let Some(file) = self.active_file(FileRole::Coverage) {
+            return Some(CoverageSource::Mask(file));
+        }
+        if let Some(source) = self.resolve(PackMap::Opacity) {
+            return Some(CoverageSource::Opacity(source));
+        }
+        self.active_file(FileRole::Map(PackMap::BaseColor))
+            .map(CoverageSource::BaseAlpha)
     }
 
     /// Indices of the files any map resolves to.

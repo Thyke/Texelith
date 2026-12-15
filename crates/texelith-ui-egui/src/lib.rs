@@ -5,6 +5,7 @@
 mod gpu_availability;
 
 mod app;
+mod autosave;
 pub mod batch_jobs;
 pub mod command_adapter;
 pub mod compare;

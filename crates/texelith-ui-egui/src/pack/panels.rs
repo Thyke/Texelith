@@ -4,7 +4,10 @@ use crate::theme;
 use egui::{RichText, Ui};
 use texelith_core::{
     Component,
-    pack::{NormalTarget, PACK_MAX_SIZES, PackChannel, PackOutput, PackSource, ResizePolicy},
+    pack::{
+        NormalTarget, PACK_MAX_SIZES, PackChannel, PackOutput, PackSource, PackTap, Padding,
+        ResizePolicy, color_space_issues,
+    },
 };
 
 const COMPONENTS: [(Component, &str); 4] = [
@@ -22,12 +25,60 @@ fn role_color(role: FileRole) -> egui::Color32 {
         FileRole::Map(PackMap::Roughness) | FileRole::Gloss => Color32::from_rgb(150, 150, 150),
         FileRole::Map(PackMap::Metallic) => Color32::from_rgb(120, 180, 200),
         FileRole::Map(PackMap::Ao) => Color32::from_rgb(210, 210, 210),
-        FileRole::Orm => Color32::from_rgb(190, 120, 170),
+        FileRole::Orm | FileRole::Packed(_) => Color32::from_rgb(190, 120, 170),
+        FileRole::Coverage => Color32::from_rgb(100, 200, 170),
         FileRole::Map(PackMap::Height) => Color32::from_rgb(140, 190, 120),
         FileRole::Map(PackMap::Opacity) => Color32::from_rgb(230, 230, 230),
         FileRole::Map(PackMap::Emissive) => Color32::from_rgb(240, 200, 90),
         FileRole::Ignored => theme::DISABLED,
     }
+}
+
+/// Input-side channel mapping of a packed file: which map each of its
+/// channels holds and whether it is stored inverted. Returns the edited
+/// layout when something changed.
+fn packed_layout_editor(ui: &mut Ui, layout: PackedLayout) -> Option<PackedLayout> {
+    let mut edited = layout;
+    ui.separator();
+    ui.weak(text("pack-unpack-channels"));
+    for (slot, channel) in edited.channels.iter_mut().enumerate() {
+        ui.push_id(("pack-unpack", slot), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(COMPONENTS[slot].1).strong());
+                let selected =
+                    channel.map_or_else(|| text("pack-unpack-unused"), |t| map_label(t.map));
+                egui::ComboBox::from_id_salt("map")
+                    .width(110.)
+                    .selected_text(selected)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(channel.is_none(), text("pack-unpack-unused"))
+                            .clicked()
+                        {
+                            *channel = None;
+                        }
+                        for map in PackMap::ALL {
+                            if ui
+                                .selectable_label(
+                                    channel.is_some_and(|t| t.map == map),
+                                    map_label(map),
+                                )
+                                .clicked()
+                            {
+                                *channel = Some(PackTap {
+                                    map,
+                                    invert: channel.is_some_and(|t| t.invert),
+                                });
+                            }
+                        }
+                    });
+                if let Some(tap) = channel {
+                    ui.checkbox(&mut tap.invert, text("pack-invert"));
+                }
+            });
+        });
+    }
+    (edited != layout).then_some(edited)
 }
 
 fn source_label(source: PackSource) -> String {
@@ -107,7 +158,7 @@ impl Controls {
     fn pack_set_row(&mut self, ui: &mut Ui, index: usize) {
         let selected = index == self.pack.selected_set;
         let set = self.pack.sets[index].clone();
-        let warnings = set.warnings(&self.pack.profile);
+        let warnings = self.pack.set_warnings(&set);
         let mut role_change = None;
         let mut normal_change = None;
         let mut header_clicked = false;
@@ -186,17 +237,28 @@ impl Controls {
                             .chips
                             .push((index, file_index, response.rect));
                         header_clicked |= response.clicked();
-                        egui::Popup::menu(&response).show(|ui| {
-                            ui.weak(&name);
-                            for role in FileRole::ALL {
-                                if ui
-                                    .selectable_label(file.role == role, role_label(role))
-                                    .clicked()
-                                {
-                                    role_change = Some((file_index, role));
+                        egui::Popup::menu(&response)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| {
+                                ui.weak(&name);
+                                for role in FileRole::ALL {
+                                    if ui
+                                        .selectable_label(file.role == role, role_label(role))
+                                        .clicked()
+                                    {
+                                        role_change = Some((file_index, role));
+                                        // Packed roles stay open for their mapping.
+                                        if !matches!(role, FileRole::Packed(_)) {
+                                            ui.close();
+                                        }
+                                    }
                                 }
-                            }
-                        });
+                                if let FileRole::Packed(layout) = file.role
+                                    && let Some(layout) = packed_layout_editor(ui, layout)
+                                {
+                                    role_change = Some((file_index, FileRole::Packed(layout)));
+                                }
+                            });
                     }
                 });
                 if set.resolve(PackMap::Normal).is_some() {
@@ -341,6 +403,15 @@ impl Controls {
                 }
             });
         }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(text("pack-padding"))
+                .on_hover_text(text("pack-padding-tip"));
+            for value in Padding::ALL {
+                let chip = ui.selectable_value(&mut profile.padding, value, value.label());
+                self.pack.layout.padding.push(chip.rect);
+            }
+            ui.weak(text("pack-padding-px"));
+        });
         ui.horizontal(|ui| {
             ui.label(text("pack-naming"));
             ui.add(egui::TextEdit::singleline(&mut profile.naming).desired_width(f32::INFINITY));
@@ -472,10 +543,50 @@ impl Controls {
                     egui::Checkbox::without_text(&mut output.mips),
                 );
             });
+            // Channel slots, each a 1−x toggle, and the padding switch.
+            let mut invert = None;
+            row(ui, &mut |ui| {
+                ui.add_space(check);
+                let output = &self.pack.profile.outputs[index];
+                for (slot, channel) in output.channels.iter().enumerate() {
+                    let source = match channel.source {
+                        PackSource::Map(map, _) => map_short(map),
+                        PackSource::Constant(value) => format!("{value:.2}"),
+                    };
+                    let label = if channel.invert {
+                        format!("{} 1−{source}", COMPONENTS[slot].1)
+                    } else {
+                        format!("{} {source}", COMPONENTS[slot].1)
+                    };
+                    let chip = ui
+                        .add(
+                            egui::Button::selectable(
+                                channel.invert,
+                                RichText::new(label).size(theme::SMALL),
+                            )
+                            .min_size(egui::vec2(0., 18.)),
+                        )
+                        .on_hover_text(text("pack-invert-tip"));
+                    self.pack.layout.invert_chips.push((index, slot, chip.rect));
+                    if chip.clicked() {
+                        invert = Some(slot);
+                    }
+                }
+                let output = &mut self.pack.profile.outputs[index];
+                ui.checkbox(
+                    &mut output.dilate,
+                    RichText::new(text("pack-pad")).size(theme::SMALL),
+                )
+                .on_hover_text(text("pack-pad-tip"));
+            });
+            if let Some(slot) = invert {
+                self.pack.toggle_invert(index, slot);
+            }
         }
         if let Some((index, format)) = format_change {
             self.pack.set_format(index, format);
         }
+        self.pack_color_space(ui);
         if custom {
             self.pack_channel_editor(ui);
         } else {
@@ -596,11 +707,78 @@ impl Controls {
                 mips: true,
                 enabled: true,
                 optional: false,
+                dilate: false,
             });
             self.pack.selected_output = self.pack.profile.outputs.len() - 1;
         } else if remove {
             self.pack.profile.outputs.remove(index);
             self.pack.selected_output = index.saturating_sub(1);
+        }
+    }
+
+    /// Colour-space warnings: one line per output that an engine would read
+    /// in the wrong space, each with the reason.
+    fn pack_color_space(&mut self, ui: &mut Ui) {
+        let issues = color_space_issues(&self.pack.profile);
+        if issues.is_empty() {
+            return;
+        }
+        let block = ui.vertical(|ui| {
+            ui.add_space(theme::XS);
+            ui.label(RichText::new(text("pack-color-space")).weak());
+            for (index, issue) in issues {
+                let output = &self.pack.profile.outputs[index];
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("⚠ {}", color_space_text(output, issue)))
+                            .size(theme::SMALL)
+                            .color(ui.visuals().warn_fg_color),
+                    )
+                    .wrap(),
+                );
+            }
+        });
+        self.pack.layout.color_space = Some(block.response.rect);
+    }
+
+    /// Engine import checklist for the selected set, shown beside the export
+    /// summary and optionally written as `IMPORT.txt` into each set folder.
+    fn pack_checklist(&mut self, ui: &mut Ui) {
+        let set = self.pack.selected().cloned();
+        let extent = set
+            .as_ref()
+            .and_then(|set| worker::output_extent(set, &self.pack.profile));
+        let lines = checklist_lines(&self.pack.profile, set.as_ref().zip(extent));
+        let frame = egui::Frame::new()
+            .fill(theme::RAISED)
+            .corner_radius(theme::RADIUS)
+            .inner_margin(theme::SM)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(with(
+                        "pack-check-title",
+                        &[(
+                            "set",
+                            FluentValue::from(engine_label(self.pack.profile.preset)),
+                        )],
+                    ))
+                    .strong(),
+                );
+                for line in &lines {
+                    ui.add(
+                        egui::Label::new(RichText::new(format!("• {line}")).size(theme::SMALL))
+                            .wrap(),
+                    );
+                }
+                ui.checkbox(
+                    &mut self.pack.profile.import_notes,
+                    RichText::new(text("pack-check-write")).size(theme::SMALL),
+                );
+            });
+        self.pack.layout.checklist = Some(frame.response.rect);
+        if std::mem::take(&mut self.pack.scroll_to_checklist) {
+            ui.scroll_to_rect(frame.response.rect, Some(egui::Align::Max));
         }
     }
 
@@ -751,5 +929,6 @@ impl Controls {
         if !self.pack.feedback.is_empty() {
             ui.colored_label(ui.visuals().warn_fg_color, &self.pack.feedback);
         }
+        self.pack_checklist(ui);
     }
 }

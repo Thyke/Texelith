@@ -30,6 +30,9 @@ words, in any order with resolution, container and level-of-detail tokens.
 | Metallic | `metallic`, `metalness`, `metal`, `mtl` |
 | Occlusion | `ao`, `occlusion`, `ambientocclusion` |
 | Packed ORM | `orm`, `arm`, `occlusionroughnessmetallic` (R occlusion, G roughness, B metallic) |
+| Unity mask map | `maskmap` (R metallic, G occlusion, A smoothness = 1 − roughness) |
+| Unity metallic/smoothness | `metallicsmoothness` (R metallic, A smoothness) |
+| UV coverage mask | `uvmask`, `coverage`, `uvcoverage` (white where the mesh uses the texture; drives edge padding, never written) |
 | Height | `height`, `displacement`, `disp`, `bump` |
 | Opacity | `opacity`, `alpha`, `mask`, `cutout` |
 | Emissive | `emissive`, `emission`, `emit`, `glow` |
@@ -57,10 +60,26 @@ Each set shows its maps as chips, its pixel size and its warnings:
   the target; set **Normal source** to GL or DX to say otherwise);
 - a duplicate file for a map (the one with the better priority and larger
   resolution is used; height beats bump, roughness beats gloss);
-- a file whose header cannot be read.
+- a file whose header cannot be read;
+- a data map (roughness, metallic, occlusion, height, opacity) saved as sRGB
+  colour: an 8-bit PNG with an `sRGB` or `iCCP` chunk, or `gAMA` near 1/2.2.
+  Its values were probably gamma-encoded by a colour pipeline.
 
 Click a chip to use the file as another map, or **Ignore** it. Your choice is
 kept when the folder is rescanned.
+
+### Unpacking packed files
+
+A packed file (ORM/ARM, a Unity mask map, Unity metallic/smoothness, or the
+Terrain3D albedo + height and normal + roughness files) is read through its
+**input channel mapping**: which map each of its R, G, B and A channels holds,
+and whether it is stored inverted (smoothness for roughness). Pick the layout
+from the chip's menu; for a packed layout the same menu lists the four
+channels, so any other packing can be described too. The set then has those
+maps as if they were separate files: choose **Separate maps (unpack)** to
+write one file per map, or another engine target to repack them directly
+(a Unity mask map straight to an Unreal ORM, for example). A file of the map
+itself always wins over a packed channel.
 
 ## Output profile
 
@@ -71,13 +90,26 @@ kept when the folder is rescanned.
 | Unreal Engine | DirectX | Base color `D`, Normal `N`, `ORM` = occlusion R / roughness G / metallic B, optional `H`, `A`, `E` |
 | Unity URP / HDRP | OpenGL | `BaseMap`, `Normal`, `MaskMap` = metallic R / occlusion G / detail mask B (1) / smoothness A (1 − roughness), optional `Height`, `Opacity`, `Emission` |
 | Unity Built-in | OpenGL | `Albedo`, `Normal`, `MetallicSmoothness` = metallic RGB / smoothness A, `Occlusion`, optional maps |
-| Godot | OpenGL | `albedo`, `normal`, `orm`, optional maps |
+| Godot | OpenGL | `albedo`, `normal`, `orm` (ORMMaterial3D: occlusion R / roughness G / metallic B), optional maps |
+| Godot Terrain3D | OpenGL | `albedo_height` = albedo RGB / height A, `normal_roughness` = normal RGB / roughness A |
+| Separate maps (unpack) | OpenGL | `basecolor`, `normal`, `roughness`, `metallic`, `ao`, optional `height`, `opacity`, `emissive` |
 | Custom | your choice | starts from the current layouts; edit channels per output |
 
 Optional outputs (height, opacity, emissive) are written only for sets that
 have the map. Choosing **Custom** keeps the current layouts and unlocks the
 channel editor: per channel a source map and component or a constant, and
 invert; outputs and channels can be added and removed.
+
+Under each output in the table its channel slots are shown as chips
+(`R AO`, `G Rough`, `A 1−Rough`). Clicking a chip stores that channel
+inverted (`1 − x`) or back, for every target, not only Custom: the presets
+already invert where the engine needs it (Unity smoothness). Inversion is
+applied after gloss conversion and the normal flip.
+
+The Terrain3D layout follows Terrain3D's texture preparation guide: albedo
+with height in alpha, normal (OpenGL) with roughness in alpha. Godot imports
+the normal + roughness file with **Normal Map: Disabled**, because normal-map
+compression would drop the roughness in alpha.
 
 - **Normal convention**: Auto follows the target, or force DirectX/OpenGL. When
   the source convention differs, the green channel is flipped.
@@ -99,6 +131,44 @@ invert; outputs and channels can be added and removed.
 - **Mips**: DDS and KTX2 files store a full chain (floor halving to 1×1). For
   other formats the toggle only affects the memory estimate, since engines
   build mips on import.
+- **Edge padding** (0, 4, 8, 16, 32 px or ∞) and **Pad** per output: colour
+  bleeds outward from covered texels so mips and filtering never pull in the
+  background around UV islands or cut-outs. Coverage comes from a UV coverage
+  mask file, else the opacity map, else the base colour's alpha (texels at
+  least half opaque); a set with none of these is left as it is. Each ring of
+  padding takes the average of its already filled neighbours; ∞ fills every
+  texel. Padding runs on the packed output before the DDS/KTX2 mip chain is
+  built, so no level bleeds background. Pad is on by default for base colour,
+  normal and packed outputs, off for opacity and height; normals are
+  renormalized afterwards. The default is 16 px.
+
+### Colour space
+
+Base colour and emissive are sRGB colour; every other map is data and is
+written linear, even if **sRGB colour** is ticked on it in Custom. Storing
+linear data in an 8-bit PNG, TGA or TIFF is normal and gives no warning; the
+import checklist says to switch sRGB off for it. Only real mistakes warn:
+
+- sRGB ticked on a data output: a **Colour space** block below the outputs
+  table explains it in one line ("Roughness is data, not colour: engines must
+  read it linear, so it is written linear even though sRGB is ticked");
+- a data source that looks gamma-encoded (an 8-bit PNG tagged as sRGB), shown
+  under its set.
+
+### Import checklist
+
+Next to the export summary, the **Import checklist** lists the import settings
+for the selected engine and set, file by file:
+
+| Engine | Colour | Data (ORM, mask map, height…) | Normal | Alpha holds data |
+| --- | --- | --- | --- | --- |
+| Unreal | sRGB on | sRGB off, Compression "Masks (no sRGB)" | Compression "Normalmap"; DirectX green | keep alpha |
+| Unity | "sRGB (Color Texture)" on | "sRGB (Color Texture)" off | Texture Type "Normal map"; OpenGL green | Alpha Source "Input Texture Alpha", "Alpha Is Transparency" off |
+| Godot | default | no setting needed (data slots are read linear) | Normal Map "Enable" (Terrain3D: "Disabled", VRAM Compressed, mipmaps on) | keep alpha |
+
+With **Write IMPORT.txt into each set folder** on (the default, saved in the
+profile), the same list is written as `IMPORT.txt` beside the textures, in the
+language the app is shown in. It is not counted as a texture file.
 
 **Save profile…** / **Load profile…** store the profile as
 `*.texelith-pack.json` (versioned JSON; newer versions are refused).
@@ -116,7 +186,7 @@ to lcm(texel block size, 4).
 
 Base colour and emissive outputs are written with sRGB formats (`_SRGB` in DDS
 and KTX2, an sRGB chunk in PNG); every data map (normal, ORM, mask map, height,
-roughness, metallic, opacity) is UNORM/linear.
+roughness, metallic, opacity) is UNORM/linear, whatever its sRGB box says.
 
 BC4 is one channel of BC5: blocks are fitted by the same deterministic
 endpoint search as the BC5 export codec (both palette modes around the block's

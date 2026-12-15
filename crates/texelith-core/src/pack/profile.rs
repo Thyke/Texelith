@@ -54,6 +54,53 @@ impl PackMap {
     }
 }
 
+/// How far colour bleeds outward from covered texels before mips are built.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Padding {
+    Off,
+    Px4,
+    Px8,
+    #[default]
+    Px16,
+    Px32,
+    /// Every uncovered texel takes its nearest covered colour.
+    Infinite,
+}
+
+impl Padding {
+    pub const ALL: [Self; 6] = [
+        Self::Off,
+        Self::Px4,
+        Self::Px8,
+        Self::Px16,
+        Self::Px32,
+        Self::Infinite,
+    ];
+
+    /// Rings to grow: None for no padding, `u32::MAX` for infinite.
+    pub const fn rings(self) -> Option<u32> {
+        match self {
+            Self::Off => None,
+            Self::Px4 => Some(4),
+            Self::Px8 => Some(8),
+            Self::Px16 => Some(16),
+            Self::Px32 => Some(32),
+            Self::Infinite => Some(u32::MAX),
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "0",
+            Self::Px4 => "4",
+            Self::Px8 => "8",
+            Self::Px16 => "16",
+            Self::Px32 => "32",
+            Self::Infinite => "∞",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PackSource {
     Map(PackMap, Component),
@@ -214,6 +261,10 @@ pub struct PackOutput {
     /// Skip the output, without a warning, when the set has none of its maps.
     #[serde(default)]
     pub optional: bool,
+    /// Bleed covered texels outward by the profile's padding before mips,
+    /// when the set has an opacity, alpha or UV coverage source.
+    #[serde(default)]
+    pub dilate: bool,
 }
 
 const fn yes() -> bool {
@@ -229,6 +280,125 @@ impl PackOutput {
                 PackSource::Constant(_) => None,
             })
     }
+
+    /// Colour (sRGB) rather than data: the first channel reads a colour map.
+    pub fn is_color(&self) -> bool {
+        !self.normal
+            && self
+                .channels
+                .first()
+                .is_some_and(|c| matches!(c.source, PackSource::Map(map, _) if map.is_color()))
+    }
+
+    /// The sRGB tag actually written. Data outputs are always linear, even
+    /// when the box was ticked.
+    pub fn writes_srgb(&self) -> bool {
+        self.srgb && self.is_color() && self.format.allows_srgb(self.channels.len())
+    }
+
+    /// The single data map an output holds, for messages ("Roughness is
+    /// data"); None for colour outputs and outputs packing several maps.
+    pub fn data_map(&self) -> Option<PackMap> {
+        if self.is_color() {
+            return None;
+        }
+        if self.normal {
+            return Some(PackMap::Normal);
+        }
+        let mut maps = self.maps();
+        let first = maps.next()?;
+        maps.all(|map| map == first).then_some(first)
+    }
+}
+
+/// Default padding: on for outputs that carry surface colour or detail
+/// (base colour, normal, ORM), off for opacity and pure height.
+fn default_dilate(channels: &[PackChannel]) -> bool {
+    let maps: Vec<PackMap> = channels
+        .iter()
+        .filter_map(|c| match c.source {
+            PackSource::Map(map, _) => Some(map),
+            PackSource::Constant(_) => None,
+        })
+        .collect();
+    !maps.is_empty()
+        && !maps.contains(&PackMap::Opacity)
+        && !maps.iter().all(|&map| map == PackMap::Height)
+}
+
+/// A colour-space mistake in one output, with a one-line reason in the UI.
+/// Linear data in an untagged 8-bit file is normal and not an issue; the
+/// import checklist says how the engine should read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorSpaceIssue {
+    /// sRGB ticked on a data output; it is written linear anyway.
+    DataTaggedSrgb,
+}
+
+/// One step of the per-engine import checklist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportStep {
+    /// Colour output: keep sRGB on.
+    SrgbOn,
+    /// Data output: switch sRGB off.
+    SrgbOff,
+    /// Normal output: import it as a normal map.
+    NormalMap,
+    /// Normal output with data in alpha (Terrain3D): normal map compression
+    /// would drop the alpha, so import it as a plain texture.
+    NormalMapOff,
+    /// Alpha holds data (smoothness, height, roughness), not transparency.
+    AlphaIsData,
+    /// The convention normals were written in.
+    NormalGreen(NormalConvention),
+}
+
+/// The import checklist of `profile`: steps per enabled output (by index)
+/// and the global normal convention (None).
+pub fn import_checklist(profile: &PackProfile) -> Vec<(Option<usize>, ImportStep)> {
+    let mut steps = Vec::new();
+    let mut normals = false;
+    for (index, output) in profile.outputs.iter().enumerate() {
+        if !output.enabled {
+            continue;
+        }
+        let alpha_data = output.channels.len() == 4
+            && matches!(output.channels[3].source, PackSource::Map(map, _) if map != PackMap::Opacity);
+        if output.normal {
+            normals = true;
+            steps.push((
+                Some(index),
+                if alpha_data {
+                    ImportStep::NormalMapOff
+                } else {
+                    ImportStep::NormalMap
+                },
+            ));
+        } else if output.is_color() {
+            steps.push((Some(index), ImportStep::SrgbOn));
+        } else {
+            steps.push((Some(index), ImportStep::SrgbOff));
+        }
+        if alpha_data {
+            steps.push((Some(index), ImportStep::AlphaIsData));
+        }
+    }
+    if normals {
+        steps.push((None, ImportStep::NormalGreen(profile.normal_convention())));
+    }
+    steps
+}
+
+/// Colour-space mistakes of the enabled outputs, by output index. Sources
+/// that look gamma-encoded are reported per set ([`super::SetWarning`]).
+pub fn color_space_issues(profile: &PackProfile) -> Vec<(usize, ColorSpaceIssue)> {
+    profile
+        .outputs
+        .iter()
+        .enumerate()
+        .filter(|(_, output)| output.enabled && output.srgb && !output.is_color())
+        .map(|(index, _)| (index, ColorSpaceIssue::DataTaggedSrgb))
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,15 +408,21 @@ pub enum EnginePreset {
     UnityUrpHdrp,
     UnityBuiltIn,
     Godot,
+    /// Terrain3D for Godot: albedo + height in alpha, normal + roughness in alpha.
+    GodotTerrain3D,
+    /// One file per map: splits packed ORM/MaskMap sources back apart.
+    Separate,
     Custom,
 }
 
 impl EnginePreset {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Unreal,
         Self::UnityUrpHdrp,
         Self::UnityBuiltIn,
         Self::Godot,
+        Self::GodotTerrain3D,
+        Self::Separate,
         Self::Custom,
     ];
 
@@ -324,6 +500,12 @@ pub struct PackProfile {
     #[serde(default = "yes")]
     pub convert_gloss: bool,
     pub outputs: Vec<PackOutput>,
+    /// Edge padding for outputs with `dilate`, applied before mips.
+    #[serde(default)]
+    pub padding: Padding,
+    /// Write the engine import checklist as `IMPORT.txt` in each set folder.
+    #[serde(default = "yes")]
+    pub import_notes: bool,
 }
 
 impl Default for PackProfile {
@@ -375,6 +557,7 @@ fn output(label: &str, suffix: &str, format: PackFormat, channels: Vec<PackChann
         label: label.into(),
         suffix: suffix.into(),
         srgb: color && format.allows_srgb(channels.len()),
+        dilate: default_dilate(&channels),
         channels,
         format,
         normal,
@@ -481,6 +664,32 @@ impl PackProfile {
                     optional(output("Emission", "emission", Png8, rgb(Emissive))),
                 ],
             ),
+            EnginePreset::GodotTerrain3D => {
+                let mut albedo = rgb(BaseColor);
+                albedo.push(PackChannel::map(Height, R));
+                let mut normal = rgb(Normal);
+                normal.push(PackChannel::map(Roughness, R));
+                (
+                    "{name}_{map}",
+                    vec![
+                        output("Albedo + height", "albedo_height", Png8, albedo),
+                        output("Normal + roughness", "normal_roughness", Png8, normal),
+                    ],
+                )
+            }
+            EnginePreset::Separate => (
+                "{name}_{map}",
+                vec![
+                    output("Base color", "basecolor", Png8, rgb(BaseColor)),
+                    output("Normal", "normal", Png8, rgb(Normal)),
+                    output("Roughness", "roughness", Png8, gray(Roughness)),
+                    output("Metallic", "metallic", Png8, gray(Metallic)),
+                    output("Occlusion", "ao", Png8, gray(Ao)),
+                    optional(output("Height", "height", Png16, gray(Height))),
+                    optional(output("Opacity", "opacity", Png8, gray(Opacity))),
+                    optional(output("Emissive", "emissive", Png8, rgb(Emissive))),
+                ],
+            ),
         };
         Self {
             version: PACK_PROFILE_VERSION,
@@ -490,6 +699,8 @@ impl PackProfile {
             naming: naming.into(),
             convert_gloss: true,
             outputs,
+            padding: Padding::default(),
+            import_notes: true,
         }
     }
 

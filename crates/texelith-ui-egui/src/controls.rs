@@ -127,6 +127,8 @@ pub struct Controls {
     pub(crate) packing_library: crate::packing_editor::State,
     /// The Pack & optimize workspace; independent of both documents.
     pub(crate) pack: crate::pack::PackState,
+    /// Recovery copies of both documents and the recovery dialog.
+    pub(crate) autosave: crate::autosave::State,
     exports: ExportController,
     pub(crate) input: crate::input_locale::InputState,
     pub(crate) material_mode: bool,
@@ -177,6 +179,7 @@ impl Controls {
             batch: Default::default(),
             packing_library: Default::default(),
             pack: Default::default(),
+            autosave: Default::default(),
             exports: Default::default(),
             input: Default::default(),
             material_mode: false,

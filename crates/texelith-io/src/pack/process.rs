@@ -8,7 +8,10 @@ use std::{
 };
 use texelith_core::{
     Component,
-    pack::{PackMap, PackOutput, PackProfile, PackSet, PackSource, SourceTap, mip_extents},
+    pack::{
+        CoverageSource, PackMap, PackOutput, PackProfile, PackSet, PackSource, SourceTap,
+        mip_extents,
+    },
 };
 
 /// Planar 16-bit channels in RGBA order.
@@ -230,6 +233,116 @@ impl SourceCache {
     }
 }
 
+/// Which texels of `set` are covered at `extent` (at least half opaque),
+/// from its UV mask, opacity map or base colour alpha. None when the set
+/// has no such source, or when it covers everything or nothing.
+pub fn coverage_mask(
+    set: &PackSet,
+    extent: [u32; 2],
+    cache: &mut SourceCache,
+) -> Result<Option<Vec<bool>>, IoError> {
+    let Some(source) = set.coverage() else {
+        return Ok(None);
+    };
+    let (file, component, invert) = match source {
+        CoverageSource::Mask(file) => (file, Component::R, false),
+        CoverageSource::Opacity(source) => match source.tap {
+            SourceTap::Packed(c) => (source.file, c, false),
+            SourceTap::PackedInverted(c) => (source.file, c, true),
+            SourceTap::Direct | SourceTap::Gloss => (source.file, Component::R, false),
+        },
+        CoverageSource::BaseAlpha(file) => (file, Component::A, false),
+    };
+    let image = cache.get(&set.files[file].path)?;
+    if component == Component::A && !matches!(image.channels, 2 | 4) {
+        return Ok(None);
+    }
+    let plane = resize_plane(
+        image.plane(component as usize),
+        [image.width, image.height],
+        extent,
+        false,
+    );
+    let covered: Vec<bool> = plane.iter().map(|&v| (v > 32767) != invert).collect();
+    let count = covered.iter().filter(|&&c| c).count();
+    Ok((count > 0 && count < covered.len()).then_some(covered))
+}
+
+/// Grow covered texels outward by `rings` pixels (`u32::MAX`: until every
+/// texel is filled). Each ring takes the average of its already filled
+/// 8-neighbours, so colour bleeds out without touching covered texels.
+/// Returns the number of texels filled.
+pub fn dilate(
+    planes: &mut [Vec<u16>],
+    [width, height]: [u32; 2],
+    covered: &[bool],
+    rings: u32,
+) -> usize {
+    let (w, h) = (width as usize, height as usize);
+    let mut filled = covered.to_vec();
+    let mut queued = covered.to_vec();
+    let neighbours = |index: usize| {
+        let (x, y) = ((index % w) as isize, (index / w) as isize);
+        (-1isize..=1)
+            .flat_map(move |dy| (-1isize..=1).map(move |dx| (dx, dy)))
+            .filter(|&(dx, dy)| dx != 0 || dy != 0)
+            .filter_map(move |(dx, dy)| {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
+                    Some(ny as usize * w + nx as usize)
+                } else {
+                    None
+                }
+            })
+    };
+    let mut frontier = Vec::new();
+    for index in 0..w * h {
+        if !filled[index] && neighbours(index).any(|n| filled[n]) {
+            queued[index] = true;
+            frontier.push(index);
+        }
+    }
+    let mut total = 0;
+    let mut ring = 0;
+    while !frontier.is_empty() && ring < rings {
+        let values: Vec<Vec<u16>> = frontier
+            .iter()
+            .map(|&index| {
+                let mut sums = vec![0u64; planes.len()];
+                let mut count = 0u64;
+                for n in neighbours(index).filter(|&n| filled[n]) {
+                    count += 1;
+                    for (sum, plane) in sums.iter_mut().zip(planes.iter()) {
+                        *sum += u64::from(plane[n]);
+                    }
+                }
+                sums.into_iter()
+                    .map(|sum| ((sum + count / 2) / count.max(1)) as u16)
+                    .collect()
+            })
+            .collect();
+        for (&index, value) in frontier.iter().zip(&values) {
+            for (plane, &v) in planes.iter_mut().zip(value) {
+                plane[index] = v;
+            }
+            filled[index] = true;
+        }
+        total += frontier.len();
+        let mut next = Vec::new();
+        for &index in &frontier {
+            for n in neighbours(index) {
+                if !queued[n] {
+                    queued[n] = true;
+                    next.push(n);
+                }
+            }
+        }
+        frontier = next;
+        ring += 1;
+    }
+    total
+}
+
 /// Pack one output at `extent`. Returns the image and the names of float
 /// sources that had to be rescaled into 0..1.
 pub fn pack_output(
@@ -271,21 +384,28 @@ pub fn pack_output(
                             notes.push(name);
                         }
                     }
-                    let read = match source.tap {
-                        SourceTap::Direct => component,
-                        SourceTap::Gloss => Component::R,
-                        SourceTap::Packed(packed) => packed,
+                    // A packed file spreading one map over several slots
+                    // (albedo + height) answers each component from its own.
+                    let tap = file
+                        .role
+                        .tap_component(map, component)
+                        .unwrap_or(source.tap);
+                    let (read, stored_inverted) = match tap {
+                        SourceTap::Direct => (component, false),
+                        SourceTap::Gloss => (Component::R, false),
+                        SourceTap::Packed(packed) => (packed, false),
+                        SourceTap::PackedInverted(packed) => (packed, true),
                     };
                     let from = [image.width, image.height];
                     resized_normal |= map == PackMap::Normal && from != extent;
                     let mut plane =
                         resize_plane(image.plane(read as usize), from, extent, kinds.color[index]);
-                    let gloss = source.tap == SourceTap::Gloss && profile.convert_gloss;
+                    let gloss = tap == SourceTap::Gloss && profile.convert_gloss;
                     let y_flip = output.normal
                         && map == PackMap::Normal
                         && component == Component::G
                         && flip;
-                    if gloss != y_flip {
+                    if gloss ^ y_flip ^ stored_inverted {
                         plane.iter_mut().for_each(|v| *v = u16::MAX - *v);
                     }
                     plane
@@ -297,7 +417,14 @@ pub fn pack_output(
         }
         planes.push(plane);
     }
-    if kinds.normal_vector && resized_normal {
+    let mut padded = false;
+    if output.dilate
+        && let Some(rings) = profile.padding.rings()
+        && let Some(covered) = coverage_mask(set, extent, cache)?
+    {
+        padded = dilate(&mut planes, extent, &covered, rings) > 0;
+    }
+    if kinds.normal_vector && (resized_normal || padded) {
         renormalize(&mut planes);
     }
     Ok((

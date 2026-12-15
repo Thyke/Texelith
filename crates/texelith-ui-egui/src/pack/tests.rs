@@ -267,6 +267,135 @@ fn pack_scans_previews_and_exports_without_overwriting() {
     assert!(sources.join("stone_col.png").is_file());
 }
 
+fn wait_for_export(studio: &mut Studio) -> Summary {
+    for _ in 0..600 {
+        studio.frame(Vec::new());
+        if studio.controls.pack.run.is_none() && studio.controls.pack.summary.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    studio
+        .controls
+        .pack
+        .summary
+        .clone()
+        .expect("export finished")
+}
+
+#[test]
+fn invert_chips_colour_space_warnings_and_import_note() {
+    let root = unique_temp_dir("pack-a2-ui");
+    let sources = root.join("sources");
+    std::fs::create_dir(&sources).unwrap();
+    write_full_set(&sources);
+    let mut studio = Studio::new([1600., 1000.], 1.);
+    studio.click(studio.layout().workspace_tabs[2].unwrap().center());
+    studio.controls.pack_add_paths(vec![sources.clone()]);
+    settle_pack(&mut studio);
+    studio.settle();
+    let layout = studio.controls.pack_layout().clone();
+    // Every channel slot of every output has a 1−x toggle.
+    let slots: usize = studio
+        .controls
+        .pack
+        .profile
+        .outputs
+        .iter()
+        .map(|o| o.channels.len())
+        .sum();
+    assert_eq!(layout.invert_chips.len(), slots);
+    assert_eq!(
+        layout.padding.len(),
+        texelith_core::pack::Padding::ALL.len()
+    );
+    assert!(
+        layout.color_space.is_none(),
+        "linear data in 8-bit PNG is normal"
+    );
+    assert!(layout.checklist.is_some());
+    let right = layout.right.unwrap();
+    assert!(
+        layout
+            .invert_chips
+            .iter()
+            .all(|(_, _, rect)| rect.right() <= right.right() + 0.5)
+    );
+    let (_, _, chip) = *layout
+        .invert_chips
+        .iter()
+        .find(|(output, slot, _)| (*output, *slot) == (2, 0))
+        .unwrap();
+    studio.click(chip.center());
+    let profile = &studio.controls.pack.profile;
+    assert!(profile.outputs[2].channels[0].invert);
+    assert_eq!(
+        profile.preset,
+        EnginePreset::Unreal,
+        "invert is no Custom-only edit"
+    );
+    studio.click(chip.center());
+    assert!(!studio.controls.pack.profile.outputs[2].channels[0].invert);
+    // sRGB ticked on the ORM is a real mistake and is explained.
+    studio.controls.pack.profile.outputs[2].srgb = true;
+    studio.settle();
+    assert!(studio.controls.pack_layout().color_space.is_some());
+    studio.controls.pack.profile.outputs[2].srgb = false;
+
+    // IMPORT.txt lands beside the textures, and only when switched on.
+    let output = root.join("out");
+    studio.controls.pack.output_folder = Some(output.clone());
+    studio.controls.pack.start_export(false).unwrap();
+    let summary = wait_for_export(&mut studio);
+    assert_eq!((summary.written, summary.files), (1, 6));
+    let note = std::fs::read_to_string(output.join("rock").join("IMPORT.txt")).unwrap();
+    assert!(
+        note.contains("T_rock_ORM.png") && note.contains("Masks (no sRGB)"),
+        "{note}"
+    );
+    assert!(
+        note.contains("T_rock_N.png") && note.contains("Normalmap"),
+        "{note}"
+    );
+    studio.controls.pack.profile.import_notes = false;
+    studio.controls.pack.start_export(true).unwrap();
+    wait_for_export(&mut studio);
+    assert!(!output.join("rock").join("IMPORT.txt").exists());
+    assert!(output.join("rock").join("T_rock_ORM.png").is_file());
+}
+
+#[test]
+fn unpack_role_and_new_presets_are_offered() {
+    use texelith_core::pack::PackedLayout;
+    assert!(FileRole::ALL.contains(&FileRole::Packed(PackedLayout::MASK_MAP)));
+    assert!(FileRole::ALL.contains(&FileRole::Coverage));
+    assert!(EnginePreset::ALL.contains(&EnginePreset::GodotTerrain3D));
+    let mut pack = PackState::default();
+    pack.select_preset(EnginePreset::GodotTerrain3D);
+    assert_eq!(pack.profile.outputs.len(), 2);
+    assert_eq!(pack.profile.outputs[1].channels.len(), 4);
+    pack.select_preset(EnginePreset::Separate);
+    assert_eq!(pack.profile.outputs[2].suffix, "roughness");
+    for role in FileRole::ALL {
+        assert!(!role_label(role).starts_with("pack-"), "{role:?}");
+    }
+    for preset in EnginePreset::ALL {
+        assert!(!engine_label(preset).starts_with("pack-"));
+        let profile = PackProfile::preset(preset);
+        for line in checklist_lines(&profile, None) {
+            assert!(!line.starts_with("pack-"), "{preset:?}: {line}");
+        }
+        let mut ticked = profile.clone();
+        ticked
+            .outputs
+            .iter_mut()
+            .for_each(|output| output.srgb = true);
+        for (index, issue) in texelith_core::pack::color_space_issues(&ticked) {
+            assert!(!color_space_text(&ticked.outputs[index], issue).starts_with("pack-"));
+        }
+    }
+}
+
 #[test]
 fn formats_adapt_normals_and_refuse_channel_mismatches() {
     let mut pack = PackState::default();

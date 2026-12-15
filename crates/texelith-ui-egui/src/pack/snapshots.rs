@@ -182,6 +182,84 @@ impl Maps {
     }
 }
 
+/// Sets for the pack polish evidence, one folder each, from the CC0 photos:
+/// a brick set whose roughness PNG is tagged sRGB, a Unity mask map to
+/// unpack, a cut-out with an opacity map for padding, and a rock set for the
+/// Terrain3D layout.
+pub(crate) fn write_a2_fixtures(photos: &Path, folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let size = 512;
+    let photo = |name: &str| photos.join(name);
+    let dir = |name: &str| -> Result<PathBuf, String> {
+        let path = folder.join(name);
+        std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+        Ok(path)
+    };
+
+    let brick_dir = dir("brick")?;
+    let brick = generate(&photo("red_brick_03_diff_2k.jpg"), size, false)?;
+    let j = |name: &str| brick_dir.join(name);
+    brick.albedo(j("red_brick_03_diff_512.png"))?;
+    brick.normal(j("red_brick_03_nor_gl_512.png"), false)?;
+    // Saved through a colour pipeline: tagged sRGB although it is data.
+    let rough = brick.roughness.iter().flat_map(|&r| [code(r); 3]).collect();
+    brick.rgb(j("red_brick_03_rough_512.png"), true, rough)?;
+    brick.gray(j("red_brick_03_ao_512.png"), &brick.ao, size)?;
+
+    let metal_dir = dir("maskmap")?;
+    let metal = generate(&photo("rusty_metal_02_diff_2k.jpg"), size, true)?;
+    let j = |name: &str| metal_dir.join(name);
+    metal.albedo(j("RustyCrate_BaseColor.png"))?;
+    metal.normal(j("RustyCrate_Normal.png"), false)?;
+    let mask: Vec<u8> = (0..metal.albedo.len())
+        .flat_map(|i| {
+            [
+                code(metal.metallic[i]),
+                code(metal.ao[i]),
+                0,
+                code(1. - metal.roughness[i]),
+            ]
+        })
+        .collect();
+    write(
+        j("RustyCrate_MaskMap.png"),
+        encode_png8(size, size, PngChannels::Rgba, PngColorIntent::Linear, &mask),
+    )?;
+
+    let cut_dir = dir("cutout")?;
+    let wood = generate(&photo("wood_planks_diff_2k.jpg"), size, false)?;
+    let j = |name: &str| cut_dir.join(name);
+    // A leaf: two overlapping discs, on a magenta background.
+    let inside = |i: usize| {
+        let (x, y) = ((i as u32 % size) as f32, (i as u32 / size) as f32);
+        let s = size as f32;
+        let disc = |cx: f32, cy: f32, r: f32| (x - cx).hypot(y - cy) < r;
+        disc(s * 0.42, s * 0.5, s * 0.3) && disc(s * 0.58, s * 0.5, s * 0.3)
+    };
+    let color = (0..wood.albedo.len())
+        .flat_map(|i| {
+            if inside(i) {
+                wood.albedo[i]
+            } else {
+                [255, 0, 255]
+            }
+        })
+        .collect();
+    wood.rgb(j("Leaf_BaseColor.png"), true, color)?;
+    let opacity: Vec<f32> = (0..wood.albedo.len())
+        .map(|i| if inside(i) { 1. } else { 0. })
+        .collect();
+    wood.gray(j("Leaf_Opacity.png"), &opacity, size)?;
+
+    let rock_dir = dir("terrain")?;
+    let rock = generate(&photo("rock_wall_08_diff_2k.jpg"), size, false)?;
+    let j = |name: &str| rock_dir.join(name);
+    rock.albedo(j("ground_rock_col.png"))?;
+    rock.normal(j("ground_rock_nrm_gl.png"), false)?;
+    rock.gray(j("ground_rock_rough.png"), &rock.roughness, size)?;
+    rock.height16(j("ground_rock_height.png"))?;
+    Ok(vec![brick_dir, metal_dir, cut_dir, rock_dir])
+}
+
 /// Write four sets from the photos in `photos` into `folder`:
 /// lowercase map-then-resolution names with an OpenGL hint and no metallic,
 /// id-resolution-map names with gloss, an unknown normal, a half-size AO and

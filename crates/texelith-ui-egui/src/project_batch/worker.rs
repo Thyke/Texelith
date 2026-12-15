@@ -38,6 +38,8 @@ pub(super) enum Task {
         source_quota: Option<texelith_gpu::SourceQuota>,
     },
     Save {
+        /// Write a recovery copy (see [`RECOVERY_FORMAT`]), not a project.
+        recovery: bool,
         path: PathBuf,
         old: Option<PathBuf>,
         document: Box<ProjectFile>,
@@ -102,6 +104,118 @@ fn load_model(path: PathBuf) -> Result<LoadedModel, String> {
         imports: Default::default(),
     })
 }
+/// Run a save task on the calling thread (autosave has its own thread).
+/// Any other task is refused.
+pub(super) fn run_save(task: Task) -> Result<Saved, String> {
+    match task {
+        Task::Save {
+            recovery,
+            path,
+            old,
+            document,
+            metadata,
+            source_paths,
+            model_links,
+            revision,
+            view_revision,
+        } => save(
+            SaveTarget {
+                path,
+                old,
+                recovery,
+            },
+            *document,
+            &metadata,
+            (source_paths, model_links),
+            revision,
+            view_revision,
+        ),
+        _ => Err("not a save task".into()),
+    }
+}
+
+/// `format` of a recovery copy. It wraps a project whose links are relative
+/// to the original project's location (`base`), or absolute where no
+/// relative path exists (another drive, a document never saved). Such a file
+/// only ever lives in the recovery folder of this machine; its extension
+/// ([`crate::autosave::COPY_EXTENSION`]) keeps it apart from projects.
+pub(crate) const RECOVERY_FORMAT: &str = "texelith.recovery";
+
+/// A link as a recovery copy stores it when no relative path exists.
+fn absolute_link(target: &std::path::Path) -> String {
+    let text = target.to_string_lossy();
+    text.strip_prefix(r"\\?\")
+        .unwrap_or(&text)
+        .replace('\\', "/")
+}
+
+/// A stand-in relative path for a link resolved through an override; the
+/// next save writes the real one from the absolute source path.
+fn placeholder_link(target: &std::path::Path) -> String {
+    let name: String = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    let name = name.trim_matches('.');
+    format!("recovered/{}", if name.is_empty() { "asset" } else { name })
+}
+
+/// Unwrap a recovery copy: the project with its absolute links moved into
+/// `overrides` (the person's relink choices win), and the file its relative
+/// links are resolved against.
+fn unwrap_recovery(
+    value: serde_json::Value,
+    overrides: &mut BTreeMap<AssetId, PathBuf>,
+) -> Result<(serde_json::Value, PathBuf), String> {
+    if value.get("format").and_then(serde_json::Value::as_str) != Some(RECOVERY_FORMAT) {
+        return Err(text("project-invalid-path"));
+    }
+    let base = value
+        .get("base")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)
+        .filter(|base| base.is_absolute() && base.parent().is_some())
+        .ok_or_else(|| text("project-invalid-path"))?;
+    let project = value
+        .get("project")
+        .cloned()
+        .ok_or_else(|| text("project-invalid-path"))?;
+    let mut dto: ProjectFile = serde_json::from_value(project).map_err(err)?;
+    let mut take = |id: AssetId, link: &mut String| {
+        let path = PathBuf::from(link.as_str());
+        if path.is_absolute() {
+            *link = placeholder_link(&path);
+            overrides.entry(id).or_insert(path);
+        }
+    };
+    for asset in &mut dto.assets {
+        take(asset.id, &mut asset.relative_path);
+    }
+    // The same ids `open` gives the model's mesh and its four maps.
+    let mut ids = (0..).filter(|id| dto.assets.iter().all(|asset| asset.id != *id));
+    let (mesh_id, map_ids): (AssetId, Vec<AssetId>) =
+        (ids.next().unwrap(), ids.by_ref().take(4).collect());
+    if let Some(model) = &mut dto.model {
+        take(mesh_id, &mut model.mesh.relative_path);
+        for (origin, id) in [
+            &mut model.mesh_maps.normal,
+            &mut model.mesh_maps.curvature,
+            &mut model.mesh_maps.ao,
+            &mut model.mesh_maps.id,
+        ]
+        .into_iter()
+        .zip(map_ids)
+        {
+            if let MeshMapOrigin::Imported(asset) = origin {
+                take(id, &mut asset.relative_path);
+            }
+        }
+    }
+    Ok((serde_json::to_value(&dto).map_err(err)?, base))
+}
 pub(super) struct Worker {
     pub send: Sender<Task>,
     pub receive: Receiver<Reply>,
@@ -123,7 +237,7 @@ impl Worker {
                     Ok((path, image))
                 })()),
                 Task::Open { token, path, overrides, accepted, source_quota } => Reply::Opened(token, open(token,path,overrides,accepted,source_quota).map(Box::new)),
-                Task::Save { path, old, document, metadata, source_paths, model_links, revision, view_revision } => Reply::Saved(save(path,old,*document,&metadata,(source_paths, model_links),revision,view_revision)),
+                task @ Task::Save { .. } => Reply::Saved(run_save(task)),
             };
             select! { recv(stopped) -> _ => break, send(reply,result) -> r => if r.is_err() { break } }
         }).map_err(|e| e.to_string())?;
@@ -169,8 +283,28 @@ fn open(
     source_quota: Option<texelith_gpu::SourceQuota>,
 ) -> Result<Opened, String> {
     let path = absolute(&path)?;
-    io::recover_project(&path).map_err(err)?;
+    // A recovery copy resolves its links against the original project's
+    // location; anything it could not express relatively arrives absolute.
+    // Its wrapper is not a project, so an interrupted write is finished as
+    // plain JSON.
+    let recovery = crate::autosave::is_recovery_file(&path);
+    if recovery {
+        io::recover_json(&path).map_err(err)?;
+    } else {
+        io::recover_project(&path).map_err(err)?;
+    }
     let value = io::read_json(&path).map_err(err)?;
+    let mut overrides = overrides;
+    let (value, base) = if recovery {
+        unwrap_recovery(value, &mut overrides)?
+    } else {
+        (value, path.clone())
+    };
+    let base_dir = base.parent().unwrap().to_path_buf();
+    let relative = |from: &std::path::Path, to: &std::path::Path| match relative(from, to) {
+        Err(_) if recovery => Ok(placeholder_link(to)),
+        result => result,
+    };
     let validated = io::read_project(&io::canonical_json(&value).map_err(err)?).map_err(err)?;
     let conventions: HashMap<_, _> = validated
         .graph()
@@ -210,7 +344,7 @@ fn open(
         let requested = overrides
             .get(&mesh_id)
             .cloned()
-            .unwrap_or_else(|| path.parent().unwrap().join(&binding.mesh.relative_path));
+            .unwrap_or_else(|| base_dir.join(&binding.mesh.relative_path));
         match requested.canonicalize() {
             Ok(canonical) => {
                 let mut loaded = load_model(canonical.clone())?;
@@ -226,7 +360,7 @@ fn open(
                 } else {
                     changed |= differs || overrides.contains_key(&mesh_id);
                     binding.mesh.content_hash = loaded.hash;
-                    binding.mesh.relative_path = relative(path.parent().unwrap(), &canonical)?;
+                    binding.mesh.relative_path = relative(&base_dir, &canonical)?;
                     let imports =
                         std::sync::Arc::get_mut(&mut loaded.imports).expect("new model maps");
                     for (index, (origin, map)) in [
@@ -245,7 +379,7 @@ fn open(
                         let requested = overrides
                             .get(&id)
                             .cloned()
-                            .unwrap_or_else(|| path.parent().unwrap().join(&asset.relative_path));
+                            .unwrap_or_else(|| base_dir.join(&asset.relative_path));
                         match requested.canonicalize() {
                             Ok(canonical) => {
                                 let image = texelith_io::mesh::decode_mesh_map_path(
@@ -269,8 +403,7 @@ fn open(
                                     }
                                     changed |= differs || overrides.contains_key(&id);
                                     asset.content_hash = image.content_hash;
-                                    asset.relative_path =
-                                        relative(path.parent().unwrap(), &canonical)?;
+                                    asset.relative_path = relative(&base_dir, &canonical)?;
                                     *map = Some(image);
                                     loaded.links.maps[index] = Some(canonical);
                                 }
@@ -304,7 +437,7 @@ fn open(
         let requested = overrides
             .get(&asset.id)
             .cloned()
-            .unwrap_or_else(|| path.parent().unwrap().join(&asset.relative_path));
+            .unwrap_or_else(|| base_dir.join(&asset.relative_path));
         let canonical = match std::fs::canonicalize(&requested) {
             Ok(path) => path,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -377,7 +510,7 @@ fn open(
     // checked rebasing helper as Save As rather than persisting native paths.
     if issues.is_empty() {
         for asset in &mut dto.assets {
-            asset.relative_path = relative(path.parent().unwrap(), &assets[&asset.id])?;
+            asset.relative_path = relative(&base_dir, &assets[&asset.id])?;
         }
         for source in dto
             .graph
@@ -448,24 +581,46 @@ fn restore_metadata(
         }
     });
 }
-#[allow(clippy::too_many_arguments)]
-fn save(
+/// Where a save goes: the file, the document's current file (links are
+/// relative to it until rebased), and whether this is a recovery copy.
+struct SaveTarget {
     path: PathBuf,
     old: Option<PathBuf>,
+    recovery: bool,
+}
+
+fn save(
+    target: SaveTarget,
     mut document: ProjectFile,
     metadata: &[LayerMetadata],
     paths: (SourcePaths, Option<Box<ModelLinks>>),
     revision: u64,
     view_revision: u64,
 ) -> Result<Saved, String> {
+    let SaveTarget {
+        path,
+        old,
+        recovery,
+    } = target;
     let path = absolute(&path)?;
-    if !crate::library::is_project_file(&path) {
+    let extension_ok = if recovery {
+        crate::autosave::is_recovery_file(&path)
+    } else {
+        crate::library::is_project_file(&path)
+    };
+    if !extension_ok {
         return Err(text("project-extension"));
     }
     let base = if let Some(old) = &old {
         absolute(old)?
     } else {
         path.clone()
+    };
+    // A recovery copy keeps links relative to the original project and
+    // falls back to absolute paths; a project needs relative ones.
+    let relative = |from: &std::path::Path, to: &std::path::Path| match relative(from, to) {
+        Err(_) if recovery => Ok(absolute_link(to)),
+        result => result,
     };
     let (source_paths, model_links) = paths;
     if let Some(model) = &mut document.model
@@ -520,6 +675,26 @@ fn save(
             interpretation,
         });
     }
+    if recovery {
+        restore_metadata(&mut document, metadata, base.parent().unwrap());
+        let value = serde_json::json!({
+            "format": RECOVERY_FORMAT,
+            "version": 1,
+            "base": absolute_link(&base),
+            "project": serde_json::to_value(&document).map_err(err)?,
+        });
+        let warning = match io::save_json(&path, &value).map_err(err)? {
+            io::SaveOutcome::Committed => None,
+            io::SaveOutcome::CommittedWithCleanup { error, .. } => Some(error.to_string()),
+        };
+        return Ok(Saved {
+            path,
+            assets: document.assets,
+            revision,
+            view_revision,
+            warning,
+        });
+    }
     if base != path {
         document = io::rebase_project(&document, &base, &path).map_err(err)?;
     }
@@ -542,6 +717,52 @@ fn save(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn recovery_copies_keep_absolute_links_as_overrides_with_valid_stand_ins() {
+        let root_fixture = crate::test_support::unique_temp_dir("recovery-links");
+        let root = root_fixture.path().canonicalize().unwrap();
+        let project = root.join("crate.texelith");
+        let mut c = Controls::new_material();
+        c.start_mix(Some(crate::library::SOLIDS[0].1), 1024);
+        c.save_project_to(project.clone(), true).unwrap();
+        let start = std::time::Instant::now();
+        while c.project_busy() {
+            c.poll_project_io();
+            assert!(start.elapsed() < crate::test_support::POLL_TIMEOUT);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&project).unwrap()).unwrap();
+        // A source on another drive can only be written absolute.
+        let elsewhere = if cfg!(windows) {
+            "Z:/textures/rust plate.png"
+        } else {
+            "/elsewhere/textures/rust plate.png"
+        };
+        saved["assets"] = serde_json::json!([{
+            "id": 1,
+            "relative_path": elsewhere,
+            "decoded_hash": vec![0u8; 32],
+            "interpretation": "SrgbPhoto",
+        }]);
+        let wrapper = serde_json::json!({
+            "format": RECOVERY_FORMAT,
+            "version": 1,
+            "base": absolute_link(&project),
+            "project": saved,
+        });
+        let mut overrides = BTreeMap::from([(7, root.join("chosen.png"))]);
+        let (value, base) = unwrap_recovery(wrapper, &mut overrides).unwrap();
+        assert_eq!(base, PathBuf::from(absolute_link(&project)));
+        assert_eq!(overrides.get(&1), Some(&PathBuf::from(elsewhere)));
+        assert_eq!(overrides.get(&7), Some(&root.join("chosen.png")));
+        let stand_in = value["assets"][0]["relative_path"].as_str().unwrap();
+        assert_eq!(stand_in, "recovered/rustplate.png");
+        // Anything that is not a recovery copy is refused.
+        let plain = serde_json::from_slice(&fs::read(&project).unwrap()).unwrap();
+        assert!(unwrap_recovery(plain, &mut BTreeMap::new()).is_err());
+    }
 
     #[test]
     fn dropped_mix_project_waits_for_dirty_inactive_slot_confirmation() {
@@ -868,8 +1089,11 @@ mod tests {
             .collect();
         assert_eq!(metadata.len(), 2);
         let saved = save(
-            root.join("surface.texelith.json"),
-            None,
+            SaveTarget {
+                path: root.join("surface.texelith.json"),
+                old: None,
+                recovery: false,
+            },
             doc,
             &metadata,
             (paths.clone(), None),
@@ -958,7 +1182,12 @@ mod tests {
         };
         let root = crate::test_support::unique_temp_dir("existing-assets");
         let path = root.join("existing-assets.texelith.json");
-        let saved = save(path, None, document, &[], (SourcePaths::new(), None), 1, 1).unwrap();
+        let target = SaveTarget {
+            path,
+            old: None,
+            recovery: false,
+        };
+        let saved = save(target, document, &[], (SourcePaths::new(), None), 1, 1).unwrap();
         let reopened = io::read_project(&fs::read(&saved.path).unwrap()).unwrap();
         assert_eq!(reopened.document().assets, [asset]);
         fs::remove_file(saved.path).unwrap();

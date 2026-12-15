@@ -69,6 +69,17 @@ pub fn restart_batch(job: &BatchJob, choice: RestartChoice) -> Result<Option<Bat
     }
 }
 
+/// A document save for autosave's own thread, written through the same
+/// project IO as Save As.
+pub(crate) struct RecoveryJob(worker::Task);
+
+impl RecoveryJob {
+    /// Write the copy; returns the file written.
+    pub(crate) fn run(self) -> Result<PathBuf, String> {
+        worker::run_save(self.0).map(|saved| saved.path)
+    }
+}
+
 pub(crate) struct Opened {
     token: ProjectOpenToken,
     path: PathBuf,
@@ -415,61 +426,13 @@ impl Controls {
                 let path = self
                     .take_path(destination)
                     .ok_or_else(|| text("project-invalid-path"))?;
-                let snapshot = self
-                    .project_snapshot()
-                    .ok_or_else(|| text("export-no-material"))?;
-                let authored = self
+                let export = self
                     .session
-                    .layer_document()
+                    .export_settings()
+                    .cloned()
                     .ok_or_else(|| text("export-no-material"))?;
-                let mut base = authored.base.clone();
-                base.selected_output = snapshot.graph.selected_output_ref();
-                let view = SavedView::from(self.session.view_state().clone());
-                let document = ProjectFile {
-                    format: "texelith.project".into(),
-                    schema_version: texelith_core::PROJECT_SCHEMA_VERSION,
-                    kind: self.active,
-                    graph: base,
-                    layers: authored.layers.clone(),
-                    model: authored.model.clone(),
-                    assets: self.session.project_assets().to_vec(),
-                    export: self
-                        .session
-                        .export_settings()
-                        .cloned()
-                        .ok_or_else(|| text("export-no-material"))?,
-                    view,
-                };
-                // Restore document-only layer metadata after graph migration.
-                let metadata = self
-                    .session
-                    .layer_document()
-                    .into_iter()
-                    .flat_map(|doc| doc.layers.walk())
-                    .filter_map(|layer| {
-                        let mut metadata = worker::LayerMetadata::from_layer(layer)?;
-                        if let Some(provenance) = metadata.provenance.as_mut()
-                            && let Some(path) = self.resolve_provenance(provenance)
-                        {
-                            provenance.path = path.to_string_lossy().into_owned();
-                        }
-                        Some(metadata)
-                    })
-                    .collect();
-                self.project_enqueue(worker::Task::Save {
-                    path,
-                    old: self.projects.path.clone(),
-                    document: Box::new(document),
-                    metadata,
-                    source_paths: self.projects.source_paths.clone(),
-                    model_links: self
-                        .projects
-                        .model
-                        .as_ref()
-                        .map(|model| Box::new(model.links.clone())),
-                    revision: self.session.document_revision(),
-                    view_revision: self.session.view_revision(),
-                })?;
+                let task = self.project_save_task(path, export, false)?;
+                self.project_enqueue(task)?;
                 self.projects.saving_copy = self.projects.copy;
                 self.projects.saving = true;
                 self.projects.saved_document_id = self.projects.document_id;
@@ -480,6 +443,79 @@ impl Controls {
         self.projects.feedback = result.err().unwrap_or_else(|| text("project-working"));
         retained
     }
+    /// The save of the open document at `path`, ready for a worker: the
+    /// authored graph and layers, assets, view and `export` settings.
+    fn project_save_task(
+        &self,
+        path: PathBuf,
+        export: ExportPlan,
+        recovery: bool,
+    ) -> Result<worker::Task, String> {
+        let snapshot = self
+            .project_snapshot()
+            .ok_or_else(|| text("export-no-material"))?;
+        let authored = self
+            .session
+            .layer_document()
+            .ok_or_else(|| text("export-no-material"))?;
+        let mut base = authored.base.clone();
+        base.selected_output = snapshot.graph.selected_output_ref();
+        let view = SavedView::from(self.session.view_state().clone());
+        let document = ProjectFile {
+            format: "texelith.project".into(),
+            schema_version: texelith_core::PROJECT_SCHEMA_VERSION,
+            kind: self.active,
+            graph: base,
+            layers: authored.layers.clone(),
+            model: authored.model.clone(),
+            assets: self.session.project_assets().to_vec(),
+            export,
+            view,
+        };
+        // Restore document-only layer metadata after graph migration.
+        let metadata = self
+            .session
+            .layer_document()
+            .into_iter()
+            .flat_map(|doc| doc.layers.walk())
+            .filter_map(|layer| {
+                let mut metadata = worker::LayerMetadata::from_layer(layer)?;
+                if let Some(provenance) = metadata.provenance.as_mut()
+                    && let Some(path) = self.resolve_provenance(provenance)
+                {
+                    provenance.path = path.to_string_lossy().into_owned();
+                }
+                Some(metadata)
+            })
+            .collect();
+        Ok(worker::Task::Save {
+            recovery,
+            path,
+            old: self.projects.path.clone(),
+            document: Box::new(document),
+            metadata,
+            source_paths: self.projects.source_paths.clone(),
+            model_links: self
+                .projects
+                .model
+                .as_ref()
+                .map(|model| Box::new(model.links.clone())),
+            revision: self.session.document_revision(),
+            view_revision: self.session.view_revision(),
+        })
+    }
+
+    /// A recovery copy of the open document at `path`. It dispatches no
+    /// command and changes no state: the document keeps its own file, path
+    /// and dirty flag. Unset export settings fall back to the current plan.
+    pub(crate) fn recovery_job(&self, path: PathBuf) -> Result<RecoveryJob, String> {
+        let export = match self.session.export_settings() {
+            Some(settings) => settings.clone(),
+            None => self.packing_plan()?,
+        };
+        self.project_save_task(path, export, true).map(RecoveryJob)
+    }
+
     pub fn poll_project_io(&mut self) {
         self.effects
             .retain(|e| !matches!(e, Effect::OpenProject { .. } | Effect::SaveProject { .. }));
@@ -845,6 +881,8 @@ impl Controls {
                 )
             })
             .collect::<Vec<_>>();
+        // A recovery copy opens as the document it was taken from.
+        let recovered = self.autosave.claim(&opened.path);
         let result = validate_project(opened.document)
             .map_err(|e| e.to_string())
             .and_then(|p| {
@@ -857,9 +895,14 @@ impl Controls {
                 self.reset_viewport_inspection();
                 self.preview.fit_pending = false;
                 self.preview.turntable = false;
-                self.remember_recent_project(&opened.path);
+                if recovered.is_none() {
+                    self.remember_recent_project(&opened.path);
+                }
                 self.preview.mesh_hint = Default::default();
-                self.projects.path = Some(opened.path);
+                self.projects.path = match &recovered {
+                    Some(target) => target.original.clone(),
+                    None => Some(opened.path),
+                };
                 self.projects.model = opened.model.map(std::sync::Arc::new);
                 self.projects.model_sources.clear();
                 self.workspace.mix.model.refresh_geometry();
@@ -886,6 +929,16 @@ impl Controls {
                 self.restore_project_export();
                 self.projects.approved_open = None;
                 self.projects.feedback = text("project-opened");
+                if let Some(target) = recovered {
+                    // Asset references were relative to the recovery copy;
+                    // the next save rebuilds them from the absolute source
+                    // paths, next to whichever file it writes.
+                    self.session.set_project_assets(Vec::new());
+                    self.session.mark_project_modified();
+                    self.autosave_adopt(&target);
+                    self.projects.name = Some(target.title);
+                    self.projects.feedback = crate::autosave::recovered_text();
+                }
                 let status = format!("{} · {}", self.family_label(), self.projects.feedback);
                 self.messages.toast = Some((status, std::time::Instant::now()));
             }

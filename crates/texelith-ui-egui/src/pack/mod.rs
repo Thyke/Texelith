@@ -3,6 +3,8 @@
 //! memory. Its state is its own; it never touches the Material or Mix documents.
 mod center;
 mod encode;
+#[cfg(any(test, feature = "harness"))]
+pub(crate) mod evidence;
 pub(crate) mod labels;
 mod panels;
 #[cfg(any(test, feature = "harness"))]
@@ -26,8 +28,8 @@ use std::{
 use texelith_core::{
     NormalConvention,
     pack::{
-        EnginePreset, FileRole, PackFormat, PackMap, PackProfile, PackSet, ProfileError,
-        SetWarning, output_vram,
+        ColorSpaceIssue, EnginePreset, FileRole, ImportStep, PackFormat, PackMap, PackProfile,
+        PackSet, PackedLayout, ProfileError, SetWarning, import_checklist, output_vram,
     },
 };
 pub(crate) use worker::{PreviewImages, SetOutcome};
@@ -90,6 +92,13 @@ pub struct PackLayout {
     pub add_folder: Option<egui::Rect>,
     pub left: Option<egui::Rect>,
     pub right: Option<egui::Rect>,
+    /// (output, channel slot, chip) for every invert toggle in the table.
+    pub invert_chips: Vec<(usize, usize, egui::Rect)>,
+    /// Padding choices, in `Padding::ALL` order.
+    pub padding: Vec<egui::Rect>,
+    /// The colour-space warnings and the import checklist blocks.
+    pub color_space: Option<egui::Rect>,
+    pub checklist: Option<egui::Rect>,
 }
 
 #[derive(Default)]
@@ -119,6 +128,10 @@ pub(crate) struct PackState {
     pub(crate) feedback: String,
     role_overrides: HashMap<PathBuf, FileRole>,
     normal_overrides: HashMap<String, NormalConvention>,
+    /// 8-bit PNG sources tagged as sRGB colour, found while scanning.
+    pub(crate) srgb_tagged: std::collections::HashSet<PathBuf>,
+    /// Scroll the profile panel to the import checklist on the next frame.
+    pub(crate) scroll_to_checklist: bool,
     pub(crate) layout: PackLayout,
 }
 
@@ -127,8 +140,108 @@ pub(crate) fn role_label(role: FileRole) -> String {
         FileRole::Map(map) => return map_label(map),
         FileRole::Gloss => "pack-role-gloss",
         FileRole::Orm => "pack-role-orm",
+        FileRole::Packed(PackedLayout::MASK_MAP) => "pack-role-mask-map",
+        FileRole::Packed(PackedLayout::METALLIC_SMOOTHNESS) => "pack-role-metallic-smoothness",
+        FileRole::Packed(PackedLayout::ALBEDO_HEIGHT) => "pack-role-albedo-height",
+        FileRole::Packed(PackedLayout::NORMAL_ROUGHNESS) => "pack-role-normal-roughness",
+        FileRole::Packed(_) => "pack-role-packed",
+        FileRole::Coverage => "pack-role-coverage",
         FileRole::Ignored => "pack-role-ignored",
     })
+}
+
+/// Short map names for channel chips ("Rough", "AO").
+pub(crate) fn map_short(map: PackMap) -> String {
+    text(match map {
+        PackMap::BaseColor => "pack-short-basecolor",
+        PackMap::Normal => "pack-short-normal",
+        PackMap::Roughness => "pack-short-roughness",
+        PackMap::Metallic => "pack-short-metallic",
+        PackMap::Ao => "pack-short-ao",
+        PackMap::Height => "pack-short-height",
+        PackMap::Opacity => "pack-short-opacity",
+        PackMap::Emissive => "pack-short-emissive",
+    })
+}
+
+/// An output's name in messages: its data map, else its own label.
+pub(crate) fn output_subject(output: &texelith_core::pack::PackOutput) -> String {
+    output
+        .data_map()
+        .map_or_else(|| output_label(&output.label), map_label)
+}
+
+/// One line per colour-space issue: what, and why it matters.
+pub(crate) fn color_space_text(
+    output: &texelith_core::pack::PackOutput,
+    issue: ColorSpaceIssue,
+) -> String {
+    // Argument names follow the shared catalog check: map, file, set.
+    let args = [("map", FluentValue::from(output_subject(output)))];
+    match issue {
+        ColorSpaceIssue::DataTaggedSrgb => with("pack-cs-data-srgb", &args),
+    }
+}
+
+/// The import checklist of the profile as lines, with the file names of
+/// `set` at `extent` when given.
+pub(crate) fn checklist_lines(
+    profile: &PackProfile,
+    set: Option<(&PackSet, [u32; 2])>,
+) -> Vec<String> {
+    let engine = match profile.preset {
+        EnginePreset::Unreal => "unreal",
+        EnginePreset::UnityUrpHdrp | EnginePreset::UnityBuiltIn => "unity",
+        EnginePreset::Godot | EnginePreset::GodotTerrain3D => "godot",
+        EnginePreset::Separate | EnginePreset::Custom => "generic",
+    };
+    import_checklist(profile)
+        .into_iter()
+        .filter_map(|(index, step)| {
+            let file = index.and_then(|index| {
+                let output = &profile.outputs[index];
+                match set {
+                    Some((set, _)) if set.skips(output) => None,
+                    Some((set, extent)) => Some(
+                        texelith_io::pack::pack_file_name(profile, set, output, extent)
+                            .unwrap_or_else(|_| output_label(&output.label)),
+                    ),
+                    None => Some(output_label(&output.label)),
+                }
+            });
+            if index.is_some() && file.is_none() {
+                return None;
+            }
+            let key = match step {
+                ImportStep::SrgbOn => "srgb-on",
+                ImportStep::SrgbOff => "srgb-off",
+                ImportStep::NormalMap => "normal-map",
+                ImportStep::NormalMapOff => "normal-map-off",
+                ImportStep::AlphaIsData => "alpha-data",
+                ImportStep::NormalGreen(NormalConvention::DirectX) => "green-dx",
+                ImportStep::NormalGreen(NormalConvention::OpenGl) => "green-gl",
+            };
+            Some(with(
+                &format!("pack-check-{engine}-{key}"),
+                &[("file", FluentValue::from(file.unwrap_or_default()))],
+            ))
+        })
+        .collect()
+}
+
+/// `IMPORT.txt` for one set: the engine, then one checklist line each.
+pub(crate) fn import_note(profile: &PackProfile, set: &PackSet, extent: [u32; 2]) -> String {
+    let mut note = with(
+        "pack-check-title",
+        &[("set", FluentValue::from(engine_label(profile.preset)))],
+    );
+    note.push('\n');
+    for line in checklist_lines(profile, Some((set, extent))) {
+        note.push_str("- ");
+        note.push_str(&line);
+        note.push('\n');
+    }
+    note
 }
 
 pub(crate) fn map_label(map: PackMap) -> String {
@@ -159,6 +272,11 @@ pub(crate) fn output_label(label: &str) -> String {
         "Mask map" => "pack-output-mask-map",
         "Albedo" => "pack-output-albedo",
         "Metallic/Smoothness" => "pack-output-metallic-smoothness",
+        "Roughness" => "pack-role-roughness",
+        "Metallic" => "pack-role-metallic",
+        "ORM" => "pack-output-orm-short",
+        "Albedo + height" => "pack-output-albedo-height",
+        "Normal + roughness" => "pack-output-normal-roughness",
         _ => return label.to_owned(),
     };
     text(key)
@@ -170,6 +288,8 @@ pub(crate) fn engine_label(preset: EnginePreset) -> String {
         EnginePreset::UnityUrpHdrp => "pack-engine-unity-srp",
         EnginePreset::UnityBuiltIn => "pack-engine-unity-builtin",
         EnginePreset::Godot => "pack-engine-godot",
+        EnginePreset::GodotTerrain3D => "pack-engine-terrain3d",
+        EnginePreset::Separate => "pack-engine-separate",
         EnginePreset::Custom => "pack-engine-custom",
     })
 }
@@ -191,6 +311,13 @@ pub(crate) fn warning_text(warning: &SetWarning) -> String {
         SetWarning::Unreadable(file) => with(
             "pack-warning-unreadable",
             &[("file", FluentValue::from(file.as_str()))],
+        ),
+        SetWarning::GammaEncoded { file, map } => with(
+            "pack-warning-gamma",
+            &[
+                ("file", FluentValue::from(file.as_str())),
+                ("map", FluentValue::from(map_label(*map))),
+            ],
         ),
     }
 }
@@ -235,6 +362,29 @@ impl PackState {
 
     pub(crate) fn selected(&self) -> Option<&PackSet> {
         self.sets.get(self.selected_set)
+    }
+
+    /// Everything shown under a set: the core warnings plus sources whose
+    /// tags say they were saved as sRGB colour.
+    pub(crate) fn set_warnings(&self, set: &PackSet) -> Vec<SetWarning> {
+        let mut warnings = set.warnings(&self.profile);
+        warnings.extend(texelith_io::pack::gamma_warnings(set, |path| {
+            self.srgb_tagged.contains(path)
+        }));
+        warnings
+    }
+
+    /// Flip `1 - x` on one channel slot of an output. Presets keep their
+    /// name: inversion is part of every layout, not a Custom-only edit.
+    pub(crate) fn toggle_invert(&mut self, output: usize, slot: usize) {
+        if let Some(channel) = self
+            .profile
+            .outputs
+            .get_mut(output)
+            .and_then(|output| output.channels.get_mut(slot))
+        {
+            channel.invert = !channel.invert;
+        }
     }
 
     pub(crate) fn busy(&self) -> bool {
@@ -401,8 +551,10 @@ impl PackState {
                 Reply::Scanned {
                     mut sets,
                     unrecognized,
+                    srgb_tagged,
                 } => {
                     self.apply_overrides(&mut sets);
+                    self.srgb_tagged = srgb_tagged.into_iter().collect();
                     self.sets = sets;
                     self.unrecognized = unrecognized;
                     self.selected_set = self.selected_set.min(self.sets.len().saturating_sub(1));
@@ -491,7 +643,19 @@ impl PackState {
             return Ok(());
         }
         let cancel = Arc::new(AtomicBool::new(false));
+        // Written in the language on screen, so it is built here.
+        let notes = self
+            .sets
+            .iter()
+            .map(|set| {
+                let extent = worker::output_extent(set, &self.profile)?;
+                self.profile
+                    .import_notes
+                    .then(|| import_note(&self.profile, set, extent))
+            })
+            .collect();
         let task = Task::Export {
+            notes,
             sets: self.sets.clone(),
             profile: Box::new(self.profile.clone()),
             folder,

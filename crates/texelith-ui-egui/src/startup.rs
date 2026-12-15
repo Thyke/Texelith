@@ -178,6 +178,9 @@ pub struct Config {
     pub snapshot_quick_wins: bool,
     /// Pack & optimize evidence from the CC0 photos in this folder (`--snapshot-pack`).
     pub snapshot_pack: Option<PathBuf>,
+    /// Pack polish and recovery evidence from the CC0 photos in this folder
+    /// (`--snapshot-a2`).
+    pub snapshot_a2: Option<PathBuf>,
     pub snapshot_flatten: bool,
     pub snapshot_surface: Option<SnapshotSurface>,
     pub snapshot_atlas: Option<PathBuf>,
@@ -253,6 +256,7 @@ impl Default for Config {
             snapshot_weathering: false,
             snapshot_quick_wins: false,
             snapshot_pack: None,
+            snapshot_a2: None,
             snapshot_flatten: false,
             snapshot_surface: None,
             snapshot_atlas: None,
@@ -546,6 +550,10 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1600, 1000]);
                 }
+                "--snapshot-a2" => {
+                    config.snapshot_a2 = Some(args.next().ok_or("missing photo folder")?.into());
+                    config.studio_snapshot_size = Some([1600, 1000]);
+                }
                 "--snapshot-atlas" => {
                     config.snapshot_atlas = Some(args.next().ok_or("missing atlas folder")?.into());
                     config.studio_snapshots = true;
@@ -739,8 +747,14 @@ impl Config {
         if config.studio_snapshot_only.is_some() && !config.studio_snapshots {
             return Err("--studio-snapshot-only requires --studio-snapshots".into());
         }
-        if config.studio_snapshot_size.is_some() && !config.studio_snapshots {
+        if config.studio_snapshot_size.is_some()
+            && !config.studio_snapshots
+            && config.snapshot_a2.is_none()
+        {
             return Err("--studio-snapshot-size requires --studio-snapshots".into());
+        }
+        if config.snapshot_a2.is_some() && config.ui_snapshot.is_none() {
+            return Err("--snapshot-a2 requires --ui-snapshot".into());
         }
         if config.projects_snapshots && config.ui_snapshot.is_none() {
             return Err("--projects-snapshots requires --ui-snapshot".into());

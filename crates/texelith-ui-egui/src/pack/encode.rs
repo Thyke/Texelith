@@ -41,7 +41,8 @@ pub(crate) fn encode_output(output: &PackOutput, image: PackedImage) -> Result<V
             .collect();
         encode_blocks(output.format, width, height, &encoded)
     } else {
-        encode_uncompressed(output.format, output.srgb, &levels)
+        // Data maps are always linear, whatever the sRGB box says.
+        encode_uncompressed(output.format, output.writes_srgb(), &levels)
     }
 }
 

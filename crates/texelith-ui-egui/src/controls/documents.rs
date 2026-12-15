@@ -34,6 +34,8 @@ impl Controls {
             return;
         }
         self.action(UiAction::FocusLost);
+        // The parked document gets a recovery copy if it changed.
+        self.autosave_before_switch();
         self.doc_mut().inspectors.cancel_transients();
         if let Some(viewport) = &mut self.doc_mut().gpu_viewport {
             viewport.suspended();
