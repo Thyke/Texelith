@@ -71,9 +71,9 @@ impl MaterialNode {
                 .inputs
                 .first()
                 .map_or(OutputPort::Albedo, |edge| edge.source.port),
-            MaterialNodeParams::ColorSource(_) | MaterialNodeParams::SolidSource { .. } => {
-                OutputPort::Albedo
-            }
+            MaterialNodeParams::ColorSource(_)
+            | MaterialNodeParams::BalancedColorSource { .. }
+            | MaterialNodeParams::SolidSource { .. } => OutputPort::Albedo,
             MaterialNodeParams::ScalarSource { channel, .. } => *channel,
             MaterialNodeParams::NormalSource { .. }
             | MaterialNodeParams::NormalFromHeight { .. } => OutputPort::Normal,
@@ -372,6 +372,7 @@ impl MaterialNode {
             P::SolidSource { .. }
             | P::LegacySource(_)
             | P::ColorSource(_)
+            | P::BalancedColorSource { .. }
             | P::HeightSource(_)
             | P::ScalarSource { .. }
             | P::NormalSource { .. }

@@ -77,12 +77,16 @@ impl Controls {
                         matches!(
                             node.params,
                             MaterialNodeParams::ColorSource(_)
+                                | MaterialNodeParams::BalancedColorSource { .. }
                                 | MaterialNodeParams::HeightSource(_)
                                 | MaterialNodeParams::NormalSource { .. }
                         )
                     }) {
                         let source_label = match node.params {
-                            MaterialNodeParams::ColorSource(_) => "Source: sRGB photo",
+                            MaterialNodeParams::ColorSource(_)
+                            | MaterialNodeParams::BalancedColorSource { .. } => {
+                                "Source: sRGB photo"
+                            }
                             MaterialNodeParams::HeightSource(_) => "Source: linear height",
                             _ => "Source: encoded normal",
                         };
@@ -210,7 +214,7 @@ impl Controls {
                                 s.graph
                                     .material_nodes()
                                     .iter()
-                                    .any(|n| matches!(n.params, MaterialNodeParams::ColorSource(_)))
+                                    .any(|n| n.params.color_source().is_some())
                             }) {
                                 0.015
                             } else {

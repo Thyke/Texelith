@@ -221,6 +221,19 @@ impl Controls {
             },
         );
         self.workspace.layout.view_bar = Some(zoom);
+        if self.validate {
+            let legend = pill(
+                ui,
+                "validate-legend",
+                zoom.left_top() - egui::vec2(0., theme::XS),
+                Align2::LEFT_BOTTOM,
+                |ui| self.validation_legend(ui),
+            );
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("validate-legend", legend);
+        }
         let env = env.unwrap_or_else(|| {
             pill(
                 ui,
@@ -503,6 +516,70 @@ impl Controls {
         .on_hover_text(label("heatmap-help"));
         self.workspace.layout.heatmap = Some(button.rect);
         self.handle_heatmap(&button);
+        let validate = theme::segment(ui, self.validate, label("validate"))
+            .on_hover_text(label("validate-tip"));
+        self.workspace
+            .layout
+            .viewport_buttons
+            .insert("validate", validate.rect);
+        if validate.clicked() {
+            self.validate = !self.validate;
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Legend of the PBR validator: the three marks and the share of albedo
+    /// pixels outside the range.
+    fn validation_legend(&mut self, ui: &mut Ui) {
+        use texelith_gpu::pbr::albedo_range::*;
+        let current = self.session.snapshot().map(|s| s.generation);
+        let stats = self
+            .validation
+            .filter(|v| Some(v.generation) == current)
+            .map(|v| v.stats);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
+            let percent = |count: fn(&AlbedoRangeStats) -> u64| {
+                stats.map_or_else(
+                    || "…".to_owned(),
+                    |s| format!("{:.1}%", s.percent(count(&s))),
+                )
+            };
+            for (mark, key, count) in [
+                (
+                    MARK_TOO_DARK,
+                    "validate-too-dark",
+                    (|s: &AlbedoRangeStats| s.too_dark) as fn(&AlbedoRangeStats) -> u64,
+                ),
+                (MARK_TOO_BRIGHT, "validate-too-bright", |s| s.too_bright),
+                (MARK_METAL_TOO_DARK, "validate-metal-dark", |s| {
+                    s.metal_too_dark
+                }),
+            ] {
+                ui.horizontal(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(10., 10.), egui::Sense::hover());
+                    ui.painter().rect_filled(
+                        rect,
+                        2.,
+                        egui::Color32::from_rgb(mark[0], mark[1], mark[2]),
+                    );
+                    ui.small(format!("{} {}", label(key), percent(count)));
+                });
+            }
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!(
+                        "{} {}",
+                        label("validate-out-of-range"),
+                        percent(AlbedoRangeStats::out_of_range)
+                    ))
+                    .small(),
+                )
+                .extend(),
+            )
+            .on_hover_text(label("validate-legend-tip"));
+        });
     }
 
     fn zoom_controls(&mut self, ui: &mut Ui, three_d: bool) {

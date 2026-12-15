@@ -18,6 +18,7 @@ pub fn instantiate_recipe(recipe: &Graph, source: SourceDescriptor) -> Result<Gr
             let target = match &mut node.params {
                 MaterialNodeParams::LegacySource(s)
                 | MaterialNodeParams::ColorSource(s)
+                | MaterialNodeParams::BalancedColorSource { source: s, .. }
                 | MaterialNodeParams::HeightSource(s)
                 | MaterialNodeParams::ScalarSource { source: s, .. }
                 | MaterialNodeParams::NormalSource { source: s, .. } => Some(s),

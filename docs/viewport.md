@@ -57,6 +57,58 @@ geometry displacement. Both reductions start off. Display and performance
 preferences such as field of view, grid and resolution are shared app
 settings. Light intensity and displacement remain in the document's saved view.
 
+## Tonemapping and exposure
+
+**Display → Tonemapping** chooses how the lit 3D view and the environment
+sky turn light into screen colours. Exported maps, the 2D view and the
+single-channel views are never tonemapped.
+
+- **Standard** is the default and keeps frames exactly as before.
+- **ACES Filmic** is the common fitted ACES curve. Highlights roll off more
+  gently and bright saturated colours drift towards white. A fixed one-stop
+  gain keeps mid grey about where Standard puts it, so switching curves
+  changes how highlights and colours behave rather than overall brightness.
+- **Neutral** is a filmic curve that maps the brightest channel and scales
+  the other two by the same ratio, so every colour keeps its hue; near white
+  it eases towards grey of the same value.
+
+**Exposure** (−4 to +4 EV, 0 by default) multiplies the light reaching the
+curve by two per stop, for the material and the sky alike. The legacy
+**Exposure** in the View settings window still brightens the material only.
+Both settings are app preferences and apply to both sides of an A/B compare.
+
+## Validating albedo
+
+In the Material module, **Validate** (next to the seam heatmap) marks albedo
+outside the recommended PBR range on the 2D albedo view and on the lit 3D
+view:
+
+- **Blue**: a non-metal darker than 30/255.
+- **Red**: a non-metal brighter than 240/255.
+- **Orange**: a metal (metallic above 0.5) darker than 180/255.
+
+Brightness is the sRGB value of the albedo's luminance. Real non-metal surfaces
+sit between charcoal and fresh snow, and metals reflect most light, so values
+outside these limits usually mean shadows or highlights baked into the photo.
+A legend in the corner gives the share of albedo pixels in each class,
+counted at display resolution. Validation changes only the view; exported maps
+are untouched.
+
+## White balance
+
+A photo taken under warm or cool light carries that colour cast into every
+map. In the Material module's **Generate** step, select **Albedo**: **White
+balance** in Albedo Properties shows the current per-channel gain as a swatch
+and R/G/B values. Choose **Pick neutral**, then click a pixel on the 2D view
+that should be neutral grey, such as mortar, concrete or a grey card. Each
+channel of the photo is scaled so that pixel turns grey at its original
+luminance. The correction is applied to the photo before any map is generated,
+so albedo, height, roughness and metallic all see the corrected colour. A pick
+is one undo step; **Reset** returns the gain to one. Picks on an already
+balanced photo refine the current gain. Very dark pixels, or ones that would
+need more than a 20× gain in a channel, cannot be balanced. Projects without
+a white balance open and render exactly as before.
+
 ## Painting
 
 Select a paint layer or paint mask and activate the Brush tool (**B**). The

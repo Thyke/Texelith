@@ -162,6 +162,12 @@ pub enum PositionAxis {
 pub enum Projection {
     #[default]
     Uv,
+    /// Triplanar projection (shown as Triplanar in the UI). Each pixel samples
+    /// the material along the three axes of the rotated object space and
+    /// blends them by the surface normal: weights are `|n|^(1 / seam_softness)`
+    /// normalised to sum to one, so 0 keeps hard box seams and 1 is the
+    /// smoothest angle blend. Normal maps are reoriented per axis before they
+    /// are blended (see `material_layer/box.wgsl`).
     Box {
         scale: f32,
         rotation: [f32; 3],

@@ -150,7 +150,7 @@ const fn smart_mask(id: ParameterId, value_schema: ParameterSchema) -> MaterialP
     }
 }
 
-pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 75] = [
+pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 76] = [
     material_layer(ParameterId::NoiseSurface, ParameterSchema::NoiseSurface),
     material_layer(ParameterId::AtlasRegion, ParameterSchema::AtlasRegion),
     material_layer(ParameterId::LiquidSurface, ParameterSchema::LiquidSurface),
@@ -455,6 +455,15 @@ pub static MATERIAL_PARAMETER_DESCRIPTORS: [MaterialParameterDescriptor; 75] = [
             default: SeamlessMethod::OffsetBlend { overlap: 0.25 },
         },
     },
+    MaterialParameterDescriptor {
+        id: ParameterId::WhiteBalance,
+        node_kinds: &["ColorSource", "BalancedColorSource"],
+        value_schema: ParameterSchema::Color {
+            min: *crate::WHITE_BALANCE_RANGE.start(),
+            max: *crate::WHITE_BALANCE_RANGE.end(),
+            default: [1.0; 3],
+        },
+    },
 ];
 
 impl ParameterId {
@@ -483,6 +492,8 @@ macro_rules! material_parameters {
         impl MaterialNodeParams {
             pub fn parameter(&self, parameter: ParameterId) -> Result<ParameterValue, CoreError> {
                 match (self, parameter) {
+                    (Self::ColorSource(_) | Self::BalancedColorSource { .. }, ParameterId::WhiteBalance) =>
+                        Ok(ParameterValue::Color(self.white_balance().expect("colour source"))),
                     (Self::MaterialLayer { surface: crate::SurfaceBinding::Noise(v), .. }, ParameterId::NoiseSurface) => Ok(ParameterValue::Noise(*v)),
                     (Self::MaterialLayer { surface: crate::SurfaceBinding::Liquid(v), .. }, ParameterId::LiquidSurface) => Ok(ParameterValue::Liquid(*v)),
                     (Self::MaterialLayer { surface: crate::SurfaceBinding::Imported { region, .. }, .. }, ParameterId::AtlasRegion) => Ok(ParameterValue::AtlasRegion(*region)),
@@ -499,6 +510,15 @@ macro_rules! material_parameters {
             }
 
             pub fn with_parameter(&self, parameter: ParameterId, value: ParameterValue) -> Result<Self, CoreError> {
+                // White balance swaps the colour source variant in place; a
+                // gain of one returns the plain source.
+                if let (ParameterId::WhiteBalance, Some(source), ParameterValue::Color(gain)) =
+                    (parameter, self.color_source(), &value)
+                {
+                    let replacement = Self::balanced_color_source(source.clone(), *gain);
+                    replacement.validate()?;
+                    return Ok(replacement);
+                }
                 let mut replacement = self.clone();
                 match (&mut replacement, parameter, value) {
                     (Self::MaterialLayer { surface: crate::SurfaceBinding::Noise(v), .. }, ParameterId::NoiseSurface, ParameterValue::Noise(next)) => *v = next,

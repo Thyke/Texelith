@@ -356,7 +356,11 @@ impl Controls {
         true
     }
 
-    pub(crate) fn complete_canvas_pick(&self, request: CanvasPick, result: Option<[f32; 3]>) {
+    pub(crate) fn complete_canvas_pick(&mut self, request: CanvasPick, result: Option<[f32; 3]>) {
+        if request.id == crate::workspace::white_balance::pick_id() {
+            self.complete_white_balance_pick(&request, result);
+            return;
+        }
         let valid = self.session.document_revision() == request.revision
             && self
                 .session

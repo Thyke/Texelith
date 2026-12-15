@@ -284,6 +284,7 @@ pub fn validate_project(dto: ProjectFile) -> Result<ValidatedProject, CoreError>
         let source = match &node.params {
             crate::MaterialNodeParams::LegacySource(source)
             | crate::MaterialNodeParams::ColorSource(source)
+            | crate::MaterialNodeParams::BalancedColorSource { source, .. }
             | crate::MaterialNodeParams::HeightSource(source)
             | crate::MaterialNodeParams::ScalarSource { source, .. }
             | crate::MaterialNodeParams::NormalSource { source, .. } => source,

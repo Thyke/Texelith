@@ -79,6 +79,13 @@ pub fn request(
     })
 }
 
+/// PBR range statistics of the albedo at one document generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Validation {
+    pub generation: u64,
+    pub stats: texelith_gpu::pbr::albedo_range::AlbedoRangeStats,
+}
+
 pub fn options(graph: &Graph) -> (bool, bool) {
     texelith_core::material_options(graph)
 }

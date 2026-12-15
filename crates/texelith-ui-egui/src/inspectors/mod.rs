@@ -154,6 +154,9 @@ pub(crate) struct InspectorState {
     pub parameter_rects: Vec<(ParameterAddress, Vec<egui::Rect>)>,
     pub quality_status: String,
     pub advanced: bool,
+    /// The neutral-grey pick of the photo's white balance is armed.
+    pub white_balance_sampling: bool,
+    pub white_balance_failed: bool,
 }
 impl Default for InspectorState {
     fn default() -> Self {
@@ -187,6 +190,8 @@ impl Default for InspectorState {
             parameter_rects: Default::default(),
             quality_status: String::new(),
             advanced: false,
+            white_balance_sampling: false,
+            white_balance_failed: false,
         }
     }
 }
@@ -197,6 +202,7 @@ impl InspectorState {
         self.armed = None;
         self.pending = None;
         self.canvas_pick = None;
+        self.white_balance_sampling = false;
         self.submitted = false;
         self.last_uv = None;
     }

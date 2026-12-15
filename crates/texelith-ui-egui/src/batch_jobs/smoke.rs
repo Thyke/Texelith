@@ -494,10 +494,7 @@ fn exercise_jobs(
         .graph
         .material_nodes()
         .iter()
-        .find_map(|node| match &node.params {
-            MaterialNodeParams::ColorSource(source) => Some(source.clone()),
-            _ => None,
-        })
+        .find_map(|node| node.params.color_source().cloned())
         .ok_or("Missing original interactive source")?;
     let graph = Graph::new(
         vec![Node {

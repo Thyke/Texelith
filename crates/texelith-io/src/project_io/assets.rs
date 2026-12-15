@@ -101,6 +101,7 @@ pub fn resolve_assets_with(
             let expected = match &node.params {
                 texelith_core::MaterialNodeParams::LegacySource(s)
                 | texelith_core::MaterialNodeParams::ColorSource(s)
+                | texelith_core::MaterialNodeParams::BalancedColorSource { source: s, .. }
                 | texelith_core::MaterialNodeParams::HeightSource(s)
                 | texelith_core::MaterialNodeParams::ScalarSource { source: s, .. }
                 | texelith_core::MaterialNodeParams::NormalSource { source: s, .. } => s,

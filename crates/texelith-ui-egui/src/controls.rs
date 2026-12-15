@@ -68,6 +68,9 @@ pub struct DocumentState {
     pub(crate) inspectors: crate::inspectors::InspectorState,
     pub(crate) workspace: crate::workspace::Workspace,
     pub(crate) heatmap: bool,
+    /// The PBR validator overlay (Material module view toggle).
+    pub(crate) validate: bool,
+    pub(crate) validation: Option<crate::material_ui::Validation>,
     pub(crate) session: Session,
     pub(crate) adapter: CommandAdapter,
     pub(crate) path: String,
@@ -91,6 +94,8 @@ impl Default for DocumentState {
             inspectors: Default::default(),
             workspace: Default::default(),
             heatmap: false,
+            validate: false,
+            validation: None,
             session: Session::new(),
             adapter: CommandAdapter::default(),
             path: String::new(),

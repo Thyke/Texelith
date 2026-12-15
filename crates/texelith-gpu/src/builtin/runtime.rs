@@ -10,6 +10,7 @@ pub(super) struct State {
     normal_proxy: Option<crate::poisson_solver::normal_proxy::Kernel>,
     layer_color: Option<wgpu::ComputePipeline>,
     layer_scalar: Option<wgpu::ComputePipeline>,
+    white_balance: Option<wgpu::ComputePipeline>,
 }
 impl State {
     pub(super) fn evict(&mut self) -> bool {
@@ -21,6 +22,7 @@ pub(super) fn supports(node: &MaterialNode) -> bool {
         node.params,
         P::LegacySource(_)
             | P::ColorSource(_)
+            | P::BalancedColorSource { .. }
             | P::HeightSource(_)
             | P::ScalarSource { .. }
             | P::NormalSource { .. }
@@ -38,12 +40,18 @@ pub(super) fn scratch(
     node: &MaterialNode,
     extent: Extent,
 ) -> std::result::Result<u64, MaterialError> {
-    match node.params {
+    match &node.params {
         P::Blur {
             sigma_source_px, ..
-        } if sigma_source_px != 0.0 => crate::material::map_bytes(MapKind::Height, extent)
+        } if *sigma_source_px != 0.0 => crate::material::map_bytes(MapKind::Height, extent)
             .checked_add(384)
             .ok_or(MaterialError::Overflow),
+        // The decoded photo stays alive while its balanced copy is written.
+        P::BalancedColorSource { source, .. } => {
+            crate::material::map_bytes(MapKind::Albedo, source.extent)
+                .checked_add(128)
+                .ok_or(MaterialError::Overflow)
+        }
         _ => Ok(128),
     }
 }
@@ -73,7 +81,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             P::HeightSource(_) | P::ScalarSource { .. } => Some(Pass::Source(
                 texelith_core::InputInterpretation::LinearHeight,
             )),
-            P::ColorSource(_) => Some(Pass::ColorSource),
+            P::ColorSource(_) | P::BalancedColorSource { .. } => Some(Pass::ColorSource),
             P::NormalSource {
                 convention: expected,
                 ..
@@ -92,6 +100,13 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             runtime.material_pass(work, operation, upload, source_extent, source_extent)?
         } else {
             upload
+        };
+        // White balance acts on the decoded linear photo, before any map
+        // (or proxy restriction downstream) derives from it.
+        let full = if let P::BalancedColorSource { gain, .. } = node.params {
+            white_balance(runtime, context, full, gain)?
+        } else {
+            full
         };
         // Height performs luminance before area restriction, preserving
         // scalar precision instead of requantizing a color proxy.
@@ -150,6 +165,83 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             _ => unreachable!("registered parameters"),
         }
     })
+}
+
+/// Multiplies the decoded linear photo by the white-balance gain, at the
+/// photo's native size like the colour source itself.
+fn white_balance(
+    runtime: &mut Runtime,
+    context: &NodeContext<'_>,
+    input: Lease,
+    gain: [f32; 3],
+) -> Result<Lease> {
+    paint_layer::current(runtime, context.work)?;
+    let extent = context.source_extent;
+    let format = wgpu::TextureFormat::Rgba16Float;
+    let mut leases = runtime.allocate(&[
+        texture_desc(extent, format),
+        AllocationDesc::Buffer { bytes: 64 },
+        AllocationDesc::Staging { bytes: 64 },
+    ])?;
+    let device = &runtime.device;
+    let label = Some("photo white balance");
+    let pipeline = runtime
+        .nodes
+        .builtin
+        .white_balance
+        .get_or_insert_with(|| {
+            let common = common_layout(device, format);
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label,
+                bind_group_layouts: &[Some(&common)],
+                immediate_size: 0,
+            });
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label,
+                source: wgpu::ShaderSource::Wgsl(include_str!("white_balance.wgsl").into()),
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label,
+                layout: Some(&layout),
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        });
+    let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(input.view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(leases[0].view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: leases[1].buffer().as_entire_binding(),
+            },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &bindings, &[]);
+        pass.dispatch_workgroups(extent.width.div_ceil(8), extent.height.div_ceil(8), 1);
+    }
+    let mut uniform = NodeUniform::new(extent, extent);
+    uniform.parameters = [gain[0], gain[1], gain[2], 0.0];
+    runtime
+        .queue
+        .write_buffer(leases[1].buffer(), 0, bytemuck::bytes_of(&uniform));
+    leases.push(input);
+    paint_layer::submit(runtime, context.work, encoder, &leases)?;
+    Ok(leases.remove(0))
 }
 
 fn layer_source(runtime: &mut Runtime, context: &NodeContext<'_>, input: Lease) -> Result<Lease> {

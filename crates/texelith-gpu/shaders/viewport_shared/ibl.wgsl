@@ -32,8 +32,9 @@ struct Sky { @builtin(position) clip:vec4<f32>, @location(0) ndc:vec2<f32> }
     let up=cross(back,right);
     let ray=normalize(-back+(right*s.ndc.x*scene.camera.w+up*s.ndc.y)/scene.options.x);
     let radiance=environment_specular(environment_direction(ray),scene.reserved.w)*exp2(scene.reserved.x);
-    // Sky uses its own fixed display mapping; material exposure does not affect it.
+    // The sky is mapped here with the viewport's display curve and display
+    // exposure (tone.wgsl); the material-only exposure does not affect it.
     let x=min(radiance,vec3(65504.0));
-    let mapped=clamp(x*(2.51*x+0.03)/(x*(2.43*x+0.59)+0.14),vec3(0.0),vec3(1.0));
+    let mapped=display_tone(display_exposed(x,scene.display.y),scene.display.x);
     return vec4(mapped,0.0);
 }

@@ -174,6 +174,8 @@ pub struct Config {
     pub snapshot_model: Option<PathBuf>,
     pub snapshot_displacement: Option<PathBuf>,
     pub snapshot_weathering: bool,
+    /// Tone mapping, PBR validator and triplanar evidence (`--snapshot-quick-wins`).
+    pub snapshot_quick_wins: bool,
     pub snapshot_flatten: bool,
     pub snapshot_surface: Option<SnapshotSurface>,
     pub snapshot_atlas: Option<PathBuf>,
@@ -247,6 +249,7 @@ impl Default for Config {
             snapshot_model: None,
             snapshot_displacement: None,
             snapshot_weathering: false,
+            snapshot_quick_wins: false,
             snapshot_flatten: false,
             snapshot_surface: None,
             snapshot_atlas: None,
@@ -503,6 +506,11 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1600, 1000]);
                 }
+                "--snapshot-quick-wins" => {
+                    config.snapshot_quick_wins = true;
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1600, 900]);
+                }
                 "--snapshot-weathering" => {
                     config.snapshot_weathering = true;
                     config.studio_snapshots = true;
@@ -689,6 +697,9 @@ impl Config {
         }
         if config.snapshot_surface.is_some() && config.input.is_none() {
             return Err("surface snapshots require a base --input".into());
+        }
+        if config.snapshot_quick_wins && config.input.is_none() {
+            return Err("--snapshot-quick-wins requires a photo --input".into());
         }
         if config.snapshot_weathering && config.input.is_none() {
             return Err("--snapshot-weathering requires a base --input".into());

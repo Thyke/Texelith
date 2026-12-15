@@ -2,9 +2,9 @@
 
 use super::{
     Boundary, LayerBlend, MaskKernel, MaskMode, MaskSource, NormalConvention, NormalFilter,
-    OutputPort, SeamlessMethod, bands, default_frequency_radius, default_one, default_softness,
-    default_true, finite, invalid, is_default_frequency_radius, is_one, is_paint_default, is_zero,
-    paint_boundary, positive, range,
+    OutputPort, SeamlessMethod, WHITE_BALANCE_RANGE, bands, default_frequency_radius, default_one,
+    default_softness, default_true, finite, invalid, is_default_frequency_radius, is_one,
+    is_paint_default, is_zero, paint_boundary, positive, range,
 };
 use crate::{
     CoreError, Extent, InputInterpretation, NodeId, NodeParams, ParameterId, SourceDescriptor,
@@ -44,6 +44,13 @@ pub enum MaterialNodeParams {
     /// Schema-1 luminance/linear-red source, never promoted to color implicitly.
     LegacySource(SourceDescriptor),
     ColorSource(SourceDescriptor),
+    /// A photo colour source with a per-channel white-balance gain on its
+    /// linear colour, applied before any map derives from it. A gain of one
+    /// is always stored as plain `ColorSource`, so existing graphs are unchanged.
+    BalancedColorSource {
+        source: SourceDescriptor,
+        gain: [f32; 3],
+    },
     HeightSource(SourceDescriptor),
     /// Linear image data with a typed scalar output for a PBR surface.
     ScalarSource {
@@ -259,6 +266,18 @@ impl MaterialNodeParams {
                     return Err(invalid("invalid scalar source interpretation or output"));
                 }
                 source.extent.validate()
+            }
+            Self::BalancedColorSource { source, gain } => {
+                source.extent.validate()?;
+                if source.interpretation != InputInterpretation::SrgbPhoto {
+                    return Err(invalid(
+                        "source interpretation does not match its semantic type",
+                    ));
+                }
+                if !gain.iter().all(|g| WHITE_BALANCE_RANGE.contains(g)) {
+                    return Err(invalid("white balance gain out of range"));
+                }
+                Ok(())
             }
             Self::ColorSource(source)
             | Self::HeightSource(source)
@@ -571,6 +590,7 @@ impl MaterialNodeParams {
         match self {
             Self::LegacySource(source)
             | Self::ColorSource(source)
+            | Self::BalancedColorSource { source, .. }
             | Self::HeightSource(source)
             | Self::ScalarSource { source, .. }
             | Self::NormalSource { source, .. } => Some(source),
@@ -578,10 +598,29 @@ impl MaterialNodeParams {
         }
     }
 
+    /// The photo descriptor of a colour source, with or without white balance.
     pub fn color_source(&self) -> Option<&SourceDescriptor> {
         match self {
-            Self::ColorSource(source) => Some(source),
+            Self::ColorSource(source) | Self::BalancedColorSource { source, .. } => Some(source),
             _ => None,
+        }
+    }
+
+    /// The white-balance gain of a colour source; one for a plain source.
+    pub fn white_balance(&self) -> Option<[f32; 3]> {
+        match self {
+            Self::ColorSource(_) => Some([1.0; 3]),
+            Self::BalancedColorSource { gain, .. } => Some(*gain),
+            _ => None,
+        }
+    }
+
+    /// A colour source with `gain`, stored as plain `ColorSource` at identity.
+    pub fn balanced_color_source(source: SourceDescriptor, gain: [f32; 3]) -> Self {
+        if gain == [1.0; 3] {
+            Self::ColorSource(source)
+        } else {
+            Self::BalancedColorSource { source, gain }
         }
     }
 
@@ -589,6 +628,7 @@ impl MaterialNodeParams {
         match self {
             Self::LegacySource(source)
             | Self::ColorSource(source)
+            | Self::BalancedColorSource { source, .. }
             | Self::HeightSource(source)
             | Self::ScalarSource { source, .. }
             | Self::NormalSource { source, .. } => Some(source.extent),

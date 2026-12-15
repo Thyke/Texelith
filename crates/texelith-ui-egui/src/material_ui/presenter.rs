@@ -236,6 +236,88 @@ pub(crate) struct Presentation {
     pub metrics: Option<SeamMetrics>,
     pub saved: Option<std::path::PathBuf>,
     pub nonconstant: bool,
+    /// PBR range statistics when the albedo was presented with the validator.
+    pub validation: Option<pbr::albedo_range::AlbedoRangeStats>,
+}
+
+/// Diagnostic overlays drawn over a presented map.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Overlay {
+    pub heatmap: bool,
+    /// Albedo only: mark pixels outside the PBR range (see `pbr::albedo_range`).
+    pub validate: bool,
+}
+
+/// How strongly a validator mark covers the albedo underneath.
+const MARK_OPACITY: f32 = 0.8;
+
+/// The albedo display colour, with the validator mark blended over it when
+/// the pixel is outside the PBR range.
+pub(crate) fn validated_rgb(
+    albedo: [f32; 4],
+    metallic: f32,
+    stats: &mut pbr::albedo_range::AlbedoRangeStats,
+) -> [u8; 3] {
+    let shown = rgb(albedo, MapKind::Albedo, None);
+    let range = pbr::albedo_range::classify([albedo[0], albedo[1], albedo[2]], metallic);
+    stats.add(range);
+    match range.mark() {
+        Some(mark) => std::array::from_fn(|i| {
+            (f32::from(shown[i]) * (1.0 - MARK_OPACITY) + f32::from(mark[i]) * MARK_OPACITY).round()
+                as u8
+        }),
+        None => shown,
+    }
+}
+
+/// PBR range statistics of a lit viewport material's albedo and metallic,
+/// sampled at display resolution like the 2D presentation.
+pub(crate) fn albedo_range_stats(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    material: &CompletedMaterial,
+) -> Result<pbr::albedo_range::AlbedoRangeStats, String> {
+    let albedo = material
+        .outputs
+        .get(&MapKind::Albedo)
+        .ok_or("Missing albedo")?
+        .texture();
+    let _cpu = crate::batch_jobs::memory::reserve_presentation(
+        albedo.width(),
+        albedo.height(),
+        true,
+        false,
+    )?;
+    let (pixels, _) = crate::batch_jobs::presentation::sample(device, queue, albedo)?;
+    let metallic = metallic_samples(device, queue, material, pixels.len())?;
+    let mut stats = pbr::albedo_range::AlbedoRangeStats::default();
+    for (index, pixel) in pixels.iter().enumerate() {
+        validated_rgb(
+            *pixel,
+            metallic.get(index).copied().unwrap_or(0.0),
+            &mut stats,
+        );
+    }
+    Ok(stats)
+}
+
+/// Metallic values matching `count` albedo samples, or none when the material
+/// has no metallic map of the same size (everything then counts as non-metal).
+fn metallic_samples(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    material: &CompletedMaterial,
+    count: usize,
+) -> Result<Vec<f32>, String> {
+    let Some(lease) = material.outputs.get(&MapKind::Metallic) else {
+        return Ok(Vec::new());
+    };
+    let (pixels, _) = crate::batch_jobs::presentation::sample(device, queue, lease.texture())?;
+    Ok(if pixels.len() == count {
+        pixels.into_iter().map(|p| p[0]).collect()
+    } else {
+        Vec::new()
+    })
 }
 
 /// Read only an admitted proxy, then convert the samples needed by the card.
@@ -288,6 +370,7 @@ pub(crate) fn present_thumbnail(
     Ok(Some(egui::ColorImage::new(size, result)))
 }
 
+#[cfg(test)]
 pub(crate) fn present(
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
@@ -297,13 +380,31 @@ pub(crate) fn present(
     save: Option<&Path>,
     current: Option<&std::sync::atomic::AtomicU64>,
 ) -> Result<Presentation, String> {
+    let overlay = Overlay {
+        heatmap,
+        validate: false,
+    };
+    present_overlay(device, queue, bundle, map, overlay, save, current)
+}
+
+pub(crate) fn present_overlay(
+    device: Arc<wgpu::Device>,
+    queue: Arc<wgpu::Queue>,
+    bundle: CompletedMaterial,
+    map: MapKind,
+    overlay: Overlay,
+    save: Option<&Path>,
+    current: Option<&std::sync::atomic::AtomicU64>,
+) -> Result<Presentation, String> {
+    let heatmap = overlay.heatmap;
     let lease = bundle.outputs.get(&map).ok_or("Missing material output")?;
     let texture = lease.texture();
     let extent = bundle.extent;
+    // The validator's metallic samples take the second buffer a heatmap would.
     let _cpu = crate::batch_jobs::memory::reserve_presentation(
         texture.width(),
         texture.height(),
-        heatmap,
+        heatmap || overlay.validate,
         save.is_some(),
     )?;
     let mut diagnostic = None;
@@ -361,12 +462,22 @@ pub(crate) fn present(
         crate::batch_jobs::presentation::display_size(extent.width, extent.height);
     let mut bytes = Vec::with_capacity(width as usize * height as usize * 3);
     let range = scalar_range(&pixels, map);
+    let validate = overlay.validate && map == MapKind::Albedo && heat_pixels.is_none();
+    let metallic = if validate {
+        metallic_samples(&device, &queue, &bundle, pixels.len())?
+    } else {
+        Vec::new()
+    };
+    let mut stats = pbr::albedo_range::AlbedoRangeStats::default();
     for y in 0..height {
         for x in 0..width {
             let index = (y * width + x) as usize;
             bytes.extend_from_slice(&if let Some(h) = &heat_pixels {
                 let v = (h[index][0] * 8.0).clamp(0.0, 1.0);
                 [byte(v), byte(v * v * 0.5), 0]
+            } else if validate {
+                let metal = metallic.get(index).copied().unwrap_or(0.0);
+                validated_rgb(pixels[index], metal, &mut stats)
             } else {
                 display_rgb(pixels[index], map, bundle.normal_convention, range)
             });
@@ -377,6 +488,7 @@ pub(crate) fn present(
         metrics: diagnostic,
         saved: save.map(Path::to_path_buf),
         nonconstant,
+        validation: validate.then_some(stats),
     })
 }
 
@@ -425,4 +537,31 @@ pub(crate) fn save_png(
     }
     .map_err(|e| e.to_string())?;
     texelith_io::publish_png_if_current(path, &encoded, current).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod validator_tests {
+    use super::*;
+
+    #[test]
+    fn validator_marks_only_out_of_range_albedo_and_counts_it() {
+        let mut stats = pbr::albedo_range::AlbedoRangeStats::default();
+        let grey = [0.2, 0.2, 0.2, 1.0];
+        assert_eq!(
+            validated_rgb(grey, 0.0, &mut stats),
+            rgb(grey, MapKind::Albedo, None)
+        );
+        // Blown white is marked red, black blue, a dark metal orange.
+        let white = validated_rgb([1.0; 4], 0.0, &mut stats);
+        assert!(white[0] > 240 && white[1] < 100, "{white:?}");
+        let black = validated_rgb([0.0, 0.0, 0.0, 1.0], 0.0, &mut stats);
+        assert!(black[2] > 190 && black[0] < 60, "{black:?}");
+        let metal = validated_rgb(grey, 1.0, &mut stats);
+        assert!(metal[0] > 200 && metal[2] < 80, "{metal:?}");
+        assert_eq!(stats.total, 4);
+        assert_eq!(
+            (stats.too_bright, stats.too_dark, stats.metal_too_dark),
+            (1, 1, 1)
+        );
+    }
 }

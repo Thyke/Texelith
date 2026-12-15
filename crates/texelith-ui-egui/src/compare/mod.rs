@@ -177,8 +177,9 @@ pub(crate) fn active(c: &crate::controls::Controls) -> bool {
         || (c.preview.compare_enabled && v.capture_a.is_some())
         || v.tiles.random_rotation
         // The CPU-presented map already supports tiled diagnostic overlays;
-        // the GPU viewport's map renderer does not apply the seam heatmap.
-        || (v.tiles.count != 1 && !c.heatmap)
+        // the GPU viewport's map renderer applies neither the seam heatmap
+        // nor the PBR validator.
+        || (v.tiles.count != 1 && !c.heatmap && !c.validate)
 }
 
 #[cfg(test)]

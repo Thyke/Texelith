@@ -30,10 +30,15 @@ fn projection_coords(id: vec2<u32>, uv: vec2<f32>) -> ProjectionCoords {
     let a = abs(direction);
     let signs = select(vec3(-1.), vec3(1.), direction >= vec3(0.));
     let max_weight = max(a.x, max(a.y, a.z));
+    // Softness 0 is the hard box: the dominant axis alone (ties prefer X, then Y).
     var weights = select(vec3(0., 0., 1.), vec3(0., 1., 0.), a.y >= a.z);
     if a.x >= a.y && a.x >= a.z { weights = vec3(1., 0., 0.); }
     if u.parameters.y > 0. {
-        let w = a * smoothstep(vec3(max_weight - u.parameters.y), vec3(max_weight), a);
+        // Triplanar: |n| raised to k = 1 / softness, normalised to sum to one.
+        // Dividing by the largest component first keeps pow() finite for any k;
+        // as softness falls to 0, k grows and the weights meet the hard box.
+        let ratio = clamp(a / max(max_weight, 1e-6), vec3(1e-6), vec3(1.));
+        let w = pow(ratio, vec3(1. / u.parameters.y));
         weights = w / max(dot(w, vec3(1.)), 1e-6);
     }
     return ProjectionCoords(
@@ -43,6 +48,11 @@ fn projection_coords(id: vec2<u32>, uv: vec2<f32>) -> ProjectionCoords {
         weights, signs, transpose(axes), n, tangent, point.w > 0.);
 }
 
+// Colour, height and roughness blend linearly by the triplanar weights. A
+// normal map is not averaged: each axis turns its tangent-space sample into a
+// slope along that projection's own U and V axes in object space, the weighted
+// slopes are summed, and the sum is expressed in the mesh tangent frame. A flat
+// sample has zero slope on every axis, so it stays exactly flat.
 fn sample_projected(tex: texture_2d<f32>, p: ProjectionCoords, repeat: bool, kind: u32, normal: bool) -> vec4<f32> {
     var sample = vec4(0.);
     var slope = vec3(0.);

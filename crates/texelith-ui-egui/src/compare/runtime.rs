@@ -133,6 +133,8 @@ pub(crate) struct Viewport {
     quality: Quality,
     extent: Extent,
     exposure: f32,
+    /// The Material module's PBR validator overlay on the lit material.
+    validate: bool,
     pub status: String,
     asset_status: String,
     pub error: Option<String>,
@@ -186,6 +188,7 @@ impl Viewport {
                 height: 768,
             },
             exposure: 0.,
+            validate: false,
             status: String::new(),
             asset_status: String::new(),
             error: None,
@@ -194,6 +197,10 @@ impl Viewport {
     }
     pub fn busy(&self) -> bool {
         self.pending.is_some() || !self.recipes.is_empty()
+    }
+    /// The newest material the viewport rendered from, for the PBR validator.
+    pub(crate) fn latest_material(&self) -> Option<Arc<CompletedMaterial>> {
+        self.materials.last().map(|(_, material)| material.clone())
     }
     #[cfg(any(test, feature = "harness"))]
     pub fn engaged(&self) -> bool {
@@ -335,6 +342,7 @@ impl Viewport {
                 c.render_quality
             };
             self.exposure = c.preview.exposure;
+            self.validate = c.validate && c.active == crate::controls::DocumentFamily::Material;
             self.environment_enabled =
                 c.preview.environment_enabled && c.preview.environment_intensity > 0.;
             self.environment_exposure = c.preview.environment_intensity.max(0.000001).log2();
@@ -483,6 +491,9 @@ impl Viewport {
     fn request_frame(&mut self, bundle: Arc<CompletedMaterial>, id: u64, side: Side) {
         let settings = pbr::PbrSettings {
             exposure: self.exposure,
+            tone_mapping: self.display.tone_mapping,
+            display_exposure: self.display.exposure(),
+            validate: self.validate,
             environment_rotation: self.environment_rotation,
             background_visible: self.background_visible,
             background_blur: self.background_blur,
@@ -574,6 +585,7 @@ impl Viewport {
             &c.library.settings.viewport,
             self.extent,
             c.preview.exposure,
+            c.validate,
             (
                 c.preview.environment_enabled,
                 c.preview.environment_rotation,

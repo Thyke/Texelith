@@ -356,7 +356,7 @@ impl Controls {
             .graph
             .material_nodes()
             .iter()
-            .any(|n| matches!(n.params, MaterialNodeParams::ColorSource(_)))
+            .any(|n| n.params.color_source().is_some())
         {
             return Err("A photo source is required".into());
         }
@@ -424,7 +424,7 @@ impl Controls {
             egui::Sense::click_and_drag(),
         );
         let tiles = self.session.view_state().tiles;
-        if self.canvas_eyedropper(&response, |p| {
+        let canvas_uv = |p: egui::Pos2| {
             let uv = source_uv(rect, p, tiles.count)?;
             if !tiles.random_rotation {
                 return Some(uv);
@@ -434,7 +434,10 @@ impl Controls {
                 (p.y - rect.top()) / rect.height(),
             ];
             Some(texelith_gpu::compare::tile_uv(position, tiles).0)
-        }) {
+        };
+        if self.white_balance_canvas(&response, canvas_uv)
+            || self.canvas_eyedropper(&response, canvas_uv)
+        {
             return;
         }
         if self.scripted {

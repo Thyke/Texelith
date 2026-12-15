@@ -145,16 +145,17 @@ impl Controls {
         }
         self.channel_properties(ui, node, &material, base);
         if !matches!(material.source, MaterialPropertiesSource::Solid(_)) {
-            let seam_softness =
-                self.model_preview_active() && !material.placement.projection.is_uv();
-            // Mode, scale link, five transform fields and reset.
-            let count = 8 + usize::from(seam_softness);
+            let triplanar = self.model_preview_active() && !material.placement.projection.is_uv();
+            // UV: mode, scale link, five transform fields and reset. Triplanar
+            // ignores the UV transform: scale, three rotations and sharpness.
+            let count = if triplanar { 5 } else { 8 };
             let section = egui::CollapsingHeader::new(format!("{} ({count})", label("placement")))
                 .id_salt((node, "placement"))
                 .show(ui, |ui| {
-                    self.placement_properties(ui, node, material.placement);
-                    if seam_softness {
-                        self.model_seam_softness(ui, node, material.placement);
+                    if triplanar {
+                        self.model_triplanar_properties(ui, node, material.placement);
+                    } else {
+                        self.placement_properties(ui, node, material.placement);
                     }
                 });
             self.workspace.layout.property_sections[1] = Some((

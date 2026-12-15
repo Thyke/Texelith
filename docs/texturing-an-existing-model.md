@@ -2,7 +2,7 @@
 
 Open the model’s albedo PNG or JPEG and choose **Texture for a model (UV)**. Load the OBJ, glTF, GLB or FBX in the 3D preview. Texelith reads UV set 0. If you load the mesh first, the image choice highlights UV mode. If a tileable material is already open, the mesh-load hint lets you switch in one click.
 
-For a layered project on the mesh, switch to **Mix** and choose **Import model…** from **Preview** at the bottom of the viewport, or from the **Setup** tab behind the viewport gear. Use the same menu to preview the stack on a plane, sphere, cube or cylinder while keeping the model and its mesh maps in the document. Choose the model by name to return to it. **Mesh maps** shows bake progress and map status. Select a material layer to switch its projection between **UV** and **Box**.
+For a layered project on the mesh, switch to **Mix** and choose **Import model…** from **Preview** at the bottom of the viewport, or from the **Setup** tab behind the viewport gear. Use the same menu to preview the stack on a plane, sphere, cube or cylinder while keeping the model and its mesh maps in the document. Choose the model by name to return to it. **Mesh maps** shows bake progress and map status. Select a material layer to switch its projection between **UV** and **Triplanar**; see [Triplanar projection](model-document.md#triplanar-projection).
 
 Skeletal meshes load in their bind pose. Texelith uses the base geometry and ignores skin weights, morph targets and animation. Mesh parts in the imported scene share one preview model and UV space.
 

@@ -1,6 +1,8 @@
 struct Scene {
     camera: vec4<f32>, focus: vec4<f32>, light: vec4<f32>, reserved: vec4<f32>,
     options: vec4<f32>, background: vec4<f32>,
+    // x: tone mapping mode, y: display exposure (stops), z: validation overlay.
+    display: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(1) @binding(0) var albedo_map: texture_2d<f32>;
@@ -196,6 +198,13 @@ fn direct_brdf(color: vec3<f32>, r: f32, m: f32, nv: f32, nl: f32, nh: f32, vh: 
     // AO attenuates indirect diffuse only.
     let direct=direct_brdf(color,r,m,max(dot(n,v),0.0),max(dot(n,l),0.0),clamp(dot(n,h),0.0,1.0),clamp(dot(v,h),0.0,1.0));
     let lit=direct*scene.light.w+indirect(color,r,m,n,v,clamp(sample_map(ao_map,uv,dx,dy).x,0.0,1.0));
+    if scene.display.z > 0.5 {
+        // Albedo outside the PBR range: a flat mark (alpha 0.75 skips the curve).
+        let mark = albedo_mark(color, m);
+        if mark.a > 0.0 {
+            return vec4(mark.rgb * (0.6 + 0.4 * max(dot(n, v), 0.0)), 0.75);
+        }
+    }
     let radiance=mix(lit, vec3(0.55), grid * scene.options.z * 0.45);
     // Preserve linear HDR until the display pass. Alpha marks covered material
     // (the background clear uses zero); final display is always opaque.

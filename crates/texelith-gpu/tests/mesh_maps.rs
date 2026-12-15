@@ -800,6 +800,156 @@ fn box_projection_matches_each_cube_face_and_blends_between_axes() {
     });
 }
 
+/// UV sphere of radius 1 between latitudes ±80°. Its single island spans
+/// `0.05..0.95` in both UV axes; the longitude seam sits at u = 0.05 / 0.95.
+fn uv_sphere(segments: u32, rings: u32) -> ModelGeometry {
+    let mut mesh = new_mesh();
+    let limit = 80f32.to_radians();
+    for ring in 0..=rings {
+        for segment in 0..=segments {
+            let (u, v) = (segment as f32 / segments as f32, ring as f32 / rings as f32);
+            let lon = u * std::f32::consts::TAU;
+            let lat = -limit + v * 2. * limit;
+            let normal = [lat.cos() * lon.cos(), lat.sin(), lat.cos() * lon.sin()];
+            mesh.mesh.vertices.push(Vertex {
+                position: normal,
+                normal,
+                uv: [0.05 + 0.9 * u, 0.05 + 0.9 * v],
+                tangent: [-lon.sin(), 0., lon.cos(), 1.],
+            });
+        }
+    }
+    let columns = segments + 1;
+    for ring in 0..rings {
+        for segment in 0..segments {
+            let i = ring * columns + segment;
+            mesh.mesh
+                .indices
+                .extend([i, i + 1, i + columns, i + 1, i + columns + 1, i + columns]);
+            mesh.triangle_parts.extend([0; 2]);
+        }
+    }
+    mesh
+}
+
+/// The analytic sphere normal under UV `(u, v)` of [`uv_sphere`].
+fn sphere_normal(u: f32, v: f32) -> [f32; 3] {
+    let limit = 80f32.to_radians();
+    let lon = (u - 0.05) / 0.9 * std::f32::consts::TAU;
+    let lat = -limit + (v - 0.05) / 0.9 * 2. * limit;
+    [lat.cos() * lon.cos(), lat.sin(), lat.cos() * lon.sin()]
+}
+
+fn uv_placement(session: &mut Session, layer: NodeId) {
+    set(
+        session,
+        layer,
+        ParameterId::LayerPlacement,
+        ParameterValue::Placement(Placement::default()),
+    );
+}
+
+#[test]
+fn triplanar_sphere_hides_the_uv_seam_and_meets_the_hard_box_at_zero_softness() {
+    gpu::with_gpu(|gpu| {
+        let mesh = Arc::new(uv_sphere(96, 48));
+        let extent = Extent::new(512, 512).unwrap();
+        let binding = binding(&mesh, extent);
+        let worker = model_worker(gpu, &binding, &mesh);
+        let mut session = model_session(&binding);
+        // A smooth gradient: any jump between neighbouring surface points is a seam.
+        let layer = add_box_surface(&worker, &mut session, extent, None, |x, y| {
+            [(x / 2) as u8, (y / 2) as u8, 96, 255]
+        });
+        let albedo = |session: &Session, id| {
+            let material = evaluate(&worker, session, id, &[MapKind::Albedo]);
+            gpu.read(material.outputs[&MapKind::Albedo].texture())
+        };
+        let width = extent.width as usize;
+        // Pixel columns 26 and 485 sit just inside both sides of the longitude
+        // seam: the same surface points, 0.025 rad apart.
+        let seam_jump = |values: &[[f64; 4]]| {
+            (60..452)
+                .step_by(8)
+                .map(|y| {
+                    let (a, b) = (values[y * width + 26], values[y * width + 485]);
+                    (0..3).map(|c| (a[c] - b[c]).abs()).fold(0., f64::max)
+                })
+                .fold(0., f64::max)
+        };
+
+        box_placement(&mut session, layer, 1., 0.5);
+        let soft = albedo(&session, 1);
+        let jump = seam_jump(&soft);
+        assert!(jump < 0.03, "triplanar seam jump {jump}");
+
+        uv_placement(&mut session, layer);
+        let uv = albedo(&session, 2);
+        let jump = seam_jump(&uv);
+        assert!(jump > 0.3, "the UV projection must show the seam: {jump}");
+
+        // Softness 0 is the unchanged hard box. A tiny softness (k = 100) must
+        // land on it wherever one axis clearly dominates the normal.
+        box_placement(&mut session, layer, 1., 0.);
+        let hard = albedo(&session, 3);
+        box_placement(&mut session, layer, 1., 0.01);
+        let near = albedo(&session, 4);
+        let mut compared = 0;
+        for y in 40..472 {
+            for x in 40..472 {
+                let (u, v) = ((x as f32 + 0.5) / 512., (y as f32 + 0.5) / 512.);
+                let mut a = sphere_normal(u, v).map(f32::abs);
+                a.sort_by(f32::total_cmp);
+                if a[1] / a[2] > 0.85 {
+                    continue;
+                }
+                compared += 1;
+                let (h, n) = (hard[y * width + x], near[y * width + x]);
+                for c in 0..3 {
+                    assert!((h[c] - n[c]).abs() < 1e-3, "({x}, {y}) {h:?} vs {n:?}");
+                }
+            }
+        }
+        assert!(compared > 50_000, "{compared}");
+    });
+}
+
+#[test]
+fn triplanar_blend_keeps_a_flat_normal_map_flat() {
+    gpu::with_gpu(|gpu| {
+        let mesh = Arc::new(uv_sphere(96, 48));
+        let extent = Extent::new(256, 256).unwrap();
+        let binding = binding(&mesh, extent);
+        let worker = model_worker(gpu, &binding, &mesh);
+        let mut session = model_session(&binding);
+        let normal = upload(
+            &worker,
+            extent,
+            TypedSourcePixels::NormalRgb8 {
+                pixels: [128, 128, 255].repeat(256 * 256).into(),
+                convention: NormalConvention::OpenGl,
+            },
+        );
+        let layer = add_box_surface(&worker, &mut session, extent, Some(normal), |_, _| {
+            [128, 128, 128, 255]
+        });
+        for (id, softness) in [(1, 0.), (2, 0.5), (3, 1.)] {
+            box_placement(&mut session, layer, 1.5, softness);
+            let material = evaluate(&worker, &session, id, &[MapKind::Normal]);
+            let normals = gpu.read(material.outputs[&MapKind::Normal].texture());
+            for y in (20..236).step_by(3) {
+                for x in (20..236).step_by(3) {
+                    let n = normals[y * 256 + x];
+                    assert!(
+                        n[0].abs() < 0.01 && n[1].abs() < 0.01 && n[2] > 0.999,
+                        "softness {softness} ({x}, {y}): {n:?}"
+                    );
+                }
+            }
+        }
+    });
+}
+
 #[test]
 fn mesh_normal_mask_selects_only_the_top_cube_face() {
     gpu::with_gpu(|gpu| {

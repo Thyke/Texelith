@@ -1,7 +1,10 @@
 use crate::{command_adapter::UiAction, controls::Controls, theme};
 use serde::{Deserialize, Serialize};
 use texelith_core::{CommandRequest, MapKind, OutputPort, PreviewMesh, PreviewSetup, ViewMode};
-use texelith_gpu::{ibl::EnvironmentPreset, pbr::Background};
+use texelith_gpu::{
+    ibl::EnvironmentPreset,
+    pbr::{Background, ToneMapping},
+};
 
 use super::labels::text;
 
@@ -51,11 +54,17 @@ pub(crate) struct DisplaySettings {
     pub resolution: ResolutionScale,
     pub moving_resolution: bool,
     pub moving_no_displacement: bool,
+    /// Display curve for the lit material and the sky. Exported maps never use it.
+    pub tone_mapping: ToneMapping,
+    /// Display exposure in stops, see [`Self::exposure`].
+    pub exposure: f32,
 }
 
 impl Default for DisplaySettings {
     fn default() -> Self {
         Self {
+            tone_mapping: ToneMapping::Standard,
+            exposure: 0.,
             background: Background::default(),
             flat_color: [0.018; 3],
             vertical_fov: 45.,
@@ -69,6 +78,19 @@ impl Default for DisplaySettings {
 }
 
 impl DisplaySettings {
+    pub const EXPOSURE_RANGE: std::ops::RangeInclusive<f32> = -4.0..=4.0;
+
+    /// The display exposure in stops, kept to the slider range (and finite)
+    /// whatever a settings file holds.
+    pub fn exposure(&self) -> f32 {
+        if self.exposure.is_finite() {
+            self.exposure
+                .clamp(*Self::EXPOSURE_RANGE.start(), *Self::EXPOSURE_RANGE.end())
+        } else {
+            0.
+        }
+    }
+
     pub fn vertical_fov(&self) -> f32 {
         self.vertical_fov.clamp(15., 100.)
     }
@@ -114,6 +136,14 @@ fn background_label(background: Background) -> &'static str {
         Background::Environment => "background-environment",
         Background::Gradient => "background-gradient",
         Background::Flat => "background-flat",
+    }
+}
+
+fn tone_mapping_label(mode: ToneMapping) -> &'static str {
+    match mode {
+        ToneMapping::Standard => "tone-mapping-standard",
+        ToneMapping::AcesFilmic => "tone-mapping-aces",
+        ToneMapping::Neutral => "tone-mapping-neutral",
     }
 }
 
@@ -439,6 +469,41 @@ impl Controls {
                 egui::Slider::new(&mut settings.vertical_fov, 15.0..=100.0).suffix("°"),
             );
             ui.end_row();
+            ui.label(text("tone-mapping"))
+                .on_hover_text(text("tone-mapping-tip"));
+            let tone = egui::ComboBox::from_id_salt("viewport-tone-mapping")
+                .selected_text(text(tone_mapping_label(settings.tone_mapping)))
+                .show_ui(ui, |ui| {
+                    for mode in ToneMapping::ALL {
+                        ui.selectable_value(
+                            &mut settings.tone_mapping,
+                            mode,
+                            text(tone_mapping_label(mode)),
+                        )
+                        .on_hover_text(text(&format!("{}-tip", tone_mapping_label(mode))));
+                    }
+                })
+                .response
+                .on_hover_text(text("tone-mapping-tip"));
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("tone-mapping", tone.rect);
+            ui.end_row();
+            ui.label(text("display-exposure"))
+                .on_hover_text(text("display-exposure-tip"));
+            let exposure = theme::slider(
+                ui,
+                egui::Slider::new(&mut settings.exposure, DisplaySettings::EXPOSURE_RANGE)
+                    .step_by(0.1)
+                    .suffix(" EV"),
+            )
+            .on_hover_text(text("display-exposure-tip"));
+            self.workspace
+                .layout
+                .viewport_buttons
+                .insert("display-exposure", exposure.rect);
+            ui.end_row();
             ui.label(text("light-intensity"));
             let intensity = theme::slider(ui, egui::Slider::new(&mut light.intensity, 0.0..=10.));
             self.workspace
@@ -510,6 +575,8 @@ mod tests {
             resolution: ResolutionScale::ThreeQuarters,
             moving_resolution: true,
             moving_no_displacement: true,
+            tone_mapping: ToneMapping::AcesFilmic,
+            exposure: -1.5,
         };
         let path =
             std::env::temp_dir().join(format!("texelith-display-{}.json", std::process::id()));
@@ -525,5 +592,13 @@ mod tests {
         let legacy: crate::library::Settings = serde_json::from_str("{}").unwrap();
         assert!(!legacy.viewport.moving_no_displacement);
         assert_eq!(legacy.viewport.render_scale(true), 1.);
+        // Older settings files open with today's Standard curve at 0 EV.
+        assert_eq!(legacy.viewport.tone_mapping, ToneMapping::Standard);
+        assert_eq!(legacy.viewport.exposure(), 0.);
+        let wild = DisplaySettings {
+            exposure: 9.,
+            ..Default::default()
+        };
+        assert_eq!(wild.exposure(), 4.);
     }
 }

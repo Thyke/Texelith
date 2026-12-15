@@ -1,5 +1,6 @@
 //! Direct, neutral metallic/roughness inspection shading (ADR 0008).
 //! All GPU payloads are supplied by the shared worker's admission ledger.
+pub mod albedo_range;
 pub(crate) mod displacement;
 mod mesh;
 mod renderer;
@@ -16,13 +17,119 @@ pub enum Background {
     Flat,
 }
 
-pub(crate) const SCENE_BYTES: u64 = 96;
+/// Display curve for lit viewport pixels and the environment sky. Exported
+/// maps and unlit inspection never pass through it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ToneMapping {
+    /// The original fixed rational fit; frames are unchanged from earlier versions.
+    #[default]
+    Standard,
+    /// The common fitted ACES curve, with its colour matrices.
+    AcesFilmic,
+    /// A filmic curve on the brightest channel that keeps hue.
+    Neutral,
+}
+
+impl ToneMapping {
+    pub const ALL: [Self; 3] = [Self::Standard, Self::AcesFilmic, Self::Neutral];
+
+    fn index(self) -> f32 {
+        match self {
+            Self::Standard => 0.0,
+            Self::AcesFilmic => 1.0,
+            Self::Neutral => 2.0,
+        }
+    }
+
+    /// CPU reference of the shader curve in `shaders/viewport_shared/tone.wgsl`,
+    /// for linear radiance already scaled by the display exposure.
+    pub fn apply(self, rgb: [f32; 3]) -> [f32; 3] {
+        match self {
+            Self::Standard => rgb.map(tone_map),
+            Self::AcesFilmic => aces_filmic(rgb),
+            Self::Neutral => neutral(rgb),
+        }
+    }
+}
+
+/// Mid grey (0.18) under ACES Filmic lands on about the same display value as
+/// under Standard after this one-stop gain, so switching curves changes
+/// highlight and colour handling, not overall brightness.
+pub const ACES_EXPOSURE_GAIN: f32 = 2.0;
+/// Linear sRGB to the ACES working space with the reference saturation step.
+const ACES_INPUT: [[f32; 3]; 3] = [
+    [0.59719, 0.35458, 0.04823],
+    [0.07600, 0.90834, 0.01566],
+    [0.02840, 0.13383, 0.83777],
+];
+/// The ACES working space back to linear sRGB.
+const ACES_OUTPUT: [[f32; 3]; 3] = [
+    [1.60475, -0.53108, -0.07367],
+    [-0.10208, 1.10813, -0.00605],
+    [-0.00327, -0.07276, 1.07602],
+];
+
+fn mat3(m: [[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
+    m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
+}
+
+/// Rational fit of the ACES reference tone scale (RRT and display transform).
+fn aces_curve(v: f32) -> f32 {
+    let a = v * (v + 0.0245786) - 0.000090537;
+    let b = v * (0.983729 * v + 0.432951) + 0.238081;
+    a / b
+}
+
+fn aces_filmic(rgb: [f32; 3]) -> [f32; 3] {
+    let v = mat3(
+        ACES_INPUT,
+        rgb.map(|c| c.clamp(0.0, 65504.0) * ACES_EXPOSURE_GAIN),
+    );
+    mat3(ACES_OUTPUT, v.map(aces_curve)).map(|c| c.clamp(0.0, 1.0))
+}
+
+/// Our neutral curve `x (x + b) / (x² + c x + d)`: monotonic, rises to 1,
+/// a short toe, 0.18 maps to 0.267 like Standard and 1.0 maps to 0.80.
+pub fn neutral_curve(x: f32) -> f32 {
+    let x = x.max(0.0);
+    if x > 1.0 {
+        (1.0 + 0.0192 / x) / (1.0 + 0.21 / x + 0.0641 / (x * x))
+    } else {
+        x * (x + 0.0192) / (x * (x + 0.21) + 0.0641)
+    }
+}
+
+/// Maps the brightest channel through [`neutral_curve`] and scales all three
+/// by the same ratio, so hue and channel ratios survive. Close to white, the
+/// colour eases towards grey of the same value, which keeps the hue.
+fn neutral(rgb: [f32; 3]) -> [f32; 3] {
+    let rgb = rgb.map(|c| c.clamp(0.0, 65504.0));
+    let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+    if peak <= 0.0 {
+        return [0.0; 3];
+    }
+    let mapped = neutral_curve(peak);
+    let t = ((mapped - 0.8) / 0.2).clamp(0.0, 1.0);
+    let towards_white = t * t * 0.5;
+    rgb.map(|c| {
+        let scaled = c * (mapped / peak);
+        (scaled + (mapped - scaled) * towards_white).clamp(0.0, 1.0)
+    })
+}
+
+pub(crate) const SCENE_BYTES: u64 = 112;
 
 /// Material multipliers/overrides for inspection. Maps remain authoritative.
 #[derive(Clone, Copy, Debug)]
 pub struct PbrSettings {
     /// Stops, applied to material radiance before the fixed tone curve.
     pub exposure: f32,
+    /// Display curve for the lit material and the environment sky.
+    pub tone_mapping: ToneMapping,
+    /// Display exposure in stops. Unlike `exposure`, it also scales the sky.
+    pub display_exposure: f32,
+    /// Marks albedo outside the recommended PBR range on the lit material.
+    pub validate: bool,
     pub surface: crate::pom::SurfaceSettings,
     pub base_color: [f32; 3],
     pub roughness: Option<f32>,
@@ -48,6 +155,9 @@ impl Default for PbrSettings {
     fn default() -> Self {
         Self {
             exposure: 0.0,
+            tone_mapping: ToneMapping::Standard,
+            display_exposure: 0.0,
+            validate: false,
             surface: Default::default(),
             base_color: [1.0; 3],
             roughness: None,
@@ -70,6 +180,8 @@ impl PbrSettings {
     pub fn validate(self) -> Result<(), crate::GpuError> {
         self.surface.validate()?;
         if !self.exposure.is_finite()
+            || !self.display_exposure.is_finite()
+            || !(-20.0..=20.0).contains(&self.display_exposure)
             || !self.environment_rotation.is_finite()
             || !self.background_blur.is_finite()
             || !(0.0..=1.0).contains(&self.background_blur)
@@ -95,7 +207,7 @@ impl PbrSettings {
         Ok(())
     }
     /// Uniform payload for the shared PBR viewport pipelines.
-    pub fn scene(self, camera: Camera, light: &Light, extent: Extent) -> [[f32; 4]; 6] {
+    pub fn scene(self, camera: Camera, light: &Light, extent: Extent) -> [[f32; 4]; 7] {
         // Scale before normalizing: finite, very large light directions cannot overflow.
         let s = light
             .direction
@@ -153,6 +265,12 @@ impl PbrSettings {
                 self.background_color[1],
                 self.background_color[2],
                 f32::from(self.anti_aliasing),
+            ],
+            [
+                self.tone_mapping.index(),
+                self.display_exposure,
+                f32::from(self.validate),
+                0.0,
             ],
         ]
     }
@@ -270,5 +388,90 @@ pub(crate) fn mesh_index(mesh: &texelith_core::PreviewMesh) -> Result<usize, cra
         Custom(_) => Err(crate::GpuError(
             "custom mesh bridge is not installed (T-069)".into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tone_tests {
+    use super::*;
+
+    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3)
+    }
+
+    #[test]
+    fn standard_is_the_original_curve_bit_for_bit() {
+        for i in 0..=4096 {
+            let x = i as f32 / 256.0;
+            let [r, _, _] = ToneMapping::Standard.apply([x; 3]);
+            assert_eq!(r.to_bits(), tone_map(x).to_bits(), "{x}");
+        }
+        assert_eq!(PbrSettings::default().tone_mapping, ToneMapping::Standard);
+        assert_eq!(PbrSettings::default().display_exposure, 0.0);
+    }
+
+    #[test]
+    fn aces_filmic_maps_known_inputs() {
+        let aces = |rgb| ToneMapping::AcesFilmic.apply(rgb);
+        assert_eq!(aces([0.0; 3]), [0.0; 3]);
+        assert!(close(aces([0.18; 3]), [0.2653; 3]), "{:?}", aces([0.18; 3]));
+        assert!(close(aces([1.0; 3]), [0.8036; 3]), "{:?}", aces([1.0; 3]));
+        assert_eq!(aces([100.0; 3]), [1.0; 3]);
+        // Saturated colours bleed into the other channels, as the curve does.
+        let red = aces([1.0, 0.0, 0.0]);
+        assert!(close(red, [1.0, 0.0218, 0.0102]), "{red:?}");
+        // Mid grey stays within a few codes of Standard (ACES_EXPOSURE_GAIN).
+        let standard = ToneMapping::Standard.apply([0.18; 3])[0];
+        assert!((aces([0.18; 3])[0] - standard).abs() < 0.005);
+    }
+
+    #[test]
+    fn neutral_keeps_hue_and_rises_monotonically() {
+        let hue = |[r, g, b]: [f32; 3]| {
+            let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+            (max - g) / (max - min)
+        };
+        for input in [[2.0, 1.0, 0.5], [0.3, 0.2, 0.05], [12.0, 6.0, 1.0]] {
+            let output = ToneMapping::Neutral.apply(input);
+            assert!(
+                (hue(output) - hue(input)).abs() < 1e-4,
+                "{input:?} -> {output:?}"
+            );
+        }
+        assert!((neutral_curve(0.18) - 0.267).abs() < 0.001);
+        assert!((neutral_curve(1.0) - 0.8).abs() < 0.001);
+        // Strictly rising over the working range, never above 1 beyond it
+        // (far out, neighbouring f32 results may round to the same value).
+        let mut last = 0.0;
+        for i in 1..=10_000 {
+            let value = neutral_curve(i as f32 * 0.01);
+            assert!(value < 1.0 && (value > last || (i > 1000 && value >= last)));
+            last = value;
+        }
+    }
+
+    #[test]
+    fn scene_carries_tone_mapping_exposure_and_validation() {
+        let settings = PbrSettings {
+            tone_mapping: ToneMapping::Neutral,
+            display_exposure: -1.5,
+            validate: true,
+            ..Default::default()
+        };
+        let scene = settings.scene(
+            Camera::default(),
+            &Light::default(),
+            Extent::new(4, 4).unwrap(),
+        );
+        assert_eq!(scene[6], [2.0, -1.5, 1.0, 0.0]);
+        assert_eq!(std::mem::size_of_val(&scene) as u64, SCENE_BYTES);
+        assert!(
+            PbrSettings {
+                display_exposure: f32::NAN,
+                ..Default::default()
+            }
+            .validate()
+            .is_err()
+        );
     }
 }

@@ -13,6 +13,7 @@ mod params;
 mod ports;
 mod seamless;
 mod validate;
+mod white_balance;
 
 pub use blend::*;
 pub use builder::*;
@@ -24,6 +25,7 @@ pub use params::*;
 pub use ports::*;
 pub use seamless::*;
 use validate::*;
+pub use white_balance::*;
 
 pub const MATERIAL_GRAPH_SCHEMA_VERSION: u32 = 2;
 /// Compiled nodes, including every layer's private nodes.

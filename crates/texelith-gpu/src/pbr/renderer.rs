@@ -84,7 +84,13 @@ pub(crate) fn display_pipeline(
     });
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("T-065 tone/exact sRGB"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/pbr/display.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(
+            concat!(
+                include_str!("../../shaders/viewport_shared/tone.wgsl"),
+                include_str!("../../shaders/pbr/display.wgsl")
+            )
+            .into(),
+        ),
     });
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("T-065 HDR display"),

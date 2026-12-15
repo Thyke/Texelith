@@ -20,6 +20,7 @@ mod gallery;
 mod mix;
 mod paint;
 mod panel_clicks;
+mod quick_wins;
 mod studio;
 mod viewport;
 
@@ -111,6 +112,7 @@ enum ScenarioKind {
     Channels,
     BlendModes,
     Gallery,
+    QuickWins,
 }
 
 struct Scenario {
@@ -149,6 +151,11 @@ impl Scenario {
             (|c| c.snapshot_placement.is_some(), Placement, 3),       // --snapshot-placement
             (|c| c.snapshot_channels.is_some(), Channels, 3),         // --snapshot-channels
             (|c| c.snapshot_blend_modes, BlendModes, 6),              // --snapshot-blend-modes
+            (
+                |c| c.snapshot_quick_wins,
+                QuickWins,
+                quick_wins::QUICK_WINS_CAPTURES,
+            ), // --snapshot-quick-wins
         ];
         let (kind, count) = FLAGS
             .iter()
@@ -230,6 +237,10 @@ pub(crate) struct Driver {
     failures: Vec<String>,
     /// A target's rect from the previous frame, to act once it stops moving.
     held_rect: Option<egui::Rect>,
+    /// The document the quick-wins scenario replaces with its overexposed photo.
+    quick_document: Option<u64>,
+    /// Where the quick-wins scenario picks neutral grey on its tinted photo.
+    quick_pick: Option<[f32; 2]>,
 }
 
 impl Driver {
@@ -339,6 +350,7 @@ impl Driver {
                 | PanelClicks
                 | LayerTools
                 | Viewport
+                | QuickWins
         ) && self.stage == 0
             && let Some([width, height]) = config.studio_snapshot_size
         {
@@ -412,6 +424,7 @@ impl Driver {
             ),
             BlendModes => self.blend_modes(ctx, c, settled, captures),
             Gallery => self.gallery(ctx, c, settled, config, captures),
+            QuickWins => self.quick_wins(ctx, c, settled, config, captures),
         };
         match result {
             StepResult::Pending => false,

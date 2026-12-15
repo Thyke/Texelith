@@ -630,8 +630,10 @@ pub(crate) fn material_shader(ibl: bool) -> String {
         include_str!("../../shaders/viewport_shared/direct.wgsl").to_owned()
     };
     format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}",
         height_sampling_shader(),
+        include_str!("../../shaders/viewport_shared/tone.wgsl"),
+        crate::pbr::albedo_range::shader_source(),
         lighting,
         include_str!("../../shaders/viewport_shared/material.wgsl")
     )

@@ -524,7 +524,11 @@ impl Controls {
             (true, "model-projection-uv"),
             (false, "model-projection-box"),
         ] {
-            if theme::segment(ui, is_uv == uv, text(key)).clicked() && is_uv != uv {
+            let mut segment = theme::segment(ui, is_uv == uv, text(key));
+            if !uv {
+                segment = segment.on_hover_text(text("model-projection-box-tip"));
+            }
+            if segment.clicked() && is_uv != uv {
                 let projection = if uv {
                     Projection::Uv
                 } else {
@@ -545,20 +549,83 @@ impl Controls {
         }
     }
 
-    pub(super) fn model_seam_softness(&mut self, ui: &mut Ui, node: NodeId, placement: Placement) {
+    /// Triplanar fields: scale, the three axis rotations and blend sharpness.
+    /// Sharpness is shown as `1 - seam_softness`, so the stored field keeps its
+    /// meaning and old projects load unchanged.
+    pub(super) fn model_triplanar_properties(
+        &mut self,
+        ui: &mut Ui,
+        node: NodeId,
+        placement: Placement,
+    ) {
         let address = ParameterAddress {
             node,
             parameter: ParameterId::LayerPlacement,
         };
-        if let Projection::Box {
+        let Projection::Box {
             scale,
             rotation,
-            mut seam_softness,
+            seam_softness,
         } = placement.projection
+        else {
+            return;
+        };
+        for (i, (key, tip, mut value, range)) in [
+            (
+                "model-triplanar-scale",
+                "model-triplanar-scale-tip",
+                scale,
+                0.1..=32.0,
+            ),
+            (
+                "model-triplanar-rotation-x",
+                "model-triplanar-rotation-tip",
+                rotation[0],
+                -180.0..=180.0,
+            ),
+            (
+                "model-triplanar-rotation-y",
+                "model-triplanar-rotation-tip",
+                rotation[1],
+                -180.0..=180.0,
+            ),
+            (
+                "model-triplanar-rotation-z",
+                "model-triplanar-rotation-tip",
+                rotation[2],
+                -180.0..=180.0,
+            ),
+            (
+                "model-seam-softness",
+                "model-seam-softness-tip",
+                1.0 - seam_softness,
+                0.0..=1.0,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let response = ui.add(
-                egui::Slider::new(&mut seam_softness, 0.0..=1.0).text(text("model-seam-softness")),
-            );
+            let mut responses = Vec::new();
+            ui.push_id((node, key), |ui| {
+                crate::inspectors::rows::float_range(
+                    ui,
+                    &text(key),
+                    &mut value,
+                    range.clone(),
+                    range.clone(),
+                    &mut responses,
+                );
+            });
+            if let Some(first) = responses.first() {
+                first.clone().on_hover_text(text(tip));
+            }
+            let value = value.clamp(*range.start(), *range.end());
+            let (mut scale, mut rotation, mut seam_softness) = (scale, rotation, seam_softness);
+            match i {
+                0 => scale = value,
+                1..=3 => rotation[i - 1] = value,
+                _ => seam_softness = (1.0 - value).clamp(0.0, 1.0),
+            }
             let next = Placement {
                 projection: Projection::Box {
                     scale,
@@ -571,7 +638,7 @@ impl Controls {
                 ui,
                 address,
                 ParameterValue::Placement(next),
-                &[response],
+                &responses,
             );
         }
     }

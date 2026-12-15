@@ -282,6 +282,8 @@ pub enum ParameterId {
     Feather,
     MaskMode,
     SeamlessMethod,
+    /// Per-channel gain on a photo colour source (Material module).
+    WhiteBalance,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

@@ -51,6 +51,7 @@ impl ExportCapture {
                 match &node.params {
                     MaterialNodeParams::LegacySource(source)
                     | MaterialNodeParams::ColorSource(source)
+                    | MaterialNodeParams::BalancedColorSource { source, .. }
                     | MaterialNodeParams::HeightSource(source)
                     | MaterialNodeParams::ScalarSource { source, .. }
                     | MaterialNodeParams::NormalSource { source, .. } => {

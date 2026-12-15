@@ -102,20 +102,23 @@ impl Controls {
         ui: &mut egui::Ui,
         inspector: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
-        let map = self
+        let kind = self
             .session
             .snapshot()
-            .map(|s| {
-                material_ui::labels::text(material_ui::map_label(
-                    s.graph.selected_output_ref().port.map_kind(),
-                ))
-            })
+            .map(|s| s.graph.selected_output_ref().port.map_kind());
+        let map = kind
+            .map(|kind| material_ui::labels::text(material_ui::map_label(kind)))
             .unwrap_or_default();
         let section = egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             theme::panel_title(ui, format!("{} {}", map, text("properties")))
                 .default_open(true)
-                .show_unindented(ui, |ui| inspector(self, ui));
+                .show_unindented(ui, |ui| {
+                    if kind == Some(texelith_core::MapKind::Albedo) {
+                        self.white_balance_controls(ui);
+                    }
+                    inspector(self, ui)
+                });
         });
         self.workspace.layout.map_properties = Some(section.response.rect);
     }

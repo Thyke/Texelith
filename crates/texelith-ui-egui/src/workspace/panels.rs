@@ -165,7 +165,8 @@ impl Controls {
                     )
             }) {
                 let source_label = match node.params {
-                    MaterialNodeParams::ColorSource(_) => "Source: sRGB photo",
+                    MaterialNodeParams::ColorSource(_)
+                    | MaterialNodeParams::BalancedColorSource { .. } => "Source: sRGB photo",
                     MaterialNodeParams::HeightSource(_) => "Source: linear height",
                     _ => "Source: encoded normal",
                 };

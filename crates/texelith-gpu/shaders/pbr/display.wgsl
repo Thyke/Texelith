@@ -3,11 +3,14 @@
 struct Scene {
     camera: vec4<f32>, focus: vec4<f32>, light: vec4<f32>, environment: vec4<f32>,
     options: vec4<f32>, background: vec4<f32>,
+    // x: tone mapping mode, y: display exposure (stops), z: validation overlay.
+    display: vec4<f32>,
 }
 @group(0) @binding(2) var<uniform> scene: Scene;
-// Original fixed rational fit. x is bounded by finite Rgba16Float storage.
+// The curves live in viewport_shared/tone.wgsl, prepended to this source.
+// x is bounded by finite Rgba16Float storage.
 fn tone_map(x: vec3<f32>) -> vec3<f32> {
-    return clamp(x*(2.51*x+0.03)/(x*(2.43*x+0.59)+0.14),vec3(0.0),vec3(1.0));
+    return display_tone(display_exposed(x, scene.display.y), scene.display.x);
 }
 fn encode_srgb(linear: vec3<f32>) -> vec3<f32> {
     let v=clamp(linear,vec3(0.0),vec3(1.0));

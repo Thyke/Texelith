@@ -75,6 +75,74 @@ fn eyedropper_reads_final_albedo_from_the_clicked_canvas_location() {
 }
 
 #[test]
+fn white_balance_pick_neutralises_the_clicked_photo_pixel_in_one_undo_step() {
+    if gpu_availability::skip_if_no_gpu() {
+        return;
+    }
+    let _serial = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = Harness::new();
+    let mut c = Controls::new_material();
+    let extent = Extent::new(32, 32).unwrap();
+    let pixels = TypedSourcePixels::Rgba8 {
+        pixels: [200, 160, 110, 255].repeat(1024).into(),
+        interpretation: InputInterpretation::SrgbPhoto,
+    };
+    let descriptor = pixels.descriptor(extent).unwrap();
+    h.decoded(&mut c, TypedSourceUpload { descriptor, pixels });
+    h.until(&mut c, |r, _| r.publications > 0);
+    c.action(UiAction::Request(CommandRequest::SelectMap {
+        map: MapKind::Albedo,
+    }));
+    assert_eq!(c.white_balance_source().map(|(_, g)| g), Some([1.0; 3]));
+    let undo = c.session.history().undo_entries;
+    c.inspectors.white_balance_sampling = true;
+    let ctx = egui::Context::default();
+    let canvas = egui::Rect::from_min_size(egui::pos2(420.0, 80.0), egui::vec2(320.0, 320.0));
+    let point = egui::pos2(560.0, 240.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos: point,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for events in [
+        vec![],
+        vec![egui::Event::PointerMoved(point)],
+        vec![button(true)],
+        vec![button(false)],
+    ] {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                focused: true,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 540.0),
+                )),
+                ..Default::default()
+            },
+            |ui| c.viewport_gestures(ui, canvas),
+        );
+        output.textures_delta.clear();
+    }
+    assert!(c.inspectors.canvas_pick.is_some());
+    assert!(!c.inspectors.white_balance_sampling);
+    h.until(&mut c, |_, c| {
+        c.white_balance_source().is_some_and(|(_, g)| g != [1.0; 3])
+    });
+    let (_, gain) = c.white_balance_source().unwrap();
+    let linear = |code: f32| ((code / 255. + 0.055) / 1.055).powf(2.4);
+    let picked = [linear(200.), linear(160.), linear(110.)];
+    let balanced: Vec<f32> = (0..3).map(|i| picked[i] * gain[i]).collect();
+    for c in &balanced {
+        assert!((c - balanced[1]).abs() < 3e-3, "{balanced:?} from {gain:?}");
+    }
+    assert_eq!(c.session.history().undo_entries, undo + 1);
+    c.action(UiAction::Request(CommandRequest::Undo));
+    assert_eq!(c.white_balance_source().map(|(_, g)| g), Some([1.0; 3]));
+}
+
+#[test]
 fn mesh_picker_load_failure_is_visible_in_status_and_viewport() {
     if gpu_availability::skip_if_no_gpu() {
         return;

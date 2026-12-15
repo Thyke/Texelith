@@ -203,17 +203,11 @@ impl Auxiliary {
                 },
             ),
             Job::Pick(_) => {
-                let source =
-                    snapshot
-                        .graph
-                        .material_nodes()
-                        .iter()
-                        .find_map(|n| match n.params {
-                            MaterialNodeParams::ColorSource(ref source) => {
-                                Some((n.id, source.extent))
-                            }
-                            _ => None,
-                        })?;
+                let source = snapshot
+                    .graph
+                    .material_nodes()
+                    .iter()
+                    .find_map(|n| Some((n.id, n.params.color_source()?.extent)))?;
                 let output = OutputRef {
                     node: source.0,
                     port: OutputPort::Albedo,

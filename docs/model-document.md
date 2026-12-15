@@ -6,13 +6,34 @@
    OBJ, glTF, GLB or FBX file with UV0 into the window. Binding a model keeps existing
    layers and adopts the mesh’s UV space. **Mesh maps** shows the bake status.
 2. Click or drag a material from the library to lay down a base. Select a material
-   layer to choose **UV** for the existing UV layout or **Box** for object-space
-   projection. **Placement** includes **Seam softness** for blending the Box
-   projection axes.
+   layer to choose **UV** for the existing UV layout or **Triplanar** for
+   object-space projection (see [Triplanar projection](#triplanar-projection)).
 3. Add a smart material such as **Edge wear**, or add a mask and choose a
    mesh component from **+ Component**. Choose **2D** or click the UV inset to
    inspect the texture and wireframe. Select a Paint layer to edit the texture,
    or click **Export** to write the active Mix document’s maps.
+
+## Triplanar projection
+
+Triplanar projects a material onto the model along its three object axes
+instead of through the UV layout. Use it when the UVs stretch, pinch at the
+poles of a sphere, or split a surface into islands whose seams show. The
+**Placement** section of a triplanar layer has:
+
+- **Scale**: repeats of the material per model size along each axis.
+- **Rotation X / Y / Z**: turns the projection axes around the model.
+- **Blend sharpness**: how sharply the three projections meet. At 1 each
+  pixel takes the axis its surface faces most, which gives hard box seams.
+  Lower values blend the axes by surface angle; the weight of each axis is
+  the matching component of the surface normal raised to the power
+  1 / (1 − sharpness), normalised so the three weights add up to one.
+
+Colour, height, roughness and the other scalar channels blend with the same
+weights. Normal maps are not averaged: each axis turns its sample into a slope
+along that projection's own axes, the weighted slopes are added and the result
+is expressed in the mesh's tangent frame, so a flat normal map stays flat at
+every sharpness. Projects saved with the earlier Box projection open
+unchanged; at full sharpness the result is the same as before.
 
 Use **Import model…** again to replace the model and bake against its geometry.
 Imported mesh maps are cleared when the geometry changes. **Rebake** opens the AO
@@ -38,7 +59,7 @@ overlaps and covers thin triangles that intersect a texel. The coverage map
 records the original hits, and the shading maps extend into the padding.
 
 Position uses the longest axis of the centered mesh bounds, which preserves
-object-space proportions in Box projection. Curvature uses signed dihedral
+object-space proportions in triplanar projection. Curvature uses signed dihedral
 angles between welded geometric edges. Object-space distance controls the
 falloff from edges and their endpoints, including across duplicated UV seams.
 AO stores cosine-weighted visibility from directional depth maps. Mesh
@@ -47,7 +68,7 @@ occlusion masks use one minus visibility.
 Mesh map imports are linear 8-bit PNG or JPEG at the document extent. Normal
 RGB encodes the object-space vector in the unit interval. Curvature uses red
 for convex edges and green for concave edges. AO uses red for visibility, and
-ID uses RGB for part identity. The Box projection always uses the baked
+ID uses RGB for part identity. Triplanar projection always uses the baked
 geometric normal and tangent frame. Imported normals can drive mesh masks.
 
 The evidence strip shows Position, Normal, Curvature, AO, and ID from left

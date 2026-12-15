@@ -427,7 +427,13 @@ fn encode(
                 seam_softness,
             } = placement.projection
         {
-            bytes.extend_from_slice(b"box-projection-v1");
+            // v2: the soft triplanar weights changed; the hard box (softness 0)
+            // renders as before and keeps its v1 key.
+            bytes.extend_from_slice(if seam_softness > 0.0 {
+                b"box-projection-v2"
+            } else {
+                b"box-projection-v1"
+            });
             key.encode(&mut bytes);
             floats(&mut bytes, &[scale, seam_softness]);
             floats(&mut bytes, &rotation);
@@ -622,6 +628,7 @@ fn node_tag(params: &MaterialNodeParams) -> u8 {
         MaterialNodeParams::MaskStage { .. } => 21,
         MaterialNodeParams::GroupLayer { .. } => 22,
         MaterialNodeParams::SolidSource { .. } => 23,
+        MaterialNodeParams::BalancedColorSource { .. } => 24,
     }
 }
 
@@ -903,6 +910,13 @@ fn parameters(bytes: &mut Vec<u8>, params: &MaterialNodeParams, output: OutputPo
         MaterialNodeParams::LegacySource(value)
         | MaterialNodeParams::ColorSource(value)
         | MaterialNodeParams::HeightSource(value) => source(bytes, value),
+        MaterialNodeParams::BalancedColorSource {
+            source: value,
+            gain,
+        } => {
+            source(bytes, value);
+            gain.iter().for_each(|v| float_bytes(bytes, *v));
+        }
         MaterialNodeParams::ScalarSource {
             source: value,
             channel,

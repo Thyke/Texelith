@@ -1145,6 +1145,13 @@ pub(crate) fn parameter_updates(
     value: ParameterValue,
 ) -> Result<Vec<(NodeId, crate::MaterialNodeParams)>, CoreError> {
     let owner = doc.owner(node).ok_or(CoreError::MissingNode(node))?;
+    // White balance corrects the Material module's photo. Layer photos keep
+    // the plain source their generated pipeline is recognised by.
+    if parameter == ParameterId::WhiteBalance && !matches!(owner, Owner::Base) {
+        return Err(CoreError::InvalidMaterial(
+            "white balance applies to the base photo",
+        ));
+    }
     let mask = match owner {
         Owner::Private(index) => doc
             .layers

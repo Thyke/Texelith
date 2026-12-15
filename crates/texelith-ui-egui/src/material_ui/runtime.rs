@@ -288,10 +288,18 @@ enum Work {
         bundle: CompletedMaterial,
         map: MapKind,
         heatmap: bool,
+        /// Mark albedo outside the PBR range (the bundle also carries Metallic).
+        validate: bool,
         save: Option<PathBuf>,
     },
+    /// PBR range statistics of a lit viewport material (3D and GPU 2D views).
+    Validate { material: Arc<CompletedMaterial> },
 }
 enum Event {
+    Validated {
+        generation: u64,
+        result: Result<texelith_gpu::pbr::albedo_range::AlbedoRangeStats, String>,
+    },
     Loaded {
         token: ImportToken,
         result: Result<TypedSourceUpload, String>,
@@ -347,7 +355,11 @@ impl Worker {
                             let _cpu = crate::batch_jobs::memory::reserve();
                             Event::SurfaceLoaded { token, result: decode_surface(&paths, quota, cache.as_deref()) }
                         }
-                        Work::Present { bundle, map, heatmap, save } => {
+                        Work::Validate { material } => Event::Validated {
+                            generation: material.generation,
+                            result: presenter::albedo_range_stats(&device, &queue, &material),
+                        },
+                        Work::Present { bundle, map, heatmap, validate, save } => {
                             let start = trace_import.then(Instant::now);
                             let id = bundle.request_id;
                             let captured = bundle.generation;
@@ -356,7 +368,7 @@ impl Worker {
                             let result = if save.is_some() && generation.load(Ordering::Acquire) != captured {
                                 Err("Save cancelled: document changed".into())
                             } else {
-                                presenter::present(device.clone(), queue.clone(), bundle, map, heatmap, save.as_deref(), Some(&generation))
+                                presenter::present_overlay(device.clone(), queue.clone(), bundle, map, presenter::Overlay { heatmap, validate }, save.as_deref(), Some(&generation))
                             };
                             if let Some(start) = start {
                                 eprintln!("import presenter request={id} present_ms={:.3}", start.elapsed().as_secs_f64() * 1000.);
@@ -414,6 +426,9 @@ pub(crate) struct MaterialIntegration {
     convention: NormalConvention,
     heatmap: bool,
     seen_heatmap: bool,
+    seen_validate: bool,
+    /// A `Work::Validate` is with the presentation worker.
+    validating: bool,
     presenting: bool,
     save: Option<(PathBuf, MapKind, u64)>,
     saving: bool,
@@ -474,6 +489,8 @@ impl MaterialIntegration {
             convention: NormalConvention::OpenGl,
             heatmap: false,
             seen_heatmap: false,
+            seen_validate: false,
+            validating: false,
             presenting: false,
             save: None,
             saving: false,
@@ -748,6 +765,12 @@ impl MaterialIntegration {
                     }
                 }
                 Event::SurfaceLoaded { .. } => {}
+                Event::Validated { generation, result } => {
+                    self.validating = false;
+                    if let Ok(stats) = result {
+                        c.validation = Some(super::Validation { generation, stats });
+                    }
+                }
                 Event::Presented {
                     id,
                     generation,
@@ -781,9 +804,14 @@ impl MaterialIntegration {
                                 && !c.project_busy()
                                 && !crate::compare::active(c)
                                 && self.seen_heatmap == self.heatmap
+                                && self.seen_validate == c.validate
                             {
+                                let validated = p.validation.is_some();
+                                if let Some(stats) = p.validation {
+                                    c.validation = Some(super::Validation { generation, stats });
+                                }
                                 self.last_nonconstant = p.nonconstant;
-                                if !self.heatmap {
+                                if !self.heatmap && !validated {
                                     c.cache_map_thumbnail(map, generation, &p.image);
                                 }
                                 self.image = Some(p.image);
@@ -933,6 +961,7 @@ impl MaterialIntegration {
                         bundle,
                         map,
                         heatmap: self.heatmap && !self.saving,
+                        validate: c.validate && map == MapKind::Albedo && !self.saving,
                         save,
                     }) {
                         Ok(()) => self.presenting = true,
@@ -999,6 +1028,20 @@ impl MaterialIntegration {
             // Update foreground intent first, then use idle compute time for
             // picker/thumbnail work. Map selection is never needed to fill cards.
             self.with_viewport(c, |viewport, c| viewport.tick(c));
+            if c.validate
+                && !self.validating
+                && let Some(material) = c.gpu_viewport().and_then(|v| v.latest_material())
+                && material.outputs.contains_key(&MapKind::Albedo)
+                && c.validation
+                    .is_none_or(|v| v.generation != material.generation)
+                && self
+                    .worker
+                    .send
+                    .try_send(Work::Validate { material })
+                    .is_ok()
+            {
+                self.validating = true;
+            }
             if !c.gpu_viewport().is_some_and(|viewport| viewport.busy()) {
                 self.active = self.inspectors.request(c, &self.gpu, &mut self.next);
                 if self.active.is_some() {
@@ -1016,7 +1059,11 @@ impl MaterialIntegration {
         };
         let selected = snapshot.graph.selected_output_ref().port.map_kind();
         let saving = self.save.is_some();
-        if !saving && self.seen == c.render_revision && self.seen_heatmap == self.heatmap {
+        if !saving
+            && self.seen == c.render_revision
+            && self.seen_heatmap == self.heatmap
+            && self.seen_validate == c.validate
+        {
             self.active = self.inspectors.request(c, &self.gpu, &mut self.next);
             return;
         }
@@ -1036,7 +1083,24 @@ impl MaterialIntegration {
         } else {
             c.render_quality
         };
+        let validate = c.validate;
+        let metallic = (validate && map == MapKind::Albedo && !saving)
+            .then(|| {
+                snapshot
+                    .graph
+                    .material_outputs()?
+                    .get(&MapKind::Metallic)
+                    .copied()
+            })
+            .flatten();
         match super::request(snapshot, map, self.next, quality)
+            .map(|mut request| {
+                // The validator reads metallic beside the albedo it marks.
+                if let Some(output) = metallic {
+                    request.outputs.insert(MapKind::Metallic, output);
+                }
+                request
+            })
             .and_then(|r| self.gpu.request_material(r).map_err(|e| e.to_string()))
         {
             Ok(()) => {
@@ -1049,6 +1113,7 @@ impl MaterialIntegration {
                 self.seen_output =
                     Some(c.session().snapshot().unwrap().graph.selected_output_ref());
                 self.seen_heatmap = self.heatmap;
+                self.seen_validate = validate;
                 self.error = None;
                 self.status = format!("Computing {}...", super::map_label(map));
             }
@@ -1056,6 +1121,7 @@ impl MaterialIntegration {
                 self.status = e;
                 self.seen = c.render_revision;
                 self.seen_heatmap = self.heatmap;
+                self.seen_validate = validate;
                 self.save = None;
             }
         }
