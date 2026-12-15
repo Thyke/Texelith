@@ -4,7 +4,7 @@
 use super::*;
 use texelith_core::pack::{EnginePreset, PackFormat};
 
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 17] = [
     "pack-start-screen",
     "pack-set-list-warnings",
     "pack-orm-rgb",
@@ -15,6 +15,13 @@ const NAMES: [&str; 10] = [
     "pack-vram-formats",
     "pack-unity-maskmap-smoothness",
     "pack-export-summary",
+    "b4-original",
+    "b4-bc7-compressed",
+    "b4-bc7-difference",
+    "b4-bc1-compressed",
+    "b4-bc1-difference",
+    "b4-vram",
+    "b4-formats",
 ];
 
 pub(super) const PACK_CAPTURES: usize = NAMES.len();
@@ -89,7 +96,7 @@ impl Driver {
                     c.pack.selected_output = 2;
                     c.pack.view.channel = Some(3);
                 }
-                _ => {
+                9 => {
                     c.pack.view = Default::default();
                     c.pack.select_preset(EnginePreset::Unreal);
                     // sRGB base colour, linear data maps, both containers.
@@ -101,6 +108,49 @@ impl Driver {
                     c.pack.output_folder = self.pack_output.clone();
                     c.pack.start_export(false).expect("pack snapshot export");
                 }
+                10 => {
+                    c.pack.view = Default::default();
+                    c.pack.selected_set = 0;
+                    c.pack.selected_output = 0;
+                    assert!(c.pack.set_format(0, PackFormat::DdsBc7));
+                }
+                11 => c.pack.view.compressed = true,
+                12 => c.pack.view.difference = true,
+                13 => {
+                    assert!(c.pack.set_format(0, PackFormat::DdsBc1));
+                    c.pack.view.difference = false;
+                }
+                14 => c.pack.view.difference = true,
+                15 => {
+                    c.pack.view.difference = false;
+                    assert!(c.pack.set_format(0, PackFormat::DdsBc7));
+                    assert!(c.pack.set_format(2, PackFormat::Ktx2Astc6x6));
+                }
+                16 => {
+                    let Some(suffix) = c.pack.layout.suffix_fields.first() else {
+                        return StepResult::Pending;
+                    };
+                    let pos = egui::pos2(suffix.right() + 36., suffix.center().y);
+                    self.library_input.push_back(egui::Event::PointerMoved(pos));
+                    self.library_input.extend([true, false].map(|pressed| {
+                        egui::Event::PointerButton {
+                            pos,
+                            pressed,
+                            button: egui::PointerButton::Primary,
+                            modifiers: egui::Modifiers::NONE,
+                        }
+                    }));
+                    self.library_input
+                        .push_back(egui::Event::PointerMoved(pos + egui::vec2(0., 56.)));
+                    self.library_input.push_back(egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                        delta: egui::vec2(0., -1000.),
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                _ => unreachable!(),
             }
             self.step.started = Some(Instant::now());
             return StepResult::Pending;
