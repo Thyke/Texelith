@@ -1326,7 +1326,7 @@ fn procedural_surfaces_round_trip_without_assets() {
     let mut s = Session::new();
     s.dispatch(CommandRequest::NewMix {
         base: Some(SolidValues::default()),
-        extent: 1024,
+        extent: Extent::square(1024),
     })
     .unwrap();
     let noise = NoiseSurface {

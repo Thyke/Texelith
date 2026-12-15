@@ -151,7 +151,7 @@ impl AdjustSettings {
 }
 
 /// A full-coverage height blend: the layer simply covers what is below.
-fn covering() -> HeightBlend {
+pub(super) fn covering() -> HeightBlend {
     HeightBlend {
         enabled: false,
         offset: 0.0,
@@ -167,7 +167,7 @@ fn covering() -> HeightBlend {
     }
 }
 
-fn material_layer(
+pub(super) fn material_layer(
     id: u64,
     ordinal: u32,
     extent: Extent,

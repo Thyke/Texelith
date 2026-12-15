@@ -129,7 +129,7 @@ fn mix_with_solid_layer() -> (Session, NodeId) {
                 albedo: [0.25, 0.5, 0.75],
                 ..Default::default()
             }),
-            extent: 1024,
+            extent: Extent::square(1024),
         })
         .unwrap();
     session
@@ -329,7 +329,7 @@ fn paint_and_decal_layers_accept_the_new_colour_modes() {
     let mut s = Session::new();
     s.dispatch(CommandRequest::NewMix {
         base: Some(SolidValues::default()),
-        extent: 1024,
+        extent: Extent::square(1024),
     })
     .unwrap();
     s.dispatch(CommandRequest::AddPaintLayer {}).unwrap();
@@ -368,7 +368,7 @@ fn the_mix_base_ignores_blend_modes_in_its_keys() {
     let mut s = Session::new();
     s.dispatch(CommandRequest::NewMix {
         base: None,
-        extent: 1024,
+        extent: Extent::square(1024),
     })
     .unwrap();
     s.dispatch(CommandRequest::AddMaterialSolid {

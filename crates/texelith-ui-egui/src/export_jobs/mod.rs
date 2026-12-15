@@ -112,6 +112,7 @@ struct Job {
     request: texelith_gpu::ExportRequest,
     options: ExportOptions,
     cancel: Arc<AtomicBool>,
+    trim_layout: Option<TrimExportLayout>,
 }
 
 /// One bounded IO worker, one accepted set, one charged readback plane at a time.
@@ -157,6 +158,15 @@ impl ExportJobs {
     }
 
     pub fn start(&mut self, effect: Effect, options: ExportOptions) -> Result<u64, String> {
+        self.start_with_trim(effect, options, false)
+    }
+
+    fn start_with_trim(
+        &mut self,
+        effect: Effect,
+        options: ExportOptions,
+        include_trim: bool,
+    ) -> Result<u64, String> {
         let Effect::Export { plan, capture } = effect else {
             return Err("Expected export effect".into());
         };
@@ -179,6 +189,11 @@ impl ExportJobs {
             return Err("An export is already running".into());
         }
         self.next = self.next.checked_add(1).ok_or("Export IDs exhausted")?;
+        let trim_layout = if include_trim {
+            trim_export_layout(&capture.graph, plan.source_extent)
+        } else {
+            None
+        };
         let request = texelith_gpu::ExportRequest::new(JobId(self.next), *capture, plan)
             .map_err(|e| e.to_string())?;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -199,6 +214,7 @@ impl ExportJobs {
                 request,
                 options,
                 cancel: cancel.clone(),
+                trim_layout,
             })
             .map_err(|e| e.to_string())?;
         state.busy = true;
@@ -219,10 +235,12 @@ impl ExportJobs {
         for (effect, options) in controls.take_export_effects() {
             match effect {
                 Effect::CancelExport { job_id } => self.cancel(job_id),
-                other => match self.start(other, options) {
-                    Ok(id) => self.interactive = Some((id, controls.active)),
-                    Err(error) => controls.export_message(error),
-                },
+                other => {
+                    match self.start_with_trim(other, options, controls.workspace.mix.trim_export) {
+                        Ok(id) => self.interactive = Some((id, controls.active)),
+                        Err(error) => controls.export_message(error),
+                    }
+                }
             }
         }
         let state = self.shared.lock().unwrap();

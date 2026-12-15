@@ -37,6 +37,8 @@ mod decompile;
 mod edit;
 mod smart;
 pub use smart::SmartMaterial;
+mod trim;
+pub use trim::*;
 mod surface;
 pub use surface::{
     LiquidSurface, NoiseSurface, SolidValues, SurfaceBinding, SurfaceMaps, SurfaceProvenance,

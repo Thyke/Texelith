@@ -434,6 +434,7 @@ impl eframe::App for Shell {
                 || self.config.panel_click_snapshots
                 || self.config.gallery_snapshots.is_some()
                 || self.config.snapshot_daily_loop.is_some()
+                || self.config.snapshot_trim
             {
                 self.studio_snapshots
                     .last_capture_at
@@ -1098,6 +1099,7 @@ fn run_inner(
                 || app_config.readme_snapshots
                 || app_config.gallery_snapshots.is_some()
                 || app_config.snapshot_daily_loop.is_some()
+                || app_config.snapshot_trim
             {
                 controls.library.settings_path = None;
                 controls.library.settings = Default::default();
@@ -1437,6 +1439,7 @@ fn finish_harness(
             if config.readme_snapshots
                 || config.gallery_snapshots.is_some()
                 || config.studio_snapshot_only.is_some()
+                || config.snapshot_trim
             {
                 write_screenshot(&path, image).map_err(|e| e.to_string())
             } else {

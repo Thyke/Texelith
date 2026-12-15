@@ -42,6 +42,65 @@ impl Session {
         }
     }
 
+    pub(super) fn material_set_target(&self, node: NodeId) -> Result<usize, CoreError> {
+        let doc = self.material.as_ref().ok_or(CoreError::MissingNode(node))?;
+        if let Some(index) = doc.layers.position(LayerId(node.0))
+            && matches!(
+                doc.layers.at(index).placement.mode,
+                crate::PlacementMode::Strip(_)
+            )
+        {
+            return Ok(index);
+        }
+        self.imported_maps(node).map(|(index, _)| index)
+    }
+
+    /// Install a built-in material inside the existing trim strip.
+    pub fn fill_trim_strip(
+        &mut self,
+        node: NodeId,
+        source: crate::SurfaceSource,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.require_surface_edit(CommandId::AddMaterialSolid)?;
+        self.ensure_unlocked(node)?;
+        if self.pending_import.is_some() {
+            return Err(CommandError::Disabled(CommandId::AddMaterialSolid));
+        }
+        if !matches!(
+            source,
+            crate::SurfaceSource::Solid(_)
+                | crate::SurfaceSource::Noise(_)
+                | crate::SurfaceSource::Liquid(_)
+        ) {
+            return Err(CoreError::InvalidMaterial("expected built-in strip material").into());
+        }
+        let doc = self.material.as_ref().ok_or(CoreError::MissingNode(node))?;
+        let index = doc
+            .layers
+            .position(LayerId(node.0))
+            .ok_or(CoreError::MissingNode(node))?;
+        let layer = doc.layers.at(index).clone();
+        let mut next = layer.clone();
+        match &mut next.kind {
+            LayerKind::Material {
+                source: current, ..
+            } if matches!(next.placement.mode, crate::PlacementMode::Strip(_)) => {
+                *current = source;
+            }
+            _ => return Err(CoreError::InvalidMaterial("target must be a trim strip").into()),
+        }
+        if next == layer {
+            return Ok(self.finish_surface_import(false));
+        }
+        self.edit_layer(LayerDiff {
+            from: Some(index),
+            to: Some(index),
+            layer,
+            changed: Some(Box::new(next)),
+        })?;
+        Ok(self.finish_surface_import(true))
+    }
+
     /// Install the complete decoded set in one history entry. Token, channels
     /// and convention must correspond to the host's load request.
     /// Complete the pending material-set load with the frontend's decoded maps.
@@ -80,7 +139,8 @@ impl Session {
                 return Err(CommandError::StaleImport(token));
             }
             self.require_surface_edit(CommandId::UpdateMaterialSet)?;
-            let (index, _) = self.imported_maps(node)?;
+            self.ensure_unlocked(node)?;
+            let index = self.material_set_target(node)?;
             let doc = self.material.as_ref().unwrap();
             let layer = doc.layers.at(index).clone();
             let next = crate::document::replace_imported_surface(doc, index, &maps)?;

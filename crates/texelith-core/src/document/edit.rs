@@ -458,11 +458,16 @@ pub(crate) fn replace_imported_surface(
     maps: &super::SurfaceMaps<SourceDescriptor>,
 ) -> Result<Layer, CoreError> {
     let mut layer = doc.layers.at(index).clone();
-    let LayerKind::Material {
-        source: super::SurfaceSource::Imported(old),
-        ..
-    } = &mut layer.kind
-    else {
+    let LayerKind::Material { source, .. } = &mut layer.kind else {
+        return Err(CoreError::InvalidMaterial(
+            "target must be an imported surface",
+        ));
+    };
+    let super::SurfaceSource::Imported(old) = source else {
+        if matches!(layer.placement.mode, super::PlacementMode::Strip(_)) {
+            *source = imported_surface(next_id(doc)?, maps)?;
+            return Ok(layer);
+        }
         return Err(CoreError::InvalidMaterial(
             "target must be an imported surface",
         ));
@@ -617,7 +622,7 @@ pub(crate) fn edit_mask(
 
 /// A new mask's output: a smart mask on Cavities, or on Noise without a stack
 /// height.
-fn new_mask_output(id: NodeId, stack_height: bool) -> PrivateNode {
+pub(super) fn new_mask_output(id: NodeId, stack_height: bool) -> PrivateNode {
     let source = if stack_height {
         MaskSource::Cavities
     } else {

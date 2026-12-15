@@ -145,7 +145,9 @@ impl Controls {
                 });
         }
         self.channel_properties(ui, node, &material, base);
-        if !matches!(material.source, MaterialPropertiesSource::Solid(_)) {
+        if !matches!(material.source, MaterialPropertiesSource::Solid(_))
+            || matches!(material.placement.mode, PlacementMode::Strip(_))
+        {
             let triplanar = self.model_preview_active() && !material.placement.projection.is_uv();
             // UV: mode, scale link, five transform fields and reset. Triplanar
             // ignores the UV transform: scale, three rotations and sharpness.
@@ -576,6 +578,44 @@ impl Controls {
             node,
             parameter: ParameterId::LayerPlacement,
         };
+        if let PlacementMode::Strip(mut strip) = placement.mode {
+            let mut scale = placement.scale[0];
+            let mut offset = placement.offset[0];
+            ui.strong(label("trim-placement"));
+            ui.label(format!("{} px", strip.height));
+            ui.horizontal(|ui| {
+                ui.label(label("trim-repeat-scale"));
+                ui.add(
+                    egui::DragValue::new(&mut scale)
+                        .speed(0.03)
+                        .range(0.1..=32.0),
+                );
+                ui.label(label("placement-offset-x"));
+                ui.add(egui::DragValue::new(&mut offset).speed(0.01));
+            });
+            for (key, edge) in [
+                ("trim-upper", &mut strip.upper),
+                ("trim-lower", &mut strip.lower),
+            ] {
+                ui.push_id(key, |ui| {
+                    ui.label(label(key));
+                    crate::workspace::trim::edge_fields(ui, edge, strip.height);
+                });
+            }
+            let next = Placement {
+                mode: PlacementMode::Strip(strip),
+                scale: [scale, 1.0],
+                offset: [offset, 0.0],
+                ..placement
+            };
+            if next != placement {
+                self.action(UiAction::Change {
+                    address,
+                    value: ParameterValue::Placement(next),
+                });
+            }
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             for (mode, key) in [
                 (PlacementMode::Tiling, "placement-tiling"),

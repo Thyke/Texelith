@@ -12,6 +12,13 @@ pub struct Extent {
 }
 
 impl Extent {
+    pub const fn square(side: u32) -> Self {
+        Self {
+            width: side,
+            height: side,
+        }
+    }
+
     pub fn new(width: u32, height: u32) -> Result<Self, CoreError> {
         let extent = Self { width, height };
         extent.validate()?;

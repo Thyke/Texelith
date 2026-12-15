@@ -336,7 +336,7 @@ impl Driver {
         }
         if self.stage == 0 {
             c.start_screen = false;
-            c.create_new_mix("Rock and brick", 2048);
+            c.create_new_mix("Rock and brick", texelith_core::Extent::square(2048));
             c.request_layer_photo(
                 LayerPhotoKind::Material,
                 config.input.clone().unwrap(),

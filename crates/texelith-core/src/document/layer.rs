@@ -202,11 +202,12 @@ impl LayerChannels {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum PlacementMode {
     #[default]
     Tiling,
     Freeform,
+    Strip(super::StripPlacement),
 }
 
 /// Source UV = rotate(canvas UV * scale) + offset, with rotation in degrees.
@@ -239,12 +240,13 @@ impl Placement {
     }
 
     pub fn resamples(self, surface: SurfaceBinding) -> bool {
-        !Self {
-            projection: Projection::Uv,
-            ..self
-        }
-        .is_identity()
-            && !matches!(surface, SurfaceBinding::Solid(_))
+        matches!(self.mode, PlacementMode::Strip(_))
+            || (!Self {
+                projection: Projection::Uv,
+                ..self
+            }
+            .is_identity()
+                && !matches!(surface, SurfaceBinding::Solid(_)))
     }
 
     pub fn warns_about_seams(self) -> bool {
@@ -254,6 +256,11 @@ impl Placement {
 
     pub(crate) fn validate(self) -> Result<(), CoreError> {
         self.projection.validate()?;
+        if matches!(self.mode, PlacementMode::Strip(_)) && !self.projection.is_uv() {
+            return Err(CoreError::InvalidMaterial(
+                "Strip placement requires UV projection",
+            ));
+        }
         if self.scale.into_iter().all(|s| (0.1..=32.0).contains(&s))
             && self.offset.into_iter().all(f32::is_finite)
             && (-180.0..=180.0).contains(&self.rotation)

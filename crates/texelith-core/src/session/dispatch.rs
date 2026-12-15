@@ -64,8 +64,12 @@ impl Session {
             CommandId::ReplaceMaterialPhoto => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter()
                     .any(|n| matches!(n.params, MaterialNodeParams::MaterialLayer { surface: crate::SurfaceBinding::Generated, .. }))),
-            CommandId::ReplaceMaterialMap | CommandId::UpdateMaterialSet => self.gesture.is_none() && self.stroke.is_none()
+            CommandId::ReplaceMaterialMap => self.gesture.is_none() && self.stroke.is_none()
                 && self.material.as_ref().is_some_and(|m| m.layers.walk().any(|l| matches!(l.kind, LayerKind::Material { source: crate::SurfaceSource::Imported(_), .. }))),
+            CommandId::UpdateMaterialSet => self.gesture.is_none() && self.stroke.is_none()
+                && self.material.as_ref().is_some_and(|m| m.layers.walk().any(|l|
+                    matches!(l.kind, LayerKind::Material { source: crate::SurfaceSource::Imported(_), .. })
+                    || matches!(l.placement.mode, crate::PlacementMode::Strip(_)))),
             CommandId::ReplaceDecalImage => self.gesture.is_none() && self.stroke.is_none()
                 && self.document.as_ref().is_some_and(|d| d.graph.material_nodes().iter()
                     .any(|node| matches!(node.params, MaterialNodeParams::DecalLayer { .. }))),

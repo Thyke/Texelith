@@ -24,6 +24,7 @@ mod paint;
 mod panel_clicks;
 mod quick_wins;
 mod studio;
+mod trim;
 mod viewport;
 
 use gallery::{GALLERY, paint_moss, snapshot_mask_stack};
@@ -117,6 +118,7 @@ enum ScenarioKind {
     QuickWins,
     Pack,
     DailyLoop,
+    Trim,
 }
 
 struct Scenario {
@@ -136,6 +138,7 @@ impl Scenario {
         }
         // In precedence order, matching the CLI selectors for the Studio harness.
         const FLAGS: &[ScenarioFlag] = &[
+            (|c| c.snapshot_trim, Trim, 6),
             (|c| c.gallery_snapshots.is_some(), Gallery, GALLERY.len()), // --gallery-snapshots
             (|c| c.panel_cleanup_snapshots, PanelCleanup, 6), // --panel-cleanup-snapshots
             (|c| c.send_snapshots, SendToMix, 2),             // --send-to-mix-snapshots
@@ -368,6 +371,7 @@ impl Driver {
                 | QuickWins
                 | Pack
                 | DailyLoop
+                | Trim
         ) && self.stage == 0
             && let Some([width, height]) = config.studio_snapshot_size
         {
@@ -444,6 +448,7 @@ impl Driver {
             QuickWins => self.quick_wins(ctx, c, settled, config, captures),
             Pack => self.pack(ctx, c, config.snapshot_pack.as_deref().unwrap(), captures),
             DailyLoop => self.daily_loop(ctx, c, settled, config, captures),
+            Trim => self.trim(ctx, c, settled, config, captures),
         };
         match result {
             StepResult::Pending => false,

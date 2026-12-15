@@ -219,6 +219,7 @@ impl Controls {
                 if self.library.quick.open {
                     self.quick_ground_form(ui);
                 }
+                self.trim_template(ui);
             });
     }
 
@@ -387,3 +388,7 @@ impl Controls {
         }
     }
 }
+
+#[path = "trim.rs"]
+mod trim;
+pub(crate) use trim::TrimState;

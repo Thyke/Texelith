@@ -73,6 +73,7 @@ pub use document::{
     SurfaceBinding, SurfaceMaps, SurfaceProvenance, SurfaceSource, TagColour,
     TextureMaskAdjustments, compile, decompile,
 };
+pub use document::{StripEdge, StripPlacement, TrimLayout, TrimLayoutPreset, TrimProfile};
 pub use graph::*;
 pub use material::*;
 pub use material_cache::*;

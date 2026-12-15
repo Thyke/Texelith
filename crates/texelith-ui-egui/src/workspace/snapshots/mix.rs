@@ -365,7 +365,7 @@ impl Driver {
             0 => {
                 // Create at 1024 px to keep the capture run light; the dialog
                 // above shows the 4096 choice.
-                c.create_new_mix("Dune study", 1024);
+                c.create_new_mix("Dune study", texelith_core::Extent::square(1024));
                 c.request_layer_photo(
                     LayerPhotoKind::Material,
                     config.input.clone().unwrap(),

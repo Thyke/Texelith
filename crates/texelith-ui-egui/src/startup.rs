@@ -199,6 +199,7 @@ pub struct Config {
     pub snapshot_weathering: bool,
     /// Tone mapping, PBR validator and triplanar evidence (`--snapshot-quick-wins`).
     pub snapshot_quick_wins: bool,
+    pub snapshot_trim: bool,
     /// The Mix daily-loop evidence (`--snapshot-daily-loop <part>`, A-1):
     /// `brick`, `rock`, `misc`, `cube` or `all`.
     pub snapshot_daily_loop: Option<String>,
@@ -281,6 +282,7 @@ impl Default for Config {
             snapshot_displacement: None,
             snapshot_weathering: false,
             snapshot_quick_wins: false,
+            snapshot_trim: false,
             snapshot_daily_loop: None,
             snapshot_pack: None,
             snapshot_a2: None,
@@ -544,6 +546,11 @@ impl Config {
                     config.snapshot_quick_wins = true;
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1600, 900]);
+                }
+                "--snapshot-trim" => {
+                    config.snapshot_trim = true;
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1600, 1000]);
                 }
                 "--snapshot-daily-loop" => {
                     let part = next_text(&mut args, "--snapshot-daily-loop")?;

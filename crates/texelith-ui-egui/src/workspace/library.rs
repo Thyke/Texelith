@@ -74,6 +74,12 @@ struct Tile {
 
 impl Controls {
     pub(crate) fn library_canvas_drop(&mut self, ui: &egui::Ui) {
+        if (self.session.view_state().mode == texelith_core::ViewMode::TwoD
+            || self.preview.split_view)
+            && self.has_trim_strips()
+        {
+            return;
+        }
         if let Some(entry) = ui.response().dnd_release_payload::<LibraryDrag>() {
             self.arm_masked_drop(ui, *entry);
             self.add_library_entry(*entry, None);

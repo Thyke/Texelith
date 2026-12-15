@@ -102,7 +102,8 @@ impl Session {
             }
             CommandRequest::UpdateMaterialSet { node, token, files } => {
                 self.require_surface_edit(CommandId::UpdateMaterialSet)?;
-                self.imported_maps(node)?;
+                self.ensure_unlocked(node)?;
+                self.material_set_target(node)?;
                 let ImportPurpose::Set {
                     channels,
                     convention,

@@ -1,6 +1,8 @@
 //! Portable export settings and validation. No pixels, paths or encoders live here.
 mod capture;
 pub use capture::*;
+mod trim;
+pub use trim::{TrimExportLayout, trim_export_layout};
 
 use crate::{
     Boundary, CoreError, ExportImportHints, Extent, Graph, NodeParams, NormalConvention,

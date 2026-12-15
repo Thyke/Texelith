@@ -340,6 +340,9 @@ impl Controls {
         }
         self.show_export_name_and_maps(ui, reveal);
         self.show_export_size(ui);
+        if self.has_trim_strips() {
+            ui.checkbox(&mut self.workspace.mix.trim_export, label("trim-export"));
+        }
         if let Some(status) = self.export.status.clone() {
             ui.label(text(if status.cancel_requested && !status.terminal() {
                 "export-cancelling"

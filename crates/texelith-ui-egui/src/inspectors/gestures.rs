@@ -415,6 +415,9 @@ impl Controls {
     }
     pub fn viewport_gestures(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         self.inspectors.viewport = Some(rect);
+        if self.trim_canvas(ui, rect) {
+            return;
+        }
         if self.active_paint_tool() == Some(PaintTool::Transform)
             && !crate::workspace::color_picker::eyedropper_active(ui.ctx())
         {

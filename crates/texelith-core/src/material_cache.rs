@@ -423,6 +423,17 @@ fn encode(
             floats(&mut bytes, &placement.offset);
             float_bytes(&mut bytes, placement.rotation);
         }
+        if let crate::PlacementMode::Strip(strip) = placement.mode {
+            bytes.extend_from_slice(b"strip-v1");
+            for value in [strip.top, strip.height] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            for edge in [strip.upper, strip.lower] {
+                bytes.push(edge.profile.shader_tag() as u8);
+                bytes.extend_from_slice(&edge.width.to_le_bytes());
+                float_bytes(&mut bytes, edge.depth);
+            }
+        }
         if let Some(key) = box_maps
             && let crate::Projection::Box {
                 scale,

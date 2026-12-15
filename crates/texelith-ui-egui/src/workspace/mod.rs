@@ -18,6 +18,8 @@ mod title_bar;
 #[cfg(test)]
 mod title_bar_tests;
 mod tool_bar;
+#[path = "layers/trim.rs"]
+pub(crate) mod trim;
 mod white_balance;
 pub(crate) use layers::generator_menu_entries;
 pub(crate) use layout::Workspace;

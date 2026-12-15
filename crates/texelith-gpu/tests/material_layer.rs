@@ -28,6 +28,76 @@ const CHANNELS: [MapKind; 5] = [
 const GREEN: [f64; 4] = [0.0, 1.0, 0.0, 1.0];
 
 #[test]
+fn rectangular_trim_clips_coverage_and_bevels_height_at_the_strip_boundary() {
+    with_gpu(|gpu| {
+        let extent = Extent::new(1024, 256).unwrap();
+        let mut session = Session::new();
+        session
+            .dispatch(CommandRequest::NewMix { base: None, extent })
+            .unwrap();
+        let mut layout = TrimLayout::weighted(extent, &[1, 1]).unwrap();
+        let edge = StripEdge {
+            profile: TrimProfile::Bevel,
+            width: 8,
+            depth: 0.25,
+        };
+        layout.set_edge(0, edge).unwrap();
+        session
+            .dispatch(CommandRequest::InsertGroup {
+                token: ImportToken(1),
+                group: Box::new(layout.group("Trim".into(), |i| format!("Strip {i}"), None)),
+                assets: Vec::new(),
+                files: Default::default(),
+                above: None,
+            })
+            .unwrap();
+        let nodes: Vec<_> = TrimLayout::authored(&session.layer_document().unwrap().layers)
+            .map(|(id, _, _)| id.node())
+            .collect();
+        for (&node, albedo) in nodes.iter().zip([[1., 0., 0.], [0., 1., 0.]]) {
+            session
+                .fill_trim_strip(
+                    node,
+                    SolidValues {
+                        albedo,
+                        height: 0.5,
+                        ..Default::default()
+                    }
+                    .into(),
+                )
+                .unwrap();
+        }
+        let graph = session.snapshot().unwrap().graph;
+        let f = Fixture {
+            base: graph.clone(),
+            extent,
+            worker: GpuWorker::spawn(gpu.device.clone(), gpu.queue.clone(), GpuConfig::default())
+                .unwrap(),
+        };
+        let material = full(
+            &f,
+            &graph,
+            &[MapKind::Albedo, MapKind::Height, MapKind::Normal],
+            1,
+        );
+        let colour = read(gpu, &material, MapKind::Albedo);
+        let height = read(gpu, &material, MapKind::Height);
+        assert_eq!(colour.len(), 1024 * 256);
+        let pixel = |x: usize, y: usize| y * 1024 + x;
+        for x in [0, 511, 1023] {
+            near(colour[pixel(x, 127)], [1., 0., 0., 1.]);
+            near(colour[pixel(x, 128)], GREEN);
+            near(height[pixel(x, 119)], [0.5, 0., 0., 1.]);
+            near(
+                height[pixel(x, 127)],
+                [f64::from(0.5 + edge.height_delta(0.5)), 0., 0., 1.],
+            );
+            near(height[pixel(x, 128)], height[pixel(x, 127)]);
+        }
+    });
+}
+
+#[test]
 fn solid_mix_evaluates_all_six_maps_without_uploads() {
     with_gpu(|gpu| {
         let values = SolidValues {
@@ -40,7 +110,7 @@ fn solid_mix_evaluates_all_six_maps_without_uploads() {
         session
             .dispatch(CommandRequest::NewMix {
                 base: Some(values),
-                extent: 1024,
+                extent: Extent::square(1024),
             })
             .unwrap();
         let graph = session.snapshot().unwrap().graph;
@@ -74,7 +144,7 @@ fn empty_mix_base_ignores_height_blend_opacity_and_masks() {
         session
             .dispatch(CommandRequest::NewMix {
                 base: None,
-                extent: 1024,
+                extent: Extent::square(1024),
             })
             .unwrap();
         let values = SolidValues {

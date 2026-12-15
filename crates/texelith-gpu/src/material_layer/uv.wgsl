@@ -16,5 +16,6 @@ fn sample_projected(tex: texture_2d<f32>, p: ProjectionCoords, repeat: bool, kin
 }
 
 fn projected_noise(p: ProjectionCoords) -> f32 {
-    return stack_noise(fract(p.uv), source.flags.y, source.flags.z, source.dimensions.z, source.flags.w);
+    let uv = select(fract(p.uv), vec2<f32>(fract(p.uv.x), clamp(p.uv.y, 0.0, 1.0)), u.flags.y == 2u);
+    return stack_noise(uv, source.flags.y, source.flags.z, source.dimensions.z, source.flags.w);
 }

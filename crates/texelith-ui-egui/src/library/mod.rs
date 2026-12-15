@@ -194,6 +194,7 @@ pub(crate) struct LibraryState {
     pub(crate) smart: smart::State,
     /// The Quick ground template dialog (A-1).
     pub(crate) quick: templates::State,
+    pub(crate) trim: templates::TrimState,
     /// `None` (tests, headless hosts) keeps settings in memory only.
     pub settings_path: Option<PathBuf>,
     /// Documents/Texelith/Library; also holds the bake cache.
@@ -234,6 +235,7 @@ impl LibraryState {
             flatten: Default::default(),
             smart: smart::State::default(),
             quick: Default::default(),
+            trim: Default::default(),
             settings_path: None,
             default_folder: (!cfg!(test))
                 .then(|| crate::controls::default_export_folder("Library")),
@@ -340,7 +342,7 @@ pub(crate) fn path_key(path: &Path) -> String {
     normalized_path_key(&normal_path(path))
 }
 
-fn normalized_path_key(path: &Path) -> String {
+pub(crate) fn normalized_path_key(path: &Path) -> String {
     let text = path.to_string_lossy().into_owned();
     if cfg!(windows) {
         text.to_lowercase()

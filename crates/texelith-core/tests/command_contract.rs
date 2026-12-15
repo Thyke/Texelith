@@ -23,10 +23,14 @@ fn solid_mix_from_creation_through_edits_and_project_reopen() {
         default,
         CommandRequest::NewMix {
             base: Some(base),
-            extent: 2048
+            extent: Extent::square(2048),
         }
     );
-    for extent in [1024, 2048, 4096] {
+    assert_eq!(
+        serde_json::to_value(default).unwrap()["payload"]["extent"],
+        2048
+    );
+    for extent in [1024, 2048, 4096].map(Extent::square) {
         session
             .dispatch(CommandRequest::NewMix {
                 base: Some(base),
@@ -35,10 +39,7 @@ fn solid_mix_from_creation_through_edits_and_project_reopen() {
             .unwrap();
         let graph = session.snapshot().unwrap().graph;
         for output in graph.material_outputs().unwrap().values() {
-            assert_eq!(
-                graph.material_output_extent(*output).unwrap(),
-                Extent::new(extent, extent).unwrap()
-            );
+            assert_eq!(graph.material_output_extent(*output).unwrap(), extent);
         }
         assert_eq!(session.view_state().workspace, WorkspaceMode::Mix);
         assert_eq!(session.history().undo_entries, 0);
@@ -50,7 +51,7 @@ fn solid_mix_from_creation_through_edits_and_project_reopen() {
         session
             .dispatch(CommandRequest::NewMix {
                 base: Some(base),
-                extent: 512
+                extent: Extent::square(512),
             })
             .is_err()
     );
@@ -146,6 +147,74 @@ fn solid_mix_from_creation_through_edits_and_project_reopen() {
     let loaded = validate_project(serde_json::from_slice(&bytes).unwrap()).unwrap();
     assert_eq!(loaded.document(), &saved);
     assert_eq!(loaded.graph(), &graph);
+}
+
+#[test]
+fn rectangle_mix_keeps_its_extent_in_the_graph_project_and_export_plan() {
+    use texelith_core::*;
+
+    for long in [1024, 2048, 4096] {
+        for ratio in [2, 4, 8] {
+            for (width, height) in [(long, long / ratio), (long / ratio, long)] {
+                let extent = Extent { width, height };
+                let payload = serde_json::json!({
+                    "id": "document.new_mix", "payload": { "extent": extent }
+                });
+                let request = serde_json::from_value(payload.clone()).unwrap();
+                assert_eq!(serde_json::to_value(&request).unwrap(), payload);
+                let mut session = Session::new();
+                session.dispatch(request).unwrap();
+                session
+                    .dispatch(CommandRequest::AddMaterialSolid {
+                        values: SolidValues::default(),
+                    })
+                    .unwrap();
+
+                let graph = session.snapshot().unwrap().graph;
+                for output in graph.material_outputs().unwrap().values() {
+                    assert_eq!(graph.material_output_extent(*output).unwrap(), extent);
+                }
+                let mut export = BuiltinExportPresets
+                    .find("unreal-v1", 1)
+                    .unwrap()
+                    .bind(&graph, &[])
+                    .unwrap();
+                export.size = SizePolicy::Keep;
+                assert_eq!(export.source_extent, extent);
+                validate_export_for_graph(&export, &graph).unwrap();
+
+                let document = session.layer_document().unwrap();
+                let saved = ProjectFile {
+                    format: "texelith.project".into(),
+                    schema_version: PROJECT_SCHEMA_VERSION,
+                    kind: DocumentKind::Mix,
+                    graph: document.base.clone(),
+                    layers: document.layers.clone(),
+                    model: None,
+                    assets: vec![],
+                    export,
+                    view: session.view_state().clone().into(),
+                };
+                let bytes = serde_json::to_vec(&saved).unwrap();
+                let loaded = validate_project(serde_json::from_slice(&bytes).unwrap()).unwrap();
+                assert_eq!(loaded.graph(), &graph);
+                assert_eq!(loaded.document(), &saved);
+            }
+        }
+    }
+
+    let mut session = Session::new();
+    assert!(
+        session
+            .dispatch(CommandRequest::NewMix {
+                base: None,
+                extent: Extent {
+                    width: 1024,
+                    height: 341,
+                },
+            })
+            .is_err()
+    );
 }
 
 #[test]
@@ -288,7 +357,7 @@ fn first_imported_set_covers_the_solid_base_and_later_sets_keep_their_height_ble
     session
         .dispatch(CommandRequest::NewMix {
             base: Some(SolidValues::default()),
-            extent: 1024,
+            extent: texelith_core::Extent::square(1024),
         })
         .unwrap();
     let maps = SurfaceMaps {
@@ -397,7 +466,7 @@ fn descriptors_and_request_payloads_have_a_one_to_one_mapping() {
         (
             CommandRequest::NewMix {
                 base: Default::default(),
-                extent: 2048,
+                extent: texelith_core::Extent::square(2048),
             },
             "document.new_mix",
             PayloadSchema::NewMix,

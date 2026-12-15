@@ -125,7 +125,15 @@ pub(super) fn coverage(
         | (u32::from(sample.is_some()) << 1)
         | (u32::from(alpha) << 7);
     params.parameters[0] = weight.unwrap_or(1.0);
-    mix_pass(runtime, context, previous, sample, None, params, weight.is_some())
+    mix_pass(
+        runtime,
+        context,
+        previous,
+        sample,
+        None,
+        params,
+        weight.is_some(),
+    )
 }
 
 fn texture_bindings(views: [&wgpu::TextureView; 5]) -> [wgpu::BindGroupEntry<'_>; 5] {
@@ -626,7 +634,16 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
         Ok(graph.output_normal_convention(e.source)?
             == Some(texelith_core::NormalConvention::DirectX))
     };
-    let mut flags = u32::from(mask.is_some())
+    let edge_wear = matches!(placement.mode, texelith_core::PlacementMode::Strip(_))
+        && edge(InputPort::Mask).is_some_and(|input| {
+            context.work.request.snapshot.graph.material_node(input.source.node).is_some_and(
+                |node| matches!(&node.params,
+                    MaterialNodeParams::MaskStage { document: Some(stack), .. }
+                    if stack.generator.is_some_and(|record| record.preset == texelith_core::GeneratorPreset::EdgeWear)
+                ),
+            )
+        });
+    let mut flags = u32::from(mask.is_some() && !edge_wear)
         | (u32::from(layer.is_some()) << 1)
         | (u32::from(layer_height.is_some()) << 2)
         | (u32::from(has_below) << 3)
@@ -671,6 +688,27 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             )
         });
         let mut transform = crate::material_layer::placement_uniform(extent, placement);
+        if let texelith_core::PlacementMode::Strip(strip) = placement.mode {
+            let graph = &context.work.request.snapshot.graph;
+            let source_aspect = [OutputPort::Albedo, OutputPort::Height, port]
+                .into_iter()
+                .filter_map(|channel| edge(InputPort::LayerChannel(channel)))
+                .find_map(|input| graph.material_output_extent(input.source).ok())
+                .map_or(1.0, |size| size.width as f32 / size.height as f32);
+            let edge =
+                |edge: texelith_core::StripEdge| edge.width | (edge.profile.shader_tag() << 16);
+            transform.flags[1] = 2;
+            transform.parameters = [
+                placement.scale[0] * document_extent.width as f32
+                    / (strip.height as f32 * source_aspect),
+                document_extent.height as f32,
+                placement.offset[0].rem_euclid(1.0),
+                strip.height as f32,
+            ];
+            transform.reserved = [strip.top, 0, edge(strip.upper), edge(strip.lower)];
+            transform.dimensions[2] = strip.upper.depth.to_bits();
+            transform.dimensions[3] = strip.lower.depth.to_bits();
+        }
         if box_views.is_some()
             && let texelith_core::Projection::Box {
                 scale,
@@ -682,7 +720,7 @@ pub(super) fn evaluate(runtime: &mut Runtime, context: &NodeContext<'_>) -> Resu
             transform.parameters = [scale, seam_softness, x, y];
             transform.reserved[0] = z.to_bits();
         }
-        transform.flags[0] = u32::from(place);
+        transform.flags[0] = u32::from(place) | (u32::from(edge_wear) << 1);
         transform.flags[2] = u32::from(adjust.is_some());
         // Placement alone reuses its transform buffer for the unused adjustment binding.
         let adjustment_buffer = if let Some(settings) = adjust {

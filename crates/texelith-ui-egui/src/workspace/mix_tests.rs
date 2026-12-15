@@ -2630,6 +2630,7 @@ fn new_mix_dialog_cancels_or_creates_a_named_mix_at_the_chosen_resolution() {
     studio.settle();
     let draft = studio.controls.input.new_mix.clone().expect("dialog");
     assert_eq!(draft.extent, 2048);
+    assert_eq!(draft.canvas_extent(), Extent::square(2048));
     assert!(!draft.name.is_empty());
     studio.key(Key::Escape, Modifiers::NONE);
     studio.settle();
@@ -2652,6 +2653,8 @@ fn new_mix_dialog_cancels_or_creates_a_named_mix_at_the_chosen_resolution() {
     let draft = studio.controls.input.new_mix.as_mut().unwrap();
     draft.name = "Dune study".into();
     draft.extent = 4096;
+    draft.aspect = 4;
+    draft.tall = true;
     let frame = studio.settle();
     studio.click(workspace_item(&frame, "new-mix-create"));
     studio.settle();
@@ -2661,7 +2664,7 @@ fn new_mix_dialog_cancels_or_creates_a_named_mix_at_the_chosen_resolution() {
         .graph
         .material_output_extent(snapshot.graph.selected_output_ref())
         .unwrap();
-    assert_eq!((extent.width, extent.height), (4096, 4096));
+    assert_eq!((extent.width, extent.height), (1024, 4096));
     assert_eq!(
         studio.controls.session.view_state().workspace,
         WorkspaceMode::Mix
@@ -2683,7 +2686,7 @@ fn new_mix_dialog_cancels_or_creates_a_named_mix_at_the_chosen_resolution() {
 fn the_next_mix_name_skips_names_in_use() {
     let mut studio = Studio::new([1280., 800.], 1.);
     let first = studio.controls.next_mix_name();
-    studio.controls.create_new_mix("", 1024);
+    studio.controls.create_new_mix("", Extent::square(1024));
     studio.settle();
     assert_eq!(studio.controls.title_document_name(), first);
     assert_ne!(studio.controls.next_mix_name(), first);

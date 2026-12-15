@@ -10,7 +10,7 @@ pub(crate) mod snapshots;
 
 use crate::inspectors::PaintTool;
 use std::path::PathBuf;
-use texelith_core::CommandRequest;
+use texelith_core::{CommandRequest, Extent};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum InputAction {
@@ -189,16 +189,29 @@ pub enum DirtyChoice {
 pub(crate) struct NewMixDraft {
     pub name: String,
     pub extent: u32,
+    pub aspect: u32,
+    pub tall: bool,
     /// Select the name for typing on the next frame.
     pub focus: bool,
+}
+
+impl NewMixDraft {
+    pub(crate) fn canvas_extent(&self) -> Extent {
+        let short_side = self.extent / self.aspect;
+        let (width, height) = if self.tall {
+            (short_side, self.extent)
+        } else {
+            (self.extent, short_side)
+        };
+        Extent { width, height }
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct InputState {
     pub new_mix: Option<NewMixDraft>,
-    /// The name Create gave the empty mix that is about to start, kept while
-    /// an unsaved-changes prompt is open.
-    pub new_mix_name: Option<String>,
+    /// The name and canvas extent kept while an unsaved-changes prompt is open.
+    pub pending_mix: Option<(String, Extent)>,
     pub image_choice: Option<PathBuf>,
     pub preferred_intent: Option<texelith_core::MaterialIntent>,
     pub import_intent: Option<(texelith_core::ImportToken, texelith_core::MaterialIntent)>,

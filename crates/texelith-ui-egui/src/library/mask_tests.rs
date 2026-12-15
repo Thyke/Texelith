@@ -5,7 +5,7 @@ fn f20_builtin_masks_replace_or_add_with_one_undo() {
     let mut s = Session::new();
     s.dispatch(CommandRequest::NewMix {
         base: Some(SolidValues::default()),
-        extent: 1024,
+        extent: texelith_core::Extent::square(1024),
     })
     .unwrap();
     s.dispatch(CommandRequest::AddMaterialSolid {
@@ -126,7 +126,7 @@ fn f20_mask_package_verifies_copied_image_and_detaches_layer_references() {
     session
         .dispatch(CommandRequest::NewMix {
             base: Some(SolidValues::default()),
-            extent: 1024,
+            extent: texelith_core::Extent::square(1024),
         })
         .unwrap();
     session

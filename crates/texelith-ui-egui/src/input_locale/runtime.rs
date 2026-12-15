@@ -260,13 +260,14 @@ impl Controls {
         self.execute_intent(captured);
     }
 
-    /// Every New Mix entry point opens the dialog: a name and the working
-    /// resolution. Flows that create a mix with a material skip it.
+    /// Open the name and canvas dialog for an empty Mix.
     pub(crate) fn open_new_mix_dialog(&mut self) {
         if self.input.new_mix.is_none() {
             self.input.new_mix = Some(crate::input_locale::NewMixDraft {
                 name: self.next_mix_name(),
                 extent: 2048,
+                aspect: 1,
+                tall: false,
                 focus: true,
             });
         }
@@ -309,20 +310,23 @@ impl Controls {
 
     /// The dialog's Create: start an empty mix with this name and size,
     /// after the usual unsaved-changes check.
-    pub(crate) fn create_new_mix(&mut self, name: &str, extent: u32) {
+    pub(crate) fn create_new_mix(&mut self, name: &str, extent: texelith_core::Extent) {
         self.input.new_mix = None;
+        if self.input.pending.is_some() {
+            self.input.feedback = Some("drop-busy");
+            return;
+        }
         let name = name.trim();
         let name = if name.is_empty() {
             self.next_mix_name()
         } else {
             name.to_owned()
         };
-        self.docs[DocumentFamily::Mix as usize].workspace.mix.extent = Some(extent);
-        self.input.new_mix_name = Some(name);
+        self.input.pending_mix = Some((name, extent));
         self.request_intent(DropIntent::NewMix);
-        // Started (the name was used) or refused: only a prompt keeps it.
+        // Only the unsaved-changes prompt keeps the request.
         if self.input.pending.is_none() {
-            self.input.new_mix_name = None;
+            self.input.pending_mix = None;
         }
     }
 
@@ -373,6 +377,25 @@ impl Controls {
                         field.response.request_focus();
                     }
                     ui.end_row();
+                    ui.label(label("new-mix-aspect"));
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt("new-mix-aspect")
+                            .selected_text(format!("{}:1", draft.aspect))
+                            .show_ui(ui, |ui| {
+                                for ratio in [1, 2, 4, 8] {
+                                    ui.selectable_value(
+                                        &mut draft.aspect,
+                                        ratio,
+                                        format!("{ratio}:1"),
+                                    );
+                                }
+                            });
+                        ui.add_enabled_ui(draft.aspect > 1, |ui| {
+                            ui.selectable_value(&mut draft.tall, false, label("new-mix-wide"));
+                            ui.selectable_value(&mut draft.tall, true, label("new-mix-tall"));
+                        });
+                    });
+                    ui.end_row();
                     ui.label(label("new-mix-resolution"));
                     egui::ComboBox::from_id_salt("new-mix-resolution")
                         .selected_text(format!("{} px", draft.extent))
@@ -384,6 +407,12 @@ impl Controls {
                         .response
                         .on_hover_text(label("new-mix-resolution-tip"));
                     ui.end_row();
+                    if draft.aspect > 1 {
+                        let extent = draft.canvas_extent();
+                        ui.label(label("new-mix-canvas"));
+                        ui.label(format!("{} × {} px", extent.width, extent.height));
+                        ui.end_row();
+                    }
                 });
             ui.add_space(crate::theme::SM);
             ui.horizontal(|ui| {
@@ -400,7 +429,7 @@ impl Controls {
         });
         cancel |= modal.should_close();
         if create {
-            self.create_new_mix(&draft.name, draft.extent);
+            self.create_new_mix(&draft.name, draft.canvas_extent());
         } else if !cancel {
             self.input.new_mix = Some(draft);
         }
@@ -412,7 +441,7 @@ impl Controls {
                 if matches!(self.pending_replacement(), Some(DropIntent::Project(_))) {
                     self.cancel_project_open();
                 }
-                self.input.new_mix_name = None;
+                self.input.pending_mix = None;
                 self.input.pending = None;
                 self.input.feedback = None;
             }
@@ -451,18 +480,17 @@ impl Controls {
         }
         match captured.intent {
             DropIntent::NewMix => {
-                let extent = self.docs[DocumentFamily::Mix as usize]
-                    .workspace
-                    .mix
-                    .extent
-                    .unwrap_or(2048);
-                let name = self.input.new_mix_name.take();
-                self.start_mix(None, extent);
-                if let Some(name) = name
-                    && self.session.has_document()
-                    && self.messages.command.is_empty()
-                {
-                    self.set_document_name(name);
+                let pending = self.input.pending_mix.take();
+                let extent = pending.as_ref().map_or_else(
+                    || texelith_core::Extent::square(self.workspace.mix.extent.unwrap_or(2048)),
+                    |(_, extent)| *extent,
+                );
+                self.start_mix_at_extent(None, extent);
+                if self.session.has_document() && self.messages.command.is_empty() {
+                    self.workspace.mix.extent = Some(extent.width.max(extent.height));
+                    if let Some((name, _)) = pending {
+                        self.set_document_name(name);
+                    }
                 }
             }
             DropIntent::Image(path) if self.material_mode && self.active == DocumentFamily::Mix => {

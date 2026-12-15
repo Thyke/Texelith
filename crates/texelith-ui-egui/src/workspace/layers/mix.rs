@@ -32,6 +32,8 @@ pub(crate) struct MixState {
     pub(crate) model: crate::workspace::model::State,
     pub(in crate::workspace) atlas: Option<crate::workspace::atlas::Picker>,
     pub(crate) extent: Option<u32>,
+    pub(crate) trim_guides: bool,
+    pub(crate) trim_export: bool,
     /// The layer whose mask stack replaces its properties.
     pub(crate) mask_view: Option<NodeId>,
     /// The expanded item in the mask stack.
@@ -57,6 +59,8 @@ impl Default for MixState {
             model: Default::default(),
             atlas: None,
             extent: None,
+            trim_guides: true,
+            trim_export: false,
             mask_view: None,
             mask_item: None,
             mask_images: BTreeMap::new(),

@@ -8,6 +8,14 @@ impl Controls {
     }
 
     pub(crate) fn start_mix(&mut self, base: Option<SolidValues>, extent: u32) {
+        self.start_mix_at_extent(base, texelith_core::Extent::square(extent));
+    }
+
+    pub(crate) fn start_mix_at_extent(
+        &mut self,
+        base: Option<SolidValues>,
+        extent: texelith_core::Extent,
+    ) {
         self.action(UiAction::Request(CommandRequest::NewMix { base, extent }));
         if self.session.has_document() && self.messages.command.is_empty() {
             self.action(UiAction::Request(CommandRequest::SetMesh {

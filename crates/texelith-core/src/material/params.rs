@@ -435,6 +435,9 @@ impl MaterialNodeParams {
                 ..
             } => {
                 placement.validate()?;
+                if let crate::PlacementMode::Strip(strip) = placement.mode {
+                    strip.validate(*extent)?;
+                }
                 if let Some(maps) = box_maps {
                     maps.validate()?;
                     if placement.projection.is_uv() {

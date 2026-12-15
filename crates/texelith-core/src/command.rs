@@ -2,7 +2,7 @@
 
 use crate::{
     Boundary, Brush, BrushSample, CoreError, EvaluationSnapshot, ExportCapture, ExportPlan,
-    ExportPreset, LayerBlend, MATERIAL_PARAMETER_DESCRIPTORS, MapKind, MaskMode,
+    ExportPreset, Extent, LayerBlend, MATERIAL_PARAMETER_DESCRIPTORS, MapKind, MaskMode,
     MaterialParameterDescriptor, NodeId, NormalConvention, NormalFilter, ParameterId,
     SeamlessMethod, StrokeId,
 };
@@ -513,8 +513,12 @@ pub enum CommandRequest {
     NewMix {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<crate::SolidValues>,
-        #[serde(default = "default_mix_extent")]
-        extent: u32,
+        #[serde(
+            default = "default_mix_extent",
+            deserialize_with = "deserialize_mix_extent",
+            serialize_with = "serialize_mix_extent"
+        )]
+        extent: Extent,
     },
     #[serde(rename = "document.new_model")]
     NewModel {
@@ -653,8 +657,35 @@ pub enum LayerMoveTarget {
     },
 }
 
-const fn default_mix_extent() -> u32 {
-    2048
+const fn default_mix_extent() -> Extent {
+    Extent::square(2048)
+}
+
+fn deserialize_mix_extent<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Extent, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum MixExtent {
+        Square(u32),
+        Rectangle(Extent),
+    }
+
+    Ok(match MixExtent::deserialize(deserializer)? {
+        MixExtent::Square(side) => Extent::square(side),
+        MixExtent::Rectangle(extent) => extent,
+    })
+}
+
+fn serialize_mix_extent<S: serde::Serializer>(
+    extent: &Extent,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if extent.width == extent.height {
+        serializer.serialize_u32(extent.width)
+    } else {
+        extent.serialize(serializer)
+    }
 }
 
 impl CommandRequest {

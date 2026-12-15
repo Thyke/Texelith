@@ -100,7 +100,7 @@ fn displacement_is_a_versioned_preview_setting_with_legacy_defaults() {
     let mut mix = Session::new();
     mix.dispatch(CommandRequest::NewMix {
         base: None,
-        extent: 1024,
+        extent: Extent::square(1024),
     })
     .unwrap();
     assert_eq!(

@@ -60,6 +60,9 @@ pub(super) fn run(gpu: &GpuWorker, shared: &Mutex<Shared>, stop: &AtomicBool, jo
             )?));
         }
         files.push(ExportFile::new("assignment.json"));
+        if job.trim_layout.is_some() {
+            files.push(ExportFile::new("trim-layout.json"));
+        }
         if let Some(parent) = job
             .options
             .destination
@@ -83,7 +86,11 @@ pub(super) fn run(gpu: &GpuWorker, shared: &Mutex<Shared>, stop: &AtomicBool, jo
             },
             |file, writer| {
                 check()?;
-                if index == plan.outputs.len() {
+                if file.name() == "trim-layout.json" {
+                    let layout = job.trim_layout.as_ref().expect("captured trim layout");
+                    return writer.write_all(&serde_json::to_vec_pretty(layout).map_err(error)?);
+                }
+                if file.name() == "assignment.json" {
                     let manifest = serde_json::json!({
                         "schema_version": 1, "job_id": id.0,
                         "graph_hash": capture.graph_hash, "sources": capture.sources,
@@ -213,7 +220,7 @@ pub(super) fn run(gpu: &GpuWorker, shared: &Mutex<Shared>, stop: &AtomicBool, jo
                 ) {
                     check()?;
                 }
-                if point == FailurePoint::AfterFlush(plan.outputs.len()) {
+                if point == FailurePoint::AfterFlush(files.len() - 1) {
                     #[cfg(test)]
                     crate::batch_jobs::regressions::export_phase(
                         &job.options.destination,

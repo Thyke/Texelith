@@ -143,10 +143,14 @@ fn sheet_texel(tex: texture_2d<f32>, p: vec2<i32>, kind: u32) -> vec4<f32> {
 
 // Clamp inside the selected rectangle so bilinear taps cannot pull in a neighbour.
 fn sample_sheet(tex: texture_2d<f32>, uv: vec2<f32>, repeat: bool, kind: u32) -> vec4<f32> {
-    if u.flags.w != 3u { return sample_uv(tex, uv, repeat); }
+    let strip = u.flags.y == 2u;
+    let local = select(select(uv, fract(uv), repeat), vec2<f32>(fract(uv.x), clamp(uv.y, 0.0, 1.0)), strip);
+    if u.flags.w != 3u {
+        if strip { return sample_strip_uv(tex, local); }
+        return sample_uv(tex, uv, repeat);
+    }
     let region = source.parameters;
     let n = vec2<f32>(textureDimensions(tex));
-    let local = select(uv, fract(uv), repeat);
     let first = clamp(ceil(region.xy * n - 0.5), vec2<f32>(0), n - 1.0);
     let last = clamp(ceil(region.zw * n - 0.5) - 1.0, first, n - 1.0);
     let p = clamp(mix(region.xy, region.zw, local) * n - 0.5, first, last);
@@ -155,6 +159,29 @@ fn sample_sheet(tex: texture_2d<f32>, uv: vec2<f32>, repeat: bool, kind: u32) ->
     let f = fract(p);
     return mix(mix(sheet_texel(tex, i, kind), sheet_texel(tex, vec2<i32>(j.x,i.y), kind), f.x),
                mix(sheet_texel(tex, vec2<i32>(i.x,j.y), kind), sheet_texel(tex, j, kind), f.x), f.y);
+}
+
+fn sample_strip_uv(tex: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let n = vec2<i32>(textureDimensions(tex));
+    let p = uv * vec2<f32>(n) - 0.5;
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    let x = (i.x + n.x) % n.x;
+    let next_x = (x + 1) % n.x;
+    let y = clamp(i.y, 0, n.y - 1);
+    let next_y = clamp(i.y + 1, 0, n.y - 1);
+    return mix(mix(textureLoad(tex, vec2(x,y), 0), textureLoad(tex, vec2(next_x,y), 0), f.x),
+               mix(textureLoad(tex, vec2(x,next_y), 0), textureLoad(tex, vec2(next_x,next_y), 0), f.x), f.y);
+}
+
+fn strip_edge_delta(distance: f32, edge: u32, depth: f32) -> f32 {
+    let profile = edge >> 16u;
+    let width = edge & 65535u;
+    if profile == 0u || width == 0u { return 0.0; }
+    let t = clamp(distance / f32(width), 0.0, 1.0);
+    if profile == 2u { return -depth * (1.0 - t); }
+    let shoulder = select(t, max(0.0, t * 2.0 - 1.0), profile == 3u);
+    return -depth * (1.0 - shoulder * shoulder * (3.0 - 2.0 * shoulder));
 }
 
 fn frequency_active() -> bool {
@@ -213,12 +240,23 @@ fn unplaced_frequency(p: vec2<i32>, center: f32, textured: bool) -> f32 {
 @compute @workgroup_size(8, 8)
 fn place(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= u.dimensions.xy) { return; }
-    let uv = placed_uv(id.xy);
+    let strip = u.flags.y == 2u;
+    var uv = placed_uv(id.xy);
+    var row = 0.0;
+    if strip {
+        let canvas = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(u.dimensions.xy);
+        row = canvas.y * u.parameters.y - f32(u.reserved.x);
+        if row < 0.0 || row >= u.parameters.w {
+            textureStore(output, id.xy, vec4<f32>(0));
+            return;
+        }
+        uv = vec2<f32>(canvas.x * u.parameters.x + u.parameters.z, row / u.parameters.w);
+    }
     let repeat = u.flags.y == 0u;
-    let placed = u.flags.x != 0u;
+    let placed = (u.flags.x & 1u) != 0u;
     let coords = projection_coords(id.xy, uv);
     let full_coverage = (blend.flags.z & 512u) != 0u;
-    if !coords.valid || (!full_coverage && placed && !BOX_PROJECTION && !repeat && (any(uv < vec2<f32>(0)) || any(uv >= vec2<f32>(1)))) {
+    if !coords.valid || (!full_coverage && placed && !BOX_PROJECTION && !repeat && !strip && (any(uv < vec2<f32>(0)) || any(uv >= vec2<f32>(1)))) {
         textureStore(output, id.xy, vec4<f32>(0));
         return;
     }
@@ -275,7 +313,16 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
         let opacity = sample_projected(mask, coords, repeat, 0u, false);
         coverage *= clamp(select(opacity.r, opacity.a, source.flags.y != 0u), 0.0, 1.0);
     }
-    if placed && !BOX_PROJECTION && blend.flags.w == 2u {
+    if strip && blend.flags.w == 1u {
+        let top = strip_edge_delta(row, u.reserved.z, bitcast<f32>(u.dimensions.z));
+        let bottom = strip_edge_delta(u.parameters.w - row, u.reserved.w, bitcast<f32>(u.dimensions.w));
+        var wear = 1.0;
+        if (u.flags.x & 2u) != 0u {
+            wear += 0.35 * clamp(textureLoad(mask, id.xy, 0).r, 0.0, 1.0);
+        }
+        rgb.r = clamp(rgb.r + min(top, bottom) * wear, 0.0, 1.0);
+    }
+    if placed && !strip && !BOX_PROJECTION && blend.flags.w == 2u {
         var cs = bitcast<vec2<f32>>(u.reserved.xy);
         if (blend.flags.z & 32u) != 0u { cs.y = -cs.y; }
         rgb = vec3<f32>(rotate_xy(rgb.xy, cs), rgb.z);

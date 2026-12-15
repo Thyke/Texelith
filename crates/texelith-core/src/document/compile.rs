@@ -62,6 +62,7 @@ pub(super) fn mix_base_layer(base: &MaterialGraphDto, doc: &LayerDoc) -> Option<
         .then(|| {
             doc.walk()
                 .find(|layer| matches!(layer.kind, LayerKind::Material { .. }))
+                .filter(|layer| !matches!(layer.placement.mode, super::PlacementMode::Strip(_)))
         })
         .flatten()
         .map(|layer| layer.id)
@@ -812,7 +813,17 @@ fn compile_mask(
         }
     }
     if value.is_none() {
-        zero(graph, temporary(), layer.extent);
+        if matches!(layer.placement.mode, super::PlacementMode::Strip(_)) {
+            push_stage(
+                graph,
+                temporary(),
+                layer.extent,
+                K::Generate(C::Solid { value: 1.0 }),
+                vec![],
+            );
+        } else {
+            zero(graph, temporary(), layer.extent);
+        }
     }
     let tail = graph.last_mut().expect("nonempty mask chain");
     let P::MaskStage { document, .. } = &mut tail.params else {

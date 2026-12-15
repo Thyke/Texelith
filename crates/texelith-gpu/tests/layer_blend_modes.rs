@@ -67,7 +67,7 @@ fn solid_mix(gpu: &Gpu, below: SolidValues, above: SolidValues) -> (Session, Fix
     session
         .dispatch(CommandRequest::NewMix {
             base: Some(below),
-            extent: 1024,
+            extent: Extent::square(1024),
         })
         .unwrap();
     let f = Fixture {
