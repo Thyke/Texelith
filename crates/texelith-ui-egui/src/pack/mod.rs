@@ -334,9 +334,6 @@ pub(crate) fn mebibytes(bytes: u64) -> String {
     format!("{:.1} MiB", bytes as f64 / 1_048_576.)
 }
 
-/// Formats a later encoder adds; listed but unavailable.
-pub(crate) const COMING_SOON: [&str; 4] = ["DDS BC1", "DDS BC3", "DDS BC7", "KTX2 ASTC"];
-
 impl PackState {
     /// GPU memory of every output `set` writes, in profile order.
     pub(crate) fn set_vram(&self, set: &PackSet) -> Vec<(usize, u64)> {

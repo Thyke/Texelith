@@ -1,7 +1,7 @@
 //! Decode source maps of any supported container to 16-bit planes.
 use crate::IoError;
 use std::path::Path;
-use texelith_core::pack::PACK_MAX_AXIS;
+use texelith_core::pack::{FileRole, PACK_MAX_AXIS, PackMap};
 
 /// Compressed input and decoder allocation limits for 8K sources.
 const PACK_INPUT: u64 = 512 * 1024 * 1024;
@@ -52,9 +52,13 @@ fn bounded(width: u32, height: u32) -> Result<(), IoError> {
     crate::bounded_pixels(width, height, 4, PACK_MAX_AXIS).map(|_| ())
 }
 
-/// Decode PNG, JPEG, TGA (8/16-bit), uncompressed TIFF (8/16/32-bit) or a
-/// single-channel EXR (16/32-bit float).
+/// Decode a Pack source using the map role inferred from its filename.
 pub fn decode_pack_image(path: &Path) -> Result<PackImage, IoError> {
+    let role = super::classify_pack_file(path).map_or(FileRole::Ignored, |hint| hint.role);
+    decode_pack_source(path, role)
+}
+
+pub(super) fn decode_pack_source(path: &Path, role: FileRole) -> Result<PackImage, IoError> {
     let bytes = crate::read_limited(path, PACK_INPUT)?;
     let extension = path
         .extension()
@@ -62,8 +66,8 @@ pub fn decode_pack_image(path: &Path) -> Result<PackImage, IoError> {
         .unwrap_or_default()
         .to_ascii_lowercase();
     match extension.as_str() {
-        "exr" => decode_exr(&bytes),
-        "tif" | "tiff" => decode_tiff(&bytes),
+        "exr" => decode_exr(&bytes, role, PACK_MAX_AXIS, PACK_BUDGET),
+        "tif" | "tiff" => decode_tiff(&bytes, PACK_MAX_AXIS, PACK_BUDGET),
         _ => decode_raster(&bytes, image::ImageFormat::from_path(path).ok()),
     }
 }
@@ -105,15 +109,15 @@ fn decode_raster(bytes: &[u8], hint: Option<image::ImageFormat>) -> Result<PackI
     })
 }
 
-fn decode_tiff(bytes: &[u8]) -> Result<PackImage, IoError> {
+pub(crate) fn decode_tiff(bytes: &[u8], axis: u32, budget: u64) -> Result<PackImage, IoError> {
     use tiff::{ColorType, decoder::DecodingResult};
     let mut limits = tiff::decoder::Limits::default();
-    limits.decoding_buffer_size = PACK_BUDGET as usize / 2;
+    limits.decoding_buffer_size = budget.saturating_sub(bytes.len() as u64) as usize / 2;
     let mut decoder = tiff::decoder::Decoder::new(std::io::Cursor::new(bytes))
         .map_err(codec)?
         .with_limits(limits);
     let (width, height) = decoder.dimensions().map_err(codec)?;
-    bounded(width, height)?;
+    crate::bounded_pixels(width, height, 4, axis)?;
     let channels = match decoder.colortype().map_err(codec)? {
         ColorType::Gray(_) => 1,
         ColorType::GrayA(_) => 2,
@@ -144,20 +148,80 @@ fn decode_tiff(bytes: &[u8]) -> Result<PackImage, IoError> {
     })
 }
 
-fn decode_exr(bytes: &[u8]) -> Result<PackImage, IoError> {
-    let crate::TypedImage::HeightF32 {
-        width,
-        height,
-        values,
-    } = crate::typed::decode_exr(bytes, PACK_MAX_AXIS, PACK_BUDGET, true)?
-    else {
-        return Err(IoError::InvalidPixels);
+pub(crate) fn exr_scalar_names(role: FileRole) -> Option<&'static [&'static str]> {
+    match role {
+        FileRole::Map(PackMap::Height) => Some(&["height", "displacement", "disp", "Z"]),
+        FileRole::Map(PackMap::Roughness) => Some(&["roughness", "rough"]),
+        FileRole::Map(PackMap::Metallic) => Some(&["metallic", "metalness", "metal"]),
+        FileRole::Map(PackMap::Ao) => Some(&["ao", "ambientocclusion", "occlusion"]),
+        FileRole::Map(PackMap::Opacity) => Some(&["opacity", "mask", "alpha", "A"]),
+        FileRole::Gloss => Some(&["gloss", "glossiness", "smoothness"]),
+        FileRole::Coverage => Some(&["coverage", "uvmask"]),
+        _ => None,
+    }
+}
+
+pub(crate) fn decode_exr(
+    bytes: &[u8],
+    role: FileRole,
+    axis: u32,
+    budget: u64,
+) -> Result<PackImage, IoError> {
+    let mut image = crate::typed::read_exr(bytes, axis, budget, true)?;
+    let scalar_names = exr_scalar_names(role);
+    let color = matches!(role, FileRole::Map(map) if map.is_color());
+    let (channels, data, normalized) = if scalar_names.is_none() && image.has_rgb() {
+        let mut planes = Vec::with_capacity(4);
+        for (index, name) in ["R", "G", "B", "A"].into_iter().enumerate() {
+            let Some(values) = image.take(name)? else {
+                break;
+            };
+            let is_color = index < 3
+                && (color
+                    || role
+                        .layout()
+                        .and_then(|layout| layout.channels[index])
+                        .is_some_and(|tap| tap.map.is_color()));
+            // EXR RGB is linear. Pack's colour resize expects sRGB codes, and
+            // its data and alpha planes expect linear UNORM values.
+            planes.push(
+                values
+                    .into_iter()
+                    .map(|value| {
+                        if is_color {
+                            super::process::linear_to_srgb_code(f64::from(value))
+                        } else {
+                            unorm(f64::from(value))
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
+        let channels = planes.len();
+        let mut data = Vec::with_capacity(planes[0].len() * channels);
+        for index in 0..planes[0].len() {
+            data.extend(planes.iter().map(|plane| plane[index]));
+        }
+        (channels, data, false)
+    } else {
+        let values = image.take_scalar(scalar_names.unwrap_or_default())?;
+        let (data, normalized) = if color {
+            (
+                values
+                    .into_iter()
+                    .map(|value| super::process::linear_to_srgb_code(f64::from(value)))
+                    .collect(),
+                false,
+            )
+        } else {
+            float_to_unorm(&values)
+        };
+        (1, data, normalized)
     };
-    let (data, normalized) = float_to_unorm(&values);
     Ok(PackImage {
-        width,
-        height,
-        channels: 1,
+        width: image.width,
+        height: image.height,
+        channels,
         data,
         normalized,
     })
@@ -170,7 +234,7 @@ fn float_to_unorm(values: &[f32]) -> (Vec<u16>, bool) {
     let (low, high) = finite.fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
     let rescale = low < 0.0 || high > 1.0;
     let (offset, scale) = if rescale && high > low {
-        (low, 1.0 / (high - low))
+        (f64::from(low), 1.0 / (f64::from(high) - f64::from(low)))
     } else {
         (0.0, 1.0)
     };
@@ -178,12 +242,16 @@ fn float_to_unorm(values: &[f32]) -> (Vec<u16>, bool) {
         .iter()
         .map(|&v| {
             let v = if v.is_finite() {
-                (v - offset) * scale
+                (f64::from(v) - offset) * scale
             } else {
                 0.0
             };
-            (v.clamp(0.0, 1.0) * 65535.0).round() as u16
+            unorm(v)
         })
         .collect();
     (data, rescale)
+}
+
+fn unorm(value: f64) -> u16 {
+    (value.clamp(0.0, 1.0) * 65535.0).round() as u16
 }

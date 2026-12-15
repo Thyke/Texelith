@@ -20,18 +20,20 @@ pub(crate) fn display_pixels(preview: &PreviewImages, view: View) -> Vec<u8> {
         {
             let original = &preview.original[index * 4..index * 4 + 4];
             let decoded = &decoded[index * 4..index * 4 + 4];
-            for c in 0..3 {
-                rgba[c] = (u32::from(original[c].abs_diff(decoded[c])) * 8).min(255) as u8;
+            for (c, value) in rgba.iter_mut().enumerate() {
+                *value = (u32::from(original[c].abs_diff(decoded[c])) * 8).min(255) as u8;
             }
         }
         if let Some(channel) = view.channel {
-            let value = if view.difference && compressed.is_some() && channel < 3 {
+            let channel = channel.min(3);
+            let value = if view.difference && compressed.is_some() {
                 rgba[channel]
             } else {
-                pixel[channel.min(3)]
+                pixel[channel]
             };
             rgba = [value, value, value, 255];
         }
+        rgba[3] = 255;
         out.extend(rgba);
     }
     out

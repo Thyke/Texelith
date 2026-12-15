@@ -92,7 +92,7 @@ pub(crate) fn is_material_map(path: &Path) -> bool {
         .is_some_and(|ext| {
             matches!(
                 ext.to_ascii_lowercase().as_str(),
-                "png" | "jpg" | "jpeg" | "exr"
+                "png" | "jpg" | "jpeg" | "exr" | "tif" | "tiff"
             )
         })
 }
@@ -263,7 +263,10 @@ impl Controls {
         if self.native_files.enabled
             && let Some(paths) = rfd::FileDialog::new()
                 .set_title(text("native-material-set"))
-                .add_filter("PNG / JPEG / EXR", &["png", "jpg", "jpeg", "exr"])
+                .add_filter(
+                    "PNG / JPEG / EXR / TIFF",
+                    &["png", "jpg", "jpeg", "exr", "tif", "tiff"],
+                )
                 .pick_files()
         {
             self.native_files.material_set =
@@ -346,7 +349,10 @@ impl Controls {
                 ui.horizontal(|ui| {
                     let files = if ui.button(text("atlas-files")).clicked() {
                         rfd::FileDialog::new()
-                            .add_filter("PNG / JPEG / EXR", &["png", "jpg", "jpeg", "exr"])
+                            .add_filter(
+                                "PNG / JPEG / EXR / TIFF",
+                                &["png", "jpg", "jpeg", "exr", "tif", "tiff"],
+                            )
                             .pick_files()
                     } else if ui.button(text("atlas-folder")).clicked() {
                         rfd::FileDialog::new().pick_folder().and_then(|folder| {

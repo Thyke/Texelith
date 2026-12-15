@@ -78,25 +78,49 @@ pub fn encode_uncompressed(
             let slices: Vec<&[u8]> = data.iter().map(Vec::as_slice).collect();
             encode_ktx2(w, h, format, &slices)
         }
-        PackFormat::DdsBc4 | PackFormat::DdsBc5 | PackFormat::Ktx2Bc4 | PackFormat::Ktx2Bc5 => {
-            Err(IoError::UnsupportedFormat)
-        }
+        _ => Err(IoError::UnsupportedFormat),
     }
 }
 
-/// Wrap block-compressed levels (BC4: 8 bytes, BC5: 16 bytes per 4×4 block).
+/// Wrap block-compressed levels with linear transfer metadata.
 pub fn encode_blocks(
     format: PackFormat,
     width: u32,
     height: u32,
     levels: &[Vec<u8>],
 ) -> Result<Vec<u8>, IoError> {
+    encode_blocks_with_transfer(format, false, width, height, levels)
+}
+
+/// Wrap independently encoded mip levels, largest first.
+pub fn encode_blocks_with_transfer(
+    format: PackFormat,
+    srgb: bool,
+    width: u32,
+    height: u32,
+    levels: &[Vec<u8>],
+) -> Result<Vec<u8>, IoError> {
     let slices: Vec<&[u8]> = levels.iter().map(Vec::as_slice).collect();
     match format {
+        PackFormat::DdsBc1 => encode_dds(width, height, DdsFormat::Bc1 { srgb }, &slices),
+        PackFormat::DdsBc3 => encode_dds(width, height, DdsFormat::Bc3 { srgb }, &slices),
         PackFormat::DdsBc4 => encode_dds(width, height, DdsFormat::Bc4, &slices),
         PackFormat::DdsBc5 => encode_dds(width, height, DdsFormat::Bc5, &slices),
+        PackFormat::DdsBc7 => encode_dds(width, height, DdsFormat::Bc7 { srgb }, &slices),
+        PackFormat::Ktx2Bc1 => encode_ktx2(width, height, Ktx2Format::Bc1 { srgb }, &slices),
+        PackFormat::Ktx2Bc3 => encode_ktx2(width, height, Ktx2Format::Bc3 { srgb }, &slices),
         PackFormat::Ktx2Bc4 => encode_ktx2(width, height, Ktx2Format::Bc4, &slices),
         PackFormat::Ktx2Bc5 => encode_ktx2(width, height, Ktx2Format::Bc5, &slices),
+        PackFormat::Ktx2Bc7 => encode_ktx2(width, height, Ktx2Format::Bc7 { srgb }, &slices),
+        PackFormat::Ktx2Astc4x4 => {
+            encode_ktx2(width, height, Ktx2Format::Astc4x4 { srgb }, &slices)
+        }
+        PackFormat::Ktx2Astc6x6 => {
+            encode_ktx2(width, height, Ktx2Format::Astc6x6 { srgb }, &slices)
+        }
+        PackFormat::Ktx2Astc8x8 => {
+            encode_ktx2(width, height, Ktx2Format::Astc8x8 { srgb }, &slices)
+        }
         _ => Err(IoError::UnsupportedFormat),
     }
 }

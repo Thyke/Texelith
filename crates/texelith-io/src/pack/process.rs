@@ -1,6 +1,6 @@
 //! Build an output's channels from a set's source maps: gloss conversion,
 //! normal Y flip, defaults, high-quality resize and mip chains.
-use super::decode::{PackImage, decode_pack_image};
+use super::decode::{PackImage, decode_pack_source};
 use crate::{IoError, material_set::reduce};
 use std::{
     path::{Path, PathBuf},
@@ -9,7 +9,7 @@ use std::{
 use texelith_core::{
     Component,
     pack::{
-        CoverageSource, PackMap, PackOutput, PackProfile, PackSet, PackSource, SourceTap,
+        CoverageSource, FileRole, PackMap, PackOutput, PackProfile, PackSet, PackSource, SourceTap,
         mip_extents,
     },
 };
@@ -35,7 +35,7 @@ static SRGB_TO_LINEAR: LazyLock<Vec<f64>> = LazyLock::new(|| {
         .collect()
 });
 
-fn linear_to_srgb_code(v: f64) -> u16 {
+pub(super) fn linear_to_srgb_code(v: f64) -> u16 {
     let v = v.clamp(0., 1.);
     let s = if v <= 0.0031308 {
         12.92 * v
@@ -209,16 +209,25 @@ pub fn to_u8(v: u16) -> u8 {
 /// Decoded sources of the set being processed, reused across outputs.
 #[derive(Default)]
 pub struct SourceCache {
-    entries: Vec<(PathBuf, Arc<PackImage>)>,
+    entries: Vec<(PathBuf, FileRole, Arc<PackImage>)>,
 }
 
 impl SourceCache {
     pub fn get(&mut self, path: &Path) -> Result<Arc<PackImage>, IoError> {
-        if let Some((_, image)) = self.entries.iter().find(|(known, _)| known == path) {
+        let role = super::classify_pack_file(path).map_or(FileRole::Ignored, |hint| hint.role);
+        self.get_for_role(path, role)
+    }
+
+    fn get_for_role(&mut self, path: &Path, role: FileRole) -> Result<Arc<PackImage>, IoError> {
+        if let Some((_, _, image)) = self
+            .entries
+            .iter()
+            .find(|(known, old_role, _)| known == path && *old_role == role)
+        {
             return Ok(image.clone());
         }
-        let image = Arc::new(decode_pack_image(path)?);
-        self.entries.push((path.to_path_buf(), image.clone()));
+        let image = Arc::new(decode_pack_source(path, role)?);
+        self.entries.push((path.to_path_buf(), role, image.clone()));
         Ok(image)
     }
 
@@ -228,8 +237,11 @@ impl SourceCache {
 
     /// Keep only the sources of `set`.
     pub fn keep(&mut self, set: &PackSet) {
-        self.entries
-            .retain(|(path, _)| set.files.iter().any(|file| &file.path == path));
+        self.entries.retain(|(path, role, _)| {
+            set.files
+                .iter()
+                .any(|file| &file.path == path && file.role == *role)
+        });
     }
 }
 
@@ -253,7 +265,8 @@ pub fn coverage_mask(
         },
         CoverageSource::BaseAlpha(file) => (file, Component::A, false),
     };
-    let image = cache.get(&set.files[file].path)?;
+    let file = &set.files[file];
+    let image = cache.get_for_role(&file.path, file.role)?;
     if component == Component::A && !matches!(image.channels, 2 | 4) {
         return Ok(None);
     }
@@ -373,7 +386,7 @@ pub fn pack_output(
                 }
                 Some(source) => {
                     let file = &set.files[source.file];
-                    let image = cache.get(&file.path)?;
+                    let image = cache.get_for_role(&file.path, file.role)?;
                     if image.normalized {
                         let name = file
                             .path

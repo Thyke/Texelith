@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use texelith_core::pack::{PackProfile, PackSet};
+use texelith_core::pack::{BlockFormat, PackProfile, PackSet};
 use texelith_io::pack::{
     SourceCache, pack_file_name, pack_output, pack_set_destination, png_tagged_srgb,
     publish_pack_set, scan_pack_folder, scan_pack_sets,
@@ -194,8 +194,13 @@ fn preview(
     let output = profile.outputs.get(output).ok_or("no output")?;
     let [w, h] = output_extent(set, profile).ok_or("no readable maps")?;
     let longest = w.max(h);
-    let extent = if longest > PREVIEW_EDGE {
-        [w, h].map(|d| (d * PREVIEW_EDGE / longest).max(1))
+    // Keep extra-search colour codecs responsive in the interactive preview.
+    let edge = match output.format.block_format() {
+        Some(BlockFormat::Bc4 | BlockFormat::Bc5) | None => PREVIEW_EDGE,
+        Some(_) => 256,
+    };
+    let extent = if longest > edge {
+        [w, h].map(|d| (d * edge / longest).max(1))
     } else {
         [w, h]
     };
@@ -204,7 +209,8 @@ fn preview(
     Ok(PreviewImages {
         size: [extent[0] as usize, extent[1] as usize],
         original: super::encode::display_rgba(&image, output.normal),
-        compressed: super::encode::compressed_rgba(output, &image),
+        compressed: super::encode::compressed_rgba(output, profile.quality, &image)
+            .map_err(|e| e.to_string())?,
         notes,
     })
 }
@@ -276,7 +282,7 @@ fn export_set(
         let (image, normalized) = pack_output(set, profile, output, extent, cache)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         notes += normalized.len();
-        let bytes = super::encode::encode_output(output, image)
+        let bytes = super::encode::encode_output(output, profile.quality, image)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         writer.write_all(&bytes)?;
         let _ = reply.send(Reply::Progress {

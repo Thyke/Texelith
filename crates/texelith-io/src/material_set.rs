@@ -10,7 +10,10 @@ use std::{
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
-use texelith_core::{OutputPort, SurfaceProvenance};
+use texelith_core::{
+    OutputPort, SurfaceProvenance,
+    pack::{FileRole, PackMap},
+};
 
 const LARGE_AXIS: u32 = 8192;
 const LARGE_BUDGET: u64 = 1024 * 1024 * 1024;
@@ -86,7 +89,10 @@ pub fn prepare_material_set_map(
     let exr = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("exr"));
-    if !(large || gloss || exr) {
+    let tiff = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("tif") || ext.eq_ignore_ascii_case("tiff"));
+    if !(large || gloss || exr || tiff) {
         return Ok(path.to_owned());
     }
     let bytes = read_limited(path, if large { LARGE_INPUT } else { MAX_INPUT })?;
@@ -94,9 +100,15 @@ pub fn prepare_material_set_map(
     let budget = if large { LARGE_BUDGET } else { MAX_ALLOC };
     let format = image::guess_format(&bytes).map_err(|_| IoError::UnsupportedFormat)?;
     let layout = [channel as u8, u8::from(gloss)];
-    let digest = SurfaceProvenance::digest([b"library-map-area-v1".as_slice(), &layout, &bytes]);
+    let decoder = if exr || tiff {
+        b"library-map-area-v2"
+    } else {
+        b"library-map-area-v1"
+    };
+    let digest = SurfaceProvenance::digest([decoder.as_slice(), &layout, &bytes]);
     let key: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    let suffix = if exr { "exr" } else { "png" };
+    let vector = matches!(channel, OutputPort::Albedo | OutputPort::Normal);
+    let suffix = if exr && !vector { "exr" } else { "png" };
     let destination = cache.map(|cache| cache.join("set-maps").join(format!("{key}.{suffix}")));
     if let Some(destination) = &destination
         && destination.is_file()
@@ -104,16 +116,19 @@ pub fn prepare_material_set_map(
         return Ok(destination.clone());
     }
 
-    let result = if format == ImageFormat::OpenExr && exr {
-        let TypedImage::HeightF32 {
-            width,
-            height,
-            values,
-        } = typed::decode_exr(&bytes, axis, budget, true)?
-        else {
-            return Err(IoError::InvalidPixels);
+    let result = if format == ImageFormat::OpenExr && exr && !vector {
+        let role = match channel {
+            OutputPort::Height => FileRole::Map(PackMap::Height),
+            OutputPort::Roughness if gloss => FileRole::Gloss,
+            OutputPort::Roughness => FileRole::Map(PackMap::Roughness),
+            OutputPort::Metallic => FileRole::Map(PackMap::Metallic),
+            OutputPort::Ao => FileRole::Map(PackMap::Ao),
+            OutputPort::Mask => FileRole::Map(PackMap::Opacity),
+            _ => FileRole::Ignored,
         };
-        let input = [width, height];
+        let mut image = typed::read_exr(&bytes, axis, budget, true)?;
+        let values = image.take_scalar(crate::pack::exr_scalar_names(role).unwrap_or_default())?;
+        let input = [image.width, image.height];
         let [width, height] = downsample_extent(input);
         let values = reduce::<_, 1>(
             values,
@@ -125,6 +140,18 @@ pub fn prepare_material_set_map(
             },
         );
         encode_exr32(width, height, &values)?
+    } else if (format == ImageFormat::OpenExr && exr) || (format == ImageFormat::Tiff && tiff) {
+        let image = if exr {
+            let map = if channel == OutputPort::Albedo {
+                PackMap::BaseColor
+            } else {
+                PackMap::Normal
+            };
+            crate::pack::decode_exr(&bytes, FileRole::Map(map), axis, budget)?
+        } else {
+            crate::pack::decode_tiff(&bytes, axis, budget)?
+        };
+        encode_set_raster(image, channel, gloss)?
     } else if format == ImageFormat::Png && bytes.get(24..26) == Some(&[16, 0]) {
         let TypedImage::HeightU16 {
             width,
@@ -261,6 +288,50 @@ pub fn prepare_material_set_map(
         Ok(()) | Err(IoError::DestinationExists) => Ok(destination),
         Err(error) => Err(error),
     }
+}
+
+fn encode_set_raster(
+    image: crate::pack::PackImage,
+    channel: OutputPort,
+    gloss: bool,
+) -> Result<Vec<u8>, IoError> {
+    use crate::pack::{resize_plane, to_u8};
+    let from = [image.width, image.height];
+    let [width, height] = downsample_extent(from);
+    let photo = channel == OutputPort::Albedo;
+    if photo || channel == OutputPort::Normal {
+        let alpha = photo && matches!(image.channels, 2 | 4);
+        let planes: Vec<_> = (0..if alpha { 4 } else { 3 })
+            .map(|c| resize_plane(image.plane(c), from, [width, height], photo && c < 3))
+            .collect();
+        let mut values = Vec::with_capacity(planes[0].len() * planes.len());
+        for i in 0..planes[0].len() {
+            values.extend(planes.iter().map(|plane| to_u8(plane[i])));
+        }
+        let layout = if alpha {
+            PngChannels::Rgba
+        } else {
+            PngChannels::Rgb
+        };
+        let intent = if photo {
+            PngColorIntent::Srgb
+        } else {
+            PngColorIntent::Linear
+        };
+        return encode_png8(width, height, layout, intent, &values);
+    }
+
+    let mut values = resize_plane(image.plane(0), from, [width, height], false);
+    if gloss {
+        values.iter_mut().for_each(|v| *v = u16::MAX - *v);
+    }
+    encode_png16(
+        width,
+        height,
+        PngChannels::Scalar,
+        PngColorIntent::Linear,
+        &values,
+    )
 }
 
 fn decode_color(bytes: &[u8], intent: ColorIntent, large: bool) -> Result<DecodedImage, IoError> {

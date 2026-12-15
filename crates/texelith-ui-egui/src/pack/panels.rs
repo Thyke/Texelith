@@ -5,8 +5,8 @@ use egui::{RichText, Ui};
 use texelith_core::{
     Component,
     pack::{
-        NormalTarget, PACK_MAX_SIZES, PackChannel, PackOutput, PackSource, PackTap, Padding,
-        ResizePolicy, color_space_issues,
+        BlockFormat, NormalTarget, PACK_MAX_SIZES, PackChannel, PackOutput, PackQuality,
+        PackSource, PackTap, Padding, ResizePolicy, color_space_issues,
     },
 };
 
@@ -370,6 +370,32 @@ impl Controls {
             }
         });
         ui.checkbox(&mut profile.convert_gloss, text("pack-convert-gloss"));
+        if profile.outputs.iter().any(|output| {
+            output.enabled
+                && matches!(
+                    output.format.block_format(),
+                    Some(
+                        BlockFormat::Bc1
+                            | BlockFormat::Bc3
+                            | BlockFormat::Bc7
+                            | BlockFormat::Astc4x4
+                            | BlockFormat::Astc6x6
+                            | BlockFormat::Astc8x8
+                    )
+                )
+        }) {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(text("pack-quality"))
+                    .on_hover_text(text("pack-quality-tip"));
+                for (quality, key) in [
+                    (PackQuality::Fast, "pack-quality-fast"),
+                    (PackQuality::Normal, "pack-quality-normal"),
+                    (PackQuality::Best, "pack-quality-best"),
+                ] {
+                    ui.selectable_value(&mut profile.quality, quality, text(key));
+                }
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label(text("pack-resize"));
             let max = matches!(profile.resize, ResizePolicy::MaxSize(_));
@@ -526,15 +552,6 @@ impl Controls {
                             {
                                 format_change = Some((index, format));
                             }
-                        }
-                        for name in COMING_SOON {
-                            ui.add_enabled(
-                                false,
-                                egui::Button::selectable(
-                                    false,
-                                    format!("{name} · {}", text("pack-coming-soon")),
-                                ),
-                            );
                         }
                     });
                 let output = &mut self.pack.profile.outputs[index];

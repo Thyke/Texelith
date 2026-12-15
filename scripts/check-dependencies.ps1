@@ -3,6 +3,11 @@ $ErrorActionPreference = 'Stop'
 $versions = @{ rfd='0.18.0'; eframe='0.37.0'; egui='0.37.0'; 'egui-wgpu'='0.37.0'; wgpu='30.0.1'; image='0.25.10'; serde='1.0.229'; serde_json='1.0.154'; blake3='1.8.7'; 'crossbeam-channel'='0.5.17'; bytemuck='1.25.2'; pollster='1.0.1'; exr='1.74.3'; gltf='1.4.1'; tobj='4.0.5'; 'fluent-bundle'='0.16.0'; 'unic-langid'='0.9.6'; tiff='0.11.3'; ufbx='0.11.7'; windows='0.62.2' }
 $features = @{ eframe='clipboard,default_fonts,wayland,wgpu,x11'; image='hdr,jpeg,png,tga'; windows='Win32_System_Com,Win32_UI_Shell'; gltf='utils'; serde='derive'; bytemuck='derive' }
 $direct = @{ 'texelith-core'=@('serde','blake3','serde_json'); 'texelith-gpu'=@('wgpu','bytemuck','crossbeam-channel','serde','serde_json','pollster'); 'texelith-io'=@('image','serde_json','exr','tiff','gltf','tobj','ufbx','windows'); 'texelith-ui-egui'=@('rfd','eframe','egui','egui-wgpu','wgpu','serde','serde_json','crossbeam-channel','fluent-bundle','unic-langid','exr') }
+$versions['rustbcx'] = '0.3.2'
+$versions['rusty_dds'] = '0.11.6'
+$features['rusty_dds'] = 'astc,decode,encode'
+$features['tiff'] = 'deflate,lzw'
+$direct['texelith-io'] += @('rustbcx','rusty_dds')
 function Check($m, $manifests) {
     $errors = @()
     # TOML keys can be bare, basic quoted, or literal quoted, including dotted tables.
@@ -14,7 +19,7 @@ function Check($m, $manifests) {
             if (-not $versions.ContainsKey($d.name) -or $d.name -notin $direct[$p.name]) { $errors += "Unapproved direct dependency $($p.name): $($d.name)"; continue }
             $expectedFeatures = if ($features.ContainsKey($d.name)) { $features[$d.name] } else { '' }
             $actualFeatures = (@($d.features | Sort-Object) -join ',')
-            $expectedDefault = $d.name -notin @('eframe','image','exr','tiff','gltf','tobj')
+            $expectedDefault = $d.name -notin @('eframe','image','exr','tiff','gltf','tobj','rusty_dds')
             if ($d.req -ne "=$($versions[$d.name])" -or $actualFeatures -ne $expectedFeatures -or $d.uses_default_features -ne $expectedDefault -or $d.rename -or $d.optional -or ($d.target -and -not ($p.name -eq 'texelith-io' -and $d.name -eq 'windows' -and $d.target -eq 'cfg(target_os = "windows")')) -or ($d.kind -and -not ($d.kind -eq 'dev' -and (($p.name -eq 'texelith-core' -and $d.name -eq 'serde_json') -or ($p.name -eq 'texelith-gpu' -and $d.name -eq 'pollster') -or ($p.name -eq 'texelith-ui-egui' -and $d.name -eq 'exr')))) -or ($d.name -eq 'pollster' -and $d.kind -ne 'dev') -or ($p.name -eq 'texelith-core' -and $d.name -eq 'serde_json' -and $d.kind -ne 'dev') -or ($p.name -eq 'texelith-ui-egui' -and $d.name -eq 'exr' -and $d.kind -ne 'dev')) { $errors += "Dependency policy mismatch: $($p.name) / $($d.name)" }
         }
     }

@@ -583,6 +583,7 @@ fn profile_files_round_trip_and_refuse_newer_versions() {
     let mut profile = PackProfile::preset(EnginePreset::UnityBuiltIn);
     profile.resize = ResizePolicy::NearestPowerOfTwo;
     profile.outputs[1].format = PackFormat::Ktx2;
+    profile.quality = PackQuality::Best;
     save_pack_profile(&path, &profile).unwrap();
     assert_eq!(load_pack_profile(&path).unwrap(), profile);
     // Saving again replaces the file.
@@ -592,4 +593,211 @@ fn profile_files_round_trip_and_refuse_newer_versions() {
     let newer = pack_profile_json(&profile).replacen("\"version\": 1", "\"version\": 99", 1);
     assert!(parse_pack_profile(&newer).is_err());
     assert!(parse_pack_profile("{\"version\":1}").is_err());
+    let mut old = serde_json::to_value(&profile).unwrap();
+    old.as_object_mut().unwrap().remove("quality");
+    assert_eq!(
+        parse_pack_profile(&old.to_string()).unwrap().quality,
+        PackQuality::Normal
+    );
+}
+
+#[test]
+fn colour_block_formats_round_trip_with_odd_extents_and_alpha() {
+    let (width, height) = (13, 9);
+    for (format, psnr_limit) in [
+        (PackFormat::DdsBc1, 29.),
+        (PackFormat::DdsBc3, 30.),
+        (PackFormat::DdsBc7, 38.),
+        (PackFormat::Ktx2Astc4x4, 36.),
+        (PackFormat::Ktx2Astc6x6, 33.),
+        (PackFormat::Ktx2Astc8x8, 30.),
+    ] {
+        let source: Vec<u8> = (0..height)
+            .flat_map(|y| {
+                (0..width).map(move |x| {
+                    let shade = (x * 7 + y * 5) as u8;
+                    let alpha = if format == PackFormat::DdsBc1 {
+                        255
+                    } else {
+                        (40 + x * 5 + y * 10) as u8
+                    };
+                    [25 + shade, 46 + shade, 69 + shade, alpha]
+                })
+            })
+            .flatten()
+            .collect();
+        for (srgb, quality) in [(false, PackQuality::Fast), (true, PackQuality::Normal)] {
+            let blocks = encode_rgba_blocks(format, srgb, quality, width, height, &source).unwrap();
+            let decoded = decode_rgba_blocks(format, srgb, width, height, blocks).unwrap();
+            assert_eq!(decoded.len(), source.len());
+            let psnr = rusty_dds::psnr_rgba8(&source, &decoded).unwrap();
+            assert!(
+                psnr >= psnr_limit,
+                "{format:?} {quality:?}: {psnr:.2} dB < {psnr_limit} dB"
+            );
+            if format == PackFormat::DdsBc1 {
+                assert!(decoded.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+            }
+        }
+    }
+}
+
+#[test]
+fn block_mip_sizes_headers_and_vram_agree() {
+    let extent = [13, 9];
+    for (format, linear, srgb, model, edge, block_bytes, chain_bytes) in [
+        (PackFormat::DdsBc1, 71, 72, 0, 4, 8, 128),
+        (PackFormat::DdsBc3, 77, 78, 0, 4, 16, 256),
+        (PackFormat::DdsBc7, 98, 99, 0, 4, 16, 256),
+        (PackFormat::Ktx2Bc1, 131, 132, 128, 4, 8, 128),
+        (PackFormat::Ktx2Bc3, 137, 138, 130, 4, 16, 256),
+        (PackFormat::Ktx2Bc7, 145, 146, 134, 4, 16, 256),
+        (PackFormat::Ktx2Astc4x4, 157, 158, 162, 4, 16, 256),
+        (PackFormat::Ktx2Astc6x6, 165, 166, 162, 6, 16, 144),
+        (PackFormat::Ktx2Astc8x8, 171, 172, 162, 8, 16, 112),
+    ] {
+        let levels: Vec<_> = mip_extents(extent, true)
+            .into_iter()
+            .map(|[w, h]| vec![0; (w.div_ceil(edge) * h.div_ceil(edge) * block_bytes) as usize])
+            .collect();
+        let layout = GpuLayout::of(format, 4);
+        assert_eq!(texture_bytes(layout, extent, true), chain_bytes);
+        assert_eq!(texture_bytes(layout, extent, false), levels[0].len() as u64);
+        for (is_srgb, code) in [(false, linear), (true, srgb)] {
+            let bytes = encode_blocks_with_transfer(format, is_srgb, extent[0], extent[1], &levels)
+                .unwrap();
+            if format.extension() == "dds" {
+                let info = read_dds_info(&bytes).unwrap();
+                assert_eq!((info.dxgi_format, info.mip_count), (code, 4));
+                assert_eq!(info.pitch_or_linear_size as usize, levels[0].len());
+                assert_eq!(bytes.len() as u64 - 148, chain_bytes);
+                for (i, &offset) in info.level_offsets.iter().enumerate() {
+                    assert_eq!(
+                        offset,
+                        148 + levels[..i].iter().map(Vec::len).sum::<usize>()
+                    );
+                }
+            } else {
+                let info = read_ktx2_info(&bytes).unwrap();
+                assert_eq!((info.vk_format, info.level_count), (code, 4));
+                assert_eq!(
+                    info.dfd[12..17],
+                    [model, 1, if is_srgb { 2 } else { 1 }, 0, edge as u8 - 1]
+                );
+                assert_eq!(info.dfd[17], edge as u8 - 1);
+                assert_eq!(info.dfd[20], block_bytes as u8);
+                for (level, expected) in info.levels.iter().zip(&levels) {
+                    assert_eq!(level.length, expected.len() as u64);
+                    assert_eq!(level.offset % u64::from(block_bytes), 0);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn compressed_tiff_reads_in_pack_and_material_sets() {
+    use texelith_core::OutputPort;
+    use texelith_io::{TypedImage, TypedIntent, decode_typed_bytes, prepare_material_set_map};
+    use tiff::encoder::{Compression, DeflateLevel, TiffEncoder, colortype::Gray16};
+    let root = test_support::unique_temp_dir("pack-tiff");
+    let samples: Vec<u16> = (0..45).map(|i| i * 1400).collect();
+    for (name, compression) in [
+        ("lzw_height.tiff", Compression::Lzw),
+        (
+            "deflate_height.tif",
+            Compression::Deflate(DeflateLevel::Balanced),
+        ),
+    ] {
+        let path = root.join(name);
+        TiffEncoder::new(fs::File::create(&path).unwrap())
+            .unwrap()
+            .with_compression(compression)
+            .write_image::<Gray16>(9, 5, &samples)
+            .unwrap();
+        let image = decode_pack_image(&path).unwrap();
+        assert_eq!((image.width, image.height, image.channels), (9, 5, 1));
+        assert_eq!(image.data, samples);
+        let derivative = prepare_material_set_map(&path, OutputPort::Height, Some(&root)).unwrap();
+        let TypedImage::HeightU16 { values, .. } =
+            decode_typed_bytes(&fs::read(derivative).unwrap(), TypedIntent::Height).unwrap()
+        else {
+            panic!("expected 16-bit height");
+        };
+        assert_eq!(values, samples);
+    }
+}
+
+#[test]
+fn multichannel_exr_reads_named_height_and_rgb_rgba_with_map_transfer() {
+    use exr::prelude::{Encoding, Image, Layer, LayerAttributes, SpecificChannels, WritableImage};
+    use texelith_core::OutputPort;
+    use texelith_io::{
+        ColorIntent, TypedImage, TypedIntent, decode_path, decode_typed_bytes,
+        prepare_material_set_map,
+    };
+    let root = test_support::unique_temp_dir("pack-exr-channels");
+    let path = root.join("stone_albedo.exr");
+    let rgba = [0.25, 0.5, 0.75, 0.125];
+    fs::write(
+        &path,
+        encode_exr_float(3, 2, PngChannels::Rgba, &rgba.repeat(6)).unwrap(),
+    )
+    .unwrap();
+    let color = decode_pack_image(&path).unwrap();
+    assert_eq!(color.channels, 4);
+    assert_eq!(&color.data[..4], &[35199, 48192, 57725, 8192]);
+    let derivative = prepare_material_set_map(&path, OutputPort::Albedo, Some(&root)).unwrap();
+    let photo = decode_path(derivative, ColorIntent::PhotoSrgb).unwrap();
+    assert_eq!(&photo.rgba8[..4], &[137, 188, 225, 32]);
+
+    let orm = root.join("stone_orm.exr");
+    fs::copy(&path, &orm).unwrap();
+    assert_eq!(
+        &decode_pack_image(&orm).unwrap().data[..4],
+        &[16384, 32768, 49151, 8192]
+    );
+
+    let height = root.join("stone_height.exr");
+    Image::from_layer(Layer::new(
+        (3, 2),
+        LayerAttributes::default(),
+        Encoding::SMALL_LOSSLESS,
+        SpecificChannels::build()
+            .with_channel("R")
+            .with_channel("height")
+            .with_pixel_fn(|p| (0.9_f32, p.x() as f32 / 4.)),
+    ))
+    .write()
+    .non_parallel()
+    .to_file(&height)
+    .unwrap();
+    assert_eq!(
+        &decode_pack_image(&height).unwrap().data[..3],
+        &[0, 16384, 32768]
+    );
+    let derivative = prepare_material_set_map(&height, OutputPort::Height, Some(&root)).unwrap();
+    let TypedImage::HeightF32 { values, .. } =
+        decode_typed_bytes(&fs::read(derivative).unwrap(), TypedIntent::Height).unwrap()
+    else {
+        panic!("expected float height");
+    };
+    assert_eq!(&values[..3], &[0., 0.25, 0.5]);
+
+    let displacement = root.join("rock_displacement.exr");
+    fs::write(
+        &displacement,
+        encode_exr_float(3, 2, PngChannels::Rgb, &[0.25, 0.5, 0.75].repeat(6)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        decode_pack_image(&displacement).unwrap().data,
+        vec![16384; 6]
+    );
+    let derivative =
+        prepare_material_set_map(&displacement, OutputPort::Height, Some(&root)).unwrap();
+    assert!(matches!(
+        decode_typed_bytes(&fs::read(derivative).unwrap(), TypedIntent::Height).unwrap(),
+        TypedImage::HeightF32 { values, .. } if values == vec![0.25; 6]
+    ));
 }

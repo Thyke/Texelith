@@ -145,7 +145,7 @@ pub(crate) fn decode_source(
 }
 
 /// Decode one surface map. `prepare_as` names the library channel whose large,
-/// gloss or EXR files are first converted into the library cache.
+/// gloss, EXR or TIFF files can be converted into the library cache.
 fn decode_map(
     path: &Path,
     kind: ImportKind,
@@ -159,12 +159,15 @@ fn decode_map(
     let hint = texelith_io::material_map_name(path);
     if hint.resolution != Some(8192) && !(channel == OutputPort::Roughness && hint.gloss) {
         // Keep ordinary material sets on the usual decode path. The library
-        // EXR decoder also accepts ZIP, PIZ and half-float files.
+        // EXR decoder also accepts ZIP, PIZ and half-float files, and TIFF
+        // sources need the same cache conversion for project reopen.
         let ordinary = decode_source(path, kind, convention, true);
         if ordinary.is_ok()
-            || !path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("exr"))
+            || !path.extension().is_some_and(|ext| {
+                ["exr", "tif", "tiff"]
+                    .iter()
+                    .any(|format| ext.eq_ignore_ascii_case(format))
+            })
         {
             return ordinary.map(|upload| (path.to_owned(), upload));
         }

@@ -134,8 +134,7 @@ impl PackChannel {
     }
 }
 
-/// Output file formats of this slice. Formats a later encoder adds (BC1, BC3,
-/// BC7, ASTC) are listed by the frontend as unavailable, not stored here.
+/// Output file formats supported by Pack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PackFormat {
     Png8,
@@ -146,16 +145,59 @@ pub enum PackFormat {
     Exr32,
     /// DX10 DDS, uncompressed R8G8B8A8; fewer channels are expanded.
     DdsRgba8,
+    DdsBc1,
+    DdsBc3,
     DdsBc4,
     DdsBc5,
+    DdsBc7,
     /// KTX2, uncompressed R8, R8G8 or R8G8B8A8 by channel count.
     Ktx2,
+    Ktx2Bc1,
+    Ktx2Bc3,
     Ktx2Bc4,
     Ktx2Bc5,
+    Ktx2Bc7,
+    Ktx2Astc4x4,
+    Ktx2Astc6x6,
+    Ktx2Astc8x8,
+}
+
+/// The compression shared by formats with different containers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockFormat {
+    Bc1,
+    Bc3,
+    Bc4,
+    Bc5,
+    Bc7,
+    Astc4x4,
+    Astc6x6,
+    Astc8x8,
+}
+
+impl BlockFormat {
+    /// Square block edge in texels and size in bytes.
+    pub const fn layout(self) -> (u32, u32) {
+        match self {
+            Self::Bc1 | Self::Bc4 => (4, 8),
+            Self::Bc3 | Self::Bc5 | Self::Bc7 | Self::Astc4x4 => (4, 16),
+            Self::Astc6x6 => (6, 16),
+            Self::Astc8x8 => (8, 16),
+        }
+    }
+}
+
+/// Compression effort for BC1, BC3, BC7 and ASTC.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PackQuality {
+    Fast,
+    #[default]
+    Normal,
+    Best,
 }
 
 impl PackFormat {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 21] = [
         Self::Png8,
         Self::Png16,
         Self::Tga8,
@@ -163,11 +205,20 @@ impl PackFormat {
         Self::Tiff16,
         Self::Exr32,
         Self::DdsRgba8,
+        Self::DdsBc1,
+        Self::DdsBc3,
         Self::DdsBc4,
         Self::DdsBc5,
+        Self::DdsBc7,
         Self::Ktx2,
+        Self::Ktx2Bc1,
+        Self::Ktx2Bc3,
         Self::Ktx2Bc4,
         Self::Ktx2Bc5,
+        Self::Ktx2Bc7,
+        Self::Ktx2Astc4x4,
+        Self::Ktx2Astc6x6,
+        Self::Ktx2Astc8x8,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -179,11 +230,20 @@ impl PackFormat {
             Self::Tiff16 => "TIFF 16",
             Self::Exr32 => "EXR 32F",
             Self::DdsRgba8 => "DDS RGBA8",
+            Self::DdsBc1 => "DDS BC1",
+            Self::DdsBc3 => "DDS BC3",
             Self::DdsBc4 => "DDS BC4",
             Self::DdsBc5 => "DDS BC5",
+            Self::DdsBc7 => "DDS BC7",
             Self::Ktx2 => "KTX2",
+            Self::Ktx2Bc1 => "KTX2 BC1",
+            Self::Ktx2Bc3 => "KTX2 BC3",
             Self::Ktx2Bc4 => "KTX2 BC4",
             Self::Ktx2Bc5 => "KTX2 BC5",
+            Self::Ktx2Bc7 => "KTX2 BC7",
+            Self::Ktx2Astc4x4 => "KTX2 ASTC 4×4",
+            Self::Ktx2Astc6x6 => "KTX2 ASTC 6×6",
+            Self::Ktx2Astc8x8 => "KTX2 ASTC 8×8",
         }
     }
 
@@ -193,48 +253,59 @@ impl PackFormat {
             Self::Tga8 => "tga",
             Self::Tiff8 | Self::Tiff16 => "tiff",
             Self::Exr32 => "exr",
-            Self::DdsRgba8 | Self::DdsBc4 | Self::DdsBc5 => "dds",
-            Self::Ktx2 | Self::Ktx2Bc4 | Self::Ktx2Bc5 => "ktx2",
+            Self::DdsRgba8
+            | Self::DdsBc1
+            | Self::DdsBc3
+            | Self::DdsBc4
+            | Self::DdsBc5
+            | Self::DdsBc7 => "dds",
+            _ => "ktx2",
         }
     }
 
     pub const fn allows_channels(self, count: usize) -> bool {
-        match self {
-            Self::DdsBc4 | Self::Ktx2Bc4 => count == 1,
-            Self::DdsBc5 | Self::Ktx2Bc5 => count == 2,
-            Self::DdsRgba8 | Self::Ktx2 => matches!(count, 1..=4),
+        match self.block_format() {
+            Some(BlockFormat::Bc1) => count == 3,
+            Some(BlockFormat::Bc3) => count == 4,
+            Some(BlockFormat::Bc4) => count == 1,
+            Some(BlockFormat::Bc5) => count == 2,
+            Some(_) => matches!(count, 3 | 4),
+            None if matches!(self, Self::DdsRgba8 | Self::Ktx2) => matches!(count, 1..=4),
             _ => matches!(count, 1 | 3 | 4),
         }
     }
 
     /// Whether the file can carry a mip chain.
     pub const fn has_mips(self) -> bool {
-        matches!(
-            self,
-            Self::DdsRgba8
-                | Self::DdsBc4
-                | Self::DdsBc5
-                | Self::Ktx2
-                | Self::Ktx2Bc4
-                | Self::Ktx2Bc5
-        )
+        self.is_block_compressed() || matches!(self, Self::DdsRgba8 | Self::Ktx2)
     }
 
     /// Block-compressed formats, previewed as their decoded result.
     pub const fn is_block_compressed(self) -> bool {
-        matches!(
-            self,
-            Self::DdsBc4 | Self::DdsBc5 | Self::Ktx2Bc4 | Self::Ktx2Bc5
-        )
+        self.block_format().is_some()
     }
 
-    /// sRGB tagging needs 8-bit colour channels; KTX2 and DDS tag RGBA8 only.
+    pub const fn block_format(self) -> Option<BlockFormat> {
+        Some(match self {
+            Self::DdsBc1 | Self::Ktx2Bc1 => BlockFormat::Bc1,
+            Self::DdsBc3 | Self::Ktx2Bc3 => BlockFormat::Bc3,
+            Self::DdsBc4 | Self::Ktx2Bc4 => BlockFormat::Bc4,
+            Self::DdsBc5 | Self::Ktx2Bc5 => BlockFormat::Bc5,
+            Self::DdsBc7 | Self::Ktx2Bc7 => BlockFormat::Bc7,
+            Self::Ktx2Astc4x4 => BlockFormat::Astc4x4,
+            Self::Ktx2Astc6x6 => BlockFormat::Astc6x6,
+            Self::Ktx2Astc8x8 => BlockFormat::Astc8x8,
+            _ => return None,
+        })
+    }
+
+    /// Colour encodings can carry an sRGB transfer tag.
     pub const fn allows_srgb(self, count: usize) -> bool {
         match self {
             Self::Png8 | Self::Tga8 | Self::Tiff8 => count >= 3,
             Self::DdsRgba8 => true,
             Self::Ktx2 => count >= 3,
-            _ => false,
+            _ => self.is_block_compressed() && count >= 3 && self.allows_channels(count),
         }
     }
 }
@@ -503,6 +574,8 @@ pub struct PackProfile {
     /// Edge padding for outputs with `dilate`, applied before mips.
     #[serde(default)]
     pub padding: Padding,
+    #[serde(default)]
+    pub quality: PackQuality,
     /// Write the engine import checklist as `IMPORT.txt` in each set folder.
     #[serde(default = "yes")]
     pub import_notes: bool,
@@ -700,6 +773,7 @@ impl PackProfile {
             convert_gloss: true,
             outputs,
             padding: Padding::default(),
+            quality: PackQuality::default(),
             import_notes: true,
         }
     }

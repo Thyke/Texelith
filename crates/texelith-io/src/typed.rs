@@ -1,4 +1,6 @@
 use crate::{IoError, MAX_ALLOC, MAX_AXIS, MAX_INPUT, bounded_pixels, source};
+use exr::image::AnyChannel;
+use exr::meta::attribute::SampleType;
 use exr::prelude::{FlatSamples, ReadChannels, ReadLayers};
 use image::{ImageDecoder, ImageFormat, ImageReader};
 use std::io::Cursor;
@@ -120,12 +122,83 @@ pub(super) fn decode_png(
     }
 }
 
-pub(super) fn decode_exr(
+fn decode_exr(
     bytes: &[u8],
     axis: u32,
     budget: u64,
     set_import: bool,
 ) -> Result<TypedImage, IoError> {
+    let mut image = read_exr(bytes, axis, budget, set_import)?;
+    let values = take_exr_samples(image.channels.pop().ok_or(IoError::InvalidPixels)?)?;
+    Ok(TypedImage::HeightF32 {
+        width: image.width,
+        height: image.height,
+        values,
+    })
+}
+
+pub(crate) struct ExrImage {
+    pub width: u32,
+    pub height: u32,
+    channels: Vec<AnyChannel<FlatSamples>>,
+}
+
+impl ExrImage {
+    fn channel_index(&self, name: &str) -> Option<usize> {
+        self.channels.iter().position(|channel| {
+            let name_bytes = channel.name.as_slice();
+            name_bytes.eq_ignore_ascii_case(name.as_bytes())
+                || name_bytes
+                    .rsplit(|&b| b == b'.')
+                    .next()
+                    .is_some_and(|suffix| suffix.eq_ignore_ascii_case(name.as_bytes()))
+        })
+    }
+
+    pub fn take(&mut self, name: &str) -> Result<Option<Vec<f32>>, IoError> {
+        self.channel_index(name)
+            .map(|index| take_exr_samples(self.channels.remove(index)))
+            .transpose()
+    }
+
+    pub fn has_rgb(&self) -> bool {
+        ["R", "G", "B"]
+            .iter()
+            .all(|name| self.channel_index(name).is_some())
+    }
+
+    /// A semantic channel, the red or luminance component, or a lone channel.
+    pub fn take_scalar(&mut self, names: &[&str]) -> Result<Vec<f32>, IoError> {
+        for name in names.iter().copied().chain(["R", "Y"]) {
+            if let Some(values) = self.take(name)? {
+                return Ok(values);
+            }
+        }
+        if self.channels.len() == 1 {
+            return take_exr_samples(self.channels.pop().unwrap());
+        }
+        Err(IoError::UnsupportedFormat)
+    }
+}
+
+fn take_exr_samples(channel: AnyChannel<FlatSamples>) -> Result<Vec<f32>, IoError> {
+    let values = match channel.sample_data {
+        FlatSamples::F32(values) => values,
+        FlatSamples::F16(values) => values.into_iter().map(f32::from).collect(),
+        _ => return Err(IoError::InvalidPixels),
+    };
+    if values.iter().any(|v| !v.is_finite()) {
+        return Err(IoError::InvalidPixels);
+    }
+    Ok(values)
+}
+
+pub(crate) fn read_exr(
+    bytes: &[u8],
+    axis: u32,
+    budget: u64,
+    set_import: bool,
+) -> Result<ExrImage, IoError> {
     // Bound metadata before the EXR parser can allocate attribute payloads.
     if bytes.len() < 8 || bytes[5] & !2 != 0 || bytes[6..8] != [0, 0] {
         return Err(IoError::UnsupportedFormat);
@@ -204,10 +277,13 @@ pub(super) fn decode_exr(
     };
     if header.deep
         || !blocks_ok
-        || channels.len() != 1
-        || !(channels[0].sample_type == exr::meta::attribute::SampleType::F32
-            || set_import && channels[0].sample_type == exr::meta::attribute::SampleType::F16)
-        || channels[0].sampling != exr::math::Vec2(1, 1)
+        || channels.is_empty()
+        || (!set_import && channels.len() != 1)
+        || channels.iter().any(|channel| {
+            !(channel.sample_type == SampleType::F32
+                || set_import && channel.sample_type == SampleType::F16)
+                || channel.sampling != exr::math::Vec2(1, 1)
+        })
     {
         return Err(IoError::UnsupportedFormat);
     }
@@ -215,7 +291,7 @@ pub(super) fn decode_exr(
     // exr 1.74.3 grows BOTH offset tables geometrically. Six table lengths
     // cover their capacities and old/new allocations during growth. The block
     // iterator also materializes a TileIndices Vec; charge three capacities.
-    // The sample reader owns one F32 frame; charge two frames conservatively. Fixed scratch
+    // Charge two F32 frames for every channel, including sample conversion. Fixed scratch
     // covers metadata/parser storage (32 MiB) and retained thread-local RLE
     // interleave storage from earlier calls (at most 16 MiB, enforced below).
     // Re-audit these bounds when upgrading the decoder.
@@ -223,7 +299,7 @@ pub(super) fn decode_exr(
     let required = (header.chunk_count as u64)
         .checked_mul(bytes_per_chunk)
         .and_then(|n| n.checked_add(bytes.len() as u64))
-        .and_then(|n| n.checked_add(count as u64 * 8))
+        .and_then(|n| n.checked_add(count as u64 * 8 * channels.len() as u64))
         .and_then(|n| n.checked_add(48 * 1024 * 1024))
         .and_then(|n| n.checked_add(block_scratch));
     if required.is_none_or(|n| n > budget) {
@@ -241,25 +317,17 @@ pub(super) fn decode_exr(
         .non_parallel()
         .from_buffered(Cursor::new(bytes))
         .map_err(|_| IoError::InvalidPixels)?;
-    let channel = image
-        .layer_data
-        .channel_data
-        .list
-        .into_iter()
-        .next()
-        .ok_or(IoError::InvalidPixels)?;
-    let values = match channel.sample_data {
-        FlatSamples::F32(values) => values,
-        FlatSamples::F16(values) if set_import => values.into_iter().map(f32::from).collect(),
-        _ => return Err(IoError::InvalidPixels),
-    };
-    if values.len() != count || values.iter().any(|v| !v.is_finite()) {
+    let channels = image.layer_data.channel_data.list.into_vec();
+    if channels
+        .iter()
+        .any(|channel| channel.sample_data.len() != count)
+    {
         return Err(IoError::InvalidPixels);
     }
-    Ok(TypedImage::HeightF32 {
+    Ok(ExrImage {
         width,
         height,
-        values,
+        channels,
     })
 }
 
@@ -285,12 +353,12 @@ fn exr_block_scratch(header: &exr::meta::header::Header, set_import: bool) -> Re
     let block = header.max_block_pixel_size();
     let bytes = (block.0 as u64)
         .checked_mul(block.1 as u64)
-        .and_then(|n| n.checked_mul(4))
+        .and_then(|n| n.checked_mul(header.channels.bytes_per_pixel as u64))
         .ok_or(IoError::InvalidPixels)?;
     if set_import && matches!(header.compression, Compression::ZIP1 | Compression::ZIP16) {
         // ZIP limits zune-inflate output to the expected block length. Bound
         // the compressed data, inflater buffers and byte-interleave scratch.
-        if bytes > 1024 * 1024 {
+        if bytes > 4 * 1024 * 1024 {
             return Err(IoError::LimitExceeded {
                 reason: "decoder allocation",
             });
@@ -304,7 +372,7 @@ fn exr_block_scratch(header: &exr::meta::header::Header, set_import: bool) -> Re
         // grow past it, then interleaves into one more block-sized Vec. Charge
         // four blocks for those buffers plus 4 MiB for the fixed bitmap,
         // reverse lookup, encoding and decoding tables (about 2.2 MiB).
-        if bytes > 1024 * 1024 {
+        if bytes > 4 * 1024 * 1024 {
             return Err(IoError::LimitExceeded {
                 reason: "decoder allocation",
             });

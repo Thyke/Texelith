@@ -6,8 +6,11 @@ use crate::IoError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DdsFormat {
     Rgba8 { srgb: bool },
+    Bc1 { srgb: bool },
+    Bc3 { srgb: bool },
     Bc4,
     Bc5,
+    Bc7 { srgb: bool },
 }
 
 impl DdsFormat {
@@ -15,8 +18,14 @@ impl DdsFormat {
         match self {
             Self::Rgba8 { srgb: false } => 28,
             Self::Rgba8 { srgb: true } => 29,
+            Self::Bc1 { srgb: false } => 71,
+            Self::Bc1 { srgb: true } => 72,
+            Self::Bc3 { srgb: false } => 77,
+            Self::Bc3 { srgb: true } => 78,
             Self::Bc4 => 80,
             Self::Bc5 => 83,
+            Self::Bc7 { srgb: false } => 98,
+            Self::Bc7 { srgb: true } => 99,
         }
     }
 }
@@ -26,8 +35,14 @@ pub enum Ktx2Format {
     R8,
     Rg8,
     Rgba8 { srgb: bool },
+    Bc1 { srgb: bool },
+    Bc3 { srgb: bool },
     Bc4,
     Bc5,
+    Bc7 { srgb: bool },
+    Astc4x4 { srgb: bool },
+    Astc6x6 { srgb: bool },
+    Astc8x8 { srgb: bool },
 }
 
 impl Ktx2Format {
@@ -37,69 +52,74 @@ impl Ktx2Format {
             Self::Rg8 => 16,
             Self::Rgba8 { srgb: false } => 37,
             Self::Rgba8 { srgb: true } => 43,
+            Self::Bc1 { srgb: false } => 131,
+            Self::Bc1 { srgb: true } => 132,
+            Self::Bc3 { srgb: false } => 137,
+            Self::Bc3 { srgb: true } => 138,
             Self::Bc4 => 139,
             Self::Bc5 => 141,
+            Self::Bc7 { srgb: false } => 145,
+            Self::Bc7 { srgb: true } => 146,
+            Self::Astc4x4 { srgb: false } => 157,
+            Self::Astc4x4 { srgb: true } => 158,
+            Self::Astc6x6 { srgb: false } => 165,
+            Self::Astc6x6 { srgb: true } => 166,
+            Self::Astc8x8 { srgb: false } => 171,
+            Self::Astc8x8 { srgb: true } => 172,
+        }
+    }
+
+    const fn srgb(self) -> bool {
+        match self {
+            Self::Rgba8 { srgb }
+            | Self::Bc1 { srgb }
+            | Self::Bc3 { srgb }
+            | Self::Bc7 { srgb }
+            | Self::Astc4x4 { srgb }
+            | Self::Astc6x6 { srgb }
+            | Self::Astc8x8 { srgb } => srgb,
+            _ => false,
         }
     }
 }
 
-/// Bytes per pixel, or per 4×4 block when `block` is true.
+/// Bytes per block. Uncompressed texels have a block edge of one.
 #[derive(Clone, Copy)]
 struct Texel {
     bytes: usize,
-    block: bool,
+    edge: u32,
 }
 
 impl Texel {
     fn level_len(self, width: u32, height: u32) -> Option<usize> {
-        let (w, h) = if self.block {
-            (width.div_ceil(4) as usize, height.div_ceil(4) as usize)
-        } else {
-            (width as usize, height as usize)
-        };
+        let w = width.div_ceil(self.edge) as usize;
+        let h = height.div_ceil(self.edge) as usize;
         w.checked_mul(h)?.checked_mul(self.bytes)
     }
 }
 
 fn dds_texel(format: DdsFormat) -> Texel {
     match format {
-        DdsFormat::Rgba8 { .. } => Texel {
-            bytes: 4,
-            block: false,
-        },
-        DdsFormat::Bc4 => Texel {
-            bytes: 8,
-            block: true,
-        },
-        DdsFormat::Bc5 => Texel {
-            bytes: 16,
-            block: true,
-        },
+        DdsFormat::Rgba8 { .. } => Texel { bytes: 4, edge: 1 },
+        DdsFormat::Bc1 { .. } | DdsFormat::Bc4 => Texel { bytes: 8, edge: 4 },
+        DdsFormat::Bc3 { .. } | DdsFormat::Bc5 | DdsFormat::Bc7 { .. } => {
+            Texel { bytes: 16, edge: 4 }
+        }
     }
 }
 
 fn ktx2_texel(format: Ktx2Format) -> Texel {
     match format {
-        Ktx2Format::R8 => Texel {
-            bytes: 1,
-            block: false,
-        },
-        Ktx2Format::Rg8 => Texel {
-            bytes: 2,
-            block: false,
-        },
-        Ktx2Format::Rgba8 { .. } => Texel {
-            bytes: 4,
-            block: false,
-        },
-        Ktx2Format::Bc4 => Texel {
-            bytes: 8,
-            block: true,
-        },
-        Ktx2Format::Bc5 => Texel {
-            bytes: 16,
-            block: true,
-        },
+        Ktx2Format::R8 => Texel { bytes: 1, edge: 1 },
+        Ktx2Format::Rg8 => Texel { bytes: 2, edge: 1 },
+        Ktx2Format::Rgba8 { .. } => Texel { bytes: 4, edge: 1 },
+        Ktx2Format::Bc1 { .. } | Ktx2Format::Bc4 => Texel { bytes: 8, edge: 4 },
+        Ktx2Format::Bc3 { .. }
+        | Ktx2Format::Bc5
+        | Ktx2Format::Bc7 { .. }
+        | Ktx2Format::Astc4x4 { .. } => Texel { bytes: 16, edge: 4 },
+        Ktx2Format::Astc6x6 { .. } => Texel { bytes: 16, edge: 6 },
+        Ktx2Format::Astc8x8 { .. } => Texel { bytes: 16, edge: 8 },
     }
 }
 
@@ -139,11 +159,12 @@ pub fn encode_dds(
         |offset: usize, value: u32| out[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     set(4, 124);
     // CAPS | HEIGHT | WIDTH | PIXELFORMAT, plus LINEARSIZE (blocks) or PITCH.
-    let size_flag = if texel.block { 0x80000 } else { 0x8 };
+    let compressed = texel.edge > 1;
+    let size_flag = if compressed { 0x80000 } else { 0x8 };
     set(8, 0x1007 | size_flag | if mips { 0x20000 } else { 0 });
     set(12, height);
     set(16, width);
-    let pitch_or_size = if texel.block {
+    let pitch_or_size = if compressed {
         levels[0].len()
     } else {
         width as usize * texel.bytes
@@ -157,6 +178,9 @@ pub fn encode_dds(
     set(128, format.dxgi());
     set(132, 3);
     set(140, 1);
+    if matches!(format, DdsFormat::Bc1 { .. }) {
+        set(144, 3); // DDS_ALPHA_MODE_OPAQUE
+    }
     out.reserve_exact(size);
     for level in levels {
         out.extend_from_slice(level);
@@ -203,13 +227,26 @@ pub fn read_dds_info(bytes: &[u8]) -> Result<DdsInfo, IoError> {
     let format = match dxgi_format {
         28 => DdsFormat::Rgba8 { srgb: false },
         29 => DdsFormat::Rgba8 { srgb: true },
+        71 | 72 => DdsFormat::Bc1 {
+            srgb: dxgi_format == 72,
+        },
+        77 | 78 => DdsFormat::Bc3 {
+            srgb: dxgi_format == 78,
+        },
         80 => DdsFormat::Bc4,
         83 => DdsFormat::Bc5,
+        98 | 99 => DdsFormat::Bc7 {
+            srgb: dxgi_format == 99,
+        },
         _ => return Err(IoError::UnsupportedFormat),
     };
     let width = read_u32(bytes, 16)?;
     let height = read_u32(bytes, 12)?;
     let mip_count = read_u32(bytes, 28)?.max(1);
+    pixels(width, height, 1)?;
+    if mip_count > 32 - width.max(height).leading_zeros() {
+        return Err(IoError::InvalidPixels);
+    }
     let texel = dds_texel(format);
     let mut offset = 148;
     let mut level_offsets = Vec::new();
@@ -258,6 +295,16 @@ fn ktx2_dfd(format: Ktx2Format) -> Vec<u8> {
                 (15 | if srgb { 0x10 } else { 0 }, 24, 8, 0, 255),
             ],
         ),
+        Ktx2Format::Bc1 { .. } => (128, [3, 3, 0, 0], 8, vec![(0, 0, 64, 0, u32::MAX)]),
+        Ktx2Format::Bc3 { srgb } => (
+            130,
+            [3, 3, 0, 0],
+            16,
+            vec![
+                (15 | if srgb { 0x10 } else { 0 }, 0, 64, 0, u32::MAX),
+                (0, 64, 64, 0, u32::MAX),
+            ],
+        ),
         // KHR_DF_MODEL_BC4 / BC5: one 64-bit sample per channel block.
         Ktx2Format::Bc4 => (131, [3, 3, 0, 0], 8, vec![(0, 0, 64, 0, u32::MAX)]),
         Ktx2Format::Bc5 => (
@@ -266,12 +313,13 @@ fn ktx2_dfd(format: Ktx2Format) -> Vec<u8> {
             16,
             vec![(0, 0, 64, 0, u32::MAX), (1, 64, 64, 0, u32::MAX)],
         ),
+        Ktx2Format::Bc7 { .. } => (134, [3, 3, 0, 0], 16, vec![(0, 0, 128, 0, u32::MAX)]),
+        Ktx2Format::Astc4x4 { .. } | Ktx2Format::Astc6x6 { .. } | Ktx2Format::Astc8x8 { .. } => {
+            let edge = ktx2_texel(format).edge as u8 - 1;
+            (162, [edge, edge, 0, 0], 16, vec![(0, 0, 128, 0, u32::MAX)])
+        }
     };
-    let transfer = if matches!(format, Ktx2Format::Rgba8 { srgb: true }) {
-        2
-    } else {
-        1
-    };
+    let transfer = if format.srgb() { 2 } else { 1 };
     let block_size = 24 + 16 * samples.len() as u32;
     let mut out = Vec::with_capacity(4 + block_size as usize);
     let mut push = |value: u32| out.extend_from_slice(&value.to_le_bytes());
@@ -398,12 +446,34 @@ pub fn read_ktx2_info(bytes: &[u8]) -> Result<Ktx2Info, IoError> {
         16 => Ktx2Format::Rg8,
         37 => Ktx2Format::Rgba8 { srgb: false },
         43 => Ktx2Format::Rgba8 { srgb: true },
+        131 | 132 => Ktx2Format::Bc1 {
+            srgb: vk_format == 132,
+        },
+        137 | 138 => Ktx2Format::Bc3 {
+            srgb: vk_format == 138,
+        },
         139 => Ktx2Format::Bc4,
         141 => Ktx2Format::Bc5,
+        145 | 146 => Ktx2Format::Bc7 {
+            srgb: vk_format == 146,
+        },
+        157 | 158 => Ktx2Format::Astc4x4 {
+            srgb: vk_format == 158,
+        },
+        165 | 166 => Ktx2Format::Astc6x6 {
+            srgb: vk_format == 166,
+        },
+        171 | 172 => Ktx2Format::Astc8x8 {
+            srgb: vk_format == 172,
+        },
         _ => return Err(IoError::UnsupportedFormat),
     };
     let (type_size, width, height) = (field(1)?, field(2)?, field(3)?);
     let level_count = field(7)?;
+    pixels(width, height, 1)?;
+    if level_count > 32 - width.max(height).leading_zeros() {
+        return Err(IoError::InvalidPixels);
+    }
     let supercompression = field(8)?;
     if field(4)? != 0 || field(5)? != 0 || field(6)? != 1 || supercompression != 0 {
         return Err(IoError::UnsupportedFormat);
@@ -429,7 +499,10 @@ pub fn read_ktx2_info(bytes: &[u8]) -> Result<Ktx2Info, IoError> {
         if entry.length != expected
             || entry.uncompressed_length != expected
             || !entry.offset.is_multiple_of(alignment)
-            || entry.offset + entry.length > bytes.len() as u64
+            || entry
+                .offset
+                .checked_add(entry.length)
+                .is_none_or(|end| end > bytes.len() as u64)
         {
             return Err(IoError::InvalidPixels);
         }

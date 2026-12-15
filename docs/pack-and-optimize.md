@@ -15,9 +15,14 @@ instead (below).
 
 Drop files or folders on the window, or use **Add folder…** / **Add files…**.
 **Include subfolders** scans folders recursively. PNG, JPEG, TGA (8/16-bit),
-uncompressed TIFF (8/16/32-bit) and single-channel EXR (16/32-bit float) are
-read. A float source outside 0–1 (displacement in scene units) is rescaled from
-its own minimum and maximum, and the preview says so.
+TIFF (8/16-bit integer or 32-bit float, including LZW and Deflate) and
+single-part EXR (16/32-bit float, including ZIP and PIZ) are read. Scalar EXR
+maps use a channel named for the map, then `R`, `Y` or the only channel.
+Pack rescales scalar float sources outside 0–1 from their own minimum and
+maximum and reports it in the preview. RGB(A) EXR base colour and emissive
+maps convert linear RGB to sRGB, while normal, packed data and alpha use
+linear values. Material and Mix set imports also accept these TIFFs and
+EXRs, preserving float displacement through a cached height map.
 
 Files are grouped into **sets** by name: `<name>_<map>` with the usual map
 words, in any order with resolution, container and level-of-detail tokens.
@@ -123,11 +128,16 @@ compression would drop the roughness in alpha.
 - **Naming**: tokens `{name}` (set), `{map}` (the output's suffix) and `{res}`
   (`2K` for whole multiples of 1024, otherwise the pixel count). The panel lists
   the resulting file names for the selected set.
-- **Format** per output: PNG 8/16, TGA 8, TIFF 8/16, EXR 32F, DDS RGBA8, DDS BC4
-  (one channel), DDS BC5 (two channels, normals), KTX2 (uncompressed R8, RG8 or
-  RGBA8 by channel count), KTX2 BC4 and KTX2 BC5. Choosing BC5 for a normal map
-  keeps its red and green channels; engines rebuild blue. BC1, BC3, BC7 and ASTC
-  are listed as coming soon.
+- **Format** per output: PNG 8/16, TGA 8, TIFF 8/16, EXR 32F, uncompressed DDS
+  RGBA8 or KTX2 R8/RG8/RGBA8, and DDS or KTX2 with BC1, BC3, BC4, BC5 or BC7.
+  Use BC1 for opaque RGB, BC3 for RGBA, and BC7 for higher-quality RGB or RGBA
+  (including ORM and MaskMap). BC4 stores one channel. BC5 stores two channels,
+  so an engine can rebuild blue from the red and green channels of a normal
+  map. KTX2 also offers ASTC LDR 4×4, 6×6 and 8×8 for RGB or RGBA. Larger blocks
+  use less VRAM.
+- **Compression quality**: Fast, Normal or Best. BC7 and ASTC have three
+  search presets. BC1 and BC3 use their quality preset for both Normal and
+  Best. The setting applies to the profile's exports and compressed preview.
 - **Mips**: DDS and KTX2 files store a full chain (floor halving to 1×1). For
   other formats the toggle only affects the memory estimate, since engines
   build mips on import.
@@ -192,12 +202,22 @@ BC4 is one channel of BC5: blocks are fitted by the same deterministic
 endpoint search as the BC5 export codec (both palette modes around the block's
 extremes), on all CPU cores.
 
+## Encoder choice
+
+Pack uses `rusty_dds` (MIT) for BC1, BC3, ASTC and decoding, and
+`rustbcx` (Apache-2.0) for BC7's eight-mode search. Both run as pure
+Rust without build scripts. The wgpu compute candidate supports the pinned
+wgpu release, requires GPU transfers and does not cover ASTC. Texpresso
+covers BC1–BC5. BC4 and BC5 use the existing CPU encoders.
+
 ## Preview
 
-The centre shows the selected set's output (up to 1024 px) with **RGB** or one
-channel as grey (**R**, **G**, **B**, **A**). For BC4/BC5 outputs **Compressed**
-shows the decoded blocks and **Difference ×8** the amplified error against the
-uncompressed result. Two-channel normals are shown with their blue rebuilt.
+The centre shows the selected set's output with **RGB** or one channel as grey
+(**R**, **G**, **B**, **A**). **Compressed** shows the decoded blocks, and
+**Difference ×8** shows the amplified error against the uncompressed result,
+including alpha when isolated. The preview uses up to 256 px for BC1, BC3,
+BC7 and ASTC, and up to 1024 px otherwise. Two-channel normals are shown with
+their blue rebuilt.
 
 ## GPU memory
 
@@ -206,9 +226,12 @@ Each output, the selected set and all sets are estimated live:
 ```text
 bytes = Σ over mip levels l of size(max(1, W >> l), max(1, H >> l))
 levels = floor(log2(max(W, H))) + 1 with mips, else 1
-size(w, h) = w · h · bytes per pixel              (uncompressed)
-           = ceil(w / 4) · ceil(h / 4) · 8 or 16  (BC4 or BC5)
+size(w, h) = w · h · bytes per pixel                     (uncompressed)
+           = ceil(w / edge) · ceil(h / edge) · block bytes (compressed)
 ```
+
+BC1 and BC4 use 8 bytes per 4×4 block. BC3, BC5 and BC7 use 16 bytes per
+4×4 block. ASTC uses 16 bytes per 4×4, 6×6 or 8×8 block.
 
 Uncompressed formats count what the GPU stores: three channels pad to four,
 16-bit files keep two bytes per channel and EXR four. Values are shown in MiB

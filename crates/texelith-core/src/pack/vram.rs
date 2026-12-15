@@ -6,7 +6,7 @@
 //! bytes = Σ_{l=0}^{L-1} size(max(1, W >> l), max(1, H >> l))
 //! L     = floor(log2(max(W, H))) + 1   with mipmaps, else 1
 //! size(w, h) = w · h · bytes_per_pixel                   (uncompressed)
-//!            = ceil(w / 4) · ceil(h / 4) · bytes_per_block (BC4: 8, BC5: 16)
+//!            = ceil(w / edge) · ceil(h / edge) · bytes_per_block
 //! ```
 //!
 //! Uncompressed formats are counted as the GPU stores them: three channels pad
@@ -18,21 +18,24 @@ use super::{PackFormat, PackOutput};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GpuLayout {
     Uncompressed { bytes_per_pixel: u32 },
-    Block { bytes_per_block: u32 },
+    Block { edge: u32, bytes_per_block: u32 },
 }
 
 impl GpuLayout {
     pub fn of(format: PackFormat, channels: usize) -> Self {
+        if let Some(block) = format.block_format() {
+            let (edge, bytes_per_block) = block.layout();
+            return Self::Block {
+                edge,
+                bytes_per_block,
+            };
+        }
         let padded = match channels {
             0 | 1 => 1,
             2 => 2,
             _ => 4,
         };
         match format {
-            PackFormat::DdsBc4 | PackFormat::Ktx2Bc4 => Self::Block { bytes_per_block: 8 },
-            PackFormat::DdsBc5 | PackFormat::Ktx2Bc5 => Self::Block {
-                bytes_per_block: 16,
-            },
             PackFormat::DdsRgba8 => Self::Uncompressed { bytes_per_pixel: 4 },
             PackFormat::Png16 | PackFormat::Tiff16 => Self::Uncompressed {
                 bytes_per_pixel: 2 * padded,
@@ -45,6 +48,7 @@ impl GpuLayout {
                     bytes_per_pixel: padded,
                 }
             }
+            _ => unreachable!("block formats were handled above"),
         }
     }
 
@@ -53,9 +57,12 @@ impl GpuLayout {
             Self::Uncompressed { bytes_per_pixel } => {
                 u64::from(width) * u64::from(height) * u64::from(bytes_per_pixel)
             }
-            Self::Block { bytes_per_block } => {
-                u64::from(width.div_ceil(4))
-                    * u64::from(height.div_ceil(4))
+            Self::Block {
+                edge,
+                bytes_per_block,
+            } => {
+                u64::from(width.div_ceil(edge))
+                    * u64::from(height.div_ceil(edge))
                     * u64::from(bytes_per_block)
             }
         }

@@ -15,7 +15,9 @@ texelith-core = { path = "../texelith-core" }
 image = { workspace = true, features = ["tga"] }
 serde_json.workspace = true
 exr.workspace = true
-tiff = { version = "=0.11.3", default-features = false }
+rustbcx.workspace = true
+rusty_dds.workspace = true
+tiff = { version = "=0.11.3", default-features = false, features = ["deflate", "lzw"] }
 gltf.workspace = true
 tobj.workspace = true
 ufbx.workspace = true

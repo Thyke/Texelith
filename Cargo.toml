@@ -23,6 +23,8 @@ bytemuck = { version = "=1.25.2", features = ["derive"] }
 pollster = "=1.0.1"
 
 exr = { version = "=1.74.3", default-features = false }
+rustbcx = "=0.3.2"
+rusty_dds = { version = "=0.11.6", default-features = false, features = ["astc", "decode", "encode"] }
 gltf = { version = "=1.4.1", default-features = false, features = ["utils"] }
 tobj = { version = "=4.0.5", default-features = false }
 ufbx = "=0.11.7"

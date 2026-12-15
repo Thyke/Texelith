@@ -423,7 +423,7 @@ fn display_isolates_channels_and_amplifies_differences() {
     let preview = PreviewImages {
         size: [2, 1],
         original: vec![200, 100, 50, 7, 10, 20, 30, 40],
-        compressed: Some(vec![190, 100, 50, 7, 10, 20, 30, 40]),
+        compressed: Some(vec![190, 100, 50, 4, 10, 20, 30, 40]),
         notes: vec![],
     };
     let view = |channel, compressed, difference| View {
@@ -451,4 +451,37 @@ fn display_isolates_channels_and_amplifies_differences() {
         center::display_pixels(&preview, view(Some(0), false, true))[..4],
         [80, 80, 80, 255]
     );
+    assert_eq!(
+        center::display_pixels(&preview, view(Some(3), false, true))[..4],
+        [24, 24, 24, 255]
+    );
+}
+
+#[test]
+fn pack_preview_and_vram_follow_bc7_and_bc1_selection() {
+    let root = unique_temp_dir("pack-colour-codecs");
+    let rgba: Vec<u8> = (0..16)
+        .flat_map(|y| (0..16).flat_map(move |x| [x * 13, y * 15, 96]))
+        .collect();
+    let png = encode_png8(16, 16, PngChannels::Rgb, PngColorIntent::Srgb, &rgba).unwrap();
+    std::fs::write(root.join("stone_albedo.png"), png).unwrap();
+
+    let mut studio = Studio::new([1600., 1000.], 1.);
+    studio.controls.open_pack();
+    studio.controls.pack_add_paths(vec![root.to_path_buf()]);
+    let mut differences = Vec::new();
+    for (format, bytes) in [(PackFormat::DdsBc7, 368), (PackFormat::DdsBc1, 184)] {
+        assert!(studio.controls.pack.set_format(0, format));
+        settle_pack(&mut studio);
+        let pack = &studio.controls.pack;
+        let preview = &pack.preview.as_ref().unwrap().1;
+        assert!(preview.compressed.is_some());
+        let view = View {
+            difference: true,
+            ..View::default()
+        };
+        differences.push(center::display_pixels(preview, view));
+        assert_eq!(pack.set_vram(pack.selected().unwrap())[0], (0, bytes));
+    }
+    assert_ne!(differences[0], differences[1]);
 }
