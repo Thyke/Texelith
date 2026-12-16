@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $workflowPath = Join-Path $repo '.github/workflows/package.yml'
 $platforms = @{
-    windows = @{ runner = 'windows-2022'; os = 'windows'; architecture = 'x86_64'; artifact = 'Texelith-0.4.0-windows-x64.zip' }
+    windows = @{ runner = 'windows-2022'; os = 'windows'; architecture = 'x86_64'; artifact = 'Texelith-0.5.0-windows-x64.zip' }
     macos = @{ runner = 'macos-latest'; os = 'macos'; architecture = 'aarch64'; artifact = 'Texelith-macos-arm64.dmg' }
     linux = @{ runner = 'ubuntu-22.04'; os = 'linux'; architecture = 'x86_64'; artifact = 'texelith_1.2.3_amd64.deb' }
 }

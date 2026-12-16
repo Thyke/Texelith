@@ -4,6 +4,24 @@ Changes are recorded using the [Keep a Changelog](https://keepachangelog.com/en/
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+### Added
+
+- Trim sheets: Mix documents can be 2:1, 4:1 or 8:1 (wide or tall), and a Trim sheet template builds material strips with bevel, chamfer or groove transitions, strip guides in 2D and 3D, and an optional `trim-layout.json` next to the export.
+- Real-time shadows in the 3D view: displaced surfaces shadow themselves and models cast a soft contact shadow, with shadow resolution, softness and strength in Display settings.
+- Pack & optimize writes BC1, BC3, BC7 and ASTC (4×4, 6×6, 8×8) in DDS and KTX2 with mipmaps and sRGB variants, and reads compressed TIFF and multi-channel EXR sources.
+- Import baked maps for model documents: files from external bakers are matched by name (normal, ambient occlusion, curvature, position, thickness, ID), with a confirm list, DirectX/OpenGL detection and resampling.
+- A Color ID mask component that selects parts of a model by their ID colour.
+- Auto-export after each save with the document's last export settings, and an offer to reload when a Material document's source photo changes on disk.
+- `texelith-cli`, a command-line tool next to the app: `material` turns photos into PBR sets, `export` exports projects and `pack` runs Pack & optimize, with JSON output and exit codes.
+
+### Changed
+
+- Starting Texelith from the Start menu, a shortcut or Explorer no longer opens an empty console window behind the app on Windows.
+- A non-square Mix shows on a matching rectangular plane in 3D, and painting and drops follow it.
+- The README gallery shows the current interface: three modules, generator presets, Pack, trim sheets and shadows.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added

@@ -75,8 +75,8 @@ try {
     # The app must open no console window; the command line must be one terminals wait for.
     foreach ($f in @('texelith-ui-egui.exe','Texelith.exe')) { Assert ((Subsystem (Join-Path $payload $f)) -eq 2) "$f is not a Windows GUI executable" }
     Assert ((Subsystem (Join-Path $payload 'texelith-cli.exe')) -eq 3) 'texelith-cli.exe is not a console executable'
-    Set-Content -LiteralPath (Join-Path $payload 'README.txt') -Encoding UTF8 -Value 'Texelith 0.4.0 for Windows x64. Extract the archive and run Texelith.exe, or run install.ps1 for a per-user installation. texelith-cli.exe runs the command-line tools (material, export, pack); run "texelith-cli help" in a terminal. This build is unsigned. See LICENSE and THIRD_PARTY_NOTICES.md.'
-    $zip = Join-Path $out 'Texelith-0.4.0-windows-x64.zip'
+    Set-Content -LiteralPath (Join-Path $payload 'README.txt') -Encoding UTF8 -Value 'Texelith 0.5.0 for Windows x64. Extract the archive and run Texelith.exe, or run install.ps1 for a per-user installation. texelith-cli.exe runs the command-line tools (material, export, pack); run "texelith-cli help" in a terminal. This build is unsigned. See LICENSE and THIRD_PARTY_NOTICES.md.'
+    $zip = Join-Path $out 'Texelith-0.5.0-windows-x64.zip'
     Compress-Archive -Path (Join-Path $payload '*') -DestinationPath $zip -Force
     $size = (Get-Item -LiteralPath $zip).Length
     Assert ($size -lt 50000000) "ZIP exceeds 50 MB: $size bytes"

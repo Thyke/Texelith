@@ -41,7 +41,7 @@
 
 - Drop folders of maps; files are grouped into sets by name, with warnings for missing maps, mixed resolutions, gloss maps, unknown normal conventions and duplicates.
 - Pack for Unreal (ORM), Unity (Mask map, Metallic/Smoothness), Godot or your own channel layout, with normal Y flip, gloss to roughness, resizing and file naming.
-- Write PNG, TGA, TIFF, EXR, DDS (RGBA8, BC4, BC5, BC7) or KTX2, compare the compressed result and see each set's GPU memory before exporting.
+- Write PNG, TGA, TIFF, EXR, DDS (RGBA8, BC1, BC3, BC4, BC5, BC7, ASTC) or KTX2, compare the compressed result and see each set's GPU memory before exporting.
 - Invert channels, unpack existing ORM or Mask map files, pad edges before mipmaps and get an import checklist for your engine.
 
 ## Gallery
