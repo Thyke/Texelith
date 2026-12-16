@@ -10,6 +10,15 @@ readme = "../../README.md"
 keywords = ["pbr", "textures", "materials"]
 categories = ["graphics", "multimedia::images"]
 
+[[bin]]
+name = "texelith-ui-egui"
+path = "src/main.rs"
+
+# Console front end for the headless subcommands; see docs/cli.md.
+[[bin]]
+name = "texelith-cli"
+path = "src/bin/texelith-cli.rs"
+
 [features]
 harness = []
 

@@ -244,6 +244,47 @@ pub(crate) fn import_note(profile: &PackProfile, set: &PackSet, extent: [u32; 2]
     note
 }
 
+/// Export sets without the panel, for the command line. It uses the panel's
+/// worker, `IMPORT.txt` notes and one publication transaction per set; each
+/// set carries its own replace decision. `progress` hears (set, done, total).
+pub(crate) fn export_sets_blocking(
+    profile: &PackProfile,
+    folder: &std::path::Path,
+    sets: Vec<(PackSet, bool)>,
+    mut progress: impl FnMut(usize, usize, usize),
+) -> Result<Vec<SetOutcome>, String> {
+    profile.validate().map_err(profile_error_text)?;
+    let worker = Worker::spawn()?;
+    let mut outcomes = Vec::with_capacity(sets.len());
+    for (index, (set, replace)) in sets.into_iter().enumerate() {
+        let note = worker::output_extent(&set, profile)
+            .filter(|_| profile.import_notes)
+            .map(|extent| import_note(profile, &set, extent));
+        let task = Task::Export {
+            notes: vec![note],
+            sets: vec![set],
+            profile: Box::new(profile.clone()),
+            folder: folder.to_owned(),
+            replace,
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        if !worker.send(task) {
+            return Err("Pack worker stopped".into());
+        }
+        let mut outcome = SetOutcome::Cancelled;
+        loop {
+            match worker.receive.recv().map_err(|_| "Pack worker stopped")? {
+                Reply::Progress { done, total, .. } => progress(index, done, total),
+                Reply::SetDone { outcome: done, .. } => outcome = done,
+                Reply::Finished => break,
+                Reply::Scanned { .. } | Reply::Preview { .. } => {}
+            }
+        }
+        outcomes.push(outcome);
+    }
+    Ok(outcomes)
+}
+
 pub(crate) fn map_label(map: PackMap) -> String {
     text(match map {
         PackMap::BaseColor => "pack-role-basecolor",

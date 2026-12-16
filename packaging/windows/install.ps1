@@ -6,7 +6,9 @@ $ErrorActionPreference = 'Stop'
 $InstallRoot = [IO.Path]::GetFullPath($InstallRoot)
 $ProgramsRoot = [IO.Path]::GetFullPath($ProgramsRoot)
 $shortcut = Join-Path $ProgramsRoot 'Texelith.lnk'
-$files = @('texelith-ui-egui.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'uninstall.ps1', 'texelith.ico')
+$files = @('texelith-ui-egui.exe', 'texelith-cli.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'uninstall.ps1', 'texelith.ico')
+# Installations made before texelith-cli.exe existed hold every other file.
+$legacyFiles = @($files | Where-Object { $_ -ne 'texelith-cli.exe' })
 foreach ($file in $files) { if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $file) -PathType Leaf)) { throw "Missing package file: $file" } }
 if ((Test-Path -LiteralPath $InstallRoot) -and !(Test-Path -LiteralPath $InstallRoot -PathType Container)) { throw 'Install path is not a directory.' }
 $marker = Join-Path $InstallRoot '.texelith-install'
@@ -14,9 +16,9 @@ $owned = (Test-Path -LiteralPath $marker -PathType Leaf) -and ((Get-Content -Lit
 # Recognize installations created by the previous script, without adopting arbitrary files.
 if (!$owned -and (Test-Path -LiteralPath (Join-Path $InstallRoot 'uninstall.ps1') -PathType Leaf)) {
     $oldUninstaller = (Get-Content -LiteralPath (Join-Path $InstallRoot 'uninstall.ps1') -Raw).Trim() -replace "`r`n", "`n"
-    $legacyUninstaller = ((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'uninstall.ps1') -Raw).Replace(", '.texelith-install'", '')).Trim() -replace "`r`n", "`n"
+    $legacyUninstaller = ((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'uninstall.ps1') -Raw).Replace(", '.texelith-install'", '').Replace(", 'texelith-cli.exe'", '')).Trim() -replace "`r`n", "`n"
     $owned = ($oldUninstaller -ceq $legacyUninstaller) -and
-        (@($files | Where-Object { !(Test-Path -LiteralPath (Join-Path $InstallRoot $_) -PathType Leaf) }).Count -eq 0)
+        (@($legacyFiles | Where-Object { !(Test-Path -LiteralPath (Join-Path $InstallRoot $_) -PathType Leaf) }).Count -eq 0)
 }
 if (!$owned) {
     foreach ($file in ($files + '.texelith-install')) { if (Test-Path -LiteralPath (Join-Path $InstallRoot $file)) { throw "Install file collision: $file" } }

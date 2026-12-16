@@ -38,10 +38,12 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cargo build --release --locked -p texelith-ui-egui --target x86_64-unknown-linux-gnu
 binary=target/x86_64-unknown-linux-gnu/release/texelith-ui-egui
+cli=target/x86_64-unknown-linux-gnu/release/texelith-cli
 readelf --version-info "$binary" > "$out/readelf-versions.txt"
 readelf -d "$binary" > "$out/readelf-dynamic.txt"
 ldd "$binary" > "$out/ldd.txt"
-if grep -q 'not found' "$out/ldd.txt"; then echo 'Unresolved shared libraries' >&2; exit 1; fi
+ldd "$cli" > "$out/ldd-cli.txt"
+if grep -q 'not found' "$out/ldd.txt" "$out/ldd-cli.txt"; then echo 'Unresolved shared libraries' >&2; exit 1; fi
 python3 - "$out/readelf-versions.txt" <<'PY'
 import re, sys
 s = open(sys.argv[1], encoding='utf-8').read()
@@ -49,15 +51,18 @@ versions = [tuple(map(int, x.split('.'))) for x in re.findall(r'\bGLIBC_(\d+(?:\
 if not versions or max(versions) > (2, 35):
     raise SystemExit(f'glibc floor 2.35 exceeded or unavailable: {max(versions) if versions else "none"}')
 PY
-mkdir -p "$stage/DEBIAN" "$stage/opt/texelith" "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/scalable/apps" "$stage/usr/share/doc/texelith" "$stage/debian"
+mkdir -p "$stage/DEBIAN" "$stage/opt/texelith" "$stage/usr/bin" "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/scalable/apps" "$stage/usr/share/doc/texelith" "$stage/debian"
 install -m755 "$binary" "$stage/opt/texelith/texelith-ui-egui"
+# The command-line tools, on PATH as texelith-cli (see docs/cli.md).
+install -m755 "$cli" "$stage/opt/texelith/texelith-cli"
+ln -s /opt/texelith/texelith-cli "$stage/usr/bin/texelith-cli"
 install -m755 packaging/linux/texelith-launch "$stage/opt/texelith/texelith-launch"
 install -m644 packaging/linux/texelith.desktop "$stage/usr/share/applications/texelith.desktop"
 install -m644 packaging/linux/texelith.svg "$stage/usr/share/icons/hicolor/scalable/apps/texelith.svg"
 install -m644 LICENSE THIRD_PARTY_NOTICES.md "$stage/usr/share/doc/texelith/"
 # dpkg-shlibdeps uses the host distribution's package database to generate dependencies.
 printf 'Source: texelith\nSection: graphics\nPriority: optional\nMaintainer: Texelith contributors\nStandards-Version: 4.6.0\n\nPackage: texelith\nArchitecture: amd64\nDescription: Texelith\n' > "$stage/debian/control"
-deps=$(cd "$stage" && dpkg-shlibdeps -O opt/texelith/texelith-ui-egui | sed -n 's/^shlibs:Depends=//p')
+deps=$(cd "$stage" && dpkg-shlibdeps -O opt/texelith/texelith-ui-egui opt/texelith/texelith-cli | sed -n 's/^shlibs:Depends=//p')
 [[ -n $deps ]] || { echo 'No generated runtime dependencies' >&2; exit 1; }
 deps="$deps, libvulkan1, libwayland-client0, libxkbcommon0, libx11-6, libxcursor1, libxi6, libx11-xcb1, libxkbcommon-x11-0"
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' crates/texelith-ui-egui/Cargo.toml | head -n1)
@@ -99,6 +104,9 @@ if [[ $mode == verify ]]; then
   # Closure was checked above; force-depends is needed for the empty isolated database.
   fakeroot dpkg --root="$isolated" --force-depends --install "$package" > "$out/install.txt" 2>&1
   test -x "$isolated/opt/texelith/texelith-ui-egui"
+  test -x "$isolated/opt/texelith/texelith-cli"
+  test -L "$isolated/usr/bin/texelith-cli"
+  "$isolated/opt/texelith/texelith-cli" help > "$out/cli-help.txt"
   mkdir -p "$isolated/home/user"
   printf 'preserve\n' > "$isolated/home/user/project.texelith"
   # Requires an available native graphical session and Vulkan adapter.
@@ -112,6 +120,7 @@ if [[ $mode == verify ]]; then
   HOME="$isolated/home/user" timeout 60 "$harness" --render-smoke --backend vulkan --frames 3 --report "$out/launch.json" > "$out/harness-launch.log" 2>&1
   fakeroot dpkg --root="$isolated" --remove texelith > "$out/remove.txt" 2>&1
   test ! -e "$isolated/opt/texelith/texelith-ui-egui"
+  test ! -e "$isolated/opt/texelith/texelith-cli"
   test "$(cat "$isolated/home/user/project.texelith")" = preserve
   echo 'Native isolated install, launch and removal: PASS'
 fi

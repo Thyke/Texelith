@@ -115,6 +115,18 @@ More on the viewport and painting in [docs/viewport.md](docs/viewport.md), and o
 
 See [docs/pack-and-optimize.md](docs/pack-and-optimize.md) for naming rules, channel layouts, containers and the memory formula.
 
+### Command line
+
+`texelith-cli`, shipped next to the app, runs the same work without a window. It suits batches and build scripts:
+
+```sh
+texelith-cli material photos/ --preset unreal --seamless --size 2048 --out textures/
+texelith-cli export projects/ --out exports/
+texelith-cli pack downloads/ --target unity-urp --format bc7 --out packed/
+```
+
+Results go only to `--out`, one folder per input, and existing folders are kept unless `--overwrite always` is given. `--json` prints a machine-readable summary. Exit codes: 0 done, 1 an item failed, 2 usage error. See [docs/cli.md](docs/cli.md).
+
 ## Keyboard
 
 | Keys | Action |

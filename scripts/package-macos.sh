@@ -24,7 +24,9 @@ if [[ "$mode" == self-test ]]; then echo 'PASS: templates and paths; no DMG or r
 export MACOSX_DEPLOYMENT_TARGET=13.0
 cargo build --release --locked -p texelith-ui-egui --target aarch64-apple-darwin
 binary=target/aarch64-apple-darwin/release/texelith-ui-egui
+cli=target/aarch64-apple-darwin/release/texelith-cli
 [[ "$(lipo -archs "$binary")" == arm64 ]]
+[[ "$(lipo -archs "$cli")" == arm64 ]]
 minos="$(otool -l "$binary" | awk '$1 == "minos" {print $2; exit}')"
 [[ "$minos" == 13.0 || "$minos" == 13.0.0 ]] || { echo "Unexpected Mach-O minimum: $minos" >&2; exit 1; }
 # A standalone bundle must not depend on Homebrew or build-machine libraries.
@@ -42,6 +44,8 @@ trap cleanup EXIT
 app="$work/dmg/Texelith.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/Texelith.iconset"
 cp "$binary" "$app/Contents/MacOS/texelith-ui-egui"
+# The command-line tools (docs/cli.md), run as Texelith.app/Contents/MacOS/texelith-cli.
+cp "$cli" "$app/Contents/MacOS/texelith-cli"
 cp packaging/macos/Info.plist "$app/Contents/Info.plist"
 cp LICENSE THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
 for size in 16 32 128 256 512; do
@@ -50,6 +54,8 @@ for size in 16 32 128 256 512; do
   sips -z "$double" "$double" packaging/macos/icon.png --out "$work/Texelith.iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$work/Texelith.iconset" -o "$app/Contents/Resources/Texelith.icns"
+# Nested executables are signed before the bundle that seals them.
+codesign --force --sign - "$app/Contents/MacOS/texelith-cli"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 ln -s /Applications "$work/dmg/Applications"
@@ -71,6 +77,7 @@ if [[ "$mode" == verify ]]; then
   ditto "$mount/Texelith.app" "$work/install/Texelith.app"
   hdiutil detach -quiet "$mount"; mount=""
   codesign --verify --deep --strict "$work/install/Texelith.app"
+  "$work/install/Texelith.app/Contents/MacOS/texelith-cli" help > "$output/cli-help.txt"
   "$work/install/Texelith.app/Contents/MacOS/texelith-ui-egui" > "$output/launch.log" 2>&1 &
   pid=$!
   sleep 10

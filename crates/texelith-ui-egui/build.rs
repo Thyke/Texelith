@@ -64,8 +64,8 @@ END
         .status()
         .expect("Windows SDK rc.exe is required to build Texelith");
     assert!(status.success(), "Windows resource compilation failed");
-    println!(
-        "cargo:rustc-link-arg-bin=texelith-ui-egui={}",
-        res.display()
-    );
+    // Both executables carry the icon and version information.
+    for bin in ["texelith-ui-egui", "texelith-cli"] {
+        println!("cargo:rustc-link-arg-bin={bin}={}", res.display());
+    }
 }

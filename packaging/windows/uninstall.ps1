@@ -9,7 +9,7 @@ if ((Test-Path -LiteralPath $shortcut -PathType Leaf)) {
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
     if ($link.TargetPath -ieq (Join-Path $InstallRoot 'texelith-ui-egui.exe')) { Remove-Item -LiteralPath $shortcut -Force }
 }
-foreach ($file in @('texelith-ui-egui.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'uninstall.ps1', 'texelith.ico', '.texelith-install')) {
+foreach ($file in @('texelith-ui-egui.exe', 'texelith-cli.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'uninstall.ps1', 'texelith.ico', '.texelith-install')) {
     $path = Join-Path $InstallRoot $file
     if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
 }

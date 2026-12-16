@@ -3,6 +3,61 @@ use texelith_core::MaskSource;
 
 use crate::platform;
 
+/// The headless subcommands, chosen before the window's own arguments are read.
+#[path = "cli/mod.rs"]
+pub mod cli;
+
+/// Shipped Windows builds of the desktop app are GUI-subsystem programs and
+/// start without a console. When started from a terminal, connect stdout and
+/// stderr to that terminal so argument errors and forwarded commands can print.
+/// Redirected handles, such as a pipe or a file, are kept as they are.
+#[cfg(windows)]
+pub fn attach_parent_console() {
+    use std::{ffi::c_void, os::windows::io::IntoRawHandle};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process: u32) -> i32;
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn SetStdHandle(which: u32, handle: *mut c_void) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    let missing = |which: u32| {
+        // SAFETY: GetStdHandle has no preconditions.
+        let handle = unsafe { GetStdHandle(which) };
+        handle.is_null() || handle as isize == -1
+    };
+    if !missing(STD_OUTPUT_HANDLE) && !missing(STD_ERROR_HANDLE) {
+        return;
+    }
+    // SAFETY: no preconditions; it fails without a parent console or when
+    // this process already has one.
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } == 0 {
+        return;
+    }
+    let Ok(console) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("CONOUT$")
+    else {
+        return;
+    };
+    // The handle stays open for the life of the process, as standard handles do.
+    let console = console.into_raw_handle();
+    for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        if missing(which) {
+            // SAFETY: `console` is a valid console output handle owned for the
+            // rest of the process; std reads the standard handle on each write.
+            unsafe { SetStdHandle(which, console) };
+        }
+    }
+}
+
+/// No console to attach outside Windows.
+#[cfg(not(windows))]
+pub fn attach_parent_console() {}
+
 #[cfg(test)]
 mod readme_tests {
     use super::Config;
