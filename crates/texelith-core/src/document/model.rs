@@ -40,6 +40,45 @@ impl ModelGeometry {
         self.mesh.hash_geometry(&mut hash, &self.triangle_parts);
         *hash.finalize().as_bytes()
     }
+
+    /// The RGB the built-in bake writes to the ID map for geometry `part`.
+    /// Must match `id_colour` in the GPU mesh-map geometry
+    /// (`texelith-gpu/src/mesh_maps/geometry.rs`): multiplying by an odd
+    /// integer permutes the low 24 bits, so parts never share a colour.
+    pub fn part_colour(part: u32) -> [u8; 3] {
+        let code = part.wrapping_add(1).wrapping_mul(0x009e_3779);
+        [code as u8, (code >> 8) as u8, (code >> 16) as u8]
+    }
+
+    /// The geometry part whose UV0 triangle covers `uv` (image origin, V
+    /// down), the last one in index order where triangles overlap.
+    pub fn part_at_uv(&self, uv: [f32; 2]) -> Option<u32> {
+        let edge = |a: [f32; 2], b: [f32; 2]| {
+            (b[0] - a[0]) * (uv[1] - a[1]) - (b[1] - a[1]) * (uv[0] - a[0])
+        };
+        self.mesh
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(&self.triangle_parts)
+            .rev()
+            .find(|(triangle, _)| {
+                let [a, b, c] = triangle.map(|i| self.mesh.vertices[i as usize].uv);
+                let sides = [edge(a, b), edge(b, c), edge(c, a)];
+                (sides.iter().all(|&s| s >= 0.0) || sides.iter().all(|&s| s <= 0.0))
+                    && sides.iter().any(|&s| s != 0.0)
+            })
+            .map(|(_, &part)| part)
+    }
+}
+
+impl MeshMapSet {
+    /// The four importable slots in `MeshMapKey::imports` order: normal,
+    /// curvature, AO and ID.
+    pub fn origins(&self) -> [&MeshMapOrigin; 4] {
+        [&self.normal, &self.curvature, &self.ao, &self.id]
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,5 +280,39 @@ impl MeshBakeSettings {
         } else {
             Err(CoreError::InvalidMaterial("invalid mesh bake settings"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Vertex;
+
+    #[test]
+    fn part_lookup_follows_uv_triangles_and_the_bake_palette() {
+        let vertex = |uv: [f32; 2]| Vertex {
+            position: [uv[0], uv[1], 0.0],
+            normal: [0.0, 0.0, 1.0],
+            uv,
+            tangent: [1.0, 0.0, 0.0, 1.0],
+        };
+        // Two triangles splitting the UV square along its diagonal.
+        let geometry = ModelGeometry {
+            mesh: MeshData {
+                vertices: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+                    .map(vertex)
+                    .to_vec(),
+                indices: vec![0, 1, 2, 0, 2, 3],
+            },
+            triangle_parts: vec![4, 9],
+        };
+        assert_eq!(geometry.part_at_uv([0.8, 0.2]), Some(4));
+        assert_eq!(geometry.part_at_uv([0.2, 0.8]), Some(9));
+        assert_eq!(geometry.part_at_uv([1.5, 0.5]), None);
+        // Same formula as the GPU bake: part 0 encodes 0x9e3779.
+        assert_eq!(ModelGeometry::part_colour(0), [0x79, 0x37, 0x9e]);
+        let colours: std::collections::HashSet<_> =
+            (0..1000).map(ModelGeometry::part_colour).collect();
+        assert_eq!(colours.len(), 1000);
     }
 }

@@ -1,0 +1,66 @@
+# Bake içe aktarma köprüsü (model belgeleri)
+bake-import = Bake haritalarını içe aktar…
+bake-import-tip = Blender, Marmoset, Substance veya xNormal'dan bir klasör ya da dosyalar bırakın; haritalar adlarına göre atanır.
+bake-import-heading = Bake haritalarını içe aktar
+bake-import-hint = Dosyalar adlarına göre yuvalara eşlenir. Her satırı kontrol edip içe aktarın.
+bake-import-pick-files = Dosya seç…
+bake-import-pick-folder = Klasör seç…
+bake-import-scanning = Dosyalar okunuyor…
+bake-import-empty = PNG, JPEG veya TGA dosyası bulunamadı.
+bake-import-file = Dosya
+bake-import-map = Algılanan
+bake-import-slot = Yuva
+bake-import-convention = Kural
+bake-import-resolution = Çözünürlük
+bake-import-skip = Atla
+bake-import-no-slot = Modelde yuvası yok
+bake-import-unknown = Tanınmadı
+bake-import-guessed = { $name } (piksellerden)
+bake-import-resample = { $from } → { $to }, yeniden örneklenir
+bake-import-resample-warning = { $count } harita belge boyutundan ({ $size }) farklı; yeniden örneklenecek.
+bake-import-apply = İçe aktar
+bake-import-cancel = İptal
+bake-import-progress = Haritalar içe aktarılıyor { $done }/{ $total }…
+bake-import-done = { $count } harita içe aktarıldı.
+bake-import-resampled = { $count } harita içe aktarıldı; { $size } boyutuna örneklendi: { $name }.
+bake-import-no-cache = Dönüştürülen haritalar için önbellek klasörü yok. Önce bir kütüphane klasörü seçin.
+bake-map-normal = Normal (teğet)
+bake-map-world-normal = Normal (dünya)
+bake-map-ao = Ortam kapatma
+bake-map-curvature = Eğrilik
+bake-map-position = Konum
+bake-map-thickness = Kalınlık
+bake-map-id = Renk kimliği
+bake-map-height = Yükseklik
+convention-opengl = OpenGL
+convention-directx = DirectX
+
+# Renk kimliği maske bileşeni
+color-id = Renk kimliği
+color-id-colour = Renk
+color-id-pick = Modelden seç
+color-id-pick-tip = İmlecin altındaki kimlik rengini almak için 3B modele ya da 2B UV görünümüne tıklayın.
+color-id-add = Renk ekle
+color-id-add-tip = Başka bir kimlik rengi seçin; bu maskeye eklenir.
+color-id-picking = Kimlik rengi seçmek için modele tıklayın. Esc iptal eder.
+color-id-tolerance = Tolerans
+color-id-no-map = Önce bir kimlik haritası bake edin ya da içe aktarın.
+
+# Otomatik dışa aktarma ve izlenen kaynaklar
+auto-export = Otomatik dışa aktar
+auto-export-tip = Her kayıttan sonra bu belgenin dışa aktarma ayarlarıyla son dışa aktarma klasörüne yeniden dışa aktarır. Oradaki dosyalar değiştirilir; başka hiçbir dosyanın üzerine yazılmaz.
+auto-export-idle = Düzenlemelerden sonra da, şu kadar boşta kalınca
+auto-export-seconds = { $seconds } sn
+auto-export-needs-export = Klasörü ve haritaları seçmek için bir kez elle dışa aktarın.
+auto-export-folder = Hedef: { $path }
+auto-export-done-now = Az önce otomatik dışa aktarıldı
+auto-export-done-minutes = { $minutes } dk önce otomatik dışa aktarıldı
+auto-export-running = Otomatik dışa aktarılıyor…
+auto-export-failed = Otomatik dışa aktarma başarısız: { $error }
+watch-source = Kaynak fotoğrafı izle
+watch-source-tip = Kaynak fotoğraf diskte değişince bunu fark eder ve yeniden yüklemeyi önerir.
+watch-source-changed = Kaynak fotoğraf diskte değişti: { $name }
+watch-source-reload = Yeniden yükle
+watch-source-ignore = Yok say
+watch-source-save-first = Kaynağı yeniden yüklemek için önce belgeyi kaydedin.
+watch-source-reloaded = Kaynak yeniden yüklendi: { $name }

@@ -232,12 +232,19 @@ impl ExportJobs {
         }
     }
     pub fn tick(&mut self, controls: &mut crate::controls::Controls) {
+        // Saves, idle edits and watched sources may queue an auto-export.
+        controls.tick_watch();
         for (effect, options) in controls.take_export_effects() {
             match effect {
                 Effect::CancelExport { job_id } => self.cancel(job_id),
                 other => {
+                    let automatic = controls.auto_export_requested();
                     match self.start_with_trim(other, options, controls.workspace.mix.trim_export) {
                         Ok(id) => self.interactive = Some((id, controls.active)),
+                        Err(error) if automatic => {
+                            let revision = controls.session().document_revision();
+                            controls.auto_export_failed(error, revision);
+                        }
                         Err(error) => controls.export_message(error),
                     }
                 }

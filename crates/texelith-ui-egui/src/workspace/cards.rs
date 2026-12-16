@@ -128,6 +128,8 @@ impl Controls {
                         status.clone()
                     } else if let Some(status) = self.paint_status() {
                         status
+                    } else if let Some(status) = self.auto_export_status() {
+                        status
                     } else if busy {
                         label("processing")
                     } else {

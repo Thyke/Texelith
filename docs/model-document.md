@@ -38,6 +38,8 @@ unchanged; at full sharpness the result is the same as before.
 Use **Import model…** again to replace the model and bake against its geometry.
 Imported mesh maps are cleared when the geometry changes. **Rebake** opens the AO
 and padding controls, and **Mesh maps** provides the per-map import action.
+**Import baked maps…** brings in a whole folder from an external baker and
+assigns the maps by name; see [Bake import and auto-export](bake-import.md).
 Choosing a primitive in **Preview** keeps the model bound so you can choose it
 again by name. The texture still evaluates in the model’s UV space.
 

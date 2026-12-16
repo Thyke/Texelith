@@ -1,14 +1,20 @@
 //! Bounded, geometry-only static mesh import. Call on the IO worker.
 //!
-//! No filesystem, material, image or network loading is performed. Coordinates
+//! Mesh decoding performs no filesystem, material, image or network loading
+//! (`bake_import` reads and converts baker images separately). Coordinates
 //! are right-handed and Y-up. FBX UVs are converted to the glTF image origin.
 
+mod bake_import;
 mod fbx;
 mod gltf;
 mod math;
 mod obj;
 mod path;
 
+pub use bake_import::{
+    BakerFile, BakerMap, BakerMatch, PreparedMeshMap, assign_baker_files, classify_baker_map,
+    guess_normal_convention, prepare_baker_map, scan_baker_inputs,
+};
 use math::{cross, dot, normalize, scale, sub};
 pub use path::{decode_mesh_map_path, decode_mesh_path};
 

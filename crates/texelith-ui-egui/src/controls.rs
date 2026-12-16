@@ -80,6 +80,8 @@ pub struct DocumentState {
     pub(crate) suppressed_slider: Option<ParameterAddress>,
     pub(crate) import_interrupted_drag: bool,
     pub(crate) gpu_viewport: Option<Box<crate::compare::Viewport>>,
+    /// Auto-export and the watched source photo of this document.
+    pub(crate) watch: crate::watch::DocWatch,
 }
 
 impl Default for DocumentState {
@@ -105,6 +107,7 @@ impl Default for DocumentState {
             suppressed_slider: None,
             import_interrupted_drag: false,
             gpu_viewport: None,
+            watch: Default::default(),
         }
     }
 }

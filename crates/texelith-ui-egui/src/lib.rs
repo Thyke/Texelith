@@ -37,6 +37,7 @@ pub mod startup;
 #[cfg(any(test, feature = "harness"))]
 pub(crate) mod test_support;
 mod theme;
+mod watch;
 pub mod workspace;
 
 pub use app::run;

@@ -1,6 +1,13 @@
 //! Parameter fields of mask items, components and gradient remaps.
 use super::*;
 
+#[cfg(test)]
+#[path = "b7_evidence.rs"]
+mod b7_evidence;
+#[cfg(test)]
+#[path = "color_id_tests.rs"]
+mod color_id_tests;
+
 impl Controls {
     /// The parameters of the open row. Every slider drag is one gesture, so one undo step.
     pub(super) fn mask_item_params(
@@ -174,6 +181,9 @@ impl Controls {
         info: &MaskComponentInfo,
     ) {
         use mask_components::Parameter::*;
+        if let MaskComponent::MeshId { colour, tolerance } = *source {
+            self.color_id_params(ui, (node, id), kind, colour, tolerance);
+        }
         let mut current = source.clone();
         if let Some(adjustments) = source.texture_adjustments() {
             let key = match *source {
@@ -369,6 +379,132 @@ impl Controls {
             if let Some(kind) = selected {
                 self.action(UiAction::MaskItemSet { node, id, kind });
             }
+        }
+    }
+
+    /// Color ID: the picked ID colour, the eyedropper on the model and its
+    /// tolerance. More colours are further ID items added to the stack.
+    fn color_id_params(
+        &mut self,
+        ui: &mut egui::Ui,
+        (node, id): (NodeId, u64),
+        kind: &MaskItemKind,
+        colour: [f32; 3],
+        tolerance: f32,
+    ) {
+        use crate::watch::labels::text as watch;
+        let bytes = colour.map(|c| (c.clamp(0., 1.) * 255.).round() as u8);
+        ui.horizontal(|ui| {
+            ui.label(watch("color-id-colour"));
+            let (swatch, _) = ui.allocate_exact_size(egui::vec2(22., 14.), egui::Sense::hover());
+            ui.painter().rect_filled(
+                swatch,
+                2.,
+                egui::Color32::from_rgb(bytes[0], bytes[1], bytes[2]),
+            );
+            ui.small(format!("#{:02X}{:02X}{:02X}", bytes[0], bytes[1], bytes[2]));
+        });
+        let armed = self.workspace.mix.model.id_pick;
+        ui.horizontal(|ui| {
+            for (add, key, tip) in [
+                (false, "color-id-pick", "color-id-pick-tip"),
+                (true, "color-id-add", "color-id-add-tip"),
+            ] {
+                let target = crate::workspace::model::IdPick {
+                    node,
+                    item: id,
+                    add,
+                };
+                let button =
+                    theme::segment(ui, armed == Some(target), watch(key)).on_hover_text(watch(tip));
+                self.workspace
+                    .layout
+                    .viewport_buttons
+                    .insert(key, button.rect);
+                if button.clicked() {
+                    self.workspace.mix.model.id_pick = (armed != Some(target)).then_some(target);
+                }
+            }
+        });
+        if armed.is_some_and(|pick| pick.node == node && pick.item == id) {
+            ui.weak(watch("color-id-picking"));
+        } else if !self.model_id_map_available() {
+            ui.weak(watch("color-id-no-map"));
+        }
+        let mut value = tolerance;
+        let mut responses = Vec::new();
+        ui.push_id((node, id, "color-id-tolerance"), |ui| {
+            rows::float(
+                ui,
+                &watch("color-id-tolerance"),
+                &mut value,
+                0.0..=1.0,
+                &mut responses,
+            );
+        });
+        let next = MaskComponent::MeshId {
+            colour,
+            tolerance: value.clamp(0., 1.),
+        };
+        self.apply_item_responses(
+            ui,
+            node,
+            id,
+            "color-id-tolerance",
+            edit_component(kind, next),
+            &responses,
+        );
+    }
+
+    /// Apply an ID colour taken from the model: set the armed item's colour,
+    /// or add another ID item right below it that widens the mask (Max).
+    pub(crate) fn apply_id_pick(&mut self, colour: [u8; 3]) {
+        let Some(pick) = self.workspace.mix.model.id_pick.take() else {
+            return;
+        };
+        let items = self.mask_items(pick.node);
+        let Some(index) = items.iter().position(|item| item.id == pick.item) else {
+            return;
+        };
+        let MaskItemKind::Component {
+            source: MaskComponent::MeshId { tolerance, .. },
+            op,
+            opacity,
+        } = items[index].kind
+        else {
+            return;
+        };
+        let source = MaskComponent::MeshId {
+            colour: colour.map(|c| f32::from(c) / 255.),
+            tolerance,
+        };
+        if pick.add {
+            let id = items.iter().map(|item| item.id).max().map_or(1, |m| m + 1);
+            self.mask_edit(
+                pick.node,
+                MaskItemEdit::Add {
+                    id,
+                    index: index + 1,
+                    kind: MaskItemKind::Component {
+                        source,
+                        op: MaskOp::Max,
+                        opacity,
+                    },
+                },
+            );
+            if self.messages.command.is_empty() {
+                self.workspace.mix.mask_item = Some(id);
+            }
+        } else {
+            self.action(UiAction::MaskItemSet {
+                node: pick.node,
+                id: pick.item,
+                kind: MaskItemKind::Component {
+                    source,
+                    op,
+                    opacity,
+                },
+            });
         }
     }
 

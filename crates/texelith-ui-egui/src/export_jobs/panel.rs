@@ -111,6 +111,14 @@ impl Controls {
         {
             return;
         }
+        // An auto-export reports in the status bar, never through the reveal
+        // and toast of a manual export.
+        if let Some(current) = &status
+            && self.watch_export_status(current)
+        {
+            self.export.status = status;
+            return;
+        }
         if let Some(failed) = &status
             && failed.stage == texelith_gpu::ExportStage::Failed
             && self
@@ -167,10 +175,39 @@ impl Controls {
         exports
     }
     pub fn request_material_export(&mut self) -> Result<(), String> {
+        let revision = self.session.document_revision();
         let result = self.capture_material_export();
-        if let Err(error) = &result {
-            self.export_message(error.clone());
+        match &result {
+            Ok(()) => self.remember_manual_export(crate::watch::LastExport {
+                options: self.export.options.clone(),
+                revision,
+            }),
+            Err(error) => self.export_message(error.clone()),
         }
+        result
+    }
+
+    /// Queue an auto-export into the folder of `last`, the document's last
+    /// manual export. Preset, maps, naming and size are the document's export
+    /// settings, the ones a save stores, so the export writes the files a
+    /// manual export would and leaves the saved document clean. Only this
+    /// captured request may replace files, and only in that folder; the
+    /// person's export fields stay as they are.
+    pub(crate) fn request_auto_export(
+        &mut self,
+        last: &crate::watch::LastExport,
+    ) -> Result<(), String> {
+        // The export effect captures these options when it is dispatched.
+        let destination = std::mem::replace(
+            &mut self.export.options.destination,
+            last.options.destination.clone(),
+        );
+        let replace = std::mem::replace(&mut self.export.options.replace_existing, true);
+        let messages = (self.export.feedback.clone(), self.export.detail.clone());
+        let result = self.capture_material_export();
+        self.export.options.destination = destination;
+        self.export.options.replace_existing = replace;
+        (self.export.feedback, self.export.detail) = messages;
         result
     }
     fn capture_material_export(&mut self) -> Result<(), String> {
@@ -343,6 +380,7 @@ impl Controls {
         if self.has_trim_strips() {
             ui.checkbox(&mut self.workspace.mix.trim_export, label("trim-export"));
         }
+        self.watch_controls(ui);
         if let Some(status) = self.export.status.clone() {
             ui.label(text(if status.cancel_requested && !status.terminal() {
                 "export-cancelling"

@@ -143,6 +143,10 @@ impl Controls {
     }
 
     pub fn drop_paths(&mut self, paths: Vec<std::path::PathBuf>) {
+        // Baker exports on a model document go to the bake import bridge.
+        if self.offer_baked_mesh_maps(&paths) {
+            return;
+        }
         if self.material_mode
             && self.active == DocumentFamily::Mix
             && let [folder] = paths.as_slice()
