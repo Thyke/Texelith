@@ -138,7 +138,7 @@ impl Scenario {
         }
         // In precedence order, matching the CLI selectors for the Studio harness.
         const FLAGS: &[ScenarioFlag] = &[
-            (|c| c.snapshot_trim, Trim, 6),
+            (|c| c.snapshot_trim, Trim, trim::STAGES),
             (|c| c.gallery_snapshots.is_some(), Gallery, GALLERY.len()), // --gallery-snapshots
             (|c| c.panel_cleanup_snapshots, PanelCleanup, 6), // --panel-cleanup-snapshots
             (|c| c.send_snapshots, SendToMix, 2),             // --send-to-mix-snapshots
@@ -266,6 +266,9 @@ impl Driver {
     pub(crate) fn inject_input(&mut self, input: &mut egui::RawInput) {
         if let Some(event) = self.library_input.pop_front() {
             input.events.push(event);
+            // Scripted pointer input acts as a person at the focused window
+            // would; brushes ignore input while the window is unfocused.
+            input.focused = true;
         }
     }
 

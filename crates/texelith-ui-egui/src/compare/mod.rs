@@ -3,6 +3,7 @@ pub(crate) mod assets;
 pub(crate) mod display_settings;
 pub mod labels;
 mod navigation;
+pub(crate) mod plane;
 mod runtime;
 #[cfg(any(test, feature = "harness"))]
 pub mod smoke;
@@ -85,10 +86,23 @@ pub(crate) fn frame_camera_with_fov(
     aspect: f32,
     vertical_fov: f32,
 ) -> Camera {
+    frame_camera_scaled(mesh, aspect, vertical_fov, [1.0; 3])
+}
+
+/// Frames a built-in shape whose geometry is scaled per axis, such as the
+/// Plane of a non-square document (`ViewState::preview_scale`).
+pub(crate) fn frame_camera_scaled(
+    mesh: &texelith_core::PreviewMesh,
+    aspect: f32,
+    vertical_fov: f32,
+    scale: [f32; 3],
+) -> Camera {
     let mut camera = Camera::for_preview(mesh);
     if let Ok(mesh) = texelith_gpu::pbr::primitive(mesh) {
         camera.distance = camera.framing_distance(
-            mesh.vertices.into_iter().map(|vertex| vertex.position),
+            mesh.vertices
+                .into_iter()
+                .map(|vertex| std::array::from_fn(|i| vertex.position[i] * scale[i])),
             aspect,
             vertical_fov,
         );
@@ -233,5 +247,45 @@ mod framing_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_strip_plane_is_framed_by_its_own_rectangle() {
+        use texelith_core::{Extent, PreviewMesh, PreviewSetup};
+        let dot = |a: [f32; 3], b: [f32; 3]| a.into_iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+        let square = frame_camera(&PreviewMesh::Plane, 16. / 9.);
+        for extent in [Extent::new(2048, 512), Extent::new(256, 2048)] {
+            let [x, z] = PreviewSetup::aspect_axes(extent.unwrap());
+            let scale = [x, 1., z];
+            for aspect in [0.6, 1., 16. / 9.] {
+                let c = frame_camera_scaled(&PreviewMesh::Plane, aspect, 45., scale);
+                let [right, up, back] = c.orbit_axes();
+                let mut bound = 0.0f32;
+                for v in texelith_gpu::pbr::primitive(&PreviewMesh::Plane)
+                    .unwrap()
+                    .vertices
+                {
+                    let p = std::array::from_fn(|i| v.position[i] * scale[i]);
+                    let depth = c.distance - dot(p, back);
+                    bound = bound.max(
+                        (dot(p, right).abs() / aspect).max(dot(p, up).abs()) * 2.4142137 / depth,
+                    );
+                }
+                assert!((bound - 0.7).abs() < 1e-5, "{scale:?} {aspect} {bound}");
+            }
+            // A strip needs no more room than the square around it.
+            let strip = frame_camera_scaled(&PreviewMesh::Plane, 16. / 9., 45., scale);
+            assert!(strip.distance <= square.distance, "{strip:?} {square:?}");
+            if x == 1. {
+                assert!(
+                    strip.distance < 0.8 * square.distance,
+                    "{strip:?} {square:?}"
+                );
+            }
+        }
+        assert_eq!(
+            frame_camera_scaled(&PreviewMesh::Plane, 1.5, 45., [1.; 3]),
+            frame_camera(&PreviewMesh::Plane, 1.5)
+        );
     }
 }

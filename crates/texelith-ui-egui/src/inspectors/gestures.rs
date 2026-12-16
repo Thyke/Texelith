@@ -413,6 +413,74 @@ impl Controls {
         });
         self.messages.command.is_empty() && (self.session.snapshot().unwrap().generation >= before)
     }
+    /// The brush on the 3D Plane: the stroke goes where the pointer ray meets
+    /// the rectangle the frame drew, in the same material UVs as the 2D canvas.
+    /// Alt and the middle button stay with the camera.
+    pub(crate) fn plane_paint_gestures(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        let Some(plane) = self.inspectors.plane else {
+            return;
+        };
+        let active = self.session.history().active_stroke.is_some();
+        if self.scripted
+            || !(active
+                || matches!(
+                    self.active_paint_tool(),
+                    Some(PaintTool::Brush | PaintTool::Eraser | PaintTool::Clone)
+                ))
+        {
+            return;
+        }
+        self.inspectors.pen.observe(ui.ctx());
+        let (focused, escape, position, pressed, down, released, alt) = ui.input(|i| {
+            (
+                i.focused,
+                i.key_pressed(egui::Key::Escape),
+                i.pointer.interact_pos(),
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.primary_released(),
+                i.modifiers.alt,
+            )
+        });
+        if escape || !focused {
+            return;
+        }
+        let hit = position.and_then(|pos| plane.hit(pos));
+        if response.hovered()
+            && !alt
+            && let Some(hit) = hit
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+            let painter = ui
+                .painter()
+                .with_clip_rect(plane.rect.intersect(ui.clip_rect()));
+            let brush = self.inspectors.brush;
+            for (radius, width, color) in [
+                (brush.radius, 1.5, crate::theme::TEXT),
+                (brush.radius * brush.hardness, 1.0, crate::theme::BACKGROUND),
+            ] {
+                painter.add(egui::Shape::line(
+                    plane.ring(hit.plane_uv, radius),
+                    egui::Stroke::new(width, color),
+                ));
+            }
+        }
+        if pressed && response.hovered() && !alt {
+            if let Some(hit) = hit {
+                response.request_focus();
+                self.paint_at(hit.uv, PaintPhase::Begin);
+            }
+        } else if down
+            && active
+            && let Some(hit) = hit
+        {
+            self.paint_at(hit.uv, PaintPhase::Append);
+        }
+        if released && self.session.history().active_stroke.is_some() {
+            self.paint_at(hit.map_or([0.0; 2], |hit| hit.uv), PaintPhase::End);
+        }
+    }
+
     pub fn viewport_gestures(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         self.inspectors.viewport = Some(rect);
         if self.trim_canvas(ui, rect) {

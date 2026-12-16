@@ -1,4 +1,4 @@
-use crate::{MapKind, OpaqueLocator};
+use crate::{Extent, MapKind, OpaqueLocator};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -208,8 +208,9 @@ pub enum DisplacementQuality {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PreviewSetup {
-    /// Edge length of the Plane preview. Materials keep their texel size, so a
-    /// larger plane repeats the material: 4 m shows it twice across.
+    /// Edge length of the Plane preview, along its long side for a non-square
+    /// document. Materials keep their texel size, so a larger plane repeats
+    /// the material: 4 m shows it twice across.
     pub plane_size: f32,
     pub double_sided: bool,
 }
@@ -236,6 +237,26 @@ impl PreviewSetup {
     /// edge length and its UV repeat grow by this factor.
     pub fn plane_scale(self) -> f32 {
         self.plane_size / Self::DEFAULT_PLANE_SIZE
+    }
+
+    /// The Plane's width (world x) and depth (world z) as fractions of its
+    /// long side for a document of `extent`. A square document gives exactly
+    /// `[1, 1]`; a 4:1 strip gives `[1, 0.25]` and a 1:4 one `[0.25, 1]`.
+    pub fn aspect_axes(extent: Extent) -> [f32; 2] {
+        let width = extent.width.max(1) as f32;
+        let height = extent.height.max(1) as f32;
+        if width >= height {
+            [1.0, height / width]
+        } else {
+            [width / height, 1.0]
+        }
+    }
+
+    /// Edge lengths of the Plane preview in metres, width then depth, for a
+    /// document of `extent`. The long side is the plane size; UVs 0–1 span the
+    /// rectangle, so the document's texels stay square on it.
+    pub fn plane_dimensions(self, extent: Extent) -> [f32; 2] {
+        Self::aspect_axes(extent).map(|axis| self.plane_size * axis)
     }
 
     pub fn is_default(&self) -> bool {
@@ -354,5 +375,80 @@ impl ViewState {
         } else {
             1.0
         }
+    }
+
+    /// Scale of the built-in preview geometry along world x, y and z while it
+    /// shows a document of `extent`. The Plane takes the plane size on its
+    /// long side and the document's aspect across it; its height is never
+    /// scaled, so displacement keeps real-world units. Other shapes and
+    /// imported models keep `[1, 1, 1]`. Renderer, picking and framing all
+    /// use this one geometry.
+    pub fn preview_scale(&self, extent: Extent) -> [f32; 3] {
+        if self.mesh == PreviewMesh::Plane {
+            let scale = self.setup.plane_scale();
+            let [x, z] = PreviewSetup::aspect_axes(extent);
+            [scale * x, 1.0, scale * z]
+        } else {
+            [1.0; 3]
+        }
+    }
+}
+
+#[cfg(test)]
+mod plane_tests {
+    use super::*;
+
+    fn plane(size: f32) -> ViewState {
+        ViewState {
+            mesh: PreviewMesh::Plane,
+            setup: PreviewSetup {
+                plane_size: size,
+                ..PreviewSetup::default()
+            },
+            ..ViewState::default()
+        }
+    }
+
+    #[test]
+    fn the_long_side_is_the_plane_size_and_the_short_side_follows_the_aspect() {
+        let setup = plane(2.0).setup;
+        assert_eq!(
+            setup.plane_dimensions(Extent::new(2048, 512).unwrap()),
+            [2.0, 0.5]
+        );
+        assert_eq!(
+            setup.plane_dimensions(Extent::new(256, 2048).unwrap()),
+            [0.25, 2.0]
+        );
+        assert_eq!(
+            setup.plane_dimensions(Extent::new(1024, 512).unwrap()),
+            [2.0, 1.0]
+        );
+        assert_eq!(
+            plane(4.0).preview_scale(Extent::new(4096, 1024).unwrap()),
+            [2.0, 1.0, 0.5]
+        );
+    }
+
+    #[test]
+    fn square_documents_keep_the_uniform_plane_scale_exactly() {
+        for size in [0.5, 2.0, 3.3, 7.5, 10.0] {
+            let view = plane(size);
+            let s = view.plane_scale();
+            for side in [1, 512, 2048, 4096] {
+                let scale = view.preview_scale(Extent::square(side));
+                assert_eq!(scale.map(f32::to_bits), [s, 1.0, s].map(f32::to_bits));
+            }
+        }
+    }
+
+    #[test]
+    fn other_shapes_ignore_the_document_aspect() {
+        let mut view = plane(4.0);
+        view.mesh = PreviewMesh::Sphere;
+        assert_eq!(
+            view.preview_scale(Extent::new(4096, 512).unwrap()),
+            [1.0; 3]
+        );
     }
 }

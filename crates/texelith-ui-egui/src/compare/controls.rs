@@ -570,18 +570,32 @@ impl Controls {
     }
 
     /// The camera that shows the whole preview shape in the viewport. The
-    /// Plane is framed at the project's plane size.
+    /// Plane is framed at the project's plane size and the document's aspect.
     pub(crate) fn framed_camera(&self) -> texelith_core::Camera {
         let mesh = self.mix_preview_mesh();
-        let mut camera = crate::compare::frame_camera_with_fov(
-            mesh,
-            self.preview.aspect,
-            self.library.settings.viewport.vertical_fov(),
-        );
-        if *mesh == PreviewMesh::Plane {
-            camera.distance *= self.session.view_state().setup.plane_scale();
+        let fov = self.library.settings.viewport.vertical_fov();
+        if *mesh != PreviewMesh::Plane {
+            return crate::compare::frame_camera_with_fov(mesh, self.preview.aspect, fov);
         }
+        let [width, depth] = texelith_core::PreviewSetup::aspect_axes(self.plane_document_extent());
+        let mut camera =
+            crate::compare::frame_camera_scaled(mesh, self.preview.aspect, fov, [width, 1., depth]);
+        camera.distance *= self.session.view_state().setup.plane_scale();
         camera
+    }
+
+    /// The document extent the 3D Plane takes its aspect from: the selected
+    /// output, as in the 2D view. Without a document the Plane is square.
+    pub(crate) fn plane_document_extent(&self) -> texelith_core::Extent {
+        self.session
+            .snapshot()
+            .and_then(|snapshot| {
+                snapshot
+                    .graph
+                    .material_output_extent(snapshot.graph.selected_output_ref())
+                    .ok()
+            })
+            .unwrap_or(texelith_core::Extent::square(1))
     }
 
     /// F frames the 3D viewport while the pointer is over it, ahead of the

@@ -10,4 +10,4 @@ Each internal boundary can use a bevel, chamfer, or groove. Width is measured in
 
 Export as usual to keep the map filenames. Select **Include trim-layout.json** to publish the authored layout alongside the maps. The sidecar lists one-based indices, layer IDs, and rectangles in document pixels and normalized UV coordinates. The origin is top-left for both coordinate systems. Use **Keep** for a direct pixel match to the exported maps.
 
-The 2D view follows the canvas aspect. The built-in 3D plane still uses square geometry.
+The 2D view and the built-in 3D plane follow the canvas aspect. In 3D, the plane's long side is the plane size: a 4:1 canvas at 2 m is 2 m × 0.5 m, with its texels still square. The strip guides, the brush, and dropping onto a strip work on the 3D plane as they do in 2D.

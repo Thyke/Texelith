@@ -29,11 +29,10 @@ impl Bounds {
     pub(crate) fn shadow_uniform(
         self,
         light: [f32; 3],
-        plane_scale: f32,
+        scale: [f32; 3],
         relief: f32,
         resolution: u32,
     ) -> Option<[[f32; 4]; 5]> {
-        let scale = [plane_scale, 1.0, plane_scale];
         let min: [f32; 3] = std::array::from_fn(|i| self.min[i] * scale[i]);
         let max: [f32; 3] = std::array::from_fn(|i| self.max[i] * scale[i]);
         let center: [f32; 3] = std::array::from_fn(|i| 0.5 * min[i] + 0.5 * max[i]);
@@ -67,7 +66,7 @@ impl Bounds {
         let reach = ((max[1] + relief - ground) / light[1].max(0.05)).min(12.0 * span);
         let dx = -light[0] * reach;
         let dz = -light[2] * reach;
-        let margin = relief * plane_scale + 0.1 * span;
+        let margin = relief * scale[0].max(scale[2]) + 0.1 * span;
         let row_length = |[x, y, z, _]: [f32; 4]| (x * x + y * y + z * z).sqrt();
         let texel = 2.0 / (resolution as f32 * row_length(rows[0]).max(row_length(rows[1])));
         let uniform = [
@@ -320,22 +319,42 @@ mod tests {
         let light = [0.8, 0.28, 0.53];
         let len = dot(light, light).sqrt();
         let light = light.map(|axis| axis / len);
-        let scale = [4.0, 1.0, 4.0];
-        let relief = 0.65;
-        let uniform = bounds
-            .shadow_uniform(light, scale[0], relief, 2048)
-            .unwrap();
-        for (index, row) in uniform.into_iter().take(3).enumerate() {
-            let [x, y, z, origin] = row;
-            let axis = [x, y, z];
-            let scaled_axis = std::array::from_fn(|i| axis[i] * scale[i]);
-            let length = dot(scaled_axis, scaled_axis).sqrt();
-            let radius = relief * length;
-            for vertex in &mesh.vertices {
-                let center = dot(vertex.position, scaled_axis) + origin;
-                let (min, max) = if index == 2 { (0.0, 1.0) } else { (-1.0, 1.0) };
-                assert!(center - radius > min && center + radius < max);
+        // Square, a 4:1 strip and a tall 1:8 strip at different plane sizes.
+        for scale in [[4.0, 1.0, 4.0], [2.0, 1.0, 0.5], [0.125, 1.0, 1.0]] {
+            let relief = 0.65;
+            let uniform = bounds.shadow_uniform(light, scale, relief, 2048).unwrap();
+            for (index, row) in uniform.into_iter().take(3).enumerate() {
+                let [x, y, z, origin] = row;
+                let axis = [x, y, z];
+                let scaled_axis = std::array::from_fn(|i| axis[i] * scale[i]);
+                let length = dot(scaled_axis, scaled_axis).sqrt();
+                let radius = relief * length;
+                for vertex in &mesh.vertices {
+                    let center = dot(vertex.position, scaled_axis) + origin;
+                    let (min, max) = if index == 2 { (0.0, 1.0) } else { (-1.0, 1.0) };
+                    assert!(center - radius > min && center + radius < max);
+                }
             }
+            // The receiver quad covers the whole scaled plane.
+            let [x0, z0, x1, z1] = uniform[3];
+            let half = texelith_core::PreviewMesh::PLANE_HALF_EXTENT;
+            assert!(x0 < -half * scale[0] && x1 > half * scale[0], "{scale:?}");
+            assert!(z0 < -half * scale[2] && z1 > half * scale[2], "{scale:?}");
         }
+    }
+
+    #[test]
+    fn a_strip_plane_spends_the_light_frustum_on_its_long_side() {
+        let bounds = Bounds::of(&primitive(&PreviewMesh::Plane).unwrap());
+        let light = [0.0, 1.0, 0.0];
+        let square = bounds.shadow_uniform(light, [1.0; 3], 0.0, 2048).unwrap();
+        let strip = bounds
+            .shadow_uniform(light, [1.0, 1.0, 0.25], 0.0, 2048)
+            .unwrap();
+        // Straight down, rows 0 and 1 span world x and z: the short axis gets
+        // a tighter projection, so its shadow texels stay sharp.
+        let length = |row: [f32; 4]| dot([row[0], row[1], row[2]], [row[0], row[1], row[2]]).sqrt();
+        assert_eq!(length(strip[0]), length(square[0]));
+        assert!(length(strip[1]) > 3.0 * length(square[1]));
     }
 }

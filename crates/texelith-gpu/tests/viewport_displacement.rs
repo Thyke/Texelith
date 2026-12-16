@@ -152,13 +152,16 @@ fn displacement_matches_midlevel_identity_and_scene_unit_step() {
 
     // Construct the expected geometry on the Low preview grid. The two texel
     // centers lie at U=.25 and .75. The height is linear between them, clamps
-    // beyond them, and returns to midlevel at the single plane's rim.
+    // beyond them, and returns to midlevel at the single plane's rim. The
+    // 2:1 height map makes the plane half as deep as it is wide.
     const STEPS: u32 = 64;
     let mut mesh = MeshData {
         vertices: Vec::new(),
         indices: Vec::new(),
     };
     let radius = 1.0 / 2.0f32.sqrt();
+    let [width, depth] = PreviewSetup::aspect_axes(Extent::new(2, 1).unwrap());
+    assert_eq!([width, depth], [1.0, 0.5]);
     for y in 0..=STEPS {
         for x in 0..=STEPS {
             let u = x as f32 / STEPS as f32;
@@ -169,7 +172,11 @@ fn displacement_matches_midlevel_identity_and_scene_unit_step() {
             let offset =
                 (height - displacement.midlevel) * displacement.strength * t * t * (3.0 - 2.0 * t);
             mesh.vertices.push(Vertex {
-                position: [radius * (2. * u - 1.), offset, radius * (1. - 2. * v)],
+                position: [
+                    width * radius * (2. * u - 1.),
+                    offset,
+                    depth * radius * (1. - 2. * v),
+                ],
                 normal: [0., 1., 0.],
                 uv: [u, 1. - v],
                 tangent: [1., 0., 0., 1.],
@@ -224,6 +231,7 @@ fn displacement_matches_midlevel_identity_and_scene_unit_step() {
     let mut raised_plane = texelith_gpu::pbr::primitive(&PreviewMesh::Plane).unwrap();
     for vertex in &mut raised_plane.vertices {
         vertex.position[1] = (1.0 - displacement.midlevel) * displacement.strength;
+        vertex.position[2] *= depth;
     }
     let mut raised = request(high, 3, extent, Displacement::default());
     raised.content = PreviewContent::Mesh {

@@ -353,12 +353,18 @@ impl Runtime {
                 maps[i - 9].0.id
             }
         });
-        // The Plane preview follows the project's plane size; imported models
-        // and other shapes keep their own scale.
-        let plane_scale = if matches!(request.content, PreviewContent::Mesh { .. }) {
-            1.0
+        // The Plane preview follows the project's plane size and the
+        // document's aspect; imported models and other shapes keep their own
+        // scale. The UV repeat grows with the plane size only, so a strip
+        // keeps square texels.
+        let (plane_scale, object_scale) = if matches!(request.content, PreviewContent::Mesh { .. })
+        {
+            (1.0, [1.0; 3])
         } else {
-            request.view.plane_scale()
+            (
+                request.view.plane_scale(),
+                request.view.preview_scale(request.material.extent),
+            )
         };
         // Compile before taking the shared resource pool lock.
         if environment.is_none() {
@@ -434,7 +440,7 @@ impl Runtime {
             };
             if let Some(mut uniform) = relief.and_then(|relief| {
                 mesh.bounds
-                    .shadow_uniform(light_dir, plane_scale, relief, resolution)
+                    .shadow_uniform(light_dir, object_scale, relief, resolution)
             }) {
                 uniform[4][2] = settings.shadow_strength;
                 let displaced = quality.map(|_| {
@@ -492,17 +498,17 @@ impl Runtime {
         // Scale the plane across its surface only: displacement keeps its
         // real-world height.
         let object: [f32; 16] = [
-            plane_scale,
+            object_scale[0],
             0.,
             0.,
             0.,
             0.,
-            1.,
+            object_scale[1],
             0.,
             0.,
             0.,
             0.,
-            plane_scale,
+            object_scale[2],
             0.,
             0.,
             0.,

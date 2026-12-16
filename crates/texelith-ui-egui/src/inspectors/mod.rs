@@ -2,6 +2,8 @@
 pub(crate) mod decal_gizmo;
 pub(crate) mod key_controls;
 pub mod labels;
+#[cfg(test)]
+mod plane_paint_tests;
 pub(crate) mod rows;
 pub(crate) mod seamless;
 #[cfg(any(test, feature = "harness"))]
@@ -151,6 +153,9 @@ pub(crate) struct InspectorState {
     pub submitted: bool,
     pub next_pick: u64,
     pub viewport: Option<egui::Rect>,
+    /// The 3D Plane as the last shown frame drew it, for the 3D brush and
+    /// trim strip drops; `None` outside the 3D Plane.
+    pub plane: Option<crate::compare::plane::PlaneView>,
     pub parameter_rects: Vec<(ParameterAddress, Vec<egui::Rect>)>,
     pub quality_status: String,
     pub advanced: bool,
@@ -230,6 +235,7 @@ impl Default for InspectorState {
             submitted: false,
             next_pick: 0,
             viewport: None,
+            plane: None,
             parameter_rects: Default::default(),
             quality_status: String::new(),
             advanced: false,

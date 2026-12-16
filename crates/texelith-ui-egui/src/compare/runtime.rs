@@ -123,6 +123,11 @@ pub(crate) struct Viewport {
     shown: Option<(Arc<NativePreview>, Option<NativePreview>)>,
     ready_projection: Option<([u8; 32], ProjectionCamera)>,
     shown_projection: Option<([u8; 32], ProjectionCamera)>,
+    /// Material extent of the requested, ready and shown frames. The Plane
+    /// takes its aspect from it, so picks use the geometry that was drawn.
+    pending_material_extent: Option<Extent>,
+    ready_material_extent: Option<Extent>,
+    shown_material_extent: Option<Extent>,
     pending_model_hash: Option<[u8; 32]>,
     recipes: Vec<(Side, EvaluationSnapshot)>,
     view: ViewState,
@@ -177,6 +182,9 @@ impl Viewport {
             shown: None,
             ready_projection: None,
             shown_projection: None,
+            pending_material_extent: None,
+            ready_material_extent: None,
+            shown_material_extent: None,
             pending_model_hash: None,
             recipes: Vec::new(),
             view: ViewState::default(),
@@ -396,6 +404,7 @@ impl Viewport {
                 self.frame_ms
                     .push_back(started.elapsed().as_secs_f32() * 1000.);
             }
+            self.ready_material_extent = self.pending_material_extent;
             if self.view.capture_a.is_some() || self.split_view {
                 self.candidates.insert(side, self.identity, frame);
                 if let Some((a, b)) = self.candidates.take() {
@@ -548,6 +557,7 @@ impl Viewport {
         self.pending_model_hash = matches!(content, PreviewContent::Mesh { .. })
             .then_some(self.bound_model)
             .flatten();
+        self.pending_material_extent = Some(bundle.extent);
         let request = PreviewRequest {
             job_id: bundle.job_id,
             generation: bundle.generation,
@@ -634,6 +644,7 @@ impl Viewport {
         self.repaint = Some(ui.ctx().clone());
         if let Some((a, b)) = self.ready.take() {
             self.shown_projection = self.ready_projection.take();
+            self.shown_material_extent = self.ready_material_extent;
             let a = Arc::new(NativePreview::new(state.clone(), a));
             self.shown = Some((a, b.map(|b| NativePreview::new(state.clone(), b))));
             ui.ctx().request_repaint();
@@ -789,6 +800,7 @@ impl Viewport {
                 a.paint(ui, draw_rect, uv, rect);
             }
         }
+        c.inspectors.plane = None;
         if flat && !split {
             let map = c.map_canvas_rect(rect);
             if model && c.model_uv_visible() {
@@ -823,6 +835,17 @@ impl Viewport {
                 });
             }
         } else if !split {
+            // Brush, trim drops and guides on the Plane use the shown frame's
+            // camera and rectangle.
+            let plane = self
+                .shown
+                .as_ref()
+                .and_then(|(a, _)| a.depth())
+                .and_then(|depth| self.plane_view(rect, depth.projection()));
+            c.inspectors.plane = plane;
+            if plane.is_some() {
+                c.trim_plane_guides(ui);
+            }
             let color_pick = c.canvas_eyedropper(&response, |pos| {
                 let (a, b) = self.shown.as_ref()?;
                 let frame = if pos.x >= egui::lerp(rect.x_range(), self.view.split_fraction) {
@@ -843,6 +866,8 @@ impl Viewport {
                     .map(|(_, camera)| camera)
                     .filter(|_| !c.model_preview_waits_for_bake());
                 c.model_paint_gestures(ui, &response, camera);
+            } else if !color_pick && plane.is_some() {
+                c.plane_paint_gestures(ui, &response);
             }
             if !color_pick && c.session().history().active_stroke.is_none() {
                 let depth = self.shown.as_ref().and_then(|(a, b)| {
@@ -902,22 +927,24 @@ impl Viewport {
         pos: egui::Pos2,
         camera: ProjectionCamera,
     ) -> Option<[f32; 2]> {
+        // The renderer scales the Plane per axis (`ViewState::preview_scale`);
+        // pick on the rectangle it drew.
+        if let Some(plane) = self.plane_view(rect, camera) {
+            return plane.hit(pos).map(|hit| hit.uv);
+        }
         let screen = crate::inspectors::source_uv(rect, pos, 1)?;
-        let custom = matches!(self.view.mesh, PreviewMesh::Custom(_));
-        let scale = if custom { 1.0 } else { self.view.plane_scale() };
-        let [u, v] = if custom {
+        let uv = if matches!(self.view.mesh, PreviewMesh::Custom(_)) {
             mesh_maps::pick_surface_uv(self.custom.as_ref()?, camera, screen)?
         } else {
-            let mut primitive = pbr::primitive(&self.view.mesh).ok()?;
-            // The renderer scales the Plane across its surface (see
-            // `ViewState::plane_scale`); pick on the geometry it drew.
-            for vertex in &mut primitive.vertices {
-                vertex.position[0] *= scale;
-                vertex.position[2] *= scale;
-            }
-            mesh_maps::pick_surface_uv(&primitive, camera, screen)?
+            mesh_maps::pick_surface_uv(&pbr::primitive(&self.view.mesh).ok()?, camera, screen)?
         };
-        Some(texelith_gpu::compare::tile_uv_scaled([u, v], self.view.tiles, scale).0)
+        Some(texelith_gpu::compare::tile_uv(uv, self.view.tiles).0)
+    }
+
+    /// The Plane as the shown frame drew it, or `None` for other shapes.
+    fn plane_view(&self, rect: egui::Rect, camera: ProjectionCamera) -> Option<plane::PlaneView> {
+        let extent = self.shown_material_extent.unwrap_or(Extent::square(1));
+        plane::PlaneView::new(&self.view, extent, rect, camera)
     }
 
     #[cfg(any(test, feature = "harness"))]

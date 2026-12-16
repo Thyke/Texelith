@@ -81,6 +81,11 @@ impl Controls {
             return;
         }
         if let Some(entry) = ui.response().dnd_release_payload::<LibraryDrag>() {
+            // On the 3D Plane, a drop over a trim strip fills that strip.
+            if let Some(node) = self.trim_strip_under_pointer(ui.ctx()) {
+                self.fill_trim_from_library(node, *entry);
+                return;
+            }
             self.arm_masked_drop(ui, *entry);
             self.add_library_entry(*entry, None);
         }
