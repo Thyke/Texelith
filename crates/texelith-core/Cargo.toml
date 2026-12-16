@@ -1,5 +1,6 @@
 [package]
 name = "texelith-core"
+autotests = false
 version = "0.4.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +10,10 @@ description = "Core material graph and processing contracts for Texelith"
 readme = "../../README.md"
 keywords = ["pbr", "textures", "materials"]
 categories = ["graphics", "multimedia::images"]
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"
 
 [dependencies]
 serde.workspace = true

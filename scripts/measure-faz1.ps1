@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$AdapterName = 'RTX 5070 Ti',
     [ValidateSet('dx12','vulkan','metal')][string]$Backend = 'dx12',
     [ValidateRange(1,10)][int]$Runs = 3,

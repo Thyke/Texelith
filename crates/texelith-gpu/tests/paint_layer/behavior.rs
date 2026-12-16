@@ -125,7 +125,7 @@ fn clone_and_heal_sample_wrapped_material_inputs_on_an_odd_grid() {
         let base = f.evaluate(f.request(&f.base, &kinds, 1, Quality::Full));
         for (id, mode) in [(2, CloneMode::Clone), (3, CloneMode::Heal)] {
             let stroke = clone_stamp(id, mode);
-            let coverage = crate::mask_reference::raster(
+            let coverage = super::mask_reference::raster(
                 extent,
                 std::slice::from_ref(&stroke.stroke),
                 Boundary::Repeat,

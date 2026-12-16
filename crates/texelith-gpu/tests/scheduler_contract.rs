@@ -1,4 +1,5 @@
 //! Production scheduler behavioral contracts.
+#[path = "worker_support/mod.rs"]
 mod worker_support;
 
 use std::sync::Arc;

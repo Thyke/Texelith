@@ -88,7 +88,7 @@ claim to observe color selection through a worker's absent ConstantOne mask.
 ## Verification
 
 Run `cargo test -p texelith-gpu --test mvp_t054 --locked` for the contracts and
-`cargo run --release -p texelith-gpu --example verify_mvp -- --suite metallic
+`cargo run --release -p texelith-gpu --features bench-tools --example verify_mvp -- --suite metallic
 --size 4096 --backend dx12 --adapter-name "RTX 5070 Ti"
 --report target/evidence/T-054/metallic.json` for hardware measurements.
 

@@ -1,5 +1,6 @@
 [package]
 name = "texelith-ui-egui"
+autotests = false
 version = "0.4.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +10,18 @@ description = "Desktop material editor for Texelith"
 readme = "../../README.md"
 keywords = ["pbr", "textures", "materials"]
 categories = ["graphics", "multimedia::images"]
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"
+
+[[test]]
+name = "startup"
+path = "tests/startup.rs"
+
+[[test]]
+name = "export_performance_contract"
+path = "tests/export_performance_contract.rs"
 
 [[bin]]
 name = "texelith-ui-egui"

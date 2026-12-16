@@ -91,7 +91,7 @@ scalars. History and scratch allocation must not grow without the 16-cycle bound
 ## Verification
 
 Run `cargo test -p texelith-gpu --test mvp_t050 --locked` for the contracts and
-`cargo run --release -p texelith-gpu --example verify_mvp -- --suite poisson
+`cargo run --release -p texelith-gpu --features bench-tools --example verify_mvp -- --suite poisson
 --size 4096 --backend dx12 --adapter-name "RTX 5070 Ti"
 --report target/evidence/T-050/poisson.json` for hardware measurements.
 

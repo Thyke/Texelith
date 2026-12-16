@@ -1,4 +1,4 @@
-use crate::{gpu::Gpu, mask_reference};
+use super::{gpu::Gpu, mask_reference};
 use std::{
     sync::Arc,
     time::{Duration, Instant},

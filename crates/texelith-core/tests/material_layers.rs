@@ -7,6 +7,7 @@ const CHANNELS: [OutputPort; 4] = [
     OutputPort::Metallic,
 ];
 
+#[path = "test_support/mod.rs"]
 mod test_support;
 
 fn photo(hash: u8) -> SourceDescriptor {

@@ -1,3 +1,4 @@
+#[path = "support/mod.rs"]
 mod support;
 
 use std::mem::{align_of, offset_of, size_of};

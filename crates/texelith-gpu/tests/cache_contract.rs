@@ -1,4 +1,5 @@
 //! Exercise the worker's real cache and planner, not a local hash-map oracle.
+#[path = "worker_support/mod.rs"]
 mod worker_support;
 
 use texelith_core::{CacheKey, CacheRevisions, EvaluationSnapshot, NodeId};

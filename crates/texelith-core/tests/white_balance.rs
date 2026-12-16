@@ -1,6 +1,7 @@
 //! White balance on the Material module's photo colour source.
 use texelith_core::*;
 
+#[path = "test_support/mod.rs"]
 mod test_support;
 
 fn session() -> Session {

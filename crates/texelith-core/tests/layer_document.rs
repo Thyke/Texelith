@@ -66,6 +66,7 @@ enum Step {
     Capture(&'static str),
 }
 
+#[path = "test_support/mod.rs"]
 mod test_support;
 
 fn photo(hash: u8, interpretation: InputInterpretation) -> SourceDescriptor {

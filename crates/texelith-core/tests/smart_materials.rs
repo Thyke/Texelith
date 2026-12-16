@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use texelith_core::*;
 
+#[path = "test_support/mod.rs"]
 mod test_support;
 
 fn photo(edge: u32, hash: u8) -> SourceDescriptor {

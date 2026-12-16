@@ -40,6 +40,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked --features texelith-ui-egui/harness -- -D warnings
+      - name: Lint GPU verification tools
+        run: cargo clippy -p texelith-gpu --examples --locked --features bench-tools -- -D warnings
       - name: Tests (CPU; GPU skips are printed)
         run: |
           cargo test --workspace --locked --features texelith-ui-egui/harness -- --nocapture 2>&1 | Tee-Object -FilePath test-output.log

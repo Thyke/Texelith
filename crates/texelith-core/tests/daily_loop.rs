@@ -2,6 +2,7 @@
 //! Adjust layers, the Quick ground template and world-scale calibration.
 use texelith_core::*;
 
+#[path = "test_support/mod.rs"]
 mod test_support;
 
 fn photo(hash: u8) -> SourceDescriptor {
