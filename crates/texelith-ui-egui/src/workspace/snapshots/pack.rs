@@ -27,6 +27,41 @@ const NAMES: [&str; 17] = [
 pub(super) const PACK_CAPTURES: usize = NAMES.len();
 
 impl Driver {
+    pub(super) fn gallery_pack(
+        &mut self,
+        ctx: &egui::Context,
+        c: &mut Controls,
+        photos: &std::path::Path,
+        captures: &Captures,
+    ) -> StepResult {
+        if self.step.started.is_none() {
+            let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/evidence/pack-snapshot");
+            let inputs = crate::test_support::unique_directory(&parent, "gallery")
+                .map(|path| crate::library::normal_path(&path))
+                .expect("Pack gallery input folder");
+            crate::pack::snapshots::write_fixture_sets(photos, &inputs)
+                .expect("Pack gallery fixture sets");
+            c.open_pack();
+            c.pack.output_folder = Some("Textures/Engine".into());
+            c.pack.select_preset(EnginePreset::Unreal);
+            assert!(c.pack.set_format(2, PackFormat::DdsBc7));
+            c.pack.selected_output = 2;
+            c.pack.view.channel = Some(1);
+            c.pack.view.compressed = true;
+            c.pack_add_paths(vec![inputs]);
+            self.step.started = Some(Instant::now());
+            self.last_capture_at = self.step.started;
+        }
+        let ready = !c.pack.busy() && c.pack.sets.len() == 4 && c.pack.preview_current();
+        if self.capture_when(ctx, captures, "pack", ready) {
+            StepResult::Complete
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(33));
+            StepResult::Pending
+        }
+    }
+
     pub(super) fn pack(
         &mut self,
         ctx: &egui::Context,

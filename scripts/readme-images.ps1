@@ -1,7 +1,9 @@
-param(
+﻿param(
     [string]$InputDirectory = 'target/readme-inputs',
     [string]$CaptureDirectory = 'target-evidence/readme-gallery',
-    [switch]$SkipCapture
+    [string]$Executable,
+    [switch]$SkipCapture,
+    [switch]$IncludeLegacyComposites
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -18,39 +20,50 @@ if (-not $SkipCapture) {
             throw "Missing Poly Haven CC0 input: $file"
         }
     }
-    cargo build -p texelith-ui-egui --locked --release --features harness
-    if ($LASTEXITCODE -ne 0) { throw 'Snapshot build failed' }
+    if (-not $Executable) {
+        cargo build -p texelith-ui-egui --locked --release --features harness
+        if ($LASTEXITCODE -ne 0) { throw 'Snapshot build failed' }
+        $Executable = Join-Path $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }) 'release/texelith-ui-egui.exe'
+    }
     # Sequential captures share the GPU. egui captures its own surface at scale 1.0.
-    $exe = Join-Path $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }) 'release/texelith-ui-egui.exe'
     New-Item -ItemType Directory -Force -Path $CaptureDirectory | Out-Null
     # Start-Process joins arguments into one Windows command line; quote paths with spaces.
     $photo = @{}
     foreach ($entry in $materials.GetEnumerator()) {
         $photo[$entry.Key] = "`"$(Join-Path $InputDirectory $entry.Value)`""
     }
-    $sessions = [ordered]@{}
-    foreach ($key in $materials.Keys) {
-        $sessions[$key] = @('--readme-snapshots', '--input', $photo[$key])
+    $photos = "`"$(Resolve-Path -LiteralPath $InputDirectory)`""
+    $sessions = [ordered]@{
+        mix = @('--gallery-snapshots', $photo.brick, '--input', $photo.rock)
+        pack = @('--gallery-pack', $photos)
+        trim = @('--gallery-trim', $photos)
+        brick = @('--readme-snapshots', '--input', $photo.brick)
     }
-    # The Mix gallery: red brick over the rock wall base, from the start screen.
-    $sessions['mix'] = @('--gallery-snapshots', $photo.brick, '--input', $photo.rock)
+    if ($IncludeLegacyComposites) {
+        foreach ($key in 'rock', 'wood', 'metal') {
+            $sessions[$key] = @('--readme-snapshots', '--input', $photo[$key])
+        }
+    }
     foreach ($session in $sessions.GetEnumerator()) {
         $out = Join-Path $CaptureDirectory $session.Key
+        New-Item -ItemType Directory -Force -Path $out | Out-Null
         $arguments = @('--ui-snapshot', "`"$out`"", '--scale', '1.0', '--report', "`"$out.json`"") + $session.Value
-        $process = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList $arguments -WindowStyle Hidden `
-            -RedirectStandardError "$out.log" -PassThru -Wait
+        $process = Start-Process -FilePath (Resolve-Path -LiteralPath $Executable) -ArgumentList $arguments `
+            -WindowStyle Hidden -RedirectStandardError "$out.log" -PassThru -Wait
         if ($process.ExitCode -ne 0) { throw "Snapshot failed for $($session.Key); see $out.log" }
         $report = Get-Content -Raw -LiteralPath "$out.json" | ConvertFrom-Json
         if (-not $report.passed) { throw "Snapshot validation failed for $($session.Key)" }
     }
 }
 @'
+import io
 import os
 import sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 captures = Path(sys.argv[1])
+include_legacy = sys.argv[2] == 'True'
 output = Path('docs/images')
 output.mkdir(parents=True, exist_ok=True)
 fonts = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts'
@@ -65,8 +78,9 @@ tiled_texture = (52, 160, 892, 1000)
 preview_ball = (485, 238, 1035, 920)
 
 def capture(material, state):
-    # Material sessions name states studio-*; the Mix gallery uses plain names.
-    name = f'{state}-1.0.png' if material == 'mix' else f'studio-{state}-1920x1080-1.0.png'
+    # Material sessions include the dimensions in the capture name.
+    name = (f'{state}-1.0.png' if material in {'mix', 'pack', 'trim'}
+            else f'studio-{state}-1920x1080-1.0.png')
     path = captures / material / name
     with Image.open(path) as source:
         if source.size != (1920, 1080):
@@ -81,20 +95,48 @@ def canvas(title, subtitle, height=1080, width=1920):
     draw.text((54, 75), subtitle, font=regular(22), fill=muted)
     return image
 
+gallery = {}
+
 def save(image, name):
-    path = output / f'{name}.png'
     # RGB PNG optimization only: no palette quantization, no UI text resampling.
-    image.save(path, optimize=True, compress_level=9)
-    if path.stat().st_size > 900_000:
-        raise ValueError(f'{path}: {path.stat().st_size:,} bytes exceeds 900 KB')
-    print(f'{path}: {image.width}x{image.height}, {path.stat().st_size:,} bytes')
+    with io.BytesIO() as buffer:
+        image.save(buffer, format='PNG', optimize=True, compress_level=9)
+        gallery[name] = image.size, buffer.getvalue()
+
+def write_gallery():
+    for name, (_, png) in gallery.items():
+        if len(png) > 900_000:
+            raise ValueError(f'{name}.png: {len(png):,} bytes exceeds 900 KB')
+    for name, ((width, height), png) in gallery.items():
+        path = output / f'{name}.png'
+        path.write_bytes(png)
+        print(f'{path}: {width}x{height}, {len(png):,} bytes')
 
 # The Mix gallery captures are used whole, at native size.
 save(capture('mix', 'hero'), 'hero')
 save(capture('mix', 'gallery-start'), 'start')
 save(capture('mix', 'mix-model'), 'mix-model')
+save(capture('pack', 'pack'), 'pack')
+save(capture('trim', 'trim-sheet'), 'trim-sheet')
 # The title bar's Export button and its Export panel, at their captured scale.
 save(capture('brick', 'workspace-export').crop((1439, 0, 1912, 492)), 'export')
+
+generators = canvas('Generator presets', 'Brick and rock / rounded cube')
+draw = ImageDraw.Draw(generators)
+for index, (state, label) in enumerate([
+    ('edge-wear', 'Edge wear'), ('moss', 'Moss in crevices'),
+    ('snow', 'Snow on top'), ('leaks', 'Leaks and streaks'),
+]):
+    x, y = 32 + (index % 2) * 940, 120 + (index // 2) * 468
+    draw.rectangle((x, y, x + 915, y + 444), fill=panel)
+    tile = capture('mix', f'generator-{state}').crop((240, 130, 1240, 970))
+    generators.paste(tile.resize((500, 420), Image.Resampling.LANCZOS), (x + 404, y + 12))
+    draw.text((x + 36, y + 201), label, font=bold(31), fill=white)
+save(generators, 'generators')
+
+if not include_legacy:
+    write_gallery()
+    sys.exit(0)
 
 maps = canvas('Seven maps. One source photo.', 'Rock wall / generated in Texelith / individual map previews',
               height=790, width=1440)
@@ -170,10 +212,6 @@ for index, (state, label, note) in enumerate([
     draw.text((x, 540), note, font=regular(21), fill=muted)
 save(blend, 'blend-modes')
 
-names = ['hero', 'start', 'mix-model', 'blend-modes', 'maps', 'materials', 'seamless', 'export']
-total = sum((output / f'{name}.png').stat().st_size for name in names)
-if total > 7_200_000:
-    raise ValueError(f'Gallery exceeds 7.2 MB: {total:,} bytes')
-print(f'Gallery total: {total:,} bytes (lossless RGB PNG)')
-'@ | python - $CaptureDirectory
+write_gallery()
+'@ | python - $CaptureDirectory $IncludeLegacyComposites.IsPresent.ToString()
 if ($LASTEXITCODE -ne 0) { throw 'Gallery assembly or size validation failed' }

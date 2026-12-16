@@ -432,7 +432,7 @@ impl eframe::App for Shell {
                 self.a2_snapshots.last_capture_at.unwrap_or(self.started)
             } else if self.config.studio_resize_smoke
                 || self.config.panel_click_snapshots
-                || self.config.gallery_snapshots.is_some()
+                || self.config.gallery_capture()
                 || self.config.snapshot_daily_loop.is_some()
                 || self.config.snapshot_trim
             {
@@ -1097,7 +1097,7 @@ fn run_inner(
             if app_config.send_snapshots
                 || app_config.snapshot_flatten
                 || app_config.readme_snapshots
-                || app_config.gallery_snapshots.is_some()
+                || app_config.gallery_capture()
                 || app_config.snapshot_daily_loop.is_some()
                 || app_config.snapshot_trim
             {
@@ -1437,7 +1437,7 @@ fn finish_harness(
             }
             let path = dir.join(format!("{name}-{}.png", config.scale));
             if config.readme_snapshots
-                || config.gallery_snapshots.is_some()
+                || config.gallery_capture()
                 || config.studio_snapshot_only.is_some()
                 || config.snapshot_trim
             {

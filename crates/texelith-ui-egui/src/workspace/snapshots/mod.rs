@@ -25,6 +25,7 @@ mod panel_clicks;
 mod quick_wins;
 mod studio;
 mod trim;
+mod trim_gallery;
 mod viewport;
 
 use gallery::{GALLERY, paint_moss, snapshot_mask_stack};
@@ -115,6 +116,8 @@ enum ScenarioKind {
     Channels,
     BlendModes,
     Gallery,
+    GalleryPack,
+    GalleryTrim,
     QuickWins,
     Pack,
     DailyLoop,
@@ -138,6 +141,12 @@ impl Scenario {
         }
         // In precedence order, matching the CLI selectors for the Studio harness.
         const FLAGS: &[ScenarioFlag] = &[
+            (|c| c.gallery_pack.is_some(), GalleryPack, 1),
+            (
+                |c| c.gallery_trim.is_some(),
+                GalleryTrim,
+                trim_gallery::STAGES,
+            ),
             (|c| c.snapshot_trim, Trim, trim::STAGES),
             (|c| c.gallery_snapshots.is_some(), Gallery, GALLERY.len()), // --gallery-snapshots
             (|c| c.panel_cleanup_snapshots, PanelCleanup, 6), // --panel-cleanup-snapshots
@@ -373,6 +382,8 @@ impl Driver {
                 | Viewport
                 | QuickWins
                 | Pack
+                | GalleryPack
+                | GalleryTrim
                 | DailyLoop
                 | Trim
         ) && self.stage == 0
@@ -448,6 +459,10 @@ impl Driver {
             ),
             BlendModes => self.blend_modes(ctx, c, settled, captures),
             Gallery => self.gallery(ctx, c, settled, config, captures),
+            GalleryPack => {
+                self.gallery_pack(ctx, c, config.gallery_pack.as_deref().unwrap(), captures)
+            }
+            GalleryTrim => self.gallery_trim(ctx, c, settled, config, captures),
             QuickWins => self.quick_wins(ctx, c, settled, config, captures),
             Pack => self.pack(ctx, c, config.snapshot_pack.as_deref().unwrap(), captures),
             DailyLoop => self.daily_loop(ctx, c, settled, config, captures),

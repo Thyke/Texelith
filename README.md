@@ -15,10 +15,6 @@
   <a href="ROADMAP.md">Roadmap</a>
 </p>
 
-![Mix workspace: a red brick material height-blended over a rock wall, with moss in the cavities, on a displaced plane. The library is on the left and the layer stack with the Blend section on the right](docs/images/hero.png)
-
-*Red brick over rock wall in Mix. Height blending lets the rock's stones push through the brick in large patches, the built-in Moss in crevices smart material fills the gaps, and displacement shows the relief.*
-
 ## Three modules
 
 **Material** turns one photo into a seamless PBR set.
@@ -34,32 +30,51 @@
 - Stack material, solid, noise, liquid, decal, atlas and paint layers over a base.
 - Blend materials by height with a soft blend radius, so one fills the gaps of another.
 - Choose a blend mode per channel: color, height, roughness and metallic, and normal.
-- Control coverage with smart masks (edges, cavities, ambient occlusion, height, noise), mask stacks and painted masks.
+- Control coverage with smart masks (edges, cavities, ambient occlusion, height, noise), mask stacks, Color ID and painted masks.
 - Add a masked layer in one click with generator presets such as edge wear, dirt, dust, rust, leaks, puddles, moss and snow, or start from a Quick ground template.
-- See real displacement on a plane, a preview shape or your own OBJ, glTF, GLB or FBX model, and paint on the model in 3D.
+- Preview displacement and real-time shadows on a plane, a preview shape or your own OBJ, glTF, GLB or FBX model, and paint in 3D.
 - Wrap models without clean UVs with triplanar projection, and preview with Standard, ACES Filmic or Neutral tonemapping and exposure.
-- Build a material library from your Material projects, the built-in smart materials and your own downloaded PBR sets. Megascans-style file naming is recognised.
+- Make reusable trim sheets with named material strips, bevels and UV guides.
+- Build a library from Material projects, built-in smart materials and your own PBR sets. Megascans-style file naming is recognised.
 
 **Pack & optimize** turns texture sets you already have into engine-ready files.
 
 - Drop folders of maps; files are grouped into sets by name, with warnings for missing maps, mixed resolutions, gloss maps, unknown normal conventions and duplicates.
 - Pack for Unreal (ORM), Unity (Mask map, Metallic/Smoothness), Godot or your own channel layout, with normal Y flip, gloss to roughness, resizing and file naming.
-- Write PNG, TGA, TIFF, EXR, DDS (RGBA8, BC4, BC5) or KTX2, compare the compressed result and see each set's GPU memory before exporting.
+- Write PNG, TGA, TIFF, EXR, DDS (RGBA8, BC4, BC5, BC7) or KTX2, compare the compressed result and see each set's GPU memory before exporting.
 - Invert channels, unpack existing ORM or Mask map files, pad edges before mipmaps and get an import checklist for your engine.
 
 ## Gallery
 
-![Start screen asking "What do you want to make?" with two cards: Material from a photo and Mix materials](docs/images/start.png)
+### Mix
 
-*The start screen opens either module, or a recent project.*
+![The Mix workspace shows patches of red brick and rock with moss, relief and soft shadows on a displaced plane](docs/images/hero.png)
 
-![The layered brick and rock material on the Cube preview shape, with moss-green paint strokes and the brush controls docked in the viewport](docs/images/mix-model.png)
+*Height blending lets the rock rise through the brick. The Moss in crevices preset adds green to the gaps, and Studio lighting casts soft shadows across the displaced surface.*
 
-*The same stack on the Cube preview shape. A paint layer adds moss-green strokes with raised height. Import your own model the same way from Setup.*
+![Four rounded cubes show Edge wear, Moss in crevices, Snow on top and Leaks on the same brick and rock material](docs/images/generators.png)
+
+*Four generator presets control where a layer appears on the same brick-and-rock mix.*
+
+![Brick and rock on a rounded cube with moss-green paint strokes, the Brush dock and the layer stack](docs/images/mix-model.png)
+
+*The Brush adds color and raised height on a separate paint layer.*
+
+![A square trim sheet in the Mix 3D viewport with seven named strips, bevels and guides](docs/images/trim-sheet.png)
+
+*Seven strips combine four photo-derived materials with three solids. The guides mark the UV boundaries. [Trim sheets](docs/trim-sheets.md)*
 
 ![One Noise layer over the rock wall in four modes: Normal, Multiply, Overlay, and Multiply with height Add](docs/images/blend-modes.png)
 
 *One layer, four blend modes. Height Add raises the relief below instead of replacing it.*
+
+### Pack & optimize
+
+![Four texture sets in Pack, with the Unreal ORM preview isolating roughness, DDS BC7 selected and per-output GPU memory visible](docs/images/pack.png)
+
+*Pack scans four naming styles into separate sets. The green ORM channel previews roughness, and the VRAM panel shows the cost of each output format.*
+
+### Material
 
 ![Seven generated rock wall maps, individually labelled](docs/images/maps.png)
 
@@ -80,6 +95,8 @@
 ## Quick start
 
 Download the latest Windows build from [Releases](https://github.com/Thyke/Texelith/releases), unzip it and run `Texelith.exe`. The start screen asks what you want to make.
+
+![Texelith start screen with cards for Material from a photo, Mix materials and Pack & optimize](docs/images/start.png)
 
 ### Material from a photo
 

@@ -110,8 +110,32 @@ mod readme_tests {
             ],
             [args.as_slice(), &["--scale", "1.5"]].concat(),
             [args.as_slice(), &["--readme-snapshots"]].concat(),
+            [args.as_slice(), &["--studio-snapshot-size", "1280x800"]].concat(),
+            [args.as_slice(), &["--gallery-pack", "photos"]].concat(),
         ] {
             assert!(Config::parse(invalid.into_iter().map(str::to_owned)).is_err());
+        }
+    }
+
+    #[test]
+    fn pack_and_trim_gallery_captures_require_an_isolated_native_session() {
+        for flag in ["--gallery-pack", "--gallery-trim"] {
+            let args = [flag, "photos", "--ui-snapshot", "captures"];
+            let config = Config::parse(args.map(str::to_owned)).unwrap();
+            assert!(config.studio_snapshots);
+            assert_eq!(config.studio_snapshot_size, Some([1920, 1080]));
+            assert_eq!(config.scale, "1.0");
+            assert_eq!(config.gallery_pack.is_some(), flag == "--gallery-pack");
+            assert_eq!(config.gallery_trim.is_some(), flag == "--gallery-trim");
+            for extra in [
+                ["--scale", "1.5"],
+                ["--input", "photo.jpg"],
+                ["--studio-snapshot-size", "1280x800"],
+            ] {
+                let invalid = [args.as_slice(), &extra].concat();
+                assert!(Config::parse(invalid.into_iter().map(str::to_owned)).is_err());
+            }
+            assert!(Config::parse([flag, "photos"].map(str::to_owned)).is_err());
         }
     }
 
@@ -271,6 +295,8 @@ pub struct Config {
     pub snapshot_blend_modes: bool,
     /// The README Mix gallery: this photo layered over the `--input` base.
     pub gallery_snapshots: Option<PathBuf>,
+    pub gallery_pack: Option<PathBuf>,
+    pub gallery_trim: Option<PathBuf>,
     pub snapshot_mask_source: Option<MaskSource>,
     pub snapshot_mask_breakup: Option<f32>,
     pub studio_snapshots: bool,
@@ -348,6 +374,8 @@ impl Default for Config {
             snapshot_channels: None,
             snapshot_blend_modes: false,
             gallery_snapshots: None,
+            gallery_pack: None,
+            gallery_trim: None,
             snapshot_mask_source: None,
             snapshot_mask_breakup: None,
             studio_snapshots: false,
@@ -391,6 +419,13 @@ impl Default for Config {
 }
 
 impl Config {
+    #[cfg(any(test, feature = "harness"))]
+    pub(crate) fn gallery_capture(&self) -> bool {
+        self.gallery_snapshots.is_some()
+            || self.gallery_pack.is_some()
+            || self.gallery_trim.is_some()
+    }
+
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         Self::parse_os(args.into_iter().map(OsString::from))
     }
@@ -645,6 +680,16 @@ impl Config {
                     config.studio_snapshots = true;
                     config.studio_snapshot_size = Some([1920, 1080]);
                 }
+                "--gallery-pack" | "--gallery-trim" => {
+                    let photos = args.next().ok_or("missing gallery photo folder")?.into();
+                    if arg == "--gallery-pack" {
+                        config.gallery_pack = Some(photos);
+                    } else {
+                        config.gallery_trim = Some(photos);
+                    }
+                    config.studio_snapshots = true;
+                    config.studio_snapshot_size = Some([1920, 1080]);
+                }
                 "--snapshot-pack" => {
                     config.snapshot_pack = Some(args.next().ok_or("missing photo folder")?.into());
                     config.studio_snapshots = true;
@@ -831,11 +876,26 @@ impl Config {
             return Err("--snapshot-blend-modes requires a base --input".into());
         }
         if config.gallery_snapshots.is_some()
-            && (config.input.is_none() || config.readme_snapshots || config.scale != "1.0")
+            && (config.input.is_none()
+                || config.readme_snapshots
+                || config.scale != "1.0"
+                || config.studio_snapshot_size != Some([1920, 1080]))
         {
             return Err(
-                "--gallery-snapshots requires a base --input at scale 1.0, without --readme-snapshots"
+                "--gallery-snapshots requires a base --input at 1920x1080 and scale 1.0, without --readme-snapshots"
                     .into(),
+            );
+        }
+        if (config.gallery_pack.is_some() || config.gallery_trim.is_some())
+            && (config.gallery_pack.is_some() && config.gallery_trim.is_some()
+                || config.gallery_snapshots.is_some()
+                || config.readme_snapshots
+                || config.input.is_some()
+                || config.scale != "1.0"
+                || config.studio_snapshot_size != Some([1920, 1080]))
+        {
+            return Err(
+                "--gallery-pack and --gallery-trim run alone at 1920x1080 and scale 1.0".into(),
             );
         }
         if config.snapshot_atlas.is_some() && config.input.is_none() {

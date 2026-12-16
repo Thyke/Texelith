@@ -48,7 +48,7 @@ fn name(stage: usize) -> String {
 }
 
 /// What each preset paints: a plain solid in a fitting colour.
-fn solid(preset: GeneratorPreset) -> SolidValues {
+pub(super) fn generator_solid(preset: GeneratorPreset) -> SolidValues {
     let (albedo, roughness, metallic) = match preset {
         GeneratorPreset::EdgeWear => ([0.46, 0.38, 0.31], 0.55, 0.0),
         GeneratorPreset::DirtInCavities => ([0.05, 0.038, 0.026], 0.92, 0.0),
@@ -69,7 +69,7 @@ fn solid(preset: GeneratorPreset) -> SolidValues {
 
 /// A rounded box with each face in its own cell of a 3 x 2 UV atlas, so the
 /// baked mesh maps of every face have their own texels.
-fn rounded_cube_obj() -> String {
+pub(super) fn rounded_cube_obj() -> String {
     let (half, inner, steps) = (0.58f32, 0.4f32, 24u32);
     let mut obj = String::from("# Rounded cube for the daily-loop snapshots\n");
     let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
@@ -226,7 +226,7 @@ impl Driver {
                 1 => {
                     // The armed add wraps this plain solid add.
                     c.action(UiAction::Request(CommandRequest::AddMaterialSolid {
-                        values: solid(GeneratorPreset::EdgeWear),
+                        values: generator_solid(GeneratorPreset::EdgeWear),
                     }));
                     self.daily_layer = c.session.view_state().selected_layer;
                     c.workspace.library_open = Some(false);
@@ -392,7 +392,7 @@ impl Driver {
         self.remove_daily_layer(c);
         c.arm_masked_add(preset);
         c.action(UiAction::Request(CommandRequest::AddMaterialSolid {
-            values: solid(preset),
+            values: generator_solid(preset),
         }));
         self.daily_layer = c.session.view_state().selected_layer;
         c.workspace.mix.mask_view = None;

@@ -4,8 +4,8 @@ use super::*;
 impl Driver {
     /// The README Mix gallery at 1920×1080: the start screen, a Noise layer
     /// over the base photo in four blend modes, the gallery photo
-    /// height-blended over the base with moss in the cavities, and the same
-    /// stack painted on the Cube preview shape.
+    /// height-blended over the base with four generator presets, and the
+    /// same stack painted on the Rounded cube preview shape.
     pub(super) fn gallery(
         &mut self,
         ctx: &egui::Context,
@@ -239,40 +239,54 @@ impl Driver {
                             change(c, node, parameter, value);
                         }
                     }
-                    let moss =
-                        crate::library::smart::builtin_index("moss-in-crevices").expect("built-in");
-                    c.insert_builtin_smart(moss, Some(brick))
-                        .expect("insert Moss in crevices");
+                    self.gallery_generator(c, GeneratorPreset::MossInCrevices, "Moss in crevices");
                     c.workspace.library_open = Some(true);
                     c.workspace.library_filter = crate::workspace::library::LibraryFilter::All;
                     gallery_view(
                         c,
                         PreviewMesh::Plane,
                         Camera {
-                            yaw: 0.6,
-                            pitch: 0.38,
-                            distance: 1.9,
-                            ..Default::default()
+                            yaw: 0.33,
+                            pitch: 0.63,
+                            distance: 2.42,
+                            target: [-0.08, -0.16, 0.0],
                         },
-                        0.0,
                     );
+                    c.library.settings.viewport.exposure = 0.95;
+                    c.action(UiAction::Request(CommandRequest::SelectLayer {
+                        node: Some(brick),
+                    }));
                 }
                 9 => {
+                    let folder = config.ui_snapshot.as_ref().expect("gallery captures");
+                    std::fs::create_dir_all(folder).expect("gallery capture directory");
+                    let path = folder.join("rounded-cube.obj");
+                    std::fs::write(&path, super::daily_loop::rounded_cube_obj())
+                        .expect("gallery rounded cube");
+                    // Attach to the existing mix so the model-based generators share its base.
+                    let mesh = c.locator(path);
+                    c.action(UiAction::Request(CommandRequest::NewModel {
+                        mesh,
+                        extent: Extent::square(2048),
+                    }));
                     c.workspace.library_open = Some(false);
-                    gallery_view(
-                        c,
-                        // Mix offers Plane, Sphere, Cube and Cylinder in Setup.
-                        PreviewMesh::Cube,
-                        Camera {
-                            yaw: 0.68,
-                            pitch: 0.32,
-                            distance: 3.0,
-                            ..Default::default()
-                        },
-                        // Turn the light so both visible faces are lit.
-                        320.0,
-                    );
+                }
+                10..=13 => {
+                    let (preset, label) = GALLERY_GENERATORS[self.stage - 10];
+                    self.gallery_generator(c, preset, label);
+                    let mesh = c.session.view_state().mesh.clone();
+                    gallery_view(c, mesh, gallery_cube_camera(4.65));
+                }
+                14 => {
+                    c.workspace.library_open = Some(false);
+                    gallery_view(c, PreviewMesh::RoundedCube, gallery_cube_camera(2.85));
+                    self.gallery_generator(c, GeneratorPreset::MossInCrevices, "Moss in crevices");
                     c.add_paint_layer();
+                    let node = c.session.view_state().selected_layer.expect("Paint layer");
+                    c.action(UiAction::Request(CommandRequest::RenameLayer {
+                        node,
+                        name: "Moss brush strokes".into(),
+                    }));
                     gallery_paint(c);
                     c.set_brush_enabled(true);
                 }
@@ -285,6 +299,18 @@ impl Driver {
             return StepResult::Pending;
         }
         if name.is_empty() {
+            if self.stage == 9 {
+                return if ready
+                    && matches!(
+                        c.workspace.mix.model.bake_status,
+                        Some(texelith_gpu::mesh_maps::ModelBakeStatus::Ready { .. })
+                    ) {
+                    StepResult::Advance
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(33));
+                    StepResult::Pending
+                };
+            }
             // Wait for the photo layer above the base.
             return if ready && layer_count == 2 && top.is_some() && c.selected_material_layer() {
                 StepResult::Advance
@@ -292,36 +318,7 @@ impl Driver {
                 StepResult::Pending
             };
         }
-        // The smart material selects its group; show the photo layer's Blend section.
-        if self.stage == 8 && ready && !self.step.requested {
-            let photo = c.session().layer_document().and_then(|d| {
-                d.layers
-                    .layers
-                    .iter()
-                    .find(|l| l.name.as_deref() == Some(GALLERY_LAYER))
-                    .map(|l| l.id.node())
-            });
-            let selected = c.session.view_state().selected_layer;
-            if photo.is_some() && selected != photo {
-                let group = selected.filter(|node| {
-                    c.session().layer_document().is_some_and(|d| {
-                        d.layers.layer(LayerId(node.0)).is_some_and(|l| {
-                            l.name.is_none() && matches!(l.kind, LayerKind::Group { .. })
-                        })
-                    })
-                });
-                if let Some(node) = group {
-                    c.action(UiAction::Request(CommandRequest::RenameLayer {
-                        node,
-                        name: "Moss".into(),
-                    }));
-                }
-                c.action(UiAction::Request(CommandRequest::SelectLayer {
-                    node: photo,
-                }));
-                self.step.started = Some(Instant::now());
-            }
-        }
+        c.messages.toast = None;
         let stable = ready
             && (self.stage == 0 || c.map_thumbnails_current())
             && self
@@ -349,12 +346,52 @@ impl Driver {
             StepResult::Advance
         }
     }
+
+    fn gallery_generator(&mut self, c: &mut Controls, preset: GeneratorPreset, label: &str) {
+        if let Some(node) = self.daily_layer.take() {
+            c.action(UiAction::Request(CommandRequest::RemoveLayer { node }));
+        }
+        let brick = c
+            .session()
+            .layer_document()
+            .and_then(|document| {
+                document
+                    .layers
+                    .layers
+                    .iter()
+                    .find(|layer| layer.name.as_deref() == Some(GALLERY_LAYER))
+            })
+            .expect("gallery brick layer")
+            .id
+            .node();
+        c.action(UiAction::Request(CommandRequest::SelectLayer {
+            node: Some(brick),
+        }));
+        c.arm_masked_add(preset);
+        let mut values = super::daily_loop::generator_solid(preset);
+        if preset == GeneratorPreset::MossInCrevices {
+            values.albedo = [0.048, 0.081, 0.023];
+        }
+        c.action(UiAction::Request(CommandRequest::AddMaterialSolid {
+            values,
+        }));
+        let node = c
+            .session
+            .view_state()
+            .selected_layer
+            .expect("generator layer");
+        assert_ne!(node, brick, "generator layer was not added");
+        c.action(UiAction::Request(CommandRequest::RenameLayer {
+            node,
+            name: label.into(),
+        }));
+        c.workspace.mix.open_masked = false;
+        self.daily_layer = Some(node);
+    }
 }
 
-/// The layer's mask as three items: Cavities, Noise (Perlin) multiplied at 70%,
-/// then Levels.
 /// README Mix gallery stages. An empty name waits for the gallery photo layer.
-pub(super) const GALLERY: [&str; 10] = [
+pub(super) const GALLERY: [&str; 15] = [
     "gallery-start",
     "",
     "blend-base",
@@ -364,20 +401,33 @@ pub(super) const GALLERY: [&str; 10] = [
     "blend-height-add",
     "",
     "hero",
+    "",
+    "generator-edge-wear",
+    "generator-moss",
+    "generator-snow",
+    "generator-leaks",
     "mix-model",
+];
+
+const GALLERY_GENERATORS: [(GeneratorPreset, &str); 4] = [
+    (GeneratorPreset::EdgeWear, "Edge wear"),
+    (GeneratorPreset::MossInCrevices, "Moss in crevices"),
+    (GeneratorPreset::SnowOnTop, "Snow on top"),
+    (GeneratorPreset::Leaks, "Leaks and streaks"),
 ];
 
 /// The gallery photo layer's name in the hero.
 const GALLERY_LAYER: &str = "Red brick";
 
 /// A 3D view of `mesh` from `camera`, with displacement and no split.
-/// `light` turns the environment, in degrees.
-fn gallery_view(c: &mut Controls, mesh: PreviewMesh, camera: Camera, light: f32) {
+pub(super) fn gallery_view(c: &mut Controls, mesh: PreviewMesh, camera: Camera) {
     c.preview.split_view = false;
     c.preview.revision += 1;
     // The default Studio lighting over a neutral gradient keeps the focus on the material.
     c.library.settings.viewport.background = texelith_gpu::pbr::Background::Gradient;
-    c.preview.environment_rotation = light;
+    c.library.settings.viewport.shadow_resolution = texelith_gpu::pbr::ShadowResolution::default();
+    c.library.settings.viewport.exposure = 0.55;
+    c.preview.environment_rotation = 0.0;
     for request in [
         CommandRequest::SelectMap {
             map: MapKind::Albedo,
@@ -387,6 +437,13 @@ fn gallery_view(c: &mut Controls, mesh: PreviewMesh, camera: Camera, light: f32)
         },
         CommandRequest::SetMesh { mesh },
         CommandRequest::SetCamera { camera },
+        CommandRequest::SetLight {
+            light: Light {
+                direction: [-0.34, 0.44, 1.0],
+                intensity: 2.65,
+                ..Default::default()
+            },
+        },
         CommandRequest::SetDisplacement {
             displacement: Displacement {
                 enabled: true,
@@ -398,6 +455,15 @@ fn gallery_view(c: &mut Controls, mesh: PreviewMesh, camera: Camera, light: f32)
         c.action(UiAction::Request(request));
     }
     c.preview.fit_pending = false;
+}
+
+fn gallery_cube_camera(distance: f32) -> Camera {
+    Camera {
+        yaw: 0.56,
+        pitch: 0.39,
+        distance,
+        ..Default::default()
+    }
 }
 
 /// Moss-green strokes with a little raised relief, across the UV square.
